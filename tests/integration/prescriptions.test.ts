@@ -662,6 +662,19 @@ describe('RX-03 Schedule H1 register and authorized export', () => {
     expect(receipt.body.receipt.notes.h1).toContain('H1 register')
     expect(receipt.body.receipt.notes.rx).toContain('verified prescription')
     expect(receipt.body.receipt.notes.prescriptionReference).toBe('RX-H1-001')
+    // Privacy boundary (reviewer note): the cashier sees the prescription *reference*
+    // on sale detail/receipt (it is the invoice's prescription identifier and the
+    // cashier captured it), but never patient/prescriber details, address, phone or
+    // the encrypted attachment. H1 rows are not exposed through the sale endpoints.
+    const cashierSaleDetail = await request(h.app).get(`/api/sales/${sale1.body.sale.id}`).set(authHeaders(s.cashier))
+    expect(cashierSaleDetail.status).toBe(200)
+    expect(cashierSaleDetail.body.sale.prescriptionReference).toBe('RX-H1-001')
+    expect(JSON.stringify(cashierSaleDetail.body)).not.toContain('Patient, "Quoted" One')
+    expect(JSON.stringify(cashierSaleDetail.body)).not.toContain('Dr H1')
+    expect(JSON.stringify(cashierSaleDetail.body)).not.toContain('12, H1 Lane')
+    expect(JSON.stringify(receipt.body.receipt)).not.toContain('Patient, "Quoted" One')
+    expect(JSON.stringify(receipt.body.receipt)).not.toContain('Dr H1')
+    expect(JSON.stringify(receipt.body.receipt)).not.toContain('H1 Lane')
     const receiptHtml = await request(h.app).get(`/api/sales/${sale1.body.sale.id}/receipt?format=a4`).set(authHeaders(s.cashier))
     expect(receiptHtml.status).toBe(200)
     expect(receiptHtml.text).toContain('Schedule H1')
@@ -774,5 +787,64 @@ describe('RX-03 Schedule H1 register and authorized export', () => {
     // H1 rows are append-only at the database layer.
     expect(() => h.db.prepare("UPDATE h1_register SET patient_name = 'tampered'").run()).toThrow(/append-only/)
     expect(() => h.db.prepare('DELETE FROM h1_register').run()).toThrow(/append-only/)
+  })
+
+  it('neutralizes spreadsheet formula prefixes in H1 CSV cells while keeping JSON values raw', async () => {
+    const h = harness()
+    const s = await sessions(h, ['cashier', 'pharmacist'])
+    const h1 = h1Product(h, 'TEST-RX-H1-CSV')
+    const rx = await captureRx(
+      h,
+      s.cashier,
+      rxBody([{ productId: h1.productId, authorizedQtyBase: 5 }], {
+        reference: '=RX-H1-CSV',
+        rxDate: '2026-12-21',
+        patient: { name: '=1+1', age: 30, gender: 'F', address: '@SUM(A1:A2)' },
+        prescriber: { name: '+Dr Inject', regNo: 'REG-CSV', address: '-2, Clinic Road' },
+      }),
+    )
+    expect(rx.status).toBe(200)
+    expect((await verifyRx(h, s.pharmacist, rx.body.id)).status).toBe(200)
+    const sale = await postSale(h, s.cashier, {
+      idempotencyKey: 'h1-csv-injection',
+      prescriptionId: rx.body.id,
+      items: [{ productId: h1.productId, unitCode: 'tablet', qtyUnits: 1 }],
+      tenders: [{ mode: 'cash', amountPaise: 800 }],
+    })
+    expect(sale.status).toBe(200)
+
+    const csv = await request(h.app).get('/api/h1-register?format=csv&from=2026-12-22&to=2026-12-22').set(authHeaders(s.pharmacist))
+    expect(csv.status).toBe(200)
+    expect(csv.headers['content-type']).toContain('text/csv')
+    expect(csv.text.trim().split('\r\n')).toHaveLength(2)
+    // Cells with a formula trigger (= + - @) get an apostrophe prefix before quoting, so
+    // Excel/Sheets render them as text instead of evaluating them.
+    expect(csv.text).toContain(`"'=1+1"`)
+    expect(csv.text).toContain(`"'@SUM(A1:A2)"`)
+    expect(csv.text).toContain(`"'+Dr Inject"`)
+    expect(csv.text).toContain(`"'-2, Clinic Road"`)
+    expect(csv.text).toContain(`"'=RX-H1-CSV"`)
+    // The un-neutralized formula cells must not appear anywhere in the CSV.
+    expect(csv.text).not.toContain(`"=1+1"`)
+    expect(csv.text).not.toContain(`"@SUM(A1:A2)"`)
+    expect(csv.text).not.toContain(`"+Dr Inject"`)
+    expect(csv.text).not.toContain(`"-2, Clinic Road"`)
+    expect(csv.text).not.toContain(`"=RX-H1-CSV"`)
+    // Real numbers/dates are not prefixed: quantity 1 and entry date 2026-12-22 stay plain.
+    expect(csv.text).toContain('"1"')
+    expect(csv.text).toContain('"2026-12-22"')
+    // JSON export keeps the raw values, unmodified.
+    const json = await request(h.app).get('/api/h1-register?from=2026-12-22&to=2026-12-22').set(authHeaders(s.pharmacist))
+    expect(json.status).toBe(200)
+    expect(json.body.items).toHaveLength(1)
+    expect(json.body.items[0]).toMatchObject({
+      patient_name: '=1+1',
+      patient_address: '@SUM(A1:A2)',
+      prescriber_name: '+Dr Inject',
+      prescriber_address: '-2, Clinic Road',
+      prescription_ref: '=RX-H1-CSV',
+      quantity_base: 1,
+      entry_date: '2026-12-22',
+    })
   })
 })

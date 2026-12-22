@@ -31,7 +31,11 @@
  *   credit limit; outstanding credit is derived from `ledger_entries`.
  *   Credit/return/void ledger rows use the signed customer-party convention:
  *   invoice +, return/refund −. Cash rows are appended to `cash_movements`
- *   (sale +, refund −), attached to the open shift when one exists.
+ *   (sale +, refund −). Every cash row is attached to an open shift: a sale
+ *   requires one, and a cash refund/void requires an open shift at the time of
+ *   the refund (409 NO_OPEN_SHIFT otherwise, before any row is written) so
+ *   FIN-01 expected cash always includes the refund. A credit refund or a
+ *   void of a non-cash sale needs no shift.
  *   A pending UPI/card tender can later be manually confirmed or failed through
  *   `POST /api/tenders/:id/confirm|fail` (payment.manage; idempotent state
  *   transitions recorded in tender_events + audit). Confirming never creates a
@@ -42,10 +46,11 @@
  *
  * POST /api/sales/:id/void { idempotencyKey, reason }  (owner, sale.void)
  *   Only while no return exists. Restores stock to saleable, records
- *   `sale_voids`, reverses confirmed cash and credit, marks confirmed digital
- *   tenders `refunded` and pending digital tenders `failed` (linked tender
- *   events, no cash row), keeps the original sale and its H1 register rows
- *   (append-only) and marks the sale `voided`.
+ *   `sale_voids`, reverses confirmed cash (requires an open shift; 409
+ *   NO_OPEN_SHIFT when none) and credit, marks confirmed digital tenders
+ *   `refunded` and pending digital tenders `failed` (linked tender events, no
+ *   cash row), keeps the original sale and its H1 register rows (append-only)
+ *   and marks the sale `voided`.
  *
  * POST /api/sales/:id/reprint { format?: 'a4'|'thermal'|'json', width?,
  *                               note? }  (sale.reprint) logs action `reprint`.
@@ -55,8 +60,9 @@
  *
  * Sale drafts: held carts never touch stock; posting revalidates everything.
  * Returns: POST /api/sales/:id/returns { idempotencyKey, items:[{saleLineId,
- *   qtyBase}], reason, refundMode:'cash'|'credit', notes? }. Returned stock is
- *   appended to the `quarantined` bucket only. Amounts reverse using cumulative
+ *   qtyBase}], reason, refundMode:'cash'|'credit', notes? }. A cash refund
+ *   needs an open shift (409 NO_OPEN_SHIFT); credit needs none. Returned stock
+ *   is appended to the `quarantined` bucket only. Amounts reverse using cumulative
  *   rounding so a full return exactly reverses gross, discount, taxable,
  *   CGST/SGST/IGST, total and COGS. Dispositions move quarantined stock to
  *   saleable/disposed or keep it quarantined for supplier return; they never
@@ -1445,6 +1451,13 @@ function buildSaleView(db: Db, storeId: string, saleId: string): SaleView {
     .prepare("SELECT * FROM audit_events WHERE store_id = ? AND entity_type = 'sale' AND entity_id = ? ORDER BY created_at, rowid")
     .all(storeId, saleId) as Array<Record<string, any>>
   const printEvents = db.prepare('SELECT * FROM print_events WHERE store_id = ? AND sale_id = ? ORDER BY created_at, rowid').all(storeId, saleId) as Array<Record<string, any>>
+  // Privacy boundary (reviewer note / architect question): the prescription
+  // *reference* is intentionally exposed on the sale detail and printed on the
+  // receipt — it is the invoice's prescription identifier and the cashier
+  // entered it when capturing the Rx. Patient/prescriber names, addresses,
+  // phone and the encrypted attachment remain hidden from non-`rx.read`
+  // actors (see prescriptions.ts status-only projection); the receipt carries
+  // only the reference, never patient/prescriber details.
   const rxRefRow = sale.prescription_id
     ? (db.prepare('SELECT reference FROM prescriptions WHERE id = ? AND store_id = ?').get(sale.prescription_id, storeId) as { reference: string | null } | undefined)
     : undefined
@@ -1577,6 +1590,21 @@ function postVoid(ctx: ServiceContext, saleId: string, reason: string): SaleView
       returnCount,
     })
   }
+  // A cash refund must land in an open shift: finance computes expected drawer
+  // cash strictly from `cash_movements.shift_id`, so a NULL-shift refund would
+  // be invisible to FIN-01 and show a false variance. Reject before writing
+  // anything (the whole void is rolled back if this throws). A sale with no
+  // confirmed cash tender (UPI/card/credit only) can still be voided shiftless.
+  const cashTenders = db.prepare("SELECT * FROM tenders WHERE sale_id = ? AND mode = 'cash' AND status = 'confirmed'").all(saleId) as unknown as TenderRow[]
+  const cashRefundPaise = cashTenders.reduce((sum, t) => sum + t.amount_paise, 0)
+  const openShift = cashRefundPaise > 0 ? findOpenShift(db, storeId, ctx.actor.userId) : undefined
+  if (cashRefundPaise > 0 && !openShift) {
+    throw conflict('NO_OPEN_SHIFT', 'Open a cash shift before voiding a sale with a confirmed cash tender', {
+      saleId,
+      invoiceNo: sale.invoice_no,
+      cashRefundPaise,
+    })
+  }
   const voidId = newId()
   const voidNo = `VOID-${sale.invoice_no}`
   const saleLots = db.prepare('SELECT * FROM sale_line_lots WHERE sale_id = ? ORDER BY rowid').all(saleId) as unknown as SaleLineLotRow[]
@@ -1610,16 +1638,13 @@ function postVoid(ctx: ServiceContext, saleId: string, reason: string): SaleView
   )
   db.prepare('UPDATE sales SET status = ?, voided_at = ?, void_reason = ?, voided_by = ? WHERE id = ?').run('voided', nowStr, reason, ctx.actor.userId, saleId)
 
-  // Reverse confirmed cash and credit; digital tender states are handled below.
-  const openShift = findOpenShift(db, storeId, ctx.actor.userId)
-  const cashTenders = db.prepare("SELECT * FROM tenders WHERE sale_id = ? AND mode = 'cash' AND status = 'confirmed'").all(saleId) as unknown as TenderRow[]
-  let cashRefundPaise = 0
+  // Reverse confirmed cash (the open shift was required above) and credit;
+  // digital tender states are handled below.
   for (const t of cashTenders) {
-    cashRefundPaise += t.amount_paise
     db.prepare(
       `INSERT INTO cash_movements(id, store_id, shift_id, type, amount_paise, reference_type, reference_id, note, created_by, created_at)
        VALUES (?, ?, ?, 'sale_void_refund', ?, 'sale_void', ?, ?, ?, ?)`,
-    ).run(newId(), storeId, openShift?.id ?? null, -t.amount_paise, voidId, `Cash refund — void ${sale.invoice_no}: ${reason}`, ctx.actor.userId, nowStr)
+    ).run(newId(), storeId, openShift!.id, -t.amount_paise, voidId, `Cash refund — void ${sale.invoice_no}: ${reason}`, ctx.actor.userId, nowStr)
   }
   // Digital tenders: a confirmed UPI/card payment is marked refunded (linked to the
   // void through a tender event); a still-pending one is marked failed. There is no
@@ -1822,6 +1847,155 @@ export function failTender(ctx: ServiceContext, tenderId: string, input: TenderA
     })
     return tenderActionResult(db, tenderId, sale)
   })
+}
+
+// ─────────────────────────── Tender list (drill-down) ───────────────────────
+
+const TENDER_MODES = ['cash', 'upi', 'card', 'credit'] as const
+const TENDER_STATUSES = ['pending', 'confirmed', 'failed', 'refunded'] as const
+
+export interface TenderListQuery {
+  /** Comma-separated tender statuses: pending|confirmed|failed|refunded. */
+  status?: string
+  /** Comma-separated modes: cash|upi|card|credit. */
+  mode?: string
+  /** Exact sale business date (YYYY-MM-DD). */
+  date?: string
+  from?: string
+  to?: string
+  saleId?: string
+  /** Partial, case-insensitive invoice-number match. */
+  invoiceNo?: string
+  /** Exact payment reference. */
+  reference?: string
+  /** Convenience for RPT-01 pendingDigital: status=pending and mode in (upi,card). */
+  pendingDigital?: boolean
+  limit?: number
+  offset?: number
+}
+
+export interface TenderListView {
+  items: Array<Record<string, any>>
+  total: number
+  limit: number
+  offset: number
+  /** Totals over the whole filtered set (not just the current page). */
+  summary: { count: number; amountPaise: number; byMode: Array<{ mode: string; count: number; amountPaise: number }>; byStatus: Array<{ status: string; count: number; amountPaise: number }> }
+}
+
+function parseEnumFilter(raw: string | undefined, allowed: readonly string[], field: string): string[] {
+  if (!raw) return []
+  const values = raw
+    .split(',')
+    .map((v) => v.trim().toLowerCase())
+    .filter(Boolean)
+  if (values.length === 0) return []
+  const bad = values.filter((v) => !allowed.includes(v))
+  if (bad.length > 0) throw badRequest('VALIDATION_ERROR', `${field} must be one of: ${allowed.join(', ')}`, { field, invalid: bad, allowed })
+  return [...new Set(values)]
+}
+
+/**
+ * GET /api/tenders — bounded tender list for reconciliation and drill-down,
+ * including RPT-01 `pendingDigital` (call with `?pendingDigital=1&date=YYYY-MM-DD`
+ * or `?status=pending&mode=upi,card&date=...`). Joins the immutable sale header
+ * for invoice no / business date / sale status / customer name; the raw customer
+ * snapshot JSON is not returned. Totals (`summary`) cover the whole filtered
+ * set, so the list reconciles with finance's RPT-01 pending-digital count and
+ * amount. Default page 50, max 200; newest sale/insertion first.
+ *
+ * Permissions: any of sale.create, sale.reprint, payment.manage,
+ * report.dashboard, audit.read, report.audit (counter, finance and audit roles).
+ */
+export function listTenders(ctx: ServiceContext, query: TenderListQuery = {}): TenderListView {
+  requireAnyPermission(ctx, ['sale.create', 'sale.reprint', 'payment.manage', 'report.dashboard', 'audit.read', 'report.audit'])
+  const db = ctx.db
+  const where: string[] = ['s.store_id = ?']
+  const params: unknown[] = [ctx.actor.storeId]
+  const statuses = parseEnumFilter(query.status, TENDER_STATUSES, 'status')
+  const modes = parseEnumFilter(query.mode, TENDER_MODES, 'mode')
+  if (query.pendingDigital) {
+    const pendingStatus = ['pending']
+    const digitalModes = ['upi', 'card']
+    where.push(`t.status IN (${pendingStatus.map(() => '?').join(',')})`)
+    params.push(...pendingStatus)
+    where.push(`t.mode IN (${digitalModes.map(() => '?').join(',')})`)
+    params.push(...digitalModes)
+  }
+  if (statuses.length > 0) {
+    where.push(`t.status IN (${statuses.map(() => '?').join(',')})`)
+    params.push(...statuses)
+  }
+  if (modes.length > 0) {
+    where.push(`t.mode IN (${modes.map(() => '?').join(',')})`)
+    params.push(...modes)
+  }
+  for (const key of ['date', 'from', 'to'] as const) {
+    if (query[key] && !isIsoDate(query[key]!)) throw badRequest('VALIDATION_ERROR', `${key} must be a real ISO date (YYYY-MM-DD)`)
+  }
+  if (query.from && query.to && query.from > query.to) throw badRequest('VALIDATION_ERROR', 'from must not be after to')
+  if (query.date) {
+    where.push('s.business_date = ?')
+    params.push(query.date)
+  }
+  if (query.from) {
+    where.push('s.business_date >= ?')
+    params.push(query.from)
+  }
+  if (query.to) {
+    where.push('s.business_date <= ?')
+    params.push(query.to)
+  }
+  if (query.saleId) {
+    where.push('t.sale_id = ?')
+    params.push(query.saleId)
+  }
+  if (query.invoiceNo) {
+    where.push("s.invoice_no LIKE ? ESCAPE '\\'")
+    params.push(`%${query.invoiceNo.replace(/[\\%_]/g, '\\$&')}%`)
+  }
+  if (query.reference) {
+    where.push('t.reference = ?')
+    params.push(query.reference)
+  }
+  const whereSql = where.join(' AND ')
+  const fromSql = 'FROM tenders t JOIN sales s ON s.id = t.sale_id'
+  const total = (db.prepare(`SELECT COUNT(*) AS c ${fromSql} WHERE ${whereSql}`).get(...(params as never[])) as { c: number }).c
+  const { limit, offset } = pagination({ limit: query.limit, offset: query.offset })
+  const rows = db
+    .prepare(
+      `SELECT t.*, s.invoice_no AS invoice_no, s.invoice_number AS invoice_number, s.invoice_series AS invoice_series, s.business_date AS business_date,
+              s.status AS sale_status, s.total_paise AS sale_total_paise, s.customer_id AS customer_id, s.customer_snapshot_json AS customer_snapshot_json
+       ${fromSql} WHERE ${whereSql}
+       ORDER BY s.business_date DESC, t.created_at DESC, t.rowid DESC LIMIT ? OFFSET ?`,
+    )
+    .all(...(params as never[]), limit, offset) as Array<Record<string, any>>
+  const items = rows.map((row) => {
+    const snapshot = fromJson<Record<string, unknown>>(row.customer_snapshot_json, {})
+    const customerName = typeof snapshot.name === 'string' && snapshot.name.trim() ? snapshot.name : null
+    const { customer_snapshot_json, ...rest } = row
+    void customer_snapshot_json
+    return { ...rest, customerName }
+  })
+  const byModeRows = db
+    .prepare(`SELECT t.mode AS mode, COUNT(*) AS c, COALESCE(SUM(t.amount_paise), 0) AS amount ${fromSql} WHERE ${whereSql} GROUP BY t.mode ORDER BY t.mode`)
+    .all(...(params as never[])) as Array<{ mode: string; c: number; amount: number }>
+  const byStatusRows = db
+    .prepare(`SELECT t.status AS status, COUNT(*) AS c, COALESCE(SUM(t.amount_paise), 0) AS amount ${fromSql} WHERE ${whereSql} GROUP BY t.status ORDER BY t.status`)
+    .all(...(params as never[])) as Array<{ status: string; c: number; amount: number }>
+  const amountPaise = byModeRows.reduce((sum, r) => sum + Number(r.amount ?? 0), 0)
+  return {
+    items,
+    total,
+    limit,
+    offset,
+    summary: {
+      count: total,
+      amountPaise,
+      byMode: byModeRows.map((r) => ({ mode: r.mode, count: Number(r.c), amountPaise: Number(r.amount) })),
+      byStatus: byStatusRows.map((r) => ({ status: r.status, count: Number(r.c), amountPaise: Number(r.amount) })),
+    },
+  }
 }
 
 // ─────────────────────────── Receipts / reprints ────────────────────────────
@@ -2232,7 +2406,8 @@ interface ReturnReversalShape {
 /**
  * POST /api/sales/:id/returns — idempotent, invoice-linked full/partial return.
  * Returned stock always moves into `quarantined`; refunds are cash (negative
- * cash movement) or credit (negative customer ledger entry).
+ * cash movement attached to an open shift; 409 NO_OPEN_SHIFT when none) or
+ * credit (negative customer ledger entry, no shift required).
  */
 export function createSaleReturn(ctx: ServiceContext, saleId: string, input: SaleReturnRequest): ReturnView {
   assertPermission(ctx, 'return.create')
@@ -2256,6 +2431,14 @@ function postSaleReturn(ctx: ServiceContext, saleId: string, input: SaleReturnRe
   if (!input.reason || !input.reason.trim()) throw badRequest('VALIDATION_ERROR', 'A return reason is required')
   if (input.refundMode === 'credit' && !sale.customer_id) {
     throw conflict('CUSTOMER_REQUIRED', 'A credit refund requires a customer on the original sale', { saleId })
+  }
+  // Cash refunds must land in an open shift (finance computes expected drawer
+  // cash strictly from `cash_movements.shift_id`); reject before writing any
+  // return/stock/quarantine rows. Credit refunds (negative customer ledger
+  // entry) need no shift.
+  const openShift = input.refundMode === 'cash' ? findOpenShift(db, storeId, ctx.actor.userId) : undefined
+  if (input.refundMode === 'cash' && !openShift) {
+    throw conflict('NO_OPEN_SHIFT', 'Open a cash shift before processing a cash refund', { saleId, refundMode: 'cash' })
   }
   if (!input.items || input.items.length === 0) throw badRequest('EMPTY_RETURN', 'At least one sale line is required for a return')
   const seen = new Set<string>()
@@ -2363,10 +2546,15 @@ function postSaleReturn(ctx: ServiceContext, saleId: string, input: SaleReturnRe
   const taxReversed = sumPlans((p) => p.reversal.cgstPaise + p.reversal.sgstPaise + p.reversal.igstPaise)
   const cogsReversed = sumPlans((p) => p.cogsReversedPaise)
 
+  // `roundoff_reversed_paise` is stored explicitly (migration v4) so finance
+  // can reconcile a credit note: refund_total_paise = SUM(line total_reversed)
+  // + roundoff_reversed_paise. A full return of a 299 +1 round-off sale refunds
+  // 300 with line totals 299 and round-off reversal 1. Tax/credit-note value
+  // (taxable + tax) stays the sum of the line reversals; round-off is separate.
   db.prepare(
     `INSERT INTO sale_returns(id, store_id, return_no, sale_id, business_date, reason, notes, refund_mode, refund_total_paise, taxable_reversed_paise,
-       tax_reversed_paise, cogs_reversed_paise, created_by, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       tax_reversed_paise, cogs_reversed_paise, roundoff_reversed_paise, created_by, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     returnId,
     storeId,
@@ -2380,6 +2568,7 @@ function postSaleReturn(ctx: ServiceContext, saleId: string, input: SaleReturnRe
     taxableReversed,
     taxReversed,
     cogsReversed,
+    roundoffReversal,
     ctx.actor.userId,
     nowStr,
   )
@@ -2450,11 +2639,10 @@ function postSaleReturn(ctx: ServiceContext, saleId: string, input: SaleReturnRe
   }
 
   if (input.refundMode === 'cash') {
-    const openShift = findOpenShift(db, storeId, ctx.actor.userId)
     db.prepare(
       `INSERT INTO cash_movements(id, store_id, shift_id, type, amount_paise, reference_type, reference_id, note, created_by, created_at)
        VALUES (?, ?, ?, 'sale_refund', ?, 'sale_return', ?, ?, ?, ?)`,
-    ).run(newId(), storeId, openShift?.id ?? null, -refundTotal, returnId, `Cash refund ${returnNo} against ${sale.invoice_no}`, ctx.actor.userId, nowStr)
+    ).run(newId(), storeId, openShift!.id, -refundTotal, returnId, `Cash refund ${returnNo} against ${sale.invoice_no}`, ctx.actor.userId, nowStr)
   } else {
     db.prepare(
       `INSERT INTO ledger_entries(id, store_id, party_type, party_id, entry_type, doc_type, doc_id, doc_no, doc_date, amount_paise, description, created_by, created_at)
@@ -2491,7 +2679,7 @@ function postSaleReturn(ctx: ServiceContext, saleId: string, input: SaleReturnRe
       cogsReversedPaise: cogsReversed,
       lines: plans.map((p) => ({ saleLineId: p.line.id, qtyBase: p.item.qtyBase, totalReversedPaise: p.reversal.totalPaise })),
     },
-    metadata: { quarantineOnly: true, roundoffReversedPaise: roundoffReversal },
+    metadata: { quarantineOnly: true, roundoffReversedPaise: roundoffReversal, refundTotalReconciles: refundTotal === returnLineTotal + roundoffReversal },
     now,
   })
   return buildReturnView(db, storeId, returnId)

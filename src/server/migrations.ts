@@ -1052,7 +1052,31 @@ END;
 CREATE UNIQUE INDEX uq_shifts_one_open_per_store ON shifts(store_id) WHERE status = 'open';
 `
 
+const v4 = `
+-- v4: POS-09 return round-off reversal + append-only print/reprint history.
+-- (Version 3 is reserved for the finance branch's closed-shift guards; the
+-- merged migration list must be [v1, v2, v3, v4].)
+--
+-- A sale's invoice round-off is reversed on returns but sits outside the
+-- per-line tax buckets. Persist the round-off portion explicitly so finance can
+-- reconcile:
+--   refund_total_paise = SUM(sale_return_lines.total_reversed_paise) + roundoff_reversed_paise
+-- e.g. a 299-paise sale rounded +1 to 300 has a full-return refund of 300 with
+-- line totals 299 and roundoff_reversed_paise 1. Credit-note/tax value stays
+-- the sum of line totals (taxable/tax); round-off is reported separately.
+ALTER TABLE sale_returns ADD COLUMN roundoff_reversed_paise INTEGER NOT NULL DEFAULT 0;
+
+-- Print/reprint history is audit evidence: make print_events append-only like
+-- audit_events, stock_movements and h1_register. Reprints/print attempts append
+-- new rows; existing rows can never be edited or deleted.
+CREATE TRIGGER print_events_no_update BEFORE UPDATE ON print_events
+BEGIN SELECT RAISE(ABORT, 'print_events is append-only'); END;
+CREATE TRIGGER print_events_no_delete BEFORE DELETE ON print_events
+BEGIN SELECT RAISE(ABORT, 'print_events is append-only'); END;
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'initial_schema', sql: v1 },
   { version: 2, name: 'ledger_non_negative_and_single_open_shift', sql: v2 },
+  { version: 4, name: 'sale_return_roundoff_and_print_events_append_only', sql: v4 },
 ]

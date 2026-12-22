@@ -6,6 +6,7 @@ import {
   count,
   createCustomer,
   createTestProduct,
+  firstStoreId,
   ledgerBalance,
   openShiftId,
   para80,
@@ -274,6 +275,165 @@ describe('POS-09 return quantities, cumulative exact reversal and cash refund', 
     expect(onVoid.body.error.code).toBe('SALE_VOIDED')
     expect(count(h.db, 'SELECT COUNT(*) FROM sale_returns')).toBe(0)
     expect(stateQty(h.db, para.lotIds[0], 'quarantined')).toBe(0)
+  })
+})
+
+describe('POS-09 cash refunds require an open shift (FIN-01 expected cash)', () => {
+  it('rejects a cash return with no open shift before any write, allows credit returns without a shift, and binds the cash refund to the open shift', async () => {
+    const h = harness()
+    const s = await sessions(h, ['cashier', 'owner'])
+    const para = para80(h.db)
+    const lotId = para.lotIds[0]
+    const storeId = firstStoreId(h.db)
+    const cust = createCustomer(h.db, { name: 'Shift Credit Return Customer', creditLimitPaise: 100000 })
+
+    const cashSale = await postSale(h, s.cashier, {
+      idempotencyKey: 'shift-ret-cash-sale',
+      items: [{ productId: para.productId, unitCode: 'tablet', qtyUnits: 3 }],
+      tenders: [{ mode: 'cash', amountPaise: 2400 }],
+    })
+    expect(cashSale.status).toBe(200)
+    const cashSaleId = cashSale.body.sale.id
+    const cashLineId = cashSale.body.lines[0].id
+    const creditSale = await postSale(h, s.cashier, {
+      idempotencyKey: 'shift-ret-credit-sale',
+      customerId: cust,
+      items: [{ productId: para.productId, unitCode: 'tablet', qtyUnits: 3 }],
+      tenders: [{ mode: 'credit', amountPaise: 2400 }],
+    })
+    expect(creditSale.status).toBe(200)
+    const creditSaleId = creditSale.body.sale.id
+    const creditLineId = creditSale.body.lines[0].id
+    expect(stateQty(h.db, lotId, 'saleable')).toBe(114)
+    expect(count(h.db, 'SELECT COUNT(*) FROM cash_movements')).toBe(1) // cash sale only
+    expect(ledgerBalance(h.db, cust)).toBe(2400)
+
+    // Close the only open shift: a cash refund must be refused with 409 NO_OPEN_SHIFT and zero side effects.
+    const seedShiftId = openShiftId(h.db)
+    h.db.prepare("UPDATE shifts SET status = 'closed', closed_at = ? WHERE id = ?").run('2026-12-22T09:10:00.000Z', seedShiftId)
+
+    const cashBody = { idempotencyKey: 'shift-ret-cash', items: [{ saleLineId: cashLineId, qtyBase: 1 }], reason: 'Damaged strip', refundMode: 'cash' }
+    const rejected = await postReturn(h, s.cashier, cashSaleId, cashBody)
+    expect(rejected.status).toBe(409)
+    expect(rejected.body.error.code).toBe('NO_OPEN_SHIFT')
+    expect(rejected.body.error.details).toMatchObject({ saleId: cashSaleId, refundMode: 'cash' })
+    // Zero side effects: no return header/line/lot, no quarantine movement, no cash refund, no audit, no idempotency key.
+    expect(count(h.db, 'SELECT COUNT(*) FROM sale_returns')).toBe(0)
+    expect(count(h.db, 'SELECT COUNT(*) FROM sale_return_lines')).toBe(0)
+    expect(count(h.db, 'SELECT COUNT(*) FROM sale_return_lots')).toBe(0)
+    expect(count(h.db, "SELECT COUNT(*) FROM stock_movements WHERE type = 'sale_return'")).toBe(0)
+    expect(count(h.db, "SELECT COUNT(*) FROM cash_movements WHERE type = 'sale_refund'")).toBe(0)
+    expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE action = 'sale.returned'")).toBe(0)
+    expect(count(h.db, "SELECT COUNT(*) FROM idempotency_keys WHERE key = 'shift-ret-cash'")).toBe(0)
+    expect(stateQty(h.db, lotId, 'quarantined')).toBe(0)
+    expect(stateQty(h.db, lotId, 'saleable')).toBe(114)
+
+    // Credit refunds write no cash movement and therefore need no open shift.
+    const creditReturn = await postReturn(h, s.cashier, creditSaleId, {
+      idempotencyKey: 'shift-ret-credit',
+      items: [{ saleLineId: creditLineId, qtyBase: 1 }],
+      reason: 'Returned to account',
+      refundMode: 'credit',
+    })
+    expect(creditReturn.status).toBe(200)
+    expect(creditReturn.body.return).toMatchObject({ refund_mode: 'credit', refund_total_paise: 800, roundoff_reversed_paise: 0 })
+    expect(count(h.db, 'SELECT COUNT(*) FROM cash_movements')).toBe(1) // unchanged: no cash row for the credit refund
+    expect(ledgerBalance(h.db, cust)).toBe(1600)
+    expect(stateQty(h.db, lotId, 'quarantined')).toBe(1)
+
+    // Open a new shift: the same cash-return key now succeeds and the refund is attached to the open shift.
+    const newShiftId = 'shift-return-open'
+    h.db
+      .prepare("INSERT INTO shifts(id, store_id, status, opened_by, opened_at, opening_cash_paise) VALUES (?, ?, 'open', ?, ?, 100000)")
+      .run(newShiftId, storeId, userId(h.db, 'cashier'), '2026-12-22T09:15:00.000Z')
+    const accepted = await postReturn(h, s.cashier, cashSaleId, cashBody)
+    expect(accepted.status).toBe(200)
+    expect(accepted.body.return).toMatchObject({ refund_total_paise: 800, refund_mode: 'cash', roundoff_reversed_paise: 0 })
+    const refundRows = h.db.prepare("SELECT * FROM cash_movements WHERE type = 'sale_refund'").all() as Array<Record<string, any>>
+    expect(refundRows).toHaveLength(1)
+    expect(refundRows[0]).toMatchObject({ amount_paise: -800, shift_id: newShiftId, reference_type: 'sale_return', reference_id: accepted.body.return.id })
+    // Cash rows never carry a NULL shift; the original cash sale remains on the now-closed shift (immutable history).
+    expect(count(h.db, 'SELECT COUNT(*) FROM cash_movements WHERE shift_id IS NULL')).toBe(0)
+    expect(count(h.db, 'SELECT COUNT(*) FROM cash_movements WHERE shift_id = ?', seedShiftId)).toBe(1)
+    expect(stateQty(h.db, lotId, 'quarantined')).toBe(2)
+  })
+})
+
+describe('POS-09 round-off reversal on returns (FIN-04 reconciliation)', () => {
+  it('stores roundoff_reversed_paise so line totals + round-off = refund total for partial and full returns', async () => {
+    const h = harness()
+    const s = await sessions(h, ['cashier', 'owner'])
+    const para = para80(h.db)
+
+    // 3 loose @ 299 paise = 897 paise; round to the nearest rupee +3 → 900 payable.
+    const sale = await postSale(h, s.cashier, {
+      idempotencyKey: 'roundoff-sale',
+      items: [{ productId: para.productId, unitCode: 'tablet', qtyUnits: 3, unitPricePaise: 299 }],
+      roundOff: true,
+      tenders: [{ mode: 'cash', amountPaise: 900 }],
+    })
+    expect(sale.status).toBe(200)
+    expect(sale.body.sale).toMatchObject({ gross_paise: 897, taxable_paise: 801, cgst_paise: 48, sgst_paise: 48, roundoff_paise: 3, total_paise: 900 })
+    expect(sale.body.lines[0]).toMatchObject({ gross_paise: 897, line_total_paise: 897 })
+    // Migration v4 adds the explicit round-off reversal column.
+    expect((h.db.prepare('PRAGMA table_info(sale_returns)').all() as Array<{ name: string }>).some((c) => c.name === 'roundoff_reversed_paise')).toBe(true)
+    const lineId = sale.body.lines[0].id
+    const saleId = sale.body.sale.id
+
+    // Partial return 1 of 3: line total 299, cumulative round-off share 1 → refund 300.
+    const r1 = await postReturn(h, s.cashier, saleId, { idempotencyKey: 'roundoff-ret-1', items: [{ saleLineId: lineId, qtyBase: 1 }], reason: 'Partial round-off return', refundMode: 'cash' })
+    expect(r1.status).toBe(200)
+    expect(r1.body.return).toMatchObject({ refund_total_paise: 300, taxable_reversed_paise: 267, tax_reversed_paise: 32, roundoff_reversed_paise: 1 })
+    expect(r1.body.lines[0]).toMatchObject({ total_reversed_paise: 299, taxable_reversed_paise: 267, cgst_reversed_paise: 16, sgst_reversed_paise: 16 })
+    expect(r1.body.lines[0].total_reversed_paise + r1.body.return.roundoff_reversed_paise).toBe(r1.body.return.refund_total_paise)
+
+    // Remaining 2 of 3 (full return): line total 598, cumulative round-off 3 − 1 = 2 → refund 600.
+    const r2 = await postReturn(h, s.cashier, saleId, { idempotencyKey: 'roundoff-ret-2', items: [{ saleLineId: lineId, qtyBase: 2 }], reason: 'Remaining round-off return', refundMode: 'cash' })
+    expect(r2.status).toBe(200)
+    expect(r2.body.return).toMatchObject({ refund_total_paise: 600, taxable_reversed_paise: 534, tax_reversed_paise: 64, roundoff_reversed_paise: 2 })
+    expect(r2.body.lines[0]).toMatchObject({ total_reversed_paise: 598, taxable_reversed_paise: 534, cgst_reversed_paise: 32, sgst_reversed_paise: 32 })
+    expect(r2.body.lines[0].total_reversed_paise + r2.body.return.roundoff_reversed_paise).toBe(r2.body.return.refund_total_paise)
+
+    // Reconciliation over the sale: line totals 897 + round-off 3 = refund 900 = sale total; tax value 801 + 96 = 897.
+    const agg = h.db
+      .prepare('SELECT SUM(refund_total_paise) AS refund, SUM(taxable_reversed_paise) AS taxable, SUM(tax_reversed_paise) AS tax, SUM(roundoff_reversed_paise) AS roundoff FROM sale_returns WHERE sale_id = ?')
+      .get(saleId) as Record<string, number>
+    expect(Number(agg.refund)).toBe(900)
+    expect(Number(agg.taxable)).toBe(801)
+    expect(Number(agg.tax)).toBe(96)
+    expect(Number(agg.roundoff)).toBe(3)
+    const lineAgg = h.db
+      .prepare('SELECT SUM(total_reversed_paise) AS total, SUM(taxable_reversed_paise) AS taxable, SUM(cgst_reversed_paise + sgst_reversed_paise + igst_reversed_paise) AS tax FROM sale_return_lines WHERE sale_id = ?')
+      .get(saleId) as Record<string, number>
+    expect(Number(lineAgg.total)).toBe(897)
+    expect(Number(lineAgg.taxable)).toBe(801)
+    expect(Number(lineAgg.tax)).toBe(96)
+    expect(Number(lineAgg.total) + Number(agg.roundoff)).toBe(Number(agg.refund))
+    // Cash refunds are 300 + 600 = 900 and never land on a NULL shift.
+    expect(count(h.db, "SELECT COUNT(*) FROM cash_movements WHERE type = 'sale_refund' AND shift_id IS NULL")).toBe(0)
+    expect(count(h.db, "SELECT COALESCE(SUM(amount_paise),0) FROM cash_movements WHERE type = 'sale_refund'")).toBe(-900)
+
+    // Full return in one step on a fresh 1-unit 299 +1 round-off sale: refund 300 = line 299 + round-off 1.
+    const one = await postSale(h, s.cashier, {
+      idempotencyKey: 'roundoff-sale-one',
+      items: [{ productId: para.productId, unitCode: 'tablet', qtyUnits: 1, unitPricePaise: 299 }],
+      roundOff: true,
+      tenders: [{ mode: 'cash', amountPaise: 300 }],
+    })
+    expect(one.status).toBe(200)
+    expect(one.body.sale).toMatchObject({ gross_paise: 299, taxable_paise: 267, cgst_paise: 16, sgst_paise: 16, roundoff_paise: 1, total_paise: 300 })
+    const full = await postReturn(h, s.cashier, one.body.sale.id, {
+      idempotencyKey: 'roundoff-full',
+      items: [{ saleLineId: one.body.lines[0].id, qtyBase: 1 }],
+      reason: 'Full round-off return',
+      refundMode: 'cash',
+    })
+    expect(full.status).toBe(200)
+    expect(full.body.return).toMatchObject({ refund_total_paise: 300, roundoff_reversed_paise: 1, taxable_reversed_paise: 267, tax_reversed_paise: 32 })
+    expect(full.body.lines[0]).toMatchObject({ total_reversed_paise: 299, gross_reversed_paise: 299, taxable_reversed_paise: 267, cgst_reversed_paise: 16, sgst_reversed_paise: 16 })
+    expect(full.body.lines[0].total_reversed_paise + full.body.return.roundoff_reversed_paise).toBe(full.body.return.refund_total_paise)
+    const stored = h.db.prepare('SELECT refund_total_paise, roundoff_reversed_paise FROM sale_returns WHERE id = ?').get(full.body.return.id) as { refund_total_paise: number; roundoff_reversed_paise: number }
+    expect(stored).toEqual({ refund_total_paise: 300, roundoff_reversed_paise: 1 })
   })
 })
 

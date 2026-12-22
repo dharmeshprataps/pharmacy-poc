@@ -15,6 +15,7 @@ import {
   createSaleReturn,
   disposeReturnLot,
   failTender,
+  listTenders,
   draftCreateSchema,
   draftPatchSchema,
   draftPostSchema,
@@ -193,6 +194,29 @@ export function salesRouter(): Router {
     })
   router.post('/returns/:id/dispositions', requireAuth, dispositionHandler(false))
   router.post('/returns/:id/disposition', requireAuth, dispositionHandler(false))
+
+  // ── Tender list / drill-down (RPT-01 pendingDigital, reconciliation) ─────
+  router.get(
+    '/tenders',
+    requireAuth,
+    route((req) => {
+      const q = req.query as Record<string, unknown>
+      const pendingRaw = queryString(q.pendingDigital)
+      return listTenders(ctxOf(req), {
+        status: queryString(q.status),
+        mode: queryString(q.mode),
+        date: queryString(q.date),
+        from: queryString(q.from),
+        to: queryString(q.to),
+        saleId: queryString(q.saleId),
+        invoiceNo: queryString(q.invoiceNo),
+        reference: queryString(q.reference),
+        pendingDigital: pendingRaw === '1' || pendingRaw === 'true' || pendingRaw === 'yes',
+        limit: optionalNumber(q.limit),
+        offset: optionalNumber(q.offset),
+      })
+    }),
+  )
 
   // ── Manual tender confirmation / failure (POS-06) ───────────────────────
   router.post(

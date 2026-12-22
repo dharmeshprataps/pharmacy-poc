@@ -671,6 +671,121 @@ describe('POS-06 cash, UPI, card, credit and mixed tenders', () => {
   })
 })
 
+describe('RPT-01 tender drill-down: GET /api/tenders', () => {
+  it('lists tenders bounded with status/mode/date filters and reconciles the pending-digital summary', async () => {
+    const h = harness()
+    const s = await sessions(h, ['cashier', 'owner', 'pharmacist', 'accountant', 'stock'])
+    const product = createTestProduct(h.db, {
+      sku: 'TEST-TENDER-LIST',
+      name: 'Test Tender List',
+      packSizeBase: 1,
+      lots: [{ batch: 'TTL-A', expiry: '2027-06-30', qty: 20, mrpPaise: 10000, costMicros: 400_000_000 }],
+    })
+    const pid = product.productId
+    const sale = (key: string, tenders: Array<Record<string, unknown>>) =>
+      postSale(h, s.cashier, { idempotencyKey: key, items: [{ productId: pid, unitCode: 'tablet', qtyUnits: 1 }], tenders })
+
+    // A: ₹40 cash + ₹60 pending UPI; B: ₹100 card (then failed); C: ₹100 UPI (then confirmed); D: ₹100 cash.
+    const a = await sale('tl-a', [{ mode: 'cash', amountPaise: 4000 }, { mode: 'upi', amountPaise: 6000, reference: 'TL-UPI-1' }])
+    const b = await sale('tl-b', [{ mode: 'card', amountPaise: 10000, reference: 'TL-CARD-1' }])
+    const c = await sale('tl-c', [{ mode: 'upi', amountPaise: 10000, reference: 'TL-UPI-2' }])
+    const d = await sale('tl-d', [{ mode: 'cash', amountPaise: 10000 }])
+    expect([a.status, b.status, c.status, d.status]).toEqual([200, 200, 200, 200])
+    const failB = await request(h.app).post(`/api/tenders/${b.body.tenders[0].id}/fail`).set(authHeaders(s.cashier)).send({ note: 'Customer cancelled card' })
+    expect(failB.status).toBe(200)
+    const confirmC = await request(h.app).post(`/api/tenders/${c.body.tenders[0].id}/confirm`).set(authHeaders(s.cashier)).send({ note: 'UTR matched' })
+    expect(confirmC.status).toBe(200)
+
+    const all = await request(h.app).get('/api/tenders').set(authHeaders(s.cashier))
+    expect(all.status).toBe(200)
+    expect(all.body).toMatchObject({ total: 5, limit: 50, offset: 0 })
+    expect(all.body.items).toHaveLength(5)
+    expect(all.body.summary).toEqual({
+      count: 5,
+      amountPaise: 40000,
+      byMode: [
+        { mode: 'card', count: 1, amountPaise: 10000 },
+        { mode: 'cash', count: 2, amountPaise: 14000 },
+        { mode: 'upi', count: 2, amountPaise: 16000 },
+      ],
+      byStatus: [
+        { status: 'confirmed', count: 3, amountPaise: 24000 },
+        { status: 'failed', count: 1, amountPaise: 10000 },
+        { status: 'pending', count: 1, amountPaise: 6000 },
+      ],
+    })
+    // Newest sale/tender first; each row joins its immutable sale header and never exposes raw customer snapshot JSON.
+    expect(all.body.items.map((t: { invoice_no: string; mode: string; status: string; reference: string | null }) => [t.invoice_no, t.mode, t.status, t.reference])).toEqual([
+      ['DEMO0004', 'cash', 'confirmed', null],
+      ['DEMO0003', 'upi', 'confirmed', 'TL-UPI-2'],
+      ['DEMO0002', 'card', 'failed', 'TL-CARD-1'],
+      ['DEMO0001', 'upi', 'pending', 'TL-UPI-1'],
+      ['DEMO0001', 'cash', 'confirmed', null],
+    ])
+    const upiPendingRow = all.body.items[3]
+    expect(upiPendingRow).toMatchObject({
+      sale_id: a.body.sale.id,
+      invoice_no: 'DEMO0001',
+      invoice_number: 1,
+      business_date: '2026-12-22',
+      sale_status: 'posted',
+      sale_total_paise: 10000,
+      customer_id: null,
+      customerName: null,
+      amount_paise: 6000,
+      tendered_paise: 6000,
+      change_paise: 0,
+      status: 'pending',
+      mode: 'upi',
+      reference: 'TL-UPI-1',
+    })
+    expect(upiPendingRow).not.toHaveProperty('customer_snapshot_json')
+
+    // pendingDigital drill-down: exactly the RPT-01 pending UPI/card set (count 1, amount 6000 for the date).
+    const pendingDigital = await request(h.app).get('/api/tenders?pendingDigital=1&date=2026-12-22').set(authHeaders(s.cashier))
+    expect(pendingDigital.status).toBe(200)
+    expect(pendingDigital.body).toMatchObject({ total: 1, limit: 50, offset: 0 })
+    expect(pendingDigital.body.items.map((t: { invoice_no: string; mode: string; amount_paise: number; reference: string }) => [t.invoice_no, t.mode, t.amount_paise, t.reference])).toEqual([['DEMO0001', 'upi', 6000, 'TL-UPI-1']])
+    expect(pendingDigital.body.summary).toMatchObject({ count: 1, amountPaise: 6000 })
+    expect(pendingDigital.body.summary.byMode).toEqual([{ mode: 'upi', count: 1, amountPaise: 6000 }])
+    // Equivalent explicit filter and date scoping.
+    const explicit = await request(h.app).get('/api/tenders?status=pending&mode=upi,card&date=2026-12-22').set(authHeaders(s.cashier))
+    expect(explicit.body.items.map((t: { reference: string }) => t.reference)).toEqual(['TL-UPI-1'])
+    expect((await request(h.app).get('/api/tenders?pendingDigital=true&date=2026-12-23').set(authHeaders(s.cashier))).body).toMatchObject({ total: 0, items: [], summary: { count: 0, amountPaise: 0 } })
+
+    // Filters: status, mode, comma lists, saleId, invoiceNo (partial), reference, from/to, date.
+    expect((await request(h.app).get('/api/tenders?status=pending').set(authHeaders(s.cashier))).body.total).toBe(1)
+    expect((await request(h.app).get('/api/tenders?status=confirmed').set(authHeaders(s.cashier))).body.total).toBe(3)
+    expect((await request(h.app).get('/api/tenders?status=confirmed,failed').set(authHeaders(s.cashier))).body.total).toBe(4)
+    expect((await request(h.app).get('/api/tenders?mode=upi').set(authHeaders(s.cashier))).body.total).toBe(2)
+    expect((await request(h.app).get(`/api/tenders?saleId=${a.body.sale.id}`).set(authHeaders(s.cashier))).body.total).toBe(2)
+    expect((await request(h.app).get('/api/tenders?invoiceNo=DEMO0001').set(authHeaders(s.cashier))).body.total).toBe(2)
+    expect((await request(h.app).get('/api/tenders?invoiceNo=0003').set(authHeaders(s.cashier))).body.items).toHaveLength(1)
+    expect((await request(h.app).get('/api/tenders?reference=TL-CARD-1').set(authHeaders(s.cashier))).body.items).toHaveLength(1)
+    expect((await request(h.app).get('/api/tenders?from=2026-12-22&to=2026-12-22').set(authHeaders(s.cashier))).body.total).toBe(5)
+    expect((await request(h.app).get('/api/tenders?from=2026-12-23').set(authHeaders(s.cashier))).body.total).toBe(0)
+
+    // Bounded pagination: default 50 counts, explicit limit/offset, max 200, min 1.
+    const page = await request(h.app).get('/api/tenders?limit=2&offset=1').set(authHeaders(s.cashier))
+    expect(page.body).toMatchObject({ total: 5, limit: 2, offset: 1 })
+    expect(page.body.items.map((t: { invoice_no: string }) => t.invoice_no)).toEqual(['DEMO0003', 'DEMO0002'])
+    expect((await request(h.app).get('/api/tenders?limit=999').set(authHeaders(s.cashier))).body.limit).toBe(200)
+    expect((await request(h.app).get('/api/tenders?limit=0').set(authHeaders(s.cashier))).body.limit).toBe(1)
+
+    // Validation and permissions.
+    for (const qs of ['status=bogus', 'mode=bogus', 'date=not-a-date', 'from=not-a-date', 'from=2026-12-23&to=2026-12-22']) {
+      const bad = await request(h.app).get(`/api/tenders?${qs}`).set(authHeaders(s.cashier))
+      expect(bad.status, qs).toBe(400)
+      expect(bad.body.error.code).toBe('VALIDATION_ERROR')
+    }
+    expect((await request(h.app).get('/api/tenders').set(authHeaders(s.stock))).status).toBe(403)
+    expect((await request(h.app).get('/api/tenders').set(authHeaders(s.pharmacist))).status).toBe(200)
+    expect((await request(h.app).get('/api/tenders').set(authHeaders(s.accountant))).status).toBe(200)
+    expect((await request(h.app).get('/api/tenders').set(authHeaders(s.owner))).status).toBe(200)
+    expect((await request(h.app).get('/api/tenders')).status).toBe(401)
+  })
+})
+
 describe('POS-04 FEFO allocations and INV-02 stock eligibility', () => {
   it('splits 5 loose units across a 2+10 FEFO pair, supports explicit lot choice and never oversells the last unit', async () => {
     const h = harness()
@@ -1198,6 +1313,70 @@ describe('POS-08 void, credit limits and linked reversal', () => {
     expect(hasReturns.body.error.details).toMatchObject({ returnCount: 1 })
     expect((await request(h.app).post('/api/sales/not-a-sale/void').set(authHeaders(s.owner)).send({ idempotencyKey: 'void-missing', reason: 'x' })).status).toBe(404)
   })
+
+  it('requires an open shift for a cash void before any write and binds the refund to the current open shift', async () => {
+    const h = harness()
+    const s = await sessions(h, ['owner', 'cashier'])
+    const para = para80(h.db)
+    const lotId = para.lotIds[0]
+    const storeId = firstStoreId(h.db)
+    const sale = await postSale(h, s.cashier, {
+      idempotencyKey: 'void-shift-sale',
+      items: [{ productId: para.productId, unitCode: 'tablet', qtyUnits: 3 }],
+      tenders: [{ mode: 'cash', amountPaise: 2400, tenderedPaise: 2500 }],
+    })
+    expect(sale.status).toBe(200)
+    const saleId = sale.body.sale.id
+    const seedShiftId = openShiftId(h.db)
+
+    // Close the only open shift: a cash void must be refused with 409 NO_OPEN_SHIFT and zero side effects.
+    h.db.prepare("UPDATE shifts SET status = 'closed', closed_at = ? WHERE id = ?").run('2026-12-22T09:10:00.000Z', seedShiftId)
+    const snapshot = () => ({
+      cash: count(h.db, 'SELECT COUNT(*) FROM cash_movements'),
+      voidCash: count(h.db, "SELECT COUNT(*) FROM cash_movements WHERE type = 'sale_void_refund'"),
+      voidRows: count(h.db, 'SELECT COUNT(*) FROM sale_voids'),
+      voidMoves: count(h.db, "SELECT COUNT(*) FROM stock_movements WHERE type = 'sale_void'"),
+      saleable: stateQty(h.db, lotId, 'saleable'),
+      audit: count(h.db, "SELECT COUNT(*) FROM audit_events WHERE action = 'sale.voided'"),
+      ledger: count(h.db, 'SELECT COUNT(*) FROM ledger_entries'),
+      idem: count(h.db, "SELECT COUNT(*) FROM idempotency_keys WHERE key = 'void-shift-key'"),
+      status: (h.db.prepare('SELECT status FROM sales WHERE id = ?').get(saleId) as { status: string }).status,
+    })
+    const before = snapshot()
+    expect(before.saleable).toBe(117)
+    expect(before.cash).toBe(1) // the original cash sale on the now-closed shift
+
+    const rejected = await request(h.app).post(`/api/sales/${saleId}/void`).set(authHeaders(s.owner)).send({ idempotencyKey: 'void-shift-key', reason: 'Refund cash' })
+    expect(rejected.status).toBe(409)
+    expect(rejected.body.error.code).toBe('NO_OPEN_SHIFT')
+    expect(rejected.body.error.details).toMatchObject({ saleId, invoiceNo: 'DEMO0001', cashRefundPaise: 2400 })
+    // Nothing committed: no orphan cash row, void, stock restore, audit or idempotency record.
+    expect(snapshot()).toEqual(before)
+
+    // Open a new shift (owned by the cashier); the owner's void now attaches the refund to that open shift.
+    const newShiftId = 'shift-void-open'
+    h.db
+      .prepare("INSERT INTO shifts(id, store_id, status, opened_by, opened_at, opening_cash_paise) VALUES (?, ?, 'open', ?, ?, 100000)")
+      .run(newShiftId, storeId, userId(h.db, 'cashier'), '2026-12-22T09:15:00.000Z')
+    const voided = await request(h.app).post(`/api/sales/${saleId}/void`).set(authHeaders(s.owner)).send({ idempotencyKey: 'void-shift-key', reason: 'Refund cash' })
+    expect(voided.status).toBe(200)
+    expect(voided.body.sale.status).toBe('voided')
+    expect(voided.body.void).toMatchObject({ void_no: 'VOID-DEMO0001', refund_total_paise: 2400 })
+    expect(stateQty(h.db, lotId, 'saleable')).toBe(120)
+    const refundRows = h.db.prepare("SELECT * FROM cash_movements WHERE type = 'sale_void_refund'").all() as Array<Record<string, any>>
+    expect(refundRows).toHaveLength(1)
+    expect(refundRows[0]).toMatchObject({ amount_paise: -2400, shift_id: newShiftId, reference_type: 'sale_void', reference_id: voided.body.void.id })
+    // Cash rows never carry a NULL shift; the original cash sale remains on the (now-closed) seed shift.
+    expect(count(h.db, 'SELECT COUNT(*) FROM cash_movements WHERE shift_id IS NULL')).toBe(0)
+    expect(count(h.db, 'SELECT COUNT(*) FROM cash_movements WHERE shift_id = ?', seedShiftId)).toBe(1)
+
+    // Idempotent replay still returns the stored body after the shift is closed again: no new cash row.
+    h.db.prepare("UPDATE shifts SET status = 'closed', closed_at = ? WHERE id = ?").run('2026-12-22T09:20:00.000Z', newShiftId)
+    const replay = await request(h.app).post(`/api/sales/${saleId}/void`).set(authHeaders(s.owner)).send({ idempotencyKey: 'void-shift-key', reason: 'Refund cash' })
+    expect(replay.status).toBe(200)
+    expect(replay.body).toEqual(voided.body)
+    expect(count(h.db, "SELECT COUNT(*) FROM cash_movements WHERE type = 'sale_void_refund'")).toBe(1)
+  })
 })
 
 describe('POS-07/SYS-12 receipts and reprints', () => {
@@ -1282,6 +1461,9 @@ describe('POS-07/SYS-12 receipts and reprints', () => {
       ['print', 'thermal'],
     ])
     expect(printRows[0]).toMatchObject({ sale_id: saleId, kind: 'receipt', actor_user_id: userId(h.db, 'cashier') })
+    // print_events is append-only audit evidence (migration v4): reprints append rows, edits/deletes are rejected.
+    expect(() => h.db.prepare("UPDATE print_events SET action = 'tampered' WHERE id = ?").run(printRows[0].id)).toThrow(/append-only/)
+    expect(() => h.db.prepare('DELETE FROM print_events WHERE id = ?').run(printRows[0].id)).toThrow(/append-only/)
 
     // Reprint logs action=reprint and returns the same invoice, original totals and no stock deduction.
     const reprint = await request(h.app).post(`/api/sales/${saleId}/reprint`).set(authHeaders(s.cashier)).send({ format: 'thermal', note: 'Printer was out of paper' })

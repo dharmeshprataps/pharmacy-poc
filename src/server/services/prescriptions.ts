@@ -29,7 +29,9 @@
  *   rx.export) returns posted-sale H1 entries chronologically; read/export is
  *   audited (`h1.register.read` / `h1.register.export`). Voided sales are
  *   excluded from the current register export; their append-only rows and the
- *   void audit trail remain in the database.
+ *   void audit trail remain in the database. CSV cells are quoted, and cells
+ *   starting with a spreadsheet formula trigger (= + - @) are prefixed with an
+ *   apostrophe (formula-injection neutralization); JSON keeps raw values.
  *
  * Quantity model (RX-04): a line authorizes `authorized_qty_base` per fill and
  * allows `refills_allowed` additional fills, so the cumulative maximum is
@@ -525,9 +527,21 @@ export type H1RegisterResult =
   | { format: 'json'; items: Array<Record<string, any>>; from: string | null; to: string | null; count: number }
   | { format: 'csv'; csv: string; from: string | null; to: string | null; count: number }
 
+/**
+ * CSV cell escaping with spreadsheet formula-injection neutralization.
+ * Every cell is quoted and embedded quotes are doubled. A cell whose text
+ * starts (after optional whitespace) with a formula trigger — `=`, `+`, `-` or
+ * `@` — is prefixed with an apostrophe so Excel/Sheets treat it as text rather
+ * than evaluating it (patient/prescriber names, addresses and the Rx reference
+ * are free text). Numeric H1 columns never start with those characters, and
+ * the JSON export keeps the raw, unmodified values.
+ */
+const FORMULA_PREFIX = /^\s*[=+\-@]/
+
 function csvEscape(value: unknown): string {
   const s = value === null || value === undefined ? '' : String(value)
-  return `"${s.replace(/"/g, '""')}"`
+  const safe = FORMULA_PREFIX.test(s) ? `'${s}` : s
+  return `"${safe.replace(/"/g, '""')}"`
 }
 
 const H1_CSV_HEADER = [
