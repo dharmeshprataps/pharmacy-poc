@@ -166,7 +166,7 @@ try {
     'Cold chain — configured storage locations, approved limits and lot assignment',
     '/cold-chain',
     '1366x768',
-    'Two configured locations (COLD-01 cold 2.0–8.0°C; ROOM-01 room 15.0–25.0°C) with their affected saleable lots. COLD-01 shows the script-assigned demo lot. The assign-lot form links a lot explicitly to a location without changing stock; lots without an explicit assignment fall back to the product storage-class rule.',
+    'Two configured locations (COLD-01 cold 2.0–8.0°C; ROOM-01 room 15.0–25.0°C) with their affected saleable lots. At capture time COLD-01 previews 0 affected saleable lots because the only assigned lot is quarantined under the pending review; the assign-lot form has that demo lot selected as the assign target. The form links a lot explicitly to a location without changing stock; lots without an explicit assignment fall back to the product storage-class rule.',
   )
 
   await page.evaluate(() => window.scrollTo(0, 0))
