@@ -8,6 +8,10 @@ import { authRouter } from './routes/auth'
 import { platformRouter } from './routes/platform'
 import { inventoryRouter } from './routes/inventory'
 import { catalogRouter } from './routes/catalog'
+import { reorderRouter } from './routes/reorder'
+import { expiryRouter } from './routes/expiry'
+import { claimsRouter } from './routes/claims'
+import { customersRouter } from './routes/customers'
 import { salesRouter } from './routes/sales'
 import { prescriptionsRouter } from './routes/prescriptions'
 
@@ -60,6 +64,10 @@ export function createApp(options: AppOptions): express.Express {
   app.use('/api', platformRouter())
   app.use('/api', inventoryRouter())
   app.use('/api', catalogRouter())
+  app.use('/api', reorderRouter())
+  app.use('/api', expiryRouter())
+  app.use('/api', claimsRouter())
+  app.use('/api', customersRouter())
   app.use('/api', salesRouter())
   app.use('/api', prescriptionsRouter())
   app.use('/api', (req: Request, res: Response) => {
