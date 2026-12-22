@@ -61,6 +61,7 @@ export const PERMISSIONS = [
   'report.inventory',
   'report.profit',
   'report.export',
+  'accounting.manage',
   'audit.read',
   'ocr.review',
   'device.manage',
@@ -172,6 +173,7 @@ const rolePermissions: Record<Role, readonly Permission[]> = {
     'report.inventory',
     'report.profit',
     'report.export',
+    'accounting.manage',
     'audit.read',
   ],
 }

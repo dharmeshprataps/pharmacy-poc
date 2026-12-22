@@ -1316,6 +1316,89 @@ BEGIN SELECT RAISE(ABORT, 'shift_corrections is append-only'); END;
 `
 
 
+const v9 = `
+-- v9: FIN-06 balanced accounting journals, expense-category mapping and accounting periods.
+-- Journals are append-only, double-entry and idempotently generated from committed operational
+-- documents: a journal entry has UNIQUE(store_id, source_type, source_id) so a retry/regeneration
+-- never duplicates it. Every entry asserts debit_total = credit_total and > 0; every line has
+-- exactly one of debit/credit > 0. Source documents (sales, purchases, returns, payments, expenses,
+-- shifts, corrections) remain the authoritative records and are never rewritten by journals.
+CREATE TABLE expense_category_mappings (
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  category_key TEXT NOT NULL,
+  category_label TEXT NOT NULL,
+  account_code TEXT NOT NULL,
+  updated_by TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (store_id, category_key)
+);
+
+CREATE TABLE journal_entries (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  entry_no TEXT NOT NULL,
+  entry_date TEXT NOT NULL,
+  period TEXT NOT NULL,
+  source_type TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  source_ref TEXT,
+  description TEXT NOT NULL,
+  reverses_entry_id TEXT REFERENCES journal_entries(id) ON DELETE RESTRICT,
+  debit_total_paise INTEGER NOT NULL CHECK (debit_total_paise > 0),
+  credit_total_paise INTEGER NOT NULL CHECK (credit_total_paise > 0),
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  CHECK (debit_total_paise = credit_total_paise),
+  UNIQUE (store_id, entry_no),
+  UNIQUE (store_id, source_type, source_id)
+);
+CREATE INDEX idx_journal_entries_date ON journal_entries(store_id, entry_date);
+CREATE INDEX idx_journal_entries_period ON journal_entries(store_id, period);
+CREATE INDEX idx_journal_entries_reversal ON journal_entries(store_id, reverses_entry_id);
+
+CREATE TABLE journal_lines (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  entry_id TEXT NOT NULL REFERENCES journal_entries(id) ON DELETE RESTRICT,
+  line_no INTEGER NOT NULL,
+  account_code TEXT NOT NULL,
+  account_name TEXT NOT NULL,
+  account_type TEXT NOT NULL CHECK (account_type IN ('asset','liability','equity','income','expense')),
+  debit_paise INTEGER NOT NULL DEFAULT 0 CHECK (debit_paise >= 0),
+  credit_paise INTEGER NOT NULL DEFAULT 0 CHECK (credit_paise >= 0),
+  party_type TEXT CHECK (party_type IS NULL OR party_type IN ('customer','supplier')),
+  party_id TEXT,
+  party_name TEXT,
+  description TEXT,
+  created_at TEXT NOT NULL,
+  CHECK ((debit_paise > 0 AND credit_paise = 0) OR (credit_paise > 0 AND debit_paise = 0)),
+  UNIQUE (entry_id, line_no)
+);
+CREATE INDEX idx_journal_lines_entry ON journal_lines(entry_id);
+CREATE INDEX idx_journal_lines_account ON journal_lines(store_id, account_code);
+
+CREATE TABLE accounting_periods (
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  period TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','closed')),
+  closed_by TEXT REFERENCES users(id) ON DELETE RESTRICT,
+  closed_at TEXT,
+  reopened_by TEXT REFERENCES users(id) ON DELETE RESTRICT,
+  reopened_at TEXT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (store_id, period)
+);
+
+CREATE TRIGGER journal_entries_no_update BEFORE UPDATE ON journal_entries
+BEGIN SELECT RAISE(ABORT, 'journal_entries is append-only'); END;
+CREATE TRIGGER journal_entries_no_delete BEFORE DELETE ON journal_entries
+BEGIN SELECT RAISE(ABORT, 'journal_entries is append-only'); END;
+CREATE TRIGGER journal_lines_no_update BEFORE UPDATE ON journal_lines
+BEGIN SELECT RAISE(ABORT, 'journal_lines is append-only'); END;
+CREATE TRIGGER journal_lines_no_delete BEFORE DELETE ON journal_lines
+BEGIN SELECT RAISE(ABORT, 'journal_lines is append-only'); END;
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'initial_schema', sql: v1 },
   { version: 2, name: 'ledger_non_negative_and_single_open_shift', sql: v2 },
@@ -1325,4 +1408,5 @@ export const MIGRATIONS: Migration[] = [
   { version: 6, name: 'backup_settings_and_run_diagnostics', sql: v6 },
   { version: 7, name: 'reservation_lifecycle_links', sql: v7 },
   { version: 8, name: 'shift_variance_acknowledgement_and_corrections', sql: v8 },
+  { version: 9, name: 'accounting_journals_and_trial_balance', sql: v9 },
 ]

@@ -47,6 +47,10 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
     const fin01 = MIGRATIONS.filter((migration) => migration.name === 'shift_variance_acknowledgement_and_corrections')
     expect(fin01).toHaveLength(1)
     expect(MIGRATIONS[fin01[0].version - 1]).toBe(fin01[0])
+    // FIN-06 accounting journals migration is present exactly once at its listed version position.
+    const fin06 = MIGRATIONS.filter((migration) => migration.name === 'accounting_journals_and_trial_balance')
+    expect(fin06).toHaveLength(1)
+    expect(MIGRATIONS[fin06[0].version - 1]).toBe(fin06[0])
   })
 
   it('applies each migration exactly once on a fresh database; reopening does not re-apply anything', () => {
@@ -63,7 +67,7 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
 
         // The FIN-01 follow-up schema is really present (tables + its append-only/flow triggers).
         const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name)
-        expect(tables).toEqual(expect.arrayContaining(['shift_variance_acknowledgements', 'shift_corrections']))
+        expect(tables).toEqual(expect.arrayContaining(['shift_variance_acknowledgements', 'shift_corrections', 'journal_entries', 'journal_lines', 'expense_category_mappings', 'accounting_periods']))
         const triggers = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all() as Array<{ name: string }>).map((row) => row.name)
         expect(triggers).toEqual(
           expect.arrayContaining([
@@ -75,6 +79,10 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
             'shift_corrections_ledger_party',
             'shift_corrections_no_update',
             'shift_corrections_no_delete',
+            'journal_entries_no_update',
+            'journal_entries_no_delete',
+            'journal_lines_no_update',
+            'journal_lines_no_delete',
           ]),
         )
       } finally {
@@ -127,11 +135,13 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
           expect(recordedAfterByVersion.get(before.version)).toMatchObject({ name: before.name, applied_at: before.applied_at })
         }
         expect(recordedAfterByVersion.get(fin01!.version)).toMatchObject({ name: 'shift_variance_acknowledgement_and_corrections' })
+        const fin06 = MIGRATIONS.find((migration) => migration.name === 'accounting_journals_and_trial_balance')
+        expect(recordedAfterByVersion.get(fin06!.version)).toMatchObject({ name: 'accounting_journals_and_trial_balance' })
 
         // Nothing pre-existing disappeared, and the FIN-01 tables/triggers are live on the upgraded DB.
         const tablesAfter = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name)
         for (const table of tablesBefore) expect(tablesAfter).toContain(table)
-        expect(tablesAfter).toEqual(expect.arrayContaining(['shift_variance_acknowledgements', 'shift_corrections']))
+        expect(tablesAfter).toEqual(expect.arrayContaining(['shift_variance_acknowledgements', 'shift_corrections', 'journal_entries', 'journal_lines', 'expense_category_mappings', 'accounting_periods']))
         const triggersAfter = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all() as Array<{ name: string }>).map((row) => row.name)
         expect(triggersAfter).toEqual(expect.arrayContaining(['shift_variance_ack_requires_variance', 'shift_corrections_original_closed', 'shift_corrections_cash_effect', 'shift_corrections_ledger_party']))
 

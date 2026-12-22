@@ -1,0 +1,149 @@
+# FIN-06 — balanced accounting journals, trial balance and accountant export
+
+**Requirement:** FIN-06 (#65) — income/expense categories, journals, trial balance and accountant integration/export.
+**Task:** task-91. **Branch:** `feat/fin06-journals`. **Issues:** Refs #65; dependencies FIN-02 (#61), FIN-04 (#63), FIN-05 (#64).
+**Status:** PR open, not merged. **Limitations / follow-ups** are listed at the end; FIN-06/#65 must not be marked Done on this PR alone without reviewer/conductor acceptance.
+
+## What this adds
+
+1. A **fixed POC chart of accounts** and configurable **expense-category mapping**.
+2. **Append-only double-entry journal entries** generated idempotently from committed operational documents, reversals and dated adjustments.
+3. **Trial balance** + **reconciliation** to the existing source stock, party, tax and profit reports.
+4. **Accounting periods** with close/reopen controls and a late-journal gate.
+5. **Accountant export**: journal-register CSV, trial-balance CSV, multi-sheet XLSX workbook and a JSON bundle, blocked while the books are incomplete/unmapped.
+6. **Accounting tab** in Reports & exports (owner/accountant): trial balance, reconciliation, journal register, expense mapping, posting, periods and exports.
+7. **Migration v9 placeholder** (`accounting_journals_and_trial_balance`): `journal_entries`, `journal_lines`, `expense_category_mappings`, `accounting_periods` + append-only triggers. **Version number is branch-local pending the lead's merge order** — at this branch's base (main `9a838b4`, migrations through v8 FIN-01) the next free version is v9. If another PR claims v9 before this merges, renumber this migration and update `tests/unit/migrations.test.ts` / `tests/integration/migrations.test.ts` / `tests/integration/backup.test.ts` expectations (they already assert the list is contiguous 1..N and backup schemaVersion = `MIGRATIONS.length`).
+
+## Chart of accounts (approved POC policy; `ACCOUNTS` in `services/accounting.ts`)
+
+| Code | Account | Type |
+| --- | --- | --- |
+| 1000 | Cash in Drawer | asset |
+| 1010 | Bank & Digital Clearing | asset |
+| 1060 | Digital Payment Shortfall | asset |
+| 1100 | Accounts Receivable | asset |
+| 1200 | Inventory | asset |
+| 1300 / 1310 / 1320 | Input CGST / SGST / IGST Credit | asset |
+| 2000 | Accounts Payable | liability |
+| 2100 / 2110 / 2120 | Output CGST / SGST / IGST Payable | liability |
+| 3000 | Opening Balance Equity | equity |
+| 4000 | Sales Revenue | income |
+| 4010 | Sales Returns & Allowances | income (contra) |
+| 4020 | Purchase Returns & Allowances | income (contra) |
+| 4900 | Other Operating Income | income |
+| 5000 | Cost of Goods Sold | expense |
+| 5100–5195 | Operating expense categories (Cleaning 5100, Transport 5110, Utilities 5120, Rent 5130, Salaries 5140, Stationery 5150, Repairs 5160, Marketing 5170, Refreshments 5180, Miscellaneous 5190, Professional & Legal 5195) | expense |
+| 5200 | Inventory Adjustments | expense |
+| 5250 | Purchase Differences & Shortages | expense |
+| 5900 | Rounding & Inventory Differences | expense |
+| 5910 | Cash Over / Short | expense |
+| 5920 | Other Operating Expenses | expense |
+
+- **Expense categories** are free text on `expenses`. Mapping resolution: per-store override in `expense_category_mappings` first, then `DEFAULT_EXPENSE_MAPPINGS` (cleaning, transport/delivery/freight, utilities, rent, salaries, stationery, repairs, marketing, refreshments, miscellaneous, professional/legal/audit fees, etc.).
+- Mapping API: `PUT /api/accounting/mappings {category, accountCode}` (account must be an operating expense account 5100–5195; invalid → `400 INVALID_EXPENSE_ACCOUNT`), `DELETE /api/accounting/mappings/:category` resets an override to the default, `GET /api/accounting/accounts` lists chart + effective mappings. Mapping changes affect **unposted** expenses only; posted journals are append-only and never reclassified. Audited: `accounting.mapping.updated` / `accounting.mapping.reset`.
+- **Missing mapping never produces an incomplete/suspense journal.** An unmapped category is reported in `posting.unmappedExpenses`; its expense is not posted; the trial balance and reconciliation show the resulting gap; `POST /accounting/post` still posts everything else and returns `unmappedExpenses`; export → `409 ACCOUNTING_EXPORT_BLOCKED`; period close → `409 PERIOD_NOT_READY`. After mapping + posting, the books reconcile and export unlocks.
+
+## Journals: table shape, idempotency, immutability
+
+- `journal_entries`: id, store, `entry_no` (`JV-000001…` per store), `entry_date`, `period` (`YYYY-MM`), `source_type`, `source_id`, `source_ref`, `description`, `reverses_entry_id` (link for sale-void reversals and sale-return credit notes), `debit_total_paise`, `credit_total_paise`, created_by/at. Constraints: `debit_total = credit_total > 0`; `UNIQUE(store_id, source_type, source_id)`; `UNIQUE(store_id, entry_no)`.
+- `journal_lines`: entry, line_no, account code/name/type snapshot, `debit_paise` or `credit_paise` (exactly one > 0), optional party snapshot, description.
+- **Append-only:** UPDATE/DELETE triggers reject edits on both tables; a CHECK rejects unbalanced/zero entries. Corrections/reversals are new linked entries — history is never deleted. Sale void → new `sale_void` entry with `reverses_entry_id` = original sale entry; original sale entry remains. Sale return → `sale_return` entry linked to the original sale entry.
+- **Idempotent posting:** `POST /api/accounting/post {asOf?}` (permission `accounting.manage`) runs in one `BEGIN IMMEDIATE` transaction, computes missing drafts and inserts only `(source_type, source_id)` not already journaled. Retrying posts 0 new entries; a direct duplicate insert is rejected by the UNIQUE key. Entry numbers are stable. `withIdempotentOperation` is not needed because the unique source key + empty-diff retry is the idempotency contract. Audit `accounting.journals.posted` records the batch (asOf, count, by source type, entry numbers) only when something was posted.
+- **`asOf`** (default store business date; cannot be after it) bounds the sources/entries; entries are generated in deterministic order (entry date, then source dependency order, so a sale precedes its void/return link).
+
+## Source → journal mapping
+
+Entry date convention: source business date where the table has one (`sales.business_date`, `sale_returns.business_date`, `purchases.invoice_date`, `payments.business_date`, opening ledger `doc_date`, ledger-correction ledger `doc_date`); otherwise the **UTC date** of the source's `created_at` / `closed_at` / `approved_at` (expenses, sale voids, cash corrections, supplier credit notes, stock-count approvals, shift opening/variance). `period = entry_date.slice(0,7)`.
+
+| Source | Debit | Credit | Notes |
+| --- | --- | --- | --- |
+| Shift opening (`shifts.opening_cash_paise`) | 1000 Cash | 3000 Opening Balance Equity | Includes seeded shifts that have no opening cash-movement row. |
+| Opening inventory (stock movements `type='opening'`, grouped by source/import batch) | 1200 Inventory (lot valuation delta) | 3000 | Seed opening lots and ON-02 `import_opening` batches. |
+| Opening party balances (`ledger_entries` entry/doc type `opening`) | AR 1100 (customer +) / AP 2000 (supplier −) / 3000 for advances | 3000 / AP 2000 (supplier +) / AR 1100 (customer −) | Signed ledger opening; customer + = receivable, supplier + = payable. |
+| Posted purchase | 1200 Inventory (landed-cost delta) + Input CGST/SGST/IGST split + 5250 difference | 2000 Accounts Payable (total) | Tax split matches FIN-04 (supplier state vs store state). Difference = rejected/short goods + shipping/round-off differences → 5250; never silently absorbed by AP. |
+| Sale (posted **and** voided; original entry) | Cash 1000 / Bank & Digital Clearing 1010 / AR 1100 by tender mode + 5000 COGS | 4000 Sales Revenue (taxable) + Output CGST/SGST/IGST + 1200 Inventory (valuation delta) + 5900 plug | Cash=confirmed cash; credit=AR; upi/card (any status)=1010. COGS = persisted `sales.cogs_paise`. Round-off/paise rounding → 5900. |
+| Failed digital tender (`tender_events` action='failed' on still-posted sales) | 1060 Digital Payment Shortfall | 1010 Bank & Digital Clearing | Reclassifies a pending/cleared digital tender that failed; confirmation needs no entry (same 1010). |
+| Sales return / credit note | 4010 Sales Returns + Output CGST/SGST/IGST (reversed) + 1200 Inventory (valuation delta) + 5900 plug | 5000 COGS (reversed) + 1000 Cash if `refund_mode='cash'` else 1100 AR (`refund_total_paise`) | Linked to the original sale entry; customer credit note matches the AR ledger entry. |
+| Sale void | 4000 Revenue + Output tax + 1200 Inventory (void valuation delta) + tender_failed reversals (1010) | 5000 COGS + the original sale's tender debits (Cash/Bank/AR mirrored) + 1060 (reverse failure reclass) + 5900 plug | Linked reversal (`reverses_entry_id`); original sale entry remains. |
+| Supplier credit note (`supplier_return_events` type `credit_note` > 0) | 2000 AP | 4020 Purchase Returns & Allowances | Supplier-return state moves do not change the inventory report lot valuation, so Inventory keeps reconciling; adjustment-mode payments are allocation links and not journaled separately. |
+| Customer receipt / supplier payment (confirmed, non-adjustment) | customer: 1000 cash or 1010 digital → AR; supplier: 2000 AP | customer: 1100 AR; supplier: 1000 cash or 1010 digital | Modes: cash → 1000; upi/card/bank → 1010. |
+| Expense (mapped category) | mapped 5100–5195 account | 1000 Cash | Unmapped categories are skipped + flagged (see above). |
+| Approved stock count (`stock_counts.status='approved'` + `count_adjustment` movements) | 1200 Inventory if gain else 5200 Inventory Adjustments | 5200 if shortage else 1200 | Value measured from the same lot valuation delta as the inventory report (e.g. 3 base × ₹6 = ₹18). |
+| Closed-shift variance (`variance_paise <> 0`) | 5910 Cash Over/Short if short else 1000 Cash | 1000 Cash if short else 5910 | Adjusts Cash from expected to counted; closed-shift snapshot is never edited. |
+| FIN-01 post-close correction `kind='cash'` | 1000 Cash if +; 5900 if − | 4900 Other Operating Income if +; 1000 Cash if − | Cash movement already posts to the current open effect shift. |
+| FIN-01 ledger correction | customer +: 1100; customer −: 4900; supplier +: 5900; supplier −: 2000 | customer +: 4900; customer −: 1100; supplier +: 2000; supplier −: 4900 | Dated by the linked ledger entry `doc_date`. |
+
+**Reversals / adjustments:** sale returns and sale voids are distinct linked entries, not edits; stock-count approvals and shifts variances are dated adjustments; opening balances use equity. **No closed-shift snapshot, source document amount, ledger row, stock row, tax row or expense row is rewritten by accounting.** Journals only read them.
+
+## Trial balance & reconciliation
+
+- `GET /api/accounting/trial-balance?asOf=&period=&format=json|csv` and `GET /api/accounting/overview?asOf=&period=`.
+- Trial balance: cumulative as of `entry_date <= asOf`; `period=YYYY-MM` sets asOf to month end. Rows: account code/name/type, debit, credit, balance = debit − credit (+ debit balance, − credit balance); totals; `balanced`; `integrity` (every entry's header = line sums, debit_total = credit_total). The trial balance is derived from `journal_lines` (no stored aggregates).
+- Reconciliation reuses the existing report functions directly (same definitions): inventory report, tax register, profit report, customer/supplier ledger balances — plus cash from shifts/cash movements and 1060 from failed tenders. Checks (`reconciliation.checks`, each `glPaise`, `sourcePaise`, `differencePaise`, `reconciles`, `basis`):
+  - **Cash 1000** vs `Σ shifts.opening_cash_paise (opened_at ≤ asOf) + Σ non-opening cash_movements (created_at ≤ asOf) + Σ closed-shift variances (closed_at ≤ asOf)`.
+  - **AR 1100** vs customer ledger balance; **AP 2000** vs supplier ledger balance (doc_date ≤ asOf).
+  - **Inventory 1200** vs FIN-05 inventory report `costValuePaise` at asOf (all lot states). Inventory movements are valued by `round(cost*qty_after) − round(cost*qty_before)` in posting order per lot, so Inventory GL telescopes exactly to the report at every cut-off.
+  - **Input CGST/SGST/IGST (1300–1320)** vs FIN-04 purchase-register rows; **Output CGST/SGST/IGST (2100–2120)** vs sales-register tax − sales-credit-note tax.
+  - **Revenue (4000 − 4010)** and **COGS (5000)** vs FIN-05 profit report `revenueExTaxPaise` / `cogsPaise` (posted sales − returns; voided excluded).
+  - **Digital Payment Shortfall 1060** vs failed UPI/card tenders on posted sales.
+- **Rounding:** sale/purchase round-off and paise-level COGS/inventory rounding go to 5900; purchase rejected/short/shipping differences to 5250. Revenue and COGS lines reconcile to FIN-05; total profit is **not** expected to equal FIN-05 gross profit because 4900/5200/5250/5900/5910/5920 are ledger-only P&L adjustments not present in that report.
+- **As-of caveats (documented in the response):** FIN-04/FIN-05 apply *current* document status filtered by date (a later void changes earlier-period figures), so historical as-of reconciliation is exact at the current business date/latest state and may differ for earlier cut-offs; a purchase journal/ledger/tax date is the invoice date while its stock movement uses the posting business date (backdated invoice across a cut-off); tax purchase split uses the current supplier state (same as FIN-04). Gross profit is not recomputed here.
+- `reconciliation.reconciles` is true only when all checks agree; before posting/mapping it deliberately shows differences (unposted sources → GL missing; unmapped expense → Cash/expense gap).
+
+## Accounting periods
+
+- `accounting_periods` (store, period, status open|closed, closed_by/at, reopened_by/at, updated_at). `GET /api/accounting/periods` lists months with journal activity/pending sources/closed state + current business month; `GET /api/accounting/overview` includes them.
+- `POST /api/accounting/periods/:period/close` (`accounting.manage`; owner/accountant): valid `YYYY-MM`, not after the current business month (`400 FUTURE_PERIOD`); requires every source ≤ period end to be journaled and mapped (`409 PERIOD_NOT_READY` with unposted/unmapped details), a balanced trial balance and reconciled control accounts. Idempotent if already closed (`alreadyClosed:true`). Audit `accounting.period.closed`.
+- A closed period blocks new journals: `POST /api/accounting/post` → `409 PERIOD_CLOSED` with `{periods, blockedSources}` (including unmapped expenses in the closed period); no partial writes. Export for a closed period is refused with `ACCOUNTING_EXPORT_BLOCKED` while any source in scope is unposted. Existing entries remain readable/exportable.
+- `POST /api/accounting/periods/:period/reopen` requires **`store.manage` (owner only)**; accountant/cashier get 403. Audited `accounting.period.reopened`; idempotent if already open. After reopening, late sources can be journaled and the period re-closed. There is no silent auto-reopen.
+- Period is `entry_date`'s calendar month; no soft-close; no multi-currency/fiscal-year closedown beyond month lock.
+
+## Accountant export
+
+`GET /api/accounting/export?format=csv|xlsx|json&asOf=|period=&report=journals|trial-balance` (read `report.financial` + `report.export`; owner/accountant):
+- **CSV journals** (default `report=journals`): one row per journal line: `entryNo,entryDate,period,sourceType,sourceRef,entryDescription,lineNo,accountCode,accountName,accountType,debitPaise,creditPaise,partyType,partyName,lineDescription,reversesEntryNo`. Text cells starting with `=` `+` `-` `@` (optionally after whitespace) or tab/CR are prefixed with `'`; numeric cells stay numeric (negative/zero remain numeric). `X-Accounting-Row-Count` header. Filename `accountant-journal-register-to-<date>.csv` (or `...-<period>.csv`).
+- **CSV trial balance** (`report=trial-balance`): `accountCode,accountName,accountType,debitPaise,creditPaise,balancePaise,balanceSide` + `TOTAL` row; filename `accountant-trial-balance-<scope>.csv`.
+- **XLSX workbook** (default format): sheets **About** (scope, policy, limitations), **Journal** (headers + reversesEntryNo), **JournalLines**, **TrialBalance** (+ TOTAL), **ChartOfAccounts**, **Mappings**, **Reconciliation**, **Periods**. Formula-like text cells are apostrophe-prefixed as in CSV. Filename `accountant-export-<scope>.xlsx`.
+- **JSON bundle**: `{generatedAt, scope, store, chartOfAccounts, mappings, journals, trialBalance, reconciliation, periods, exportCsvColumns, definitions}`.
+- **Export gate:** `409 ACCOUNTING_EXPORT_BLOCKED` with `details.{asOf, period, unpostedSources, unmappedExpenses, guidance}` while any source in scope (≤ asOf) is unposted or any expense category is unmapped. A partial/incomplete journal is never exported silently.
+- Every CSV/XLSX/JSON/trial-balance export writes `accounting.exported` (inside `withImmediate`, append-only audit) with format/report/scope/counts. Read views write no audit. Filenames/scope labels: `to-<asOf>` for cumulative, `<YYYY-MM>` for a period.
+
+## RBAC & audit
+
+- `report.financial` (owner, accountant): read overview/journals/trial balance/accounts/periods; `report.export` additionally for exports; `accounting.manage` (owner, accountant): post journals, set/reset mappings, close periods. `store.manage` (owner only): reopen period. Cashier, pharmacist, stock clerk: 403 for all accounting endpoints (tab hidden — `report.financial` not granted). The UI derives buttons from these permissions, but the server enforces.
+- Audit actions (appended to the audit report action list): `accounting.journals.posted`, `accounting.mapping.updated`, `accounting.mapping.reset`, `accounting.period.closed`, `accounting.period.reopened`, `accounting.exported`. Existing FIN-01/FIN-03 audit trails untouched.
+
+## UI (`ReportsPage` → “Accounting & journals”, FIN-06 tab)
+
+Owner/accountant see a new **Accounting & journals** tab (single as-of date; default business day) with:
+- Status pills: trial balance balanced/unbalanced, controls reconcile / differences, period open/closed, export actions (XLSX workbook, journal CSV, trial balance CSV) — locked with an explanation while unposted/unmapped; forbidden note without `report.export`.
+- Posting warnings with a **Post missing journals** action (`accounting.manage`), unmapped-category warning and inline mapping controls (select account + **Map category**), plus an add-mapping form and collapsible effective mapping list.
+- Summary cards (journal entries, total debits, total credits, controls).
+- **Trial balance** table (code/account/type/debit/credit/balance + TOTAL; integrity note), **Reconciliation** table (GL/source/difference/result/basis per control), **Journals** register (newest entries, expandable balanced lines with account/party/debit/credit and linked reversal indicator), **Accounting periods** table (status, entries, debit/credit, unposted/unmapped, close/reopen buttons with RBAC), policies/limitations details.
+- Owner-only **Reopen period** control; accountant can close/post/map but cannot reopen.
+- All amounts in ₹ (integer paise in data); 1024×768 checked; no horizontal page overflow; `data-testid`s for Playwright.
+
+## Tests & evidence
+
+- `tests/integration/accounting.test.ts` — **5 tests**. (1) Opening stock/cash + credit purchase + cash & credit sales + expense + customer cash receipt + supplier bank payment → 8 entries (2 opening + 6), all balanced, ledger/tax/inventory/cash/AR/AP/revenue/COGS reconcile exactly; idempotent retry posts 0; role boundary 403s. (2) Cash sale with round-off + partial cash return; credit sale + full credit return; voided cash sale (linked reversal, original kept); pending UPI tender failed → 1060/1010 reclassification; 10 entries; all checks reconcile; links/`reversesEntryId`; revenue+COGS match FIN-05; history rows retained; append-only/CHECK triggers. (3) Supplier credit note (API claim flow), approved stock-count shortage (3 base, ₹18), closed-shift variance (−₹10), FIN-01 cash −₹5 + customer +₹250/−₹50 + supplier +₹20 ledger corrections; 10 entries; all controls reconcile; individual line assertions; closed shift snapshot unchanged/immutable. (4) Unmapped "Window cleaning" expense: posted only mapped expense; unmapped flagged; export blocked 409; period close 409 PERIOD_NOT_READY; mapping RBAC/validation; map 5100 + post → reconcile; formula-like payment reference neutralised in CSV/XLSX; CSV/TB CSV/XLSX (sheet set)/JSON exports; filter endpoints; cashier/pharmacist/stock 403; audit actions; audit report action filter. (5) Period close idempotency, late expense blocked with PERIOD_CLOSED (no partial writes), export blocked; reopen RBAC (accountant/cashier 403, owner 200, idempotent); post/reconcile/reclose/export closed period; invalid/future period 400; period audit counts; UNIQUE source-key backstop; trial-balance JSON/CSV endpoint.
+- `tests/integration/migrations.test.ts` — contiguity/uniqueness 1..N (now through v9), fresh apply/reopen no-op + FIN-01/FIN-06 tables/triggers, previous-version (v7) → latest upgrade incl. v8 + v9. `tests/unit/migrations.test.ts` — inherited migration-list guard updated: v5 database → v6/v7/v8/v9 rows, timestamps/schema preserved, v9 tables/triggers. `tests/integration/backup.test.ts` — archive `schemaVersion` = current `MIGRATIONS.length`.
+- `tests/unit/permissions.test.ts` — `accounting.manage` owner/accountant only.
+- `tests/e2e/ui-finance.spec.ts` — new FIN-06 Playwright journey: record an unmapped "Window cleaning" expense → Accounting tab flags it/export locked → post missing journals (unmapped skipped, still locked) → map via UI to 5100 → post 1 → balanced trial balance + all reconciliation rows "Reconciles" + journals → download CSV + XLSX (assert sheets/lines) → close/reopen period controls → accountant sees tab, can close but no reopen (owner only) → cashier has no Accounting tab and API 403. Owner report tab count updated 7→8. Existing finance/close/report journeys unchanged and passing.
+- Commands/results are copied into the PR body after the final run (`npx tsc --noEmit`, targeted + full `npm test`, `npm run build`, `npx playwright test`).
+
+## Screenshots
+
+Captured at the final code head under `docs/agent-ops/screens/pr-<PR>/` (manifest + images) and approved by the conductor per `SCREEN-APPROVAL.md`: Accounting & journals tab (tabs), unmapped/export-blocked state with mapping controls, reconciled trial balance + reconciliation, journals register, accounting periods, accountant/owner RBAC state, and 1024×768 layout. See the PR body for the screen table.
+
+## Limitations / follow-ups (POC)
+
+- **Fixed chart of accounts** (not user-editable); only expense-category → operating-expense-account mapping is configurable. No account renaming/archiving, journal manual entries, or custom journal types.
+- **No statutory/full accounting**: no VAT/TDS, fixed assets/depreciation, bank reconciliation, credit/debit note tax for purchases, multi-currency, fiscal-year close, or filing. Journals are a local accounting record for accountant review; tax-professional validation pending.
+- **Supplier returns**: only `credit_note` events (with amount) are journaled (Dr AP / Cr 4020); write-off/replacement/disposition and non-credit events are not ledger events and are not journaled. Supplier credit notes reduce AP (ledger) but not the inventory report lot value (state moves keep total qty) — booked to 4020 to keep Inventory reconciled.
+- **Adjustment-mode payments** are allocation links for supplier credit notes and are not journaled separately. Customer adjustment-mode payments are not used by current flows.
+- **Tax split for purchases** uses current supplier state (same as FIN-04); master changes after posting can make historical tax reconciliation differ. Purchase tax has no separate purchase-debit-note register (FIN-04 limitation).
+- **Historical as-of reconciliation** to FIN-04/FIN-05 depends on current void status (later voids change earlier-period report figures). Reconcile at the current business date / period end after all known voids. Purchase journal date (invoice date) vs stock-movement posting date can differ for backdated invoices.
+- **Total profit ≠ FIN-05 gross profit** by design: 4900/5200/5250/5900/5910/5920 are ledger-only adjustments not in FIN-05. Revenue and COGS lines do reconcile.
+- **Accounting period close** requires reconciled controls at period end; closing an older period after later voids/master changes may be refused until reviewed. Reopen is owner-only; no soft-close/approval workflow/threshold.
+- **No period-level opening/closing balance columns** — trial balance is cumulative as-of; period movement is derived from journal entries filtered by period.
+- **No hardware/Windows timing evidence**; no separate accounting performance benchmark. Playwright runs on macOS Chromium (1366×768, 1024×768). Not merged; FIN-06/#65 remains open pending review/screens/architecture/merge.

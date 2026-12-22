@@ -64,6 +64,10 @@ describe('SYS-01 permission matrix', () => {
     // Ownership is additive: an owner who is also a pharmacist still holds the owner-only permission.
     expect(hasPermission(['owner', 'pharmacist'], 'shift.variance.acknowledge')).toBe(true)
   })
+  it('FIN-06 accounting journals: owner and accountant manage the books; cashier/pharmacist/stock cannot', () => {
+    for (const role of ['owner', 'accountant']) expect(hasPermission([role], 'accounting.manage'), role).toBe(true)
+    for (const role of ['cashier', 'pharmacist', 'stock_clerk']) expect(hasPermission([role], 'accounting.manage'), role).toBe(false)
+  })
   it('multiple roles union their permissions and unknown roles add none', () => {
     expect(hasPermission(['cashier', 'pharmacist'], 'rx.verify')).toBe(true)
     expect(hasPermission(['cashier', 'pharmacist'], 'inventory.adjust')).toBe(true)
