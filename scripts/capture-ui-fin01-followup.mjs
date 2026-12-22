@@ -63,6 +63,8 @@ async function openClosing() {
 
 /** Scroll a selector to the top of the viewport, then nudge up by `offset` px for context. */
 async function scrollToSelector(selector, offset = -110) {
+  // Let any queued View-summary focus/scroll (requestAnimationFrame) settle before we position the viewport.
+  await page.waitForTimeout(450)
   await page.evaluate(
     ([sel, off]) => {
       const element = document.querySelector(sel)
@@ -141,13 +143,42 @@ try {
   /* ---------- 2. cashier: read-only follow-up (RBAC) ---------- */
   await signIn('cashier', 'Cashier#2026')
   await openPendingShiftDetail('cashier')
-  await scrollToSelector('[data-testid="shift-followup"]', -100)
+  await page.waitForTimeout(800)
+  await scrollToSelector('[data-testid="shift-followup"]', -90)
+  // The rejected first capture was the top of the summary: assert the read-only RBAC evidence is actually in view.
+  const cashierView = async () =>
+    page.evaluate(() => {
+      const inView = (selector) => {
+        const element = document.querySelector(selector)
+        if (!element) return false
+        const rect = element.getBoundingClientRect()
+        return rect.top >= 0 && rect.bottom <= window.innerHeight
+      }
+      return {
+        ackText: inView('[data-testid="ack-owner-only"]'),
+        correctionText: inView('[data-testid="correction-owner-only"]'),
+        ackFormCount: document.querySelectorAll('[data-testid="ack-form"]').length,
+        correctionControlCount: document.querySelectorAll('[data-testid="correction-toggle"]').length,
+        scrollY: Math.round(window.scrollY),
+      }
+    })
+  let cashierState = await cashierView()
+  if (!cashierState.ackText || !cashierState.correctionText || cashierState.ackFormCount !== 0 || cashierState.correctionControlCount !== 0) {
+    // Retry once aligned to the read-only acknowledgement note with the pending alert above it.
+    await scrollToSelector('[data-testid="ack-owner-only"]', -210)
+    await page.waitForTimeout(300)
+    cashierState = await cashierView()
+  }
+  if (!cashierState.ackText || !cashierState.correctionText || cashierState.ackFormCount !== 0 || cashierState.correctionControlCount !== 0) {
+    throw new Error(`Cashier read-only evidence is not visible in the viewport: ${JSON.stringify(cashierState)}`)
+  }
+  console.log('cashier read-only view verified', JSON.stringify(cashierState))
   await shot(
     'closing-cashier-readonly-1366',
     'Daily close — cashier sees read-only variance acknowledgement and no correction control (RBAC)',
     '/closing',
     '1366x768',
-    'Cashier (shift.open/shift.close, no shift.variance.acknowledge or shift.correction.manage): the pending variance alert is visible, the owner note form is replaced by “Only the store owner can acknowledge this variance”, and the correction form is replaced by the read-only shift.correction.manage note. No sign-off or correction control is rendered; the API returns 403 for both.',
+    'Cashier (shift.open/shift.close, no shift.variance.acknowledge or shift.correction.manage): the viewport is scrolled to the FIN-01 follow-up section (the capture script asserts both read-only notes are in view and no forms/controls are rendered). The pending variance alert is followed by “Only the store owner can acknowledge this variance”, and the correction form is replaced by the read-only shift.correction.manage note. The API returns 403 for both; no sign-off or correction control is rendered.',
   )
   await signOut()
 
