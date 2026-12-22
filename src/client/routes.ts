@@ -10,6 +10,11 @@ export interface ModuleDefinition {
   summary: string
   requirements: string[]
   capabilities: string[]
+  /**
+   * True when this route is backed by a real operational screen. Routes left
+   * at false render the honest "in delivery" module preview placeholder.
+   */
+  implemented?: boolean
 }
 
 export const MODULES: ModuleDefinition[] = [
@@ -52,6 +57,7 @@ export const MODULES: ModuleDefinition[] = [
     kicker: 'MD-01 – MD-04 · SYS-11',
     icon: 'catalogue',
     permissions: ['catalog.read'],
+    implemented: true,
     summary: 'One record per saleable variant: strength, dosage form, pack hierarchy, identifiers, classification and supplier aliases.',
     requirements: ['MD-01', 'MD-02', 'MD-03', 'MD-04', 'SYS-11'],
     capabilities: [
@@ -68,6 +74,7 @@ export const MODULES: ModuleDefinition[] = [
     kicker: 'INV-01 – INV-06',
     icon: 'inventory',
     permissions: ['inventory.read'],
+    implemented: true,
     summary: 'An append-only, batch-level stock ledger: every unit is traceable from receipt to sale, return or disposal.',
     requirements: ['INV-01', 'INV-02', 'INV-03', 'INV-04', 'INV-05', 'INV-06'],
     capabilities: [
@@ -116,6 +123,7 @@ export const MODULES: ModuleDefinition[] = [
     kicker: 'ORD-01 – ORD-04',
     icon: 'reorder',
     permissions: ['shortage.manage', 'reorder.manage', 'purchase_order.manage'],
+    implemented: true,
     summary: 'Capture unmet demand, explain every reorder proposal, and turn it into supplier-grouped purchase orders.',
     requirements: ['ORD-01', 'ORD-02', 'ORD-03', 'ORD-04'],
     capabilities: [
@@ -132,6 +140,7 @@ export const MODULES: ModuleDefinition[] = [
     kicker: 'EXP-01 – EXP-04',
     icon: 'expiry',
     permissions: ['expiry.read'],
+    implemented: true,
     summary: 'See value at risk before it is lost, quarantine eligible stock and chase every supplier claim to settlement.',
     requirements: ['EXP-01', 'EXP-02', 'EXP-03', 'EXP-04'],
     capabilities: [
@@ -148,6 +157,7 @@ export const MODULES: ModuleDefinition[] = [
     kicker: 'CRM-01 – CRM-02 · FIN-02',
     icon: 'customers',
     permissions: ['customer.read'],
+    implemented: true,
     summary: 'Minimal customer profiles, credit balances and a request queue that follows every shortage through to fulfilment.',
     requirements: ['CRM-01', 'CRM-02', 'FIN-02'],
     capabilities: [
@@ -180,6 +190,7 @@ export const MODULES: ModuleDefinition[] = [
     kicker: 'PUR-01 · FIN-02 · EXP-04',
     icon: 'suppliers',
     permissions: ['supplier.read'],
+    implemented: true,
     summary: 'Supplier terms, bill-wise payables and settlements — with the original receipt terms kept on every historical document.',
     requirements: ['PUR-01', 'FIN-02', 'EXP-04'],
     capabilities: [

@@ -4,14 +4,20 @@ import Shell, { BrandMark } from './components/Shell'
 import { Icon } from './components/Icons'
 import { Spinner } from './components/Ui'
 import { MODULES, canAccess } from './routes'
+import CataloguePage from './pages/CataloguePage'
 import ClosingPage from './pages/ClosingPage'
+import CustomersPage from './pages/CustomersPage'
 import DashboardPage from './pages/DashboardPage'
+import ExpiryPage from './pages/ExpiryPage'
+import InventoryPage from './pages/InventoryPage'
 import LockPage from './pages/LockPage'
 import LoginPage from './pages/LoginPage'
 import ModulePage from './pages/ModulePage'
 import ReportsPage from './pages/ReportsPage'
+import ReorderPage from './pages/ReorderPage'
 import SettingsPage from './pages/SettingsPage'
 import SetupPage from './pages/SetupPage'
+import SuppliersPage from './pages/SuppliersPage'
 
 interface AuthSession extends SessionInfo {
   authenticated: true
@@ -216,7 +222,23 @@ export default function App() {
       page = <ReportsPage user={auth.user} businessDate={auth.store.businessDate} fiscalYearStart={auth.store.fiscalYearStart} navigate={navigate} />
     }
   } else if (module) {
-    page = canAccess(auth.user.permissions, module.permissions) ? <ModulePage module={module} /> : <RestrictedPage onHome={() => navigate('/')} />
+    if (!canAccess(auth.user.permissions, module.permissions)) {
+      page = <RestrictedPage onHome={() => navigate('/')} />
+    } else if (path === '/catalogue') {
+      page = <CataloguePage user={auth.user} />
+    } else if (path === '/inventory') {
+      page = <InventoryPage user={auth.user} />
+    } else if (path === '/customers') {
+      page = <CustomersPage user={auth.user} />
+    } else if (path === '/reorder') {
+      page = <ReorderPage user={auth.user} />
+    } else if (path === '/expiry') {
+      page = <ExpiryPage user={auth.user} />
+    } else if (path === '/suppliers') {
+      page = <SuppliersPage />
+    } else {
+      page = <ModulePage module={module} />
+    }
   } else {
     page = <NotFoundPage onHome={() => navigate('/')} />
   }
