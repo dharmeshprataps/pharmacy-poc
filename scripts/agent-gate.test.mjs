@@ -3,8 +3,12 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 
-import { loadConfig } from './agent-lib/runtime.mjs';
+import { loadConfig, REPO_ROOT } from './agent-lib/runtime.mjs';
 import { formatMarker, parseMarkers, collectMarkers } from './agent-lib/markers.mjs';
 import { evaluateGate, evaluatePolicy, evaluateChecks } from './agent-lib/gate-core.mjs';
 
@@ -18,11 +22,36 @@ const LATER = '2026-12-22T11:00:00.000Z';
 const PR = 42;
 const MANIFEST_PATH = `docs/agent-ops/screens/pr-${PR}/manifest.json`;
 const IMG_SHA = '1'.repeat(64);
+const WORKFLOW_MAP = config.requiredCheckWorkflows;
 
 const defaultChecks = () => [
-  { name: 'verify', status: 'COMPLETED', conclusion: 'SUCCESS', workflowName: 'CI' },
-  { name: 'pr-policy', status: 'COMPLETED', conclusion: 'SUCCESS', workflowName: 'PR policy' },
+  {
+    name: 'verify', status: 'COMPLETED', conclusion: 'SUCCESS', workflowName: 'CI',
+    startedAt: '2026-12-22T09:59:00Z', completedAt: '2026-12-22T10:00:00Z',
+  },
+  {
+    name: 'pr-policy', status: 'COMPLETED', conclusion: 'SUCCESS', workflowName: 'PR policy',
+    startedAt: '2026-12-22T09:59:00Z', completedAt: '2026-12-22T10:00:00Z',
+  },
 ];
+
+function ciResult(checks) {
+  return evaluateChecks(checks, ['verify', 'pr-policy'], { workflowMap: WORKFLOW_MAP });
+}
+
+function capture(over = {}) {
+  return {
+    ok: true,
+    base: HEAD,
+    head: HEAD,
+    status: 'identical',
+    aheadBy: 0,
+    behindBy: 0,
+    files: [],
+    filesTruncated: false,
+    ...over,
+  };
+}
 
 function comment(body, { author = ACTOR, at = AT } = {}) {
   return { author, body, createdAt: at, url: `https://github.com/dharmeshprataps/pharmacy-poc/pull/${PR}#issuecomment-1` };
@@ -77,6 +106,7 @@ function screenManifest(overrides = {}) {
       ...overrides.data,
     },
     imageHashes: { [screen.image]: screen.sha256, ...overrides.imageHashes },
+    capture: overrides.capture ?? capture(),
   };
 }
 
@@ -296,46 +326,130 @@ test('review: marker in a review body counts; missing review label fails review-
 // Required CI checks
 // ---------------------------------------------------------------------------
 
-test('ci: both required checks must be SUCCESS on the head', () => {
-  assert.equal(evaluateChecks(defaultChecks(), ['verify', 'pr-policy']).ok, true);
-  assert.equal(evaluateChecks([{ name: 'verify', status: 'COMPLETED', conclusion: 'SUCCESS' }], ['verify', 'pr-policy']).ok, false);
+test('ci: both required checks from their pinned workflows must be SUCCESS on the head', () => {
+  assert.equal(ciResult(defaultChecks()).ok, true);
+  assert.equal(ciResult([defaultChecks()[0]]).ok, false);
   assert.equal(
-    evaluateChecks([
-      { name: 'verify', status: 'COMPLETED', conclusion: 'SUCCESS' },
-      { name: 'pr-policy', status: 'IN_PROGRESS', conclusion: null },
-    ], ['verify', 'pr-policy']).ok,
+    ciResult([
+      defaultChecks()[0],
+      { name: 'pr-policy', status: 'IN_PROGRESS', conclusion: null, workflowName: 'PR policy', startedAt: '2026-12-22T10:00:00Z' },
+    ]).ok,
     false,
   );
   assert.equal(
-    evaluateChecks([
+    ciResult([
+      defaultChecks()[0],
+      { name: 'pr-policy', status: 'COMPLETED', conclusion: 'FAILURE', workflowName: 'PR policy', completedAt: '2026-12-22T10:00:00Z' },
+    ]).ok,
+    false,
+  );
+  // A same-name check without workflow metadata is not trusted (M1).
+  assert.equal(
+    ciResult([
       { name: 'verify', status: 'COMPLETED', conclusion: 'SUCCESS' },
-      { name: 'pr-policy', status: 'COMPLETED', conclusion: 'FAILURE' },
-    ], ['verify', 'pr-policy']).ok,
+      { name: 'pr-policy', status: 'COMPLETED', conclusion: 'SUCCESS' },
+    ]).ok,
     false,
   );
 });
 
-test('ci: workflow-qualified check names are accepted and extra checks ignored', () => {
+test('ci: workflow-qualified names with the matching workflowName are accepted; extra checks ignored', () => {
   const checks = [
-    { name: 'CI / verify', status: 'COMPLETED', conclusion: 'SUCCESS' },
-    { name: 'PR policy / pr-policy', status: 'COMPLETED', conclusion: 'SUCCESS' },
-    { name: 'some optional check', status: 'COMPLETED', conclusion: 'FAILURE' },
+    { name: 'CI / verify', status: 'COMPLETED', conclusion: 'SUCCESS', workflowName: 'CI' },
+    { name: 'PR policy / pr-policy', status: 'COMPLETED', conclusion: 'SUCCESS', workflowName: 'PR policy' },
+    { name: 'some optional check', status: 'COMPLETED', conclusion: 'FAILURE', workflowName: 'Other workflow' },
+    { name: 'Windows x64 build and test', status: 'COMPLETED', conclusion: 'FAILURE', workflowName: 'Windows build and test' },
   ];
-  assert.equal(evaluateChecks(checks, ['verify', 'pr-policy']).ok, true);
+  assert.equal(ciResult(checks).ok, true);
+  // A qualified-looking name does not substitute for the workflowName pin.
+  assert.equal(
+    ciResult([
+      { name: 'CI / verify', status: 'COMPLETED', conclusion: 'SUCCESS' },
+      { name: 'PR policy / pr-policy', status: 'COMPLETED', conclusion: 'SUCCESS' },
+    ]).ok,
+    false,
+  );
+});
+
+test('ci: spoofed same-name check from another workflow fails even when the real check is green', () => {
+  // Reviewer reproduction from the PR #90 review (M1):
+  // [{verify SUCCESS from "Attacker workflow"}, {verify FAILURE from "CI"}, {pr-policy SUCCESS}] must not pass.
+  const spoofed = ciResult([
+    { name: 'verify', status: 'COMPLETED', conclusion: 'SUCCESS', workflowName: 'Attacker workflow' },
+    { name: 'verify', status: 'COMPLETED', conclusion: 'FAILURE', workflowName: 'CI' },
+    { name: 'pr-policy', status: 'COMPLETED', conclusion: 'SUCCESS', workflowName: 'PR policy' },
+  ]);
+  assert.equal(spoofed.ok, false);
+  assert.match(spoofed.detail, /verify: ambiguous same-name check from Attacker workflow/);
+  assert.match(spoofed.detail, /expected workflow "CI"/);
+
+  // An unexpected-source success does not stand in for a missing real check either.
+  const attackerOnly = ciResult([
+    { name: 'verify', status: 'COMPLETED', conclusion: 'SUCCESS', workflowName: 'Attacker workflow' },
+    { name: 'pr-policy', status: 'COMPLETED', conclusion: 'SUCCESS', workflowName: 'PR policy' },
+  ]);
+  assert.equal(attackerOnly.ok, false);
+  assert.match(attackerOnly.detail, /Attacker workflow/);
+});
+
+test('ci: real GitHub rollup shapes pass (PR #94, and PR #90 duplicate pr-policy runs)', () => {
+  // Shape of `gh pr view 94 --json statusCheckRollup` at head 5401b5c.
+  const pr94 = [
+    { __typename: 'CheckRun', name: 'auto-merge', status: 'COMPLETED', conclusion: 'SKIPPED', workflowName: 'Auto-merge (evidence gate)', startedAt: '2026-12-22T17:19:46Z', completedAt: '2026-12-22T17:19:46Z' },
+    { __typename: 'CheckRun', name: 'verify', status: 'COMPLETED', conclusion: 'SUCCESS', workflowName: 'CI', startedAt: '2026-12-22T17:19:35Z', completedAt: '2026-12-22T17:19:54Z' },
+    { __typename: 'CheckRun', name: 'pr-policy', status: 'COMPLETED', conclusion: 'SUCCESS', workflowName: 'PR policy', startedAt: '2026-12-22T17:19:37Z', completedAt: '2026-12-22T17:19:44Z' },
+    { __typename: 'CheckRun', name: 'Windows x64 build and test', status: 'COMPLETED', conclusion: 'SUCCESS', workflowName: 'Windows build and test', startedAt: '2026-12-22T17:19:31Z', completedAt: '2026-12-22T17:19:48Z' },
+  ];
+  assert.equal(ciResult(pr94).ok, true);
+
+  // Shape of PR #90: an earlier cancelled pr-policy run followed by a newer successful one.
+  const pr90 = [
+    { __typename: 'CheckRun', name: 'verify', status: 'COMPLETED', conclusion: 'SUCCESS', workflowName: 'CI', startedAt: '2026-12-22T17:01:38Z', completedAt: '2026-12-22T17:01:54Z' },
+    { __typename: 'CheckRun', name: 'pr-policy', status: 'COMPLETED', conclusion: 'CANCELLED', workflowName: 'PR policy', startedAt: '2026-12-22T17:01:38Z', completedAt: '2026-12-22T17:01:39Z' },
+    { __typename: 'CheckRun', name: 'pr-policy', status: 'COMPLETED', conclusion: 'SUCCESS', workflowName: 'PR policy', startedAt: '2026-12-22T17:01:48Z', completedAt: '2026-12-22T17:01:57Z' },
+  ];
+  assert.equal(ciResult(pr90).ok, true);
+});
+
+test('ci: duplicate expected-workflow runs fail closed when the latest is ambiguous; a newer run wins', () => {
+  const ambiguous = ciResult([
+    { name: 'verify', status: 'COMPLETED', conclusion: 'SUCCESS', workflowName: 'CI' },
+    { name: 'verify', status: 'COMPLETED', conclusion: 'FAILURE', workflowName: 'CI' },
+    { name: 'pr-policy', status: 'COMPLETED', conclusion: 'SUCCESS', workflowName: 'PR policy' },
+  ]);
+  assert.equal(ambiguous.ok, false);
+  assert.match(ambiguous.detail, /verify: ambiguous duplicate checks from workflow "CI"/);
+
+  // An old success must not mask a newer failure or a newer pending rerun.
+  const newerFailure = ciResult([
+    { name: 'verify', status: 'COMPLETED', conclusion: 'SUCCESS', workflowName: 'CI', startedAt: '2026-12-22T10:00:00Z', completedAt: '2026-12-22T10:01:00Z' },
+    { name: 'verify', status: 'COMPLETED', conclusion: 'FAILURE', workflowName: 'CI', startedAt: '2026-12-22T10:02:00Z', completedAt: '2026-12-22T10:03:00Z' },
+    { name: 'pr-policy', status: 'COMPLETED', conclusion: 'SUCCESS', workflowName: 'PR policy' },
+  ]);
+  assert.equal(newerFailure.ok, false);
+  assert.match(newerFailure.detail, /verify: completed\/FAILURE/);
+
+  const newerPending = ciResult([
+    { name: 'verify', status: 'COMPLETED', conclusion: 'SUCCESS', workflowName: 'CI', startedAt: '2026-12-22T10:00:00Z', completedAt: '2026-12-22T10:01:00Z' },
+    { name: 'verify', status: 'IN_PROGRESS', conclusion: null, workflowName: 'CI', startedAt: '2026-12-22T10:02:00Z' },
+    { name: 'pr-policy', status: 'COMPLETED', conclusion: 'SUCCESS', workflowName: 'PR policy' },
+  ]);
+  assert.equal(newerPending.ok, false);
+  assert.match(newerPending.detail, /verify: in_progress/);
 });
 
 test('gate: pending or failed CI blocks eligibility', () => {
   const pending = approvedCtx({ checks: [
-    { name: 'verify', status: 'IN_PROGRESS', conclusion: null },
-    { name: 'pr-policy', status: 'COMPLETED', conclusion: 'SUCCESS' },
+    { name: 'verify', status: 'IN_PROGRESS', conclusion: null, workflowName: 'CI', startedAt: '2026-12-22T10:00:00Z' },
+    { ...defaultChecks()[1] },
   ] });
   const pendingResult = evaluateGate(pending);
   assert.ok(failedIds(pendingResult).includes('ci-green'));
   assert.match(checkById(pendingResult, 'ci-green').detail, /verify: in_progress/);
 
   const failed = approvedCtx({ checks: [
-    { name: 'verify', status: 'COMPLETED', conclusion: 'SUCCESS' },
-    { name: 'pr-policy', status: 'COMPLETED', conclusion: 'FAILURE' },
+    { ...defaultChecks()[0] },
+    { name: 'pr-policy', status: 'COMPLETED', conclusion: 'FAILURE', workflowName: 'PR policy', completedAt: '2026-12-22T10:00:00Z' },
   ] });
   const failedResult = evaluateGate(failed);
   assert.ok(failedIds(failedResult).includes('ci-green'));
@@ -505,6 +619,69 @@ test('screens: manifest image hash mismatch / missing image fails the manifest c
 test('screens: manifest pr mismatch is invalid', () => {
   const ctx = approvedCtx({ labels: ['screens:approved'], comments: [comment(screensMarker([screenDecision()]))], manifest: screenManifest({ data: { pr: 99 } }) });
   assert.ok(failedIds(evaluateGate(ctx)).includes('screens-manifest'));
+});
+
+test('screens: capture head may be an earlier commit when only screenshot evidence changed since', () => {
+  const ctx = screensApprovedCtx({
+    manifestOverrides: {
+      data: { head: OLD_HEAD },
+      capture: capture({
+        base: OLD_HEAD,
+        status: 'ahead',
+        aheadBy: 1,
+        files: [MANIFEST_PATH, 'docs/agent-ops/screens/pr-42/counter-billing.png'],
+      }),
+    },
+  });
+  const result = evaluateGate(ctx);
+  assert.equal(result.eligible, true, JSON.stringify(result.failures));
+  assert.equal(checkById(result, 'screens-capture-head').ok, true);
+  assert.match(checkById(result, 'screens-capture-head').detail, /ancestor of the current PR head/);
+});
+
+test('screens: UI-relevant files changed after the capture head fail screens-capture-head', () => {
+  const ctx = screensApprovedCtx({
+    manifestOverrides: {
+      data: { head: OLD_HEAD },
+      capture: capture({
+        base: OLD_HEAD,
+        status: 'ahead',
+        aheadBy: 2,
+        files: ['src/client/App.tsx', MANIFEST_PATH, 'docs/agent-ops/screens/pr-42/counter-billing.png'],
+      }),
+    },
+  });
+  const result = evaluateGate(ctx);
+  assert.equal(result.eligible, false);
+  assert.ok(failedIds(result).includes('screens-capture-head'));
+  assert.match(checkById(result, 'screens-capture-head').detail, /src\/client\/App\.tsx/);
+  assert.match(checkById(result, 'screens-capture-head').detail, /Re-capture at the current head/);
+});
+
+test('screens: capture head must be a real ancestor commit; diverged, unknown, truncated or missing compare data fails closed', () => {
+  const relations = [
+    capture({ base: OLD_HEAD, status: 'diverged', aheadBy: 2, behindBy: 1, files: ['src/client/App.tsx'] }),
+    capture({ base: OLD_HEAD, status: 'behind', aheadBy: 0, behindBy: 2, files: [] }),
+    { ok: false, base: OLD_HEAD, head: HEAD, error: 'HTTP 404: Not Found' },
+    capture({ base: OLD_HEAD, status: 'ahead', aheadBy: 1, files: Array.from({ length: 300 }, (_, i) => `docs/agent-ops/screens/pr-42/f-${i}.png`), filesTruncated: true }),
+  ];
+  for (const relation of relations) {
+    const ctx = screensApprovedCtx({ manifestOverrides: { data: { head: OLD_HEAD }, capture: relation } });
+    const result = evaluateGate(ctx);
+    assert.ok(failedIds(result).includes('screens-capture-head'), JSON.stringify(relation));
+  }
+
+  // No compare data at all: fail closed, never silently pass.
+  const manifestWithoutCapture = screenManifest({ data: { head: OLD_HEAD } });
+  delete manifestWithoutCapture.capture;
+  const ctx = approvedCtx({
+    labels: ['screens:approved'],
+    comments: [comment(screensMarker([screenDecision()]))],
+    manifest: manifestWithoutCapture,
+  });
+  const result = evaluateGate(ctx);
+  assert.ok(failedIds(result).includes('screens-capture-head'));
+  assert.match(checkById(result, 'screens-capture-head').detail, /no compare data|could not be verified/i);
 });
 
 test('screens: second manifest screen without approval blocks; approving both passes', () => {
@@ -717,4 +894,72 @@ test('policy: wrong base, main as head branch, empty body, missing type label wa
   assert.equal(noType.ok, true);
   assert.equal(noType.warnings.length, 1);
   assert.match(noType.warnings[0], /type:\*/);
+});
+
+// ---------------------------------------------------------------------------
+// Auto-merge error recovery (trusted workflow permissions regression)
+// ---------------------------------------------------------------------------
+
+test('auto-merge: evaluation errors revoke merge:approved and comment instead of leaving a stale label', { skip: process.platform === 'win32' }, () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gate-eval-error-'));
+  try {
+    const log = path.join(tmp, 'gh-calls.log');
+    const stub = [
+      '#!/bin/sh',
+      'printf "%s\\n" "$*" >> "$GH_STUB_LOG"',
+      'case "$*" in',
+      '  "pr view"*statusCheckRollup*)',
+      '    echo "GraphQL: Resource not accessible by integration (repository.pullRequest.statusCheckRollup...checkSuite.workflowRun)" >&2',
+      '    exit 1',
+      '    ;;',
+      'esac',
+      'case "$*" in',
+      '  *"--json labels"*)',
+      '    echo \'{"labels":[{"name":"merge:approved"},{"name":"type:process"}]}\'',
+      '    ;;',
+      '  *"pr view"*)',
+      `    echo '{"number":123,"url":"https://github.com/test/repo/pull/123","state":"OPEN","isDraft":false,"headRefOid":"${HEAD}","headRefName":"feat/x","baseRefName":"main","mergedAt":null,"mergeCommit":null,"labels":[{"name":"merge:approved"}],"title":"Example","isCrossRepository":false,"headRepositoryOwner":{"login":"test"},"changedFiles":1}'`,
+      '    ;;',
+      '  *"pr edit"*)',
+      '    echo "https://github.com/test/repo/pull/123"',
+      '    ;;',
+      '  *"pr comment"*)',
+      '    echo "https://github.com/test/repo/pull/123#issuecomment-1"',
+      '    ;;',
+      '  *)',
+      '    echo "unexpected gh call: $*" >&2',
+      '    exit 2',
+      '    ;;',
+      'esac',
+      '',
+    ].join('\n');
+    const stubPath = path.join(tmp, 'gh');
+    fs.writeFileSync(stubPath, stub, { mode: 0o755 });
+    const run = spawnSync(process.execPath, [
+      'scripts/agent-gate.mjs', 'auto-merge', '--pr', '123', '--event', 'labeled', '--repo', 'test/repo',
+    ], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${tmp}${path.delimiter}${process.env.PATH ?? ''}`,
+        GH_TOKEN: 'test-token',
+        GH_STUB_LOG: log,
+        GITHUB_STEP_SUMMARY: path.join(tmp, 'summary.md'),
+      },
+    });
+    const calls = fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '';
+    assert.notEqual(run.status, 0, 'evaluation error must fail the auto-merge run');
+    assert.match(run.stderr, /Resource not accessible by integration/);
+    assert.match(calls, /pr edit 123 --repo test\/repo --remove-label merge:approved/);
+    assert.match(calls, /pr comment 123 --repo test\/repo --body/);
+    assert.match(calls, /Auto-merge could not evaluate the gate/);
+    assert.match(calls, /actions: read/);
+    assert.ok(!/pr merge/.test(calls), 'must not attempt to merge after an evaluation error');
+    assert.match(run.stderr, /evaluation failed; removed merge:approved/);
+    const summary = fs.readFileSync(path.join(tmp, 'summary.md'), 'utf8');
+    assert.match(summary, /Gate evaluation error/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

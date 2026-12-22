@@ -32,8 +32,10 @@ This is process tooling — no application code or app architecture lives here
   `board.json` are canonical; **never claim the GitHub Project was updated**.
   See [BLOCKERS.md](BLOCKERS.md).
 - The auto-merge workflow becomes active when this process is merged to `main`.
-  Bootstrap exception: the introducing PR is merged by the lead on its own
-  evidence; PRs after that use the gate.
+  Bootstrap exception: the introducing PR was merged by the lead on its own
+  evidence; PRs after that use the gate. Under user-delegated merge authority
+  the **reviewer** owns merge after acceptance; the conductor approves
+  screenshots and may precheck the gate but does not merge by default.
 - UI PRs get a screenshot manifest + per-screen conductor approval. This
   process PR is **not** a UI PR (no manifest, no screenshots).
 
@@ -65,13 +67,19 @@ next ──▶ claim ──▶ team_task_create + spawn coder (low) ──▶ co
           review ──▶ spawn reviewer (low) ──▶ approve / request-changes
                                          └─ major? ──▶ request-architecture ──▶ spawn architect (high) ──▶ signoff
                                                                 │
-          conductor ──▶ approve every screen (UI) ──▶ evaluate --pre-merge ──▶ approve-merge
+          conductor ──▶ approve every screen (UI) ──▶ precheck evaluate --pre-merge
                                                                 │
-          auto-merge workflow (exact head, trusted main code) ──▶ merged ──▶ complete issue ──▶ round report
+          reviewer ──▶ all pre-merge conditions green? ──▶ approve-merge ──▶ auto-merge workflow / merge
+                                                                │
+                                                                ▼
+          merged ──▶ conductor completes issue ──▶ round report
 ```
 
-Nobody merges without a green gate. Every approval is bound to the exact PR
-head SHA; a new commit invalidates all of them.
+Nobody merges without a green gate. The reviewer is the default merger once a
+PR is accepted and every pre-merge condition passes; the conductor may precheck
+the gate but does not merge by default, and coders/architect never merge. Every
+approval is bound to the exact PR head SHA; a new commit invalidates all of
+them.
 
 ## File map
 
@@ -108,6 +116,15 @@ head SHA; a new commit invalidates all of them.
 - **Screenshots are approved by the conductor for every screen**, not just
   "LGTM" on a PR — per-screen hash/route/viewport/head/decision/timestamp in
   `dsh:screens` markers; manifest + images live in the PR.
+- **Reviewer-owned merge after acceptance (user delegation).** Once the review
+  is approved and all pre-merge conditions pass (architecture signoff only if
+  requested, conductor per-screen screenshots for UI PRs, green required
+  checks), the reviewer records `dsh:merge-approval` via
+  `agent-gate.mjs approve-merge` and executes the gate merge. The marker and
+  `merge:approved` label keep their technical gate role `conductor`; the
+  reviewer is explicitly authorised to invoke them. The conductor approves
+  screenshots and may precheck but does not merge by default; coders and the
+  architect never merge.
 - **Durable board is generated, not duplicated.** `board.json` stores issue
   numbers, requirement IDs, dependencies and workflow state — never the 88 issue
   bodies (GitHub issues remain the specification).

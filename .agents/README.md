@@ -14,9 +14,9 @@ and `deepseek-flash` model. Only `reasoning_effort` differs:
 
 | Brief | Role | `reasoning_effort` | Spawn when |
 | --- | --- | --- | --- |
-| [conductor.md](conductor.md) | Conductor | `low` | Start of a delivery round; owns board, gates, screenshots, merge approval, blockers |
+| [conductor.md](conductor.md) | Conductor | `low` | Start of a delivery round; owns board, screenshots, gate prechecks, blockers |
 | [coder.md](coder.md) | Coder | `low` | One per claimed issue / task; implements, tests, opens the PR |
-| [reviewer.md](reviewer.md) | Reviewer | `low` | One per PR ready for review |
+| [reviewer.md](reviewer.md) | Reviewer | `low` | One per PR ready for review; reviews and, under user-delegated merge authority, owns the gate merge after acceptance |
 | [architect.md](architect.md) | Architect | `high` | **Only** when the reviewer has requested architecture review for a major change (`architecture:required`) |
 
 ```js
@@ -59,8 +59,12 @@ channel. GitHub issues/PRs + `docs/agent-ops/board.json` are the durable mirror.
    comment is posted. Conductor: complete when the PR is open/merged as
    instructed and reported.
 
-The conductor owns `docs/agent-ops/board.json`, issue state labels, screenshot
-approvals and merge approval. Role agents never edit the board or those gates.
+The conductor owns `docs/agent-ops/board.json`, issue state labels and
+screenshot approvals. Under user-delegated merge authority the reviewer records
+merge approval (`agent-gate.mjs approve-merge`) and executes the gate merge
+once every pre-merge condition passes; the conductor may precheck the gate but
+does not merge by default. Coders and the architect never merge. Role agents
+never edit the board or another role's approvals.
 
 ## Task packet (include in the spawned prompt)
 
@@ -77,7 +81,7 @@ DEPENDENCIES / CONTRACTS: <prerequisite implementations/contracts to use>
 TESTS REQUIRED: <commands + any Windows/Android/hardware evidence required>
 UI CHANGE: yes/no  → if yes: manifest at docs/agent-ops/screens/pr-<N>/manifest.json + screens:required
 REVIEW FOCUS / MAJOR-CHANGE QUESTION: <for reviewer/architect>
-DO NOT: merge; post another role's markers; edit board.json; fabricate evidence; touch the lead's main worktree.
+DO NOT: merge (except the reviewer executing the gate merge under user-delegated merge authority after all pre-merge conditions pass; coders/architect/conductor never merge by default); post another role's markers; edit board.json; fabricate evidence; touch the lead's main worktree.
 FINISH WITH: <the role's completion report format (see the brief)>
 ```
 
@@ -96,6 +100,15 @@ FINISH WITH: <the role's completion report format (see the brief)>
 - Single account: all agents share the owner's GitHub login. Evidence is
   attributed by marker `role` (`reviewer`, `architect`, `conductor`) and the
   script that posts it. Never post a marker for another role.
+- Merge ownership: the **reviewer** owns merge after acceptance under
+  user-delegated merge authority. Once review is approved and every pre-merge
+  condition passes (architecture signoff only if requested, conductor
+  per-screen screenshots for UI PRs, green required checks), the reviewer runs
+  `agent-gate.mjs approve-merge` then `merge` / the auto-merge workflow. The
+  `dsh:merge-approval` marker keeps technical gate role `conductor`; the
+  reviewer is explicitly authorised to invoke it. The conductor approves
+  screenshots and may precheck the gate but does not merge by default; coders
+  and the architect never merge.
 - `BLOCK-001` (missing `read:project`) is open: labels + `board.json` are
   canonical. Never claim the GitHub Project was updated.
 - Report blockers to the conductor (and conductor to the user) with a

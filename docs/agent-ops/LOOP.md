@@ -2,8 +2,11 @@
 
 This is the per-round operating procedure for the pharmacy-poc team: pick
 eligible work, assign it on the DSH shared Team task board, get it built and
-reviewed, approve screenshots, pass the evidence gate, merge, complete the
-issue, and report. Roles and model routing: [ROLES.md](ROLES.md). Gate and
+reviewed, approve screenshots, pass the evidence gate and complete the issue.
+Under user-delegated merge authority the **reviewer owns merge after
+acceptance** once every pre-merge condition passes; the conductor approves
+screenshots and may precheck the gate, but does not merge by default. Roles and
+model routing: [ROLES.md](ROLES.md). Gate and
 marker details: [GITHUB-WORKFLOW.md](GITHUB-WORKFLOW.md). Screenshots:
 [SCREEN-APPROVAL.md](SCREEN-APPROVAL.md). Blockers: [BLOCKERS.md](BLOCKERS.md).
 Role prompts: [.agents/README.md](../../.agents/README.md).
@@ -33,7 +36,8 @@ node scripts/agent-board.mjs show
 - **Bootstrap exception:** the PR that introduces this workflow cannot be
   auto-merged by its own workflow (the workflow only runs from `main` after
   merge). The lead reviews and merges that PR with the normal tests + reviewer
-  evidence; from the next PR onward the gate below is the merge path.
+  evidence. From the next PR onward the gate below is the merge path: the
+  reviewer is the default merger under user-delegated merge authority.
 - **Conductor's worktree:** the conductor runs from its own worktree/branch
   (e.g. `chore/agent-board`) and never edits a coder's worktree or the lead's
   main worktree. GitHub labels + issue comments are the immediate durable
@@ -142,6 +146,9 @@ lead). The reviewer:
 3. for a **major change**, posts
    `node scripts/agent-review.mjs request-architecture --pr <PR> --reason "..."`.
    The gate then requires an architect signoff at the exact head.
+4. when the review is approved and every pre-merge condition is green, **owns
+   the merge**: records merge approval and executes the gate merge (§7) under
+   user-delegated merge authority.
 
 **After any new commit**, all existing approvals are stale. The coder pushes
 fixes, then the reviewer re-reviews and re-posts the decision at the new head.
@@ -194,10 +201,25 @@ screen is approved. Any new commit invalidates approvals; the coder must
 recapture at the new head and the conductor re-approve. Full protocol:
 [SCREEN-APPROVAL.md](SCREEN-APPROVAL.md).
 
-## 7. Gate + merge
+**Capture-head binding:** the manifest's `head` is the capture commit and must
+be a real ancestor of the current PR head. Only screenshot evidence under
+`docs/agent-ops/screens/pr-<PR>/` may change after that commit; if any
+UI-relevant file changed between capture and the current head, the gate's
+`screens-capture-head` check fails and the coder must re-capture at the current
+head, then the conductor re-approves. `agent-screens.mjs status`/`validate`
+show the same check.
+
+## 7. Gate + merge (reviewer-owned under user delegation)
+
+The **reviewer** is the default merger once the PR is accepted and every
+pre-merge condition passes. The **conductor** may run the read-only pre-merge
+precheck and report it, but does not merge by default. Coders and the architect
+never merge. The `dsh:merge-approval` marker/`merge:approved` label keep their
+technical gate role `conductor`; the reviewer is explicitly authorised to invoke
+`approve-merge`/`merge` under this delegation.
 
 ```bash
-node scripts/agent-gate.mjs evaluate --pr <PR> --pre-merge   # everything except conductor merge approval
+node scripts/agent-gate.mjs evaluate --pr <PR> --pre-merge   # everything except the gate merge approval (reviewer or conductor precheck)
 node scripts/agent-gate.mjs approve-merge --pr <PR> --note "<round/evidence note>"
 # auto-merge workflow triggers on the merge:approved label; it re-evaluates
 # ALL checks from trusted main and merges at the exact head with --match-head-commit.
@@ -205,11 +227,17 @@ node scripts/agent-gate.mjs approve-merge --pr <PR> --note "<round/evidence note
 node scripts/agent-gate.mjs merge --pr <PR>
 ```
 
+- **Reviewer:** only after your review approval at the current head and all
+  other pre-merge conditions pass (architecture signoff when requested,
+  conductor per-screen screenshot approval for UI PRs, green required checks),
+  run `evaluate --pre-merge`. If eligible, run `approve-merge` then either wait
+  for the auto-merge workflow or run `merge` (manual/fallback, same full gate).
+  Verify the merged state and report the merge commit.
 - `approve-merge` refuses to record approval unless every pre-merge check passes
   (PR open/ready, base `main`, authorized author, mergeable, reviewer marker +
   `review:approved`, architecture when required, screenshot manifest + all
   per-screen approvals + labels when required, required checks `verify` +
-  `pr-policy` green).
+  `pr-policy` green from their pinned workflows, and the capture-head check).
 - The auto-merge workflow independently verifies the same evidence at the exact
   head and then merges. If it declines, it removes `merge:approved` and posts
   the blocking reasons — read them, fix evidence, re-approve. Never bypass with
@@ -226,9 +254,11 @@ node scripts/agent-board.mjs complete --issue <N> --pr <PR> --note "<merge commi
 node scripts/agent-screens.mjs register --pr <PR>
 ```
 
-`complete` verifies the linked PR is `MERGED`, adds `status:done`, removes the
-old status label, comments the completion evidence and closes the issue. It
-refuses unmerged PRs unless `--force` (administrative close only).
+The conductor runs this after the reviewer's merge: `complete` verifies the
+linked PR is `MERGED`, adds `status:done`, removes the old status label,
+comments the completion evidence and closes the issue. It refuses unmerged PRs
+unless `--force` (administrative close only). For UI PRs the conductor also runs
+`agent-screens.mjs register --pr <PR>` after the merge.
 
 Also:
 - mark the shared Team task **complete** (`team_task_update action: "complete"`);
@@ -290,7 +320,7 @@ Risks / decisions needed from user: <...>
 | Reviewer approve / changes | `node scripts/agent-review.mjs approve --pr P --summary "..."`; `request-changes --pr P --summary "..."` |
 | Architecture request / signoff | `node scripts/agent-review.mjs request-architecture --pr P --reason "..."`; `architect-signoff --pr P --summary "..."` |
 | Screens | `node scripts/agent-screens.mjs status --pr P`; `approve --pr P --all`; `reject --pr P --screen id --note "..."`; `register --pr P` |
-| Gate | `node scripts/agent-gate.mjs evaluate --pr P --pre-merge`; `approve-merge --pr P`; `merge --pr P` |
+| Gate | `node scripts/agent-gate.mjs evaluate --pr P --pre-merge`; `approve-merge --pr P`; `merge --pr P` (reviewer owns merge after acceptance; conductor may precheck) |
 | Policy | `node scripts/agent-gate.mjs policy --pr P` |
 | Ops tests | `node --test scripts/agent-*.test.mjs` |
 
@@ -304,5 +334,6 @@ Risks / decisions needed from user: <...>
    `architect-<PR>` (high).
 4. If the PR changes login/users/roles UI → `screens:required`; conductor
    approves every screen.
-5. Gate → `approve-merge` → auto-merge; `complete --issue 71 --pr <PR>`;
+5. Reviewer: gate → `approve-merge` → merge/auto-merge (user-delegated merge
+   authority); conductor: `complete --issue 71 --pr <PR>`;
    `#1`, `#4`, `#34`, `#74`, `#75` become eligible next.

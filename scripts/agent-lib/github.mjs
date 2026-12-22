@@ -4,7 +4,7 @@
 
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
-import { isoNow } from './common.mjs';
+import { isHex40, isoNow } from './common.mjs';
 import { flattenTaxonomy, diffLabels } from './labels-core.mjs';
 import { isSafeRelativeImage, manifestPathFor, sha256Hex } from './screens-core.mjs';
 
@@ -86,6 +86,8 @@ function normalizeStatusChecks(rollup) {
         conclusion: state === 'SUCCESS' ? 'SUCCESS' : state === 'PENDING' ? null : state || null,
         workflowName: null,
         detailsUrl: check.targetUrl ?? null,
+        startedAt: null,
+        completedAt: null,
       };
     }
     return {
@@ -94,8 +96,40 @@ function normalizeStatusChecks(rollup) {
       conclusion: check?.conclusion ?? null,
       workflowName: check?.workflowName ?? null,
       detailsUrl: check?.detailsUrl ?? null,
+      startedAt: check?.startedAt ?? null,
+      completedAt: check?.completedAt ?? null,
     };
   });
+}
+
+// Compare two commits through the GitHub API. The merge gate uses this to bind
+// the manifest's capture head to the current PR head: the capture commit must
+// be a real ancestor, and only screenshot evidence may have changed since.
+// Returns `{ ok: false, error }` instead of throwing so the gate fails closed
+// with a visible check detail when the API/commit is unavailable.
+export function compareCommits(repo, base, head, opts = {}) {
+  if (!isHex40(base) || !isHex40(head)) {
+    return { ok: false, base, head, error: 'compare requires two 40-character lowercase commit SHAs' };
+  }
+  try {
+    const raw = ghJson(['api', `repos/${repo}/compare/${base}...${head}`], opts);
+    const files = Array.isArray(raw?.files) ? raw.files.map((file) => file?.filename).filter(Boolean) : [];
+    return {
+      ok: true,
+      base,
+      head,
+      status: String(raw?.status ?? ''),
+      aheadBy: raw?.ahead_by ?? null,
+      behindBy: raw?.behind_by ?? null,
+      totalCommits: raw?.total_commits ?? null,
+      files,
+      // The compare API returns at most 300 files; a full page cannot prove
+      // that no UI-relevant file changed, so the gate fails closed.
+      filesTruncated: files.length >= 300,
+    };
+  } catch (error) {
+    return { ok: false, base, head, error: error.message };
+  }
 }
 
 function normalizeCommentItems(raw) {
@@ -243,6 +277,13 @@ export function buildPrContext({ repo, pr, config, cwd = process.cwd() } = {}) {
   } catch (error) {
     warnings.push(`Could not fetch screenshot manifest: ${error.message}`);
     manifest = { path: manifestPathFor(prRaw.number, config), exists: false, data: null, error: error.message, rawSha256: null, imageHashes: {} };
+  }
+  if (manifest.exists && manifest.data) {
+    // Capture-head binding (M2): compare the manifest's capture SHA with the
+    // current PR head. Kept on the manifest object so gate-core stays pure.
+    manifest.capture = isHex40(manifest.data.head)
+      ? compareCommits(repo, manifest.data.head, prRaw.headRefOid, { cwd })
+      : { ok: false, base: manifest.data.head ?? null, head: prRaw.headRefOid, error: 'manifest.head is not a 40-character lowercase commit SHA' };
   }
   const context = {
     repository: repo,
