@@ -1,0 +1,120 @@
+{
+  "schemaVersion": 1,
+  "description": "Label taxonomy for the pharmacy-poc agent workflow. `node scripts/agent-labels.mjs ensure` creates missing labels and syncs color/description. Keep this file, docs/agent-ops/LABELS.md and docs/agent-ops/config.json in step.",
+  "groups": [
+    {
+      "id": "task-state",
+      "description": "Durable mirror of the conductor board state for issues. Open / backlog is the absence of any status:* label (avoids labelling all 88 issues on day one).",
+      "labels": [
+        {
+          "name": "status:in-progress",
+          "color": "0e8a16",
+          "description": "Claimed by a coder / teammate; DSH task is active"
+        },
+        {
+          "name": "status:in-review",
+          "color": "1d76db",
+          "description": "PR open; reviewer, architecture and gate evidence being collected"
+        },
+        {
+          "name": "status:blocked",
+          "color": "d93f0b",
+          "description": "Blocked; see blockedBy in board.json and docs/agent-ops/BLOCKERS.md"
+        },
+        {
+          "name": "status:done",
+          "color": "5319e7",
+          "description": "PR merged, issue closed and evidence recorded"
+        }
+      ]
+    },
+    {
+      "id": "pr-evidence",
+      "description": "Merge-gate evidence labels. Each is paired with a head-bound comment marker; any new commit invalidates the evidence and the auto-merge workflow removes these labels on synchronize/reopen. Only the named role agent may apply them.",
+      "labels": [
+        {
+          "name": "review:approved",
+          "color": "0e8a16",
+          "description": "Reviewer approval marker present for the exact current PR head"
+        },
+        {
+          "name": "architecture:required",
+          "color": "fbca04",
+          "description": "Reviewer requested architecture review; architect signoff required"
+        },
+        {
+          "name": "architecture:approved",
+          "color": "0e8a16",
+          "description": "Architect signoff marker present for the exact current PR head"
+        },
+        {
+          "name": "screens:required",
+          "color": "fbca04",
+          "description": "UI change: screenshot manifest + per-screen conductor approval required"
+        },
+        {
+          "name": "screens:approved",
+          "color": "0e8a16",
+          "description": "Conductor approved every screen in the manifest at the exact current PR head"
+        },
+        {
+          "name": "merge:approved",
+          "color": "0e8a16",
+          "description": "Conductor merge approval marker present at the exact current PR head; auto-merge may run"
+        }
+      ]
+    },
+    {
+      "id": "pr-type",
+      "description": "Optional PR classification labels (recommended by PR policy; never a gate requirement).",
+      "labels": [
+        {
+          "name": "type:feature",
+          "color": "a2eeef",
+          "description": "Product functionality"
+        },
+        {
+          "name": "type:bug",
+          "color": "d73a4a",
+          "description": "Defect fix"
+        },
+        {
+          "name": "type:docs",
+          "color": "0075ca",
+          "description": "Documentation only"
+        },
+        {
+          "name": "type:process",
+          "color": "bfd4f2",
+          "description": "Agent operating system, workflow and process artifacts"
+        },
+        {
+          "name": "type:test",
+          "color": "c5def5",
+          "description": "Test coverage or fixtures"
+        },
+        {
+          "name": "type:chore",
+          "color": "fef2c0",
+          "description": "Maintenance / housekeeping"
+        }
+      ]
+    },
+    {
+      "id": "incident",
+      "description": "Blocker / incident classification for issues opened from .github/ISSUE_TEMPLATE/incident-blocker.yml.",
+      "labels": [
+        {
+          "name": "incident:blocker",
+          "color": "d93f0b",
+          "description": "Active blocker recorded in docs/agent-ops/BLOCKERS.md / board.json blockers"
+        },
+        {
+          "name": "incident:security",
+          "color": "b60205",
+          "description": "Security or data-exposure incident"
+        }
+      ]
+    }
+  ]
+}

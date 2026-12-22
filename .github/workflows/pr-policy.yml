@@ -1,0 +1,41 @@
+name: PR policy
+
+# Required check: "pr-policy" (job name). Read-only validation of the PR body
+# against .github/PULL_REQUEST_TEMPLATE.md and the linked task/issue requirement.
+# The gate requires this check to be SUCCESS for the exact PR head SHA.
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: pr-policy-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-policy:
+    name: pr-policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Evaluate PR policy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: node scripts/agent-gate.mjs policy --repo "$REPO" --pr "$PR_NUMBER"
