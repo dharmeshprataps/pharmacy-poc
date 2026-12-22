@@ -2,8 +2,22 @@ import { describe, expect, it } from 'vitest'
 import { ALL_PERMISSIONS, ROLES, hasPermission, listPermissions, permissionsForRoles } from '../../src/shared/permissions'
 
 describe('SYS-01 permission matrix', () => {
-  it('owner holds all permissions', () => {
-    expect(new Set(listPermissions(['owner']))).toEqual(new Set(ALL_PERMISSIONS))
+  it('owner holds every permission except clinical authority (Rx verification and return disposition)', () => {
+    const owner = new Set(listPermissions(['owner']))
+    expect(owner.has('rx.read')).toBe(true)
+    expect(owner.has('rx.export')).toBe(true)
+    expect(owner.has('rx.attachment.read')).toBe(true)
+    expect(owner.has('rx.verify')).toBe(false)
+    expect(owner.has('return.disposition')).toBe(false)
+    // Everything else remains with the owner baseline.
+    const expected = new Set(ALL_PERMISSIONS.filter((p) => p !== 'rx.verify' && p !== 'return.disposition'))
+    expect(owner).toEqual(expected)
+  })
+  it('an owner who is also a pharmacist gains clinical authority through the additive pharmacist role', () => {
+    expect(hasPermission(['owner'], 'rx.verify')).toBe(false)
+    expect(hasPermission(['owner', 'pharmacist'], 'rx.verify')).toBe(true)
+    expect(hasPermission(['owner', 'pharmacist'], 'return.disposition')).toBe(true)
+    expect(hasPermission(['owner'], 'return.disposition')).toBe(false)
   })
   it('cashier cannot export Rx, adjust stock or manage users', () => {
     const p = permissionsForRoles(['cashier'])
