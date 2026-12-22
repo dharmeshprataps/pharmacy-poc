@@ -13,6 +13,7 @@ This is process tooling — no application code or app architecture lives here
 | [ROLES.md](ROLES.md) | Who does what: conductor, coder, reviewer, architect; model routing (`deepseek-account/deepseek-flash`, low/low/low/high); spawn rules |
 | [LOOP.md](LOOP.md) | Executable per-round loop: pick → assign → build → review → architecture (on request) → screenshot approval → gate → merge → complete → report |
 | [GITHUB-WORKFLOW.md](GITHUB-WORKFLOW.md) | Single-account evidence gate, markers, labels, PR policy, CI, auto-merge workflow, failure handling, BLOCK-001 |
+| [WINDOWS-TESTING.md](WINDOWS-TESTING.md) | Windows x64 CI is default, local UTM VM is stopped after a host restart; device verification and safe access on user request |
 | [SCREEN-APPROVAL.md](SCREEN-APPROVAL.md) | Screenshot manifest + per-screen conductor approval: hashes, routes, viewports, exact head, decisions, timestamps |
 | [LABELS.md](LABELS.md) | Issue `status:*` and PR evidence label taxonomy + lifecycle |
 | [BLOCKERS.md](BLOCKERS.md) | `BLOCK-001` (resolved) and the blocker/incident protocol |
@@ -22,26 +23,29 @@ This is process tooling — no application code or app architecture lives here
 | [labels.json](labels.json) | Machine-readable label taxonomy (`agent-labels.mjs ensure`) |
 | [screens/](screens/README.md) | Manifest/approval/registry schemas, illustrative example (not evidence), durable registry |
 
-## Current state (post-merge acceptance audit, 22 Dec 2026)
+## Current state (post-merge acceptance audit refresh, 22 Dec 2026)
 
 - **88 issues** from [ISSUE_INDEX.md](../../ISSUE_INDEX.md) with dependency IDs;
-  `board.next = [71, 76, 79]` (SYS-01, SYS-06, SYS-09). After the post-merge
-  audit: **1 Done (INV-05 #14) · 61 In Progress · 26 Todo**; the other audited
-  issues remain In Progress/Todo with per-issue reasons — see
-  [audits/2026-12-22-post-merge.md](audits/2026-12-22-post-merge.md).
+  `board.next = [71, 79]` (SYS-01, SYS-09; SYS-06 #76 is now Done). After the
+  refresh at main `f5b964e`: **6 Done (INV-05 #14, SYS-06 #76, PUR-04 #37,
+  PUR-07 #40, RX-02 #30, RX-04 #32) · 56 In Progress · 26 Todo**. The other
+  audited issues remain In Progress/Todo with per-issue reasons — see
+  [audits/2026-12-22-post-merge-refresh.md](audits/2026-12-22-post-merge-refresh.md).
 - **GitHub Project sync active (BLOCK-001 resolved):** the user granted the
   `project` scope; the Project is readable/writable. `board.json.projectSync`
   is `active`/`updated: true`; the post-merge audit read all 88 items and wrote
   Project Statuses. Issue labels + `board.json` remain the durable mirror;
   **never claim a GitHub Project update without an actual verified write**.
   See [BLOCKERS.md](BLOCKERS.md).
-- Merged at the audit snapshot `71f2e7c`: agent-ops #90/#97, foundation #89,
-  catalog/inventory #91, ops #92, UI phase 1 #94. After that snapshot #98
-  (Android scanner + Windows packaging) and #95 (purchasing/OCR) merged
-  (18:02:55Z / 18:04:57Z) → current main `35015ae`; both are **not covered by
-  this audit** (queued for the next audit pass). In review: #93 finance,
-  #96 sales/Rx. Operational UI screens are the next phase (UI phase 1 uses
-  honest placeholders).
+- **All code slices are merged** on main `f5b964e` (= code `cc1bee1` + docs-only
+  `f5b964e`): agent-ops #90/#97/#99, foundation #89, catalog/inventory #91,
+  ops #92, finance #93, UI phase 1 #94, purchasing/OCR #95, sales/Rx #96,
+  platform #98. The only open PR is #100 `chore/demo-docs` (demo launcher +
+  README). **UI phase 2** operational screens (catalogue, inventory, customers,
+  reorder, expiry) are in progress on `feat/ui-operations` with **no PR yet**;
+  the operational UI is still the phase-1 placeholder state. Hardware/benchmark
+  gaps remain (real Windows/phone, physical printer/scanner, 25k P95, low-end
+  4 GB/HHD).
 - Under user-delegated merge authority the **reviewer** owns merge after
   acceptance; the conductor approves screenshots and may precheck the gate but
   does not merge by default.

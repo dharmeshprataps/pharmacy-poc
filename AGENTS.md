@@ -15,6 +15,10 @@ Read README.md, pharmacy-poc-requirements.md and the GitHub issue before impleme
 - Record reproducible test commands, outputs, fixtures and any unmet acceptance criteria in the PR. Include actual Windows/Android hardware evidence when an issue requires it. A test on another platform cannot establish compatibility. Mark a requirement complete once mandatory acceptance conditions pass.
 - Keep changes focused. Follow the existing project conventions once implementation begins. Preserve unrelated product scope.
 
+## Windows test environment
+
+Read [docs/agent-ops/WINDOWS-TESTING.md](docs/agent-ops/WINDOWS-TESTING.md) before planning Windows tests. The existing Windows ARM UTM guest is on One Touch but the user reported the Mac unexpectedly restarted while the 6 GiB guest was active. **Keep it stopped and use GitHub Actions Windows x64 CI by default.** Start or resume the VM only for a specific user-approved interactive test. No automated UTM access is verified. Real low-end Windows hardware and real Android phone acceptance criteria remain pending where not demonstrated. Continue independent coding/test work without the local VM.
+
 ## GitHub workflow
 
 Use issue titles with requirement IDs to locate work, and reference the issue in the branch/PR. `gh issue view <number>` shows the full specification. Check that prerequisites have suitable implementations. Use the issue Definition of Done as a completion checklist. Update the requirements or issue when a product decision changes, and preserve traceability across IDs.
