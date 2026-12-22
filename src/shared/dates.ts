@@ -43,9 +43,16 @@ export function normalizeExpiry(input: string, precision: 'day' | 'month' = 'day
     if (!isIsoDate(raw)) throw new Error('Expiry must be a real ISO date (YYYY-MM-DD)')
     return raw
   }
+  // A full date supplied with month precision (for example a value already
+  // normalized by an import/purchase draft) is still interpreted as the
+  // conservative month end; month labels accept YYYY-MM or MM/YYYY.
+  if (isIsoDate(raw)) {
+    const [year, month] = raw.split('-').map(Number)
+    return monthEnd(year, month)
+  }
   let m = /^(\d{4})-(\d{2})$/.exec(raw)
   if (!m) m = /^(\d{2})\/(\d{4})$/.exec(raw)
-  if (!m) throw new Error('Month expiry must be YYYY-MM or MM/YYYY')
+  if (!m) throw new Error('Month expiry must be YYYY-MM, MM/YYYY or a real ISO date')
   const year = m[1].length === 4 ? Number(m[1]) : Number(m[2])
   const month = m[1].length === 4 ? Number(m[2]) : Number(m[1])
   if (month < 1 || month > 12) throw new Error('Invalid expiry month')
