@@ -203,22 +203,32 @@ export default function SetupPage({ onCompleted }: SetupPageProps) {
           <BrandMark size={40} />
           <span className="auth-wordmark">Pharmacy POC</span>
         </div>
-        <div className="setup-aside-body">
-          <div className="eyebrow eyebrow-light">First-run setup</div>
-          <h1>Let’s get your workspace ready.</h1>
-          <p>It takes about two minutes. Everything you enter is stored locally on this PC and can be changed later in Settings.</p>
-        </div>
-        <ol className="setup-steps" aria-label="Setup progress">
-          {STEPS.map((item, index) => (
-            <li key={item.label} className={`setup-step ${index === step ? 'setup-step-active' : ''} ${index < step ? 'setup-step-done' : ''}`}>
-              <span className="setup-step-num">{index < step ? <Icon name="check" size={15} /> : index + 1}</span>
-              <div>
-                <strong>{item.label}</strong>
-                <span>{item.hint}</span>
-              </div>
-            </li>
-          ))}
-        </ol>
+        {showRestore ? (
+          <div className="setup-aside-body">
+            <div className="eyebrow eyebrow-light">Restore from backup</div>
+            <h1>Bring your pharmacy data back.</h1>
+            <p>Verify the encrypted backup from your other PC, then restart to apply it. Accounts, invoices, stock, ledger balances and protected Rx attachments come back together.</p>
+          </div>
+        ) : (
+          <>
+            <div className="setup-aside-body">
+              <div className="eyebrow eyebrow-light">First-run setup</div>
+              <h1>Let’s get your workspace ready.</h1>
+              <p>It takes about two minutes. Everything you enter is stored locally on this PC and can be changed later in Settings.</p>
+            </div>
+            <ol className="setup-steps" aria-label="Setup progress">
+              {STEPS.map((item, index) => (
+                <li key={item.label} className={`setup-step ${index === step ? 'setup-step-active' : ''} ${index < step ? 'setup-step-done' : ''}`}>
+                  <span className="setup-step-num">{index < step ? <Icon name="check" size={15} /> : index + 1}</span>
+                  <div>
+                    <strong>{item.label}</strong>
+                    <span>{item.hint}</span>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </>
+        )}
         <div className="setup-aside-foot">
           <Icon name="shield" size={16} />
           <span>Offline setup · Local accounts · No remote sign-in</span>

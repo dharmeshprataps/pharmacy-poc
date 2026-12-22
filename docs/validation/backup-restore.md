@@ -23,7 +23,7 @@ Operator guide: [docs/operations/BACKUP-RESTORE.md](../operations/BACKUP-RESTORE
 | Build | `npm run build` | Vite client + `dist/server.mjs` built |
 | Playwright (full) | `PHARMACY_E2E_PORT=4333 npx playwright test` | **67 passed** (65 before this PR; +2 in `tests/e2e/ui-backup.spec.ts`) |
 | Playwright (backup) | `PHARMACY_E2E_PORT=4331 npx playwright test tests/e2e/ui-backup.spec.ts` | **2 passed** |
-| Screenshot capture | `node scripts/capture-ui-backup.mjs …` + `node scripts/agent-screens.mjs manifest --pr <N>` | 14 real captures, manifest in `docs/agent-ops/screens/pr-<N>`; conductor approval pending |
+| Screenshot capture | `node scripts/capture-ui-backup.mjs …` + `node scripts/agent-screens.mjs manifest --pr <N>` | 16 real captures, manifest in `docs/agent-ops/screens/pr-117`; conductor approval pending |
 
 Environment note: one `npm test` run while several agents were running Playwright/other suites
 in parallel showed 4 unrelated failures in existing ledger/purchasing specs (`Parse Error` /
@@ -70,7 +70,7 @@ real multi-year dataset. Those remain pending owner acceptance (see operator gui
 ## Screenshots
 
 Real captures from the built app at 1366×768 (plus one 1024×768), synthetic data, external
-destination on the attached “One Touch” volume: `docs/agent-ops/screens/pr-<N>/` with
+destination on the attached “One Touch” volume: `docs/agent-ops/screens/pr-117/` with
 `screens.json` / generated `manifest.json`. The conductor approves each screen; this PR
 does **not** self-approve. The capture command is the `evidence` field of each screen.
 

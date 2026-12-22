@@ -111,7 +111,7 @@ try {
   await shot(page, {
     id: 'backup-empty-1366',
     title: 'Settings → Backup & restore — initial owner state: no passphrase, no destination and no verified backup',
-    route: '/settings (Backup & restore tab)',
+    route: '/settings',
     notes:
       syntheticNote +
       ' First owner view of the new SYS-14 panel: health cards show “No verified backup yet” / “Passphrase not set” / schedule off, the warning list explains that no verified backup exists yet and what to do, and “Back up now” is disabled until a passphrase and destination are set. The back up / passphrase / schedule / restore sections follow below.',
@@ -134,7 +134,7 @@ try {
   await shot(page, {
     id: 'backup-configured-1366',
     title: 'Backup passphrase configured and external destination + daily 23:59 schedule saved (owner only)',
-    route: '/settings (Backup & restore tab)',
+    route: '/settings',
     notes:
       syntheticNote +
       ' After setting the passphrase, the derived-key state shows “Passphrase configured” and notes that a scrypt-derived key is kept locally for unattended backups while the passphrase itself is never stored. Destination is the external “One Touch” volume (different device from the data directory), keep 5 dated backups, daily at 23:59. The schedule card shows the next daily run; no backup has been taken yet.',
@@ -151,7 +151,7 @@ try {
   await shot(page, {
     id: 'backup-failed-warning-1366',
     title: 'Failed backup to an unavailable destination — recorded failure, LAST_BACKUP_FAILED warning and actionable hint',
-    route: '/settings (Backup & restore tab)',
+    route: '/settings',
     notes:
       syntheticNote +
       ' The destination was pointed at a path blocked by a regular file (simulating an unavailable/read-only backup drive). “Back up now” fails safely with DESTINATION_UNAVAILABLE, no archive is written, the failed run is recorded, and the health area shows the error plus the warning “The last backup attempt failed …” with the recovery action (connect the drive or choose a writable folder). This is the UI display of last failure required by SYS-14. No data was lost or changed.',
@@ -168,7 +168,7 @@ try {
   await shot(page, {
     id: 'backup-success-1366',
     title: 'Verified encrypted backup succeeded — last success shown, health good, last failure still visible for audit',
-    route: '/settings (Backup & restore tab)',
+    route: '/settings',
     notes:
       syntheticNote +
       ' A manual backup was created to the external volume: SQLite VACUUM INTO snapshot + attachment key + encrypted Rx attachment + config, AES-256-GCM encrypted, written and verified by decrypting it again. Health now shows the last successful backup (manual, verified, dated filename), the passphrase is configured, the daily 23:59 schedule is active, and the earlier failed attempt remains visible as “Last failure” while the active warning list is clear. The archive path is under the external “One Touch” volume; the destination is on a different device from the data directory.',
@@ -180,7 +180,7 @@ try {
   await shot(page, {
     id: 'backup-runs-1366',
     title: 'Backup history — verified manual archive on the external drive plus the earlier failed run',
-    route: '/settings (Backup & restore tab)',
+    route: '/settings',
     notes:
       syntheticNote +
       ' The “Back up now” and run-history section: the verified run shows size, status pill and the full external archive path; the earlier refused destination is listed as Failed with its error code/message. Retention (keep 5) applies only to dated backup archives; unrelated files are never deleted.',
@@ -200,7 +200,7 @@ try {
   await shot(page, {
     id: 'backup-restore-summary-1366',
     title: 'Guided restore — archive verified and decrypted, reconciliation summary shown before anything is activated',
-    route: '/settings (Backup & restore tab)',
+    route: '/settings',
     notes:
       syntheticNote +
       ' After “Verify backup”, the archive is decrypted and checked: manifest counts/aggregates match the snapshot, SQLite integrity and foreign keys pass, stock is non-negative, invoice totals reconcile, the active owner exists and the 1 Rx attachment is decrypted & checksummed. The summary shows store, lots, posted invoices, invoice total, customer/supplier ledger balances, users and protected attachments, the disk-space precheck and the table-count delta against the current database. Nothing has been activated yet; this screen was taken after the archive was verified.',
@@ -212,7 +212,7 @@ try {
   await shot(page, {
     id: 'backup-restore-confirm-1366',
     title: 'Guided restore — explicit RESTORE confirmation enables staging; warning explains replacement and automatic rollback',
-    route: '/settings (Backup & restore tab)',
+    route: '/settings',
     notes:
       syntheticNote +
       ' The confirmation section: typing RESTORE enables “Stage restore and restart”. The warning explains that the current database, settings, users and Rx attachments will be replaced, that a pre-restore safety backup is created automatically, and that a failed startup restore rolls back to the previous data. The button stays disabled until the typed confirmation matches.',
@@ -226,7 +226,7 @@ try {
   await shot(page, {
     id: 'backup-restart-required-1366',
     title: 'Restore staged (not yet applied) — restart guidance, restore ID and pre-restore safety backup path',
-    route: '/settings (Backup & restore tab)',
+    route: '/settings',
     notes:
       syntheticNote +
       ' Activation re-verified the archive, created an encrypted pre-restore safety backup on the data volume, staged the restored database + attachment key + files under the data directory and wrote restore-pending.json; the live database is untouched until the app restarts. The screen shows the staged restore ID, pre-restore safety backup path and restart guidance. The pending-restore banner above also shows the staged state and offers “Cancel staged restore”.',
@@ -240,7 +240,7 @@ try {
   await shot(page, {
     id: 'backup-restore-cancelled-1366',
     title: 'Staged restore cancelled before restart — current data unchanged, pending banner removed',
-    route: '/settings (Backup & restore tab)',
+    route: '/settings',
     notes:
       syntheticNote +
       ' Owner cancelled the staged restore before restarting: restore-pending.json and the staging folder were removed, the pending banner disappeared and the success notice confirms the current data is unchanged. No restart is needed; the previous backup and the safety backup remain on disk.',
@@ -253,7 +253,7 @@ try {
   await shot(page, {
     id: 'backup-success-1024',
     title: 'Backup & restore at the 1024×768 target viewport — no horizontal overflow',
-    route: '/settings (Backup & restore tab)',
+    route: '/settings',
     viewport: '1024x768',
     notes: syntheticNote + ' The same owner panel at 1024×768; status cards stack to one column via the responsive rule and the page has no horizontal overflow.',
   })
@@ -283,13 +283,13 @@ try {
   const freshContext = await browser.newContext({ viewport: { width: 1366, height: 768 } })
   const freshPage = await freshContext.newPage()
   freshPage.on('pageerror', (error) => console.error('PAGEERROR fresh', error.message))
-  await freshPage.goto(`${freshBase}/`, { waitUntil: 'networkidle' })
+  await freshPage.goto(`${freshBase}/setup`, { waitUntil: 'networkidle' })
   await freshPage.getByRole('heading', { name: /Let’s get your workspace ready/ }).waitFor()
   await freshPage.getByTestId('setup-restore-entry').scrollIntoViewIfNeeded()
   await shot(freshPage, {
     id: 'setup-restore-entry-1366',
     title: 'Fresh installation Setup — “Restore from a backup instead” entry for a clean PC',
-    route: '/ (first-run Setup)',
+    route: '/setup',
     notes: syntheticNote + ' An empty installation (no store, no users) showing the new Setup entry for guided restore from an encrypted backup. Store creation remains available; the restore path is an explicit alternative.',
   })
 
@@ -299,7 +299,7 @@ try {
   await shot(freshPage, {
     id: 'setup-fresh-restore-1366',
     title: 'Fresh installation — guided restore form: archive path + backup passphrase, nothing activated yet',
-    route: '/ (first-run Setup → restore)',
+    route: '/setup',
     notes: syntheticNote + ' The first-run restore form explains that this is a fresh-installation-only path, that the accounts from the backup become the sign-in accounts, and that the passphrase is required and never stored. Archive path and passphrase are the only inputs.',
   })
 
@@ -311,7 +311,7 @@ try {
   await shot(freshPage, {
     id: 'setup-fresh-restore-invalid-1366',
     title: 'Fresh installation — wrong passphrase is rejected; archive is not activated',
-    route: '/ (first-run Setup → restore)',
+    route: '/setup',
     notes: syntheticNote + ' A wrong passphrase on the fresh-installation restore form is rejected with a clear “passphrase is incorrect, or the backup archive is damaged” message; no summary, token or staging is created and the empty installation remains untouched.',
   })
 
@@ -324,7 +324,7 @@ try {
   await shot(freshPage, {
     id: 'setup-fresh-restore-summary-1366',
     title: 'Fresh installation — verified archive summary before activation (fresh-installation mode, no existing data)',
-    route: '/ (first-run Setup → restore)',
+    route: '/setup',
     notes: syntheticNote + ' The fresh-installation preflight decrypts and reconciles the archive: the same store, lots, invoices, ledger balances, users and Rx attachment are shown, with no “replace current data” delta because this installation is empty. Disk-space precheck passed; the reconciliation checks all pass. Nothing is activated until the explicit confirmation.',
   })
 
@@ -336,7 +336,7 @@ try {
   await shot(freshPage, {
     id: 'setup-fresh-restore-restart-1366',
     title: 'Fresh installation — restore staged from verified archive; restart applies the backup before the database opens',
-    route: '/ (first-run Setup → restore)',
+    route: '/setup',
     notes: syntheticNote + ' The fresh-installation restore was verified again, staged and marked pending. The screen tells the owner that the current (empty) installation has not been replaced yet, to close the window and start the app again, and that the accounts from the backup become the sign-in accounts. On the next start the staged database is swapped in atomically and reconciled against the manifest (covered by integration tests).',
   })
   await freshContext.close()
