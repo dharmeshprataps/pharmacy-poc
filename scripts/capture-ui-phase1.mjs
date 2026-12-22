@@ -7,7 +7,7 @@
 // The script detects a first-run (unseeded) workspace and captures the setup
 // wizard; on a seeded demo workspace it captures sign-in, overview, settings
 // tabs, lock state, module placeholders and 1024px checks. It never contains
-// demo credentials in the UI; the seed accounts are documented in README.md.
+// demo credentials in the UI; the synthetic seed accounts are documented in README.md.
 import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -121,7 +121,29 @@ try {
       await page.getByRole('heading', { name: title, exact: true }).waitFor()
       await shot(page, `module-${slug}-1366.png`)
     }
+
+    // Route-guard state: an unknown workspace route inside the signed-in shell.
+    await page.goto(`${base}/this-page-does-not-exist`, { waitUntil: 'networkidle' })
+    await page.getByRole('heading', { name: 'That page is not part of this workspace' }).waitFor()
+    await shot(page, 'not-found-1366.png')
     await context.close()
+
+    // Least-privilege state: a cashier is refused a restricted route and sees settings read-only.
+    const cashier = await newPage(1366, 768)
+    await cashier.page.goto(`${base}/login`, { waitUntil: 'networkidle' })
+    await cashier.page.getByRole('heading', { name: 'Welcome back' }).waitFor()
+    await cashier.page.locator('input[name="username"]').fill('cashier')
+    await cashier.page.locator('input[name="password"]').fill('Cashier#2026')
+    await cashier.page.getByRole('button', { name: /Sign in to workspace/ }).click()
+    await cashier.page.getByRole('heading', { name: /Good (morning|afternoon|evening), Demo\./ }).waitFor()
+    await cashier.page.goto(`${base}/prescriptions`, { waitUntil: 'networkidle' })
+    await cashier.page.getByRole('heading', { name: 'This area is not available for your role' }).waitFor()
+    await shot(cashier.page, 'permission-required-1366.png')
+    await cashier.page.goto(`${base}/settings`, { waitUntil: 'networkidle' })
+    await cashier.page.getByRole('heading', { name: 'Settings', exact: true }).waitFor()
+    await cashier.page.getByText('Read-only view').waitFor()
+    await shot(cashier.page, 'settings-readonly-1366.png')
+    await cashier.context.close()
 
     const small = await newPage(1024, 768)
     await small.page.goto(`${base}/login`, { waitUntil: 'networkidle' })
