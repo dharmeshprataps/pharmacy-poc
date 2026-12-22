@@ -43,7 +43,7 @@ import type { Actor, ServiceContext } from '../context'
 import { assertPermission } from '../context'
 import { AppError, badRequest, conflict, notFound, unprocessable } from '../../shared/errors'
 import type { Permission } from '../../shared/permissions'
-import { saveAttachment } from './attachments'
+import { getAttachmentMeta, readAttachmentBytes, saveAttachment, type AttachmentMeta } from './attachments'
 import {
   createPurchaseDraft,
   matchProductForSupplier,
@@ -917,6 +917,7 @@ export function contextForDevice(db: Db, now: () => Date, requestId: string, dat
 
 function publicScanSummary(row: OcrScanRow, parsed: ParsedOcrScan | null, issues: ValidationIssue[], includePayloadMeta: boolean): Record<string, unknown> {
   const meta = includePayloadMeta ? fromJson<NormalizedScanPayload | null>(row.payload_json, null) : null
+  const review = includePayloadMeta && meta ? (meta as unknown as { review?: unknown }).review : undefined
   return {
     id: row.id,
     scanId: row.scan_id,
@@ -942,6 +943,7 @@ function publicScanSummary(row: OcrScanRow, parsed: ParsedOcrScan | null, issues
             blockCount: meta.pages.reduce((s, p) => s + p.blocks.length, 0),
             capturedAt: meta.capturedAt,
           },
+          ...(review ? { review } : {}),
         }
       : {}),
   }
@@ -1125,6 +1127,32 @@ export function getScan(ctx: ServiceContext, idOrScanId: string): Record<string,
 // Draft creation from a parsed scan (never posts stock)
 // ---------------------------------------------------------------------------
 
+export interface ReviewedScanRowInput {
+  rowNo?: number
+  /** Explicit reviewer choice from the indexed catalogue lookup; overrides text matching. */
+  productId?: string | null
+  productText?: string | null
+  supplierCode?: string | null
+  batchNo?: string | null
+  expiryDate?: string | null
+  expiryPrecision?: 'day' | 'month'
+  qtyUnits?: number | null
+  freeUnits?: number
+  acceptedUnits?: number | null
+  rejectedUnits?: number
+  shortUnits?: number
+  unitCode?: string | null
+  ptrPaise?: number | null
+  mrpPaise?: number | null
+  taxRateBp?: number | null
+  hsn?: string | null
+  discountPaise?: number
+  /** Original OCR (or bill) line total, kept as review evidence only. */
+  sourceLineTotalPaise?: number | null
+  /** Explicit per-row field verification by the reviewer. */
+  confirmed?: boolean
+}
+
 export interface CreateDraftFromScanOverrides {
   supplierId?: string | null
   invoiceNo?: string | null
@@ -1133,6 +1161,18 @@ export interface CreateDraftFromScanOverrides {
   declaredTotalPaise?: number | null
   shippingPaise?: number
   roundoffPaise?: number
+  /** Reviewed (possibly corrected) rows. When supplied, the reviewed-row contract applies. */
+  rows?: ReviewedScanRowInput[]
+  /** Explicit confirmation that a human reviewed/verified the rows and header. */
+  reviewed?: boolean
+}
+
+export interface ScanReviewPreviewInput {
+  supplierId?: string | null
+  declaredTotalPaise?: number | null
+  shippingPaise?: number
+  roundoffPaise?: number
+  rows?: ReviewedScanRowInput[]
 }
 
 function ocrSourceFingerprint(parsed: ParsedOcrScan): string {
@@ -1153,6 +1193,378 @@ function ocrSourceFingerprint(parsed: ParsedOcrScan): string {
     })),
   }
   return `ocr:${sha256Hex(stableStringify(content))}`
+}
+
+// ---------------------------------------------------------------------------
+// Reviewed rows: source image, editable OCR row preview and verification
+// ---------------------------------------------------------------------------
+
+interface ReviewSourceRow {
+  rowNo: number
+  productId: string | null
+  productText: string
+  supplierCode: string | null
+  batchNo: string | null
+  expiryDate: string | null
+  expiryPrecision: 'day' | 'month'
+  qtyUnits: number | null
+  freeUnits: number
+  acceptedUnits: number | null
+  rejectedUnits: number
+  shortUnits: number
+  unitCode: string | null
+  ptrPaise: number | null
+  mrpPaise: number | null
+  taxRateBp: number | null
+  hsn: string | null
+  discountPaise: number
+  sourceLineTotalPaise: number | null
+  confirmed: boolean
+}
+
+function toIntOrNull(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.trunc(value) : null
+}
+
+/** Normalise raw parsed rows OR reviewer-supplied row overrides into one shape. */
+function reviewSourceRows(parsed: ParsedOcrScan, overrideRows?: ReviewedScanRowInput[]): ReviewSourceRow[] {
+  if (overrideRows) {
+    return overrideRows.map((row, index) => ({
+      rowNo: typeof row.rowNo === 'number' && Number.isFinite(row.rowNo) ? Math.trunc(row.rowNo) : index + 1,
+      productId: typeof row.productId === 'string' && row.productId.trim() !== '' ? row.productId.trim() : null,
+      productText: String(row.productText ?? '').trim(),
+      supplierCode: typeof row.supplierCode === 'string' && row.supplierCode.trim() !== '' ? row.supplierCode.trim() : null,
+      batchNo: typeof row.batchNo === 'string' && row.batchNo.trim() !== '' ? row.batchNo.trim() : null,
+      expiryDate: typeof row.expiryDate === 'string' && row.expiryDate.trim() !== '' ? row.expiryDate.trim() : null,
+      expiryPrecision: row.expiryPrecision === 'month' ? 'month' : 'day',
+      qtyUnits: toIntOrNull(row.qtyUnits),
+      freeUnits: toIntOrNull(row.freeUnits) ?? 0,
+      acceptedUnits: toIntOrNull(row.acceptedUnits),
+      rejectedUnits: toIntOrNull(row.rejectedUnits) ?? 0,
+      shortUnits: toIntOrNull(row.shortUnits) ?? 0,
+      unitCode: typeof row.unitCode === 'string' && row.unitCode.trim() !== '' ? row.unitCode.trim() : null,
+      ptrPaise: toIntOrNull(row.ptrPaise),
+      mrpPaise: toIntOrNull(row.mrpPaise),
+      taxRateBp: toIntOrNull(row.taxRateBp),
+      hsn: typeof row.hsn === 'string' && row.hsn.trim() !== '' ? row.hsn.trim() : null,
+      discountPaise: toIntOrNull(row.discountPaise) ?? 0,
+      sourceLineTotalPaise: toIntOrNull(row.sourceLineTotalPaise),
+      confirmed: row.confirmed === true,
+    }))
+  }
+  return parsed.rows.map((row) => ({
+    rowNo: row.rowNo,
+    productId: null,
+    productText: row.productText,
+    supplierCode: row.supplierCode ?? null,
+    batchNo: row.batchNo ?? null,
+    expiryDate: row.expiryDate ?? null,
+    expiryPrecision: row.expiryPrecision === 'month' ? 'month' : 'day',
+    qtyUnits: row.qtyUnits ?? null,
+    freeUnits: row.freeUnits ?? 0,
+    acceptedUnits: null,
+    rejectedUnits: 0,
+    shortUnits: 0,
+    unitCode: null,
+    ptrPaise: row.ptrPaise ?? null,
+    mrpPaise: row.mrpPaise ?? null,
+    taxRateBp: row.taxRateBp ?? null,
+    hsn: row.hsn ?? null,
+    discountPaise: row.discountPaise ?? 0,
+    sourceLineTotalPaise: row.lineTotalPaise ?? null,
+    confirmed: false,
+  }))
+}
+
+function defaultPurchaseUnitCode(db: Db, productId: string): string | null {
+  const units = db
+    .prepare('SELECT code, factor_to_base, is_default_purchase FROM product_units WHERE product_id = ? ORDER BY factor_to_base, code')
+    .all(productId) as Array<{ code: string; factor_to_base: number; is_default_purchase: number }>
+  return units.find((u) => u.is_default_purchase === 1)?.code ?? units.find((u) => u.factor_to_base === 1)?.code ?? units[0]?.code ?? null
+}
+
+interface ResolvedReviewRow {
+  source: ReviewSourceRow
+  outcome: 'matched' | 'ambiguous' | 'unmatched'
+  productId: string | null
+  productName: string | null
+  skuCode: string | null
+  unitCode: string | null
+  matchedBy: string | null
+  candidates: Array<{ productId: string; name: string; skuCode: string; unitCode?: string | null }>
+  computedLineTotalPaise: number
+}
+
+/** Shared mapping + review-total arithmetic for preview and reviewed draft creation. */
+function resolveReviewRows(db: Db, storeId: string, supplierId: string | null, rows: ReviewSourceRow[]): { rows: ResolvedReviewRow[]; issues: ValidationIssue[] } {
+  const issues: ValidationIssue[] = []
+  const resolved: ResolvedReviewRow[] = []
+  for (const [index, row] of rows.entries()) {
+    const rowNo = Number.isFinite(row.rowNo) ? row.rowNo : index + 1
+    let productId: string | null = null
+    let productName: string | null = null
+    let skuCode: string | null = null
+    let matchedBy: string | null = null
+    let candidates: ResolvedReviewRow['candidates'] = []
+    let outcome: ResolvedReviewRow['outcome'] = 'unmatched'
+
+    if (row.productId) {
+      const picked = db.prepare('SELECT id, name, sku_code, status FROM products WHERE id = ? AND store_id = ?').get(row.productId, storeId) as
+        | { id: string; name: string; sku_code: string; status: string }
+        | undefined
+      if (!picked) {
+        issues.push({ code: 'PRODUCT_NOT_FOUND', message: 'The selected catalogue product does not exist in this store', rowNo, scope: 'line', field: 'productId' })
+      } else {
+        productId = picked.id
+        productName = picked.name
+        skuCode = picked.sku_code
+        matchedBy = 'reviewer'
+        outcome = 'matched'
+        if (picked.status !== 'active') {
+          issues.push({ code: 'PRODUCT_ARCHIVED', message: `Product "${picked.name}" is archived and cannot be received`, rowNo, scope: 'line', field: 'productId' })
+        }
+      }
+    } else {
+      const match = matchProductForSupplier(db, storeId, supplierId, row.productText || null, row.supplierCode)
+      candidates = match.candidates
+      if (match.productId) {
+        productId = match.productId
+        matchedBy = match.matchedBy
+        outcome = 'matched'
+        const picked = db.prepare('SELECT id, name, sku_code, status FROM products WHERE id = ? AND store_id = ?').get(productId, storeId) as
+          | { id: string; name: string; sku_code: string; status: string }
+          | undefined
+        productName = picked?.name ?? null
+        skuCode = picked?.sku_code ?? null
+        if (picked && picked.status !== 'active') {
+          issues.push({ code: 'PRODUCT_ARCHIVED', message: `Product "${picked.name}" is archived and cannot be received`, rowNo, scope: 'line', field: 'productId' })
+        }
+      } else if (candidates.length > 1) {
+        outcome = 'ambiguous'
+        issues.push({
+          code: 'PRODUCT_AMBIGUOUS',
+          message: `"${row.productText}" matches ${candidates.length} catalogue products; choose one on the draft line`,
+          rowNo,
+          scope: 'line',
+          field: 'productId',
+          candidates,
+        })
+      } else {
+        outcome = 'unmatched'
+        issues.push({
+          code: 'PRODUCT_UNMATCHED',
+          message: `"${row.productText}" was not matched to a catalogue product or approved supplier mapping; map it before posting`,
+          rowNo,
+          scope: 'line',
+          field: 'productId',
+          productText: row.productText,
+        })
+      }
+    }
+
+    let unitCode: string | null = row.unitCode
+    if (!unitCode && productId) unitCode = defaultPurchaseUnitCode(db, productId)
+    if (!unitCode && candidates[0]?.unitCode) unitCode = candidates[0].unitCode
+
+    const qty = row.qtyUnits ?? 0
+    const ptr = row.ptrPaise ?? 0
+    const discount = row.discountPaise ?? 0
+    const taxable = Math.max(0, ptr * qty - discount)
+    const rate = row.taxRateBp ?? 0
+    const tax = taxable > 0 && rate > 0 ? Math.floor((taxable * rate + 5000) / 10000) : 0
+
+    resolved.push({
+      source: { ...row, rowNo },
+      outcome,
+      productId,
+      productName,
+      skuCode,
+      unitCode,
+      matchedBy,
+      candidates,
+      computedLineTotalPaise: taxable + tax,
+    })
+  }
+  return { rows: resolved, issues }
+}
+
+function ocrReviewedFingerprint(invoiceNo: string, invoiceDate: string, declaredTotalPaise: number | null | undefined, rows: ResolvedReviewRow[]): string {
+  const content = {
+    invoiceNo,
+    invoiceDate,
+    declaredTotalPaise: declaredTotalPaise ?? null,
+    rows: rows.map((row) => ({
+      productId: row.productId,
+      productText: row.source.productText,
+      batchNo: row.source.batchNo,
+      expiryDate: row.source.expiryDate,
+      qtyUnits: row.source.qtyUnits,
+      freeUnits: row.source.freeUnits,
+      ptrPaise: row.source.ptrPaise,
+      mrpPaise: row.source.mrpPaise,
+      taxRateBp: row.source.taxRateBp,
+      lineTotalPaise: row.computedLineTotalPaise,
+    })),
+  }
+  return `ocr:${sha256Hex(stableStringify(content))}`
+}
+
+interface ReviewSupplierResult {
+  supplier: { id: string; code: string; name: string; active: number } | null
+  issue: ValidationIssue | null
+  candidates?: Array<{ id: string; code: string; name: string }>
+}
+
+/** Supplier resolution for review preview (mirrors create-draft, but returns an issue instead of throwing). */
+function resolveReviewSupplier(db: Db, storeId: string, scan: OcrScanRow, parsed: ParsedOcrScan, supplierId: string | null | undefined): ReviewSupplierResult {
+  if (supplierId && supplierId.trim() !== '') {
+    const supplier = db.prepare('SELECT id, code, name, active FROM suppliers WHERE id = ? AND store_id = ?').get(supplierId.trim(), storeId) as
+      | { id: string; code: string; name: string; active: number }
+      | undefined
+    if (!supplier) {
+      return { supplier: null, issue: { code: 'SUPPLIER_NOT_FOUND', message: 'Select a supplier recorded in the supplier master', scope: 'header', field: 'supplierId' } }
+    }
+    if (!supplier.active) {
+      return { supplier, issue: { code: 'SUPPLIER_ARCHIVED', message: `Supplier ${supplier.name} is archived. Reactivate it before receiving new purchases.`, scope: 'header', field: 'supplierId', supplierId: supplier.id } }
+    }
+    return { supplier, issue: null }
+  }
+  const names = [parsed.supplierName, scan.supplier_guess]
+    .filter((n): n is string => typeof n === 'string' && n.trim() !== '')
+    .map((n) => normalizeProductText(n))
+  const all = db.prepare('SELECT id, code, name, active FROM suppliers WHERE store_id = ?').all(storeId) as unknown as Array<{ id: string; code: string; name: string; active: number }>
+  const matches: typeof all = []
+  for (const n of names) {
+    for (const s of all) {
+      if ((normalizeProductText(s.name) === n || normalizeProductText(s.code) === n) && !matches.some((m) => m.id === s.id)) matches.push(s)
+    }
+  }
+  if (matches.length === 0) {
+    return {
+      supplier: null,
+      issue: {
+        code: 'SUPPLIER_UNMATCHED',
+        message: 'The supplier named in the scan is not in the supplier master; choose a supplier to create the draft',
+        scope: 'header',
+        field: 'supplierId',
+        supplierName: parsed.supplierName ?? scan.supplier_guess ?? null,
+      },
+    }
+  }
+  if (matches.length > 1) {
+    return {
+      supplier: null,
+      issue: {
+        code: 'SUPPLIER_AMBIGUOUS',
+        message: 'The scan supplier matches more than one supplier; choose supplierId explicitly',
+        scope: 'header',
+        field: 'supplierId',
+        candidates: matches.map((m) => ({ id: m.id, code: m.code, name: m.name })),
+      },
+      candidates: matches.map((m) => ({ id: m.id, code: m.code, name: m.name })),
+    }
+  }
+  const supplier = matches[0]
+  if (!supplier.active) {
+    return { supplier, issue: { code: 'SUPPLIER_ARCHIVED', message: `Supplier ${supplier.name} is archived. Reactivate it before receiving new purchases.`, scope: 'header', field: 'supplierId', supplierId: supplier.id } }
+  }
+  return { supplier, issue: null }
+}
+
+/**
+ * Read the original encrypted scan image for the review workspace. Permission
+ * mirrors scan detail (ocr.review or purchase.read); the read is audited and
+ * the bytes are returned with private/no-store headers. Raw base64 is never
+ * exposed in the JSON scan list/detail.
+ */
+export function readScanSourceImage(ctx: ServiceContext, idOrScanId: string): { meta: AttachmentMeta; bytes: Buffer } {
+  assertAnyPermission(ctx, ['ocr.review', 'purchase.read'])
+  const db = ctx.db
+  const row = getScanRow(db, ctx.actor.storeId, idOrScanId)
+  if (!row.source_attachment_id) throw notFound('Scan source image')
+  const meta = getAttachmentMeta(db, ctx.actor.storeId, row.source_attachment_id)
+  if (meta.kind !== 'invoice_scan') throw notFound('Scan source image')
+  const bytes = readAttachmentBytes(ctx.dataDir, meta)
+  writeAudit(db, {
+    storeId: ctx.actor.storeId,
+    actorUserId: ctx.actor.userId,
+    action: 'ocr.scan.image.read',
+    entityType: 'ocr_scan',
+    entityId: row.id,
+    metadata: { scanId: row.scan_id, attachmentId: meta.id },
+    now: ctx.now(),
+  })
+  return { meta, bytes }
+}
+
+/**
+ * Dry-run review preview: map the (possibly corrected) OCR rows through the
+ * same supplier/catalogue matching used by create-draft and compute source vs
+ * computed totals. Never writes a draft, stock or ledger row.
+ */
+export function reviewScanPreview(ctx: ServiceContext, idOrScanId: string, input: ScanReviewPreviewInput = {}): Record<string, unknown> {
+  assertAnyPermission(ctx, ['ocr.review', 'purchase.manage'])
+  const db = ctx.db
+  const storeId = ctx.actor.storeId
+  const scan = getScanRow(db, storeId, idOrScanId)
+  const parsed = fromJson<ParsedOcrScan | null>(scan.parsed_json, null)
+  if (!parsed || parsed.rows.length === 0) {
+    throw unprocessable('SCAN_NOT_PARSED', 'The scan has no parsed invoice rows to review. Enter the bill manually instead.', { scanId: scan.scan_id, status: scan.status })
+  }
+  if (scan.status === 'rejected') throw conflict('SCAN_REJECTED', 'This scan was rejected and cannot be reviewed for a draft', { scanId: scan.scan_id })
+  const rows = reviewSourceRows(parsed, input.rows)
+  if (rows.length === 0) throw unprocessable('SCAN_NOT_PARSED', 'The scan has no rows to review', { scanId: scan.scan_id })
+  const supplierResult = resolveReviewSupplier(db, storeId, scan, parsed, input.supplierId)
+  const mapping = resolveReviewRows(db, storeId, supplierResult.supplier?.id ?? null, rows)
+  const shippingPaise = Number.isInteger(input.shippingPaise) ? (input.shippingPaise as number) : 0
+  const roundoffPaise = Number.isInteger(input.roundoffPaise) ? (input.roundoffPaise as number) : 0
+  const computedTotalPaise = mapping.rows.reduce((sum, row) => sum + row.computedLineTotalPaise, 0) + shippingPaise + roundoffPaise
+  const sourceValues = rows.map((row) => row.sourceLineTotalPaise).filter((value): value is number => typeof value === 'number')
+  const sourceRowSumPaise = sourceValues.length > 0 ? sourceValues.reduce((sum, value) => sum + value, 0) : null
+  const declaredTotalPaise = input.declaredTotalPaise !== undefined ? input.declaredTotalPaise : parsed.declaredTotalPaise
+  const differencePaise = declaredTotalPaise === null || declaredTotalPaise === undefined ? null : declaredTotalPaise - computedTotalPaise
+  return {
+    scanId: scan.scan_id,
+    status: scan.status,
+    supplier: supplierResult.supplier,
+    supplierIssue: supplierResult.issue,
+    rows: mapping.rows.map((row) => ({
+      rowNo: row.source.rowNo,
+      productText: row.source.productText,
+      supplierCode: row.source.supplierCode,
+      outcome: row.outcome,
+      productId: row.productId,
+      productName: row.productName,
+      skuCode: row.skuCode,
+      unitCode: row.unitCode,
+      matchedBy: row.matchedBy,
+      candidates: row.candidates,
+      batchNo: row.source.batchNo,
+      expiryDate: row.source.expiryDate,
+      expiryPrecision: row.source.expiryPrecision,
+      qtyUnits: row.source.qtyUnits,
+      freeUnits: row.source.freeUnits,
+      acceptedUnits: row.source.acceptedUnits,
+      rejectedUnits: row.source.rejectedUnits,
+      shortUnits: row.source.shortUnits,
+      ptrPaise: row.source.ptrPaise,
+      mrpPaise: row.source.mrpPaise,
+      taxRateBp: row.source.taxRateBp,
+      hsn: row.source.hsn,
+      discountPaise: row.source.discountPaise,
+      sourceLineTotalPaise: row.source.sourceLineTotalPaise,
+      computedLineTotalPaise: row.computedLineTotalPaise,
+      confirmed: row.source.confirmed,
+    })),
+    issues: [...(supplierResult.issue ? [supplierResult.issue] : []), ...mapping.issues],
+    totals: {
+      sourceRowSumPaise,
+      declaredTotalPaise: declaredTotalPaise ?? null,
+      computedTotalPaise,
+      differencePaise,
+      lineCount: rows.length,
+    },
+  }
 }
 
 /**
@@ -1184,6 +1596,27 @@ export function createDraftFromScan(ctx: ServiceContext, idOrScanId: string, ove
         status: scan.status,
         layoutId: scan.layout_id,
       })
+    }
+
+    // Reviewed-row contract: corrected rows are only accepted with explicit
+    // human confirmation (global review flag + per-row verification). The
+    // legacy parsed-row path stays unchanged for callers without corrections.
+    const useReviewed = Array.isArray(overrides.rows)
+    if (useReviewed) {
+      if (overrides.reviewed !== true) {
+        throw unprocessable('REVIEW_CONFIRMATION_REQUIRED', 'Confirm that you reviewed the corrected OCR rows before creating a draft', { scanId: scan.scan_id })
+      }
+      const rowsInput = overrides.rows ?? []
+      if (rowsInput.length === 0) {
+        throw unprocessable('SCAN_NOT_PARSED', 'The scan has no rows to create a draft from', { scanId: scan.scan_id })
+      }
+      const unconfirmed = rowsInput
+        .map((row, index) => ({ row, rowNo: typeof row.rowNo === 'number' ? row.rowNo : index + 1 }))
+        .filter(({ row }) => row.confirmed !== true)
+        .map(({ rowNo }) => rowNo)
+      if (unconfirmed.length > 0) {
+        throw unprocessable('REVIEW_ROWS_UNCONFIRMED', 'Confirm the verified fields for every reviewed row before creating the draft', { scanId: scan.scan_id, rowNos: unconfirmed })
+      }
     }
 
     // --- supplier resolution (explicit override > parsed supplier > guess) ---
@@ -1236,89 +1669,75 @@ export function createDraftFromScan(ctx: ServiceContext, idOrScanId: string, ove
     }
     const declaredTotalPaise = overrides.declaredTotalPaise !== undefined ? overrides.declaredTotalPaise : parsed.declaredTotalPaise
 
-    // --- rows -> draft lines through approved supplier mappings/aliases ---
-    const mappingIssues: ValidationIssue[] = []
+    // --- rows -> draft lines (reviewed overrides or parsed rows through mappings) ---
+    const parsedByRowNo = new Map(parsed.rows.map((row) => [row.rowNo, row]))
+    const sourceRows = reviewSourceRows(parsed, overrides.rows)
+    const mapping = resolveReviewRows(db, storeId, supplier.id, sourceRows)
+    const mappingIssues: ValidationIssue[] = mapping.issues
     const mappedRows: Array<Record<string, unknown>> = []
-    const lines: PurchaseLineInput[] = parsed.rows.map((row) => {
-      const match = matchProductForSupplier(db, storeId, supplier!.id, row.productText, row.supplierCode ?? null)
-      const outcome = match.productId ? 'matched' : match.candidates.length > 1 ? 'ambiguous' : 'unmatched'
-      let productId = match.productId
-      let unitCode: string | null = null
-      if (productId) {
-        const mappingUnit = match.candidates[0]?.unitCode ?? null
-        if (mappingUnit) unitCode = mappingUnit
-        else {
-          const units = db.prepare('SELECT code, factor_to_base, is_default_purchase FROM product_units WHERE product_id = ? ORDER BY factor_to_base, code').all(productId) as Array<{
-            code: string
-            factor_to_base: number
-            is_default_purchase: number
-          }>
-          unitCode = units.find((u) => u.is_default_purchase === 1)?.code ?? units.find((u) => u.factor_to_base === 1)?.code ?? units[0]?.code ?? null
-        }
-      } else {
-        if (outcome === 'ambiguous') {
-          mappingIssues.push({
-            code: 'PRODUCT_AMBIGUOUS',
-            message: `"${row.productText}" matches ${match.candidates.length} catalogue products; choose one on the draft line`,
-            rowNo: row.rowNo,
-            scope: 'line',
-            field: 'productId',
-            candidates: match.candidates,
-          })
-        } else {
-          mappingIssues.push({
-            code: 'PRODUCT_UNMATCHED',
-            message: `"${row.productText}" was not matched to a catalogue product or approved supplier mapping; map it before posting`,
-            rowNo: row.rowNo,
-            scope: 'line',
-            field: 'productId',
-            productText: row.productText,
-          })
-        }
+    if (useReviewed) {
+      const unresolved = mapping.rows.filter((row) => !row.productId)
+      if (unresolved.length > 0) {
+        throw unprocessable('REVIEW_ROWS_UNRESOLVED', 'Choose a catalogue product for every unresolved OCR row before creating the draft', {
+          scanId: scan.scan_id,
+          rows: unresolved.map((row) => ({ rowNo: row.source.rowNo, productText: row.source.productText, outcome: row.outcome })),
+        })
       }
+    }
+    const lines: PurchaseLineInput[] = mapping.rows.map((resolved) => {
+      const row = resolved.source
       const qtyUnits = row.qtyUnits ?? 0
       const freeUnits = row.freeUnits ?? 0
+      const original = parsedByRowNo.get(row.rowNo)
       mappedRows.push({
         rowNo: row.rowNo,
         productText: row.productText,
-        outcome,
-        productId,
-        unitCode,
-        matchedBy: match.matchedBy,
-        candidates: match.candidates,
+        outcome: resolved.outcome,
+        productId: resolved.productId,
+        productName: resolved.productName,
+        skuCode: resolved.skuCode,
+        unitCode: resolved.unitCode,
+        matchedBy: resolved.matchedBy,
+        candidates: resolved.candidates,
         batchNo: row.batchNo,
         expiryDate: row.expiryDate,
         qtyUnits: row.qtyUnits,
         freeUnits: row.freeUnits,
         ptrPaise: row.ptrPaise,
         mrpPaise: row.mrpPaise,
+        sourceLineTotalPaise: row.sourceLineTotalPaise,
+        computedLineTotalPaise: resolved.computedLineTotalPaise,
+        confirmed: row.confirmed,
       })
       return {
-        productId,
-        productNameText: row.productText,
+        productId: resolved.productId,
+        productNameText: row.productText || resolved.productName || '',
         batchNo: row.batchNo,
         expiryDate: row.expiryDate,
         expiryPrecision: row.expiryPrecision,
         qtyUnits,
         freeUnits,
         // `acceptedUnits` counts accepted paid units; free units are added to
-        // accepted stock separately (acceptedBase + freeBase) at posting.
-        acceptedUnits: qtyUnits,
-        rejectedUnits: 0,
-        shortUnits: 0,
-        unitCode: unitCode ?? undefined,
+        // accepted stock separately (`acceptedBase + freeBase`) at posting.
+        acceptedUnits: row.acceptedUnits === null ? qtyUnits : row.acceptedUnits,
+        rejectedUnits: row.rejectedUnits,
+        shortUnits: row.shortUnits,
+        unitCode: resolved.unitCode ?? undefined,
         ptrPaise: row.ptrPaise ?? 0,
         mrpPaise: row.mrpPaise ?? 0,
-        discountPaise: row.discountPaise ?? 0,
+        discountPaise: row.discountPaise,
         taxRateBp: row.taxRateBp ?? undefined,
         hsn: row.hsn ?? undefined,
         sourceRowJson: {
           rowNo: row.rowNo,
-          outcome,
-          matchedBy: match.matchedBy,
-          candidates: match.candidates,
-          evidence: row.evidence,
-          source: row.source,
+          outcome: resolved.outcome,
+          matchedBy: resolved.matchedBy,
+          candidates: resolved.candidates,
+          sourceLineTotalPaise: row.sourceLineTotalPaise,
+          reviewed: useReviewed,
+          confirmed: row.confirmed,
+          evidence: original?.evidence,
+          source: original?.source,
         },
       }
     })
@@ -1335,23 +1754,69 @@ export function createDraftFromScan(ctx: ServiceContext, idOrScanId: string, ove
       source: scan.source_channel === 'usb' ? 'usb' : 'android_ocr',
       sourceScanId: scan.scan_id,
       sourceFilename: `scan-${scan.scan_id}`,
-      sourceFingerprint: ocrSourceFingerprint(parsed),
+      sourceFingerprint: useReviewed ? ocrReviewedFingerprint(invoiceNo, invoiceDate, declaredTotalPaise, mapping.rows) : ocrSourceFingerprint(parsed),
       lines,
     }
     // Normal purchase draft creation: applies the same validation, pack
     // conversion, totalling and audit as manual entry.
-    const detail = createPurchaseDraft(ctx, draftInput) as { purchase: { id: string } }
+    const detail = createPurchaseDraft(ctx, draftInput) as {
+      purchase: { id: string }
+      validation?: { valid: boolean; errors: ValidationIssue[]; warnings: ValidationIssue[] }
+    }
+    // A reviewed OCR draft must be valid before it is created: a reviewer's
+    // explicit confirmation cannot silently create a draft with blocking
+    // purchase errors (mismatched totals, bad expiry, missing batch, etc.).
+    // Throwing here rolls back the whole draft transaction; the client keeps
+    // its edited rows and can correct the flagged cells.
+    if (useReviewed && detail.validation && detail.validation.valid !== true) {
+      throw unprocessable('SCAN_REVIEW_INVALID', 'The reviewed rows still have purchase validation errors; correct them and review again', {
+        scanId: scan.scan_id,
+        errors: detail.validation.errors,
+        warnings: detail.validation.warnings,
+      })
+    }
     const purchaseId = detail.purchase.id
     db.prepare(
       "UPDATE ocr_scans SET status = 'draft_created', draft_purchase_id = ?, supplier_guess = ?, updated_at = ? WHERE id = ? AND store_id = ?",
     ).run(purchaseId, supplier.name, nowIso, scan.id, storeId)
+    if (useReviewed) {
+      // Preserve the verified rows + provenance beside the OCR blocks. The
+      // review snapshot is exposed on scan detail/read and never alters the
+      // parsed evidence used for dedupe.
+      const payload = fromJson<Record<string, unknown> | null>(scan.payload_json, null) ?? {}
+      payload.review = {
+        reviewedAt: nowIso,
+        reviewedBy: ctx.actor.userId,
+        confirmed: true,
+        rows: mapping.rows.map((row) => ({
+          rowNo: row.source.rowNo,
+          productId: row.productId,
+          productName: row.productName,
+          unitCode: row.unitCode,
+          outcome: row.outcome,
+          batchNo: row.source.batchNo,
+          expiryDate: row.source.expiryDate,
+          qtyUnits: row.source.qtyUnits,
+          freeUnits: row.source.freeUnits,
+          ptrPaise: row.source.ptrPaise,
+          mrpPaise: row.source.mrpPaise,
+          taxRateBp: row.source.taxRateBp,
+          hsn: row.source.hsn,
+          discountPaise: row.source.discountPaise,
+          sourceLineTotalPaise: row.source.sourceLineTotalPaise,
+          computedLineTotalPaise: row.computedLineTotalPaise,
+          confirmed: row.source.confirmed,
+        })),
+      }
+      db.prepare('UPDATE ocr_scans SET payload_json = ? WHERE id = ? AND store_id = ?').run(toJson(payload), scan.id, storeId)
+    }
     writeAudit(db, {
       storeId,
       actorUserId: ctx.actor.userId,
       action: 'ocr.scan.draft_created',
       entityType: 'ocr_scan',
       entityId: scan.id,
-      after: { scanId: scan.scan_id, purchaseId, supplierId: supplier.id, mappedRows: mappedRows.length, mappingIssues: mappingIssues.map((i) => i.code) },
+      after: { scanId: scan.scan_id, purchaseId, supplierId: supplier.id, mappedRows: mappedRows.length, mappingIssues: mappingIssues.map((i) => i.code), reviewed: useReviewed },
       now,
     })
     const updated = db.prepare('SELECT * FROM ocr_scans WHERE id = ?').get(scan.id) as unknown as OcrScanRow

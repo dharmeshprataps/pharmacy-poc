@@ -363,14 +363,19 @@ test.describe('UI supply — receiving + scanner', () => {
     await expect(scanRow).toContainText('Parsed · needs review')
     await scanRow.getByRole('button', { name: /Review/ }).click()
 
-    // --- parsed scan detail: header reconciliation, rows, confidence and evidence ---
+    // --- review workspace: source photo, editable rows, mapping status, confidence and evidence ---
     await expect(page.locator('.supply-mono-title')).toHaveText(CLEAN_OCR_ID)
-    await expect(page.getByRole('heading', { name: 'Parsed invoice rows' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Review invoice against the source' })).toBeVisible()
     await expect(page.locator('.supply-scan-row')).toHaveCount(2)
     await expect(page.locator('.supply-scan-row').first()).toContainText('Demo Para 500')
     await expect(page.locator('.supply-scan-row').first()).toContainText('Confidence 96%')
     await expect(page.getByText('Matches the declared total')).toBeVisible()
     await expect(page.getByText('DP500-A').first()).toBeVisible()
+    await expect(page.locator('.ocrw-source-img')).toBeVisible()
+    await expect(page.getByTestId('row-outcome-1')).toContainText('Matched')
+    await expect(page.getByTestId('row-outcome-2')).toContainText('Matched')
+    // Draft creation is blocked until every row is explicitly verified and the final confirmation is ticked.
+    await expect(page.getByRole('button', { name: 'Create purchase draft', exact: true })).toBeDisabled()
 
     const evidence = page.locator('.supply-evidence').first()
     await evidence.locator('summary').click()
@@ -388,9 +393,12 @@ test.describe('UI supply — receiving + scanner', () => {
     expect(rendered).not.toContain(scan.imageBase64)
     await expect(page.getByText(/not rendered on this screen/)).toBeVisible()
 
-    // --- create a draft from the parsed scan; rows map through the catalogue ---
+    // --- create a draft from the reviewed scan; rows map through the catalogue ---
     await page.locator('select[name="scanSupplierOverride"]').scrollIntoViewIfNeeded()
     await expect(page.locator('input[name="draftInvoiceNo"]')).toHaveValue('DD/2026/0042')
+    await page.getByRole('button', { name: /Confirm all reviewed rows/ }).click()
+    await page.locator('input[name="ocrConfirmReview"]').check()
+    await expect(page.getByRole('button', { name: 'Create purchase draft', exact: true })).toBeEnabled()
     await page.getByRole('button', { name: 'Create purchase draft', exact: true }).click()
     await expect(page.getByText('Purchase draft created', { exact: true })).toBeVisible()
     await expect(page.getByText(/2 of 2 row\(s\) matched a catalogue product/)).toBeVisible()
@@ -475,5 +483,424 @@ test.describe('UI supply — receiving + scanner', () => {
     } finally {
       await ownerContext.close()
     }
+  })
+
+
+  test('keyboard-driven multi-line purchase grid: Enter/Shift+Enter navigation, add/duplicate row, live source-vs-computed totals, inline error jump, save and post once', async ({ page }) => {
+    await signIn(page, 'owner', 'Owner#2026')
+    await page.goto('/receiving')
+    await expect(page.getByRole('heading', { name: 'Receive stock', exact: true })).toBeVisible()
+    await page.getByRole('button', { name: /New purchase draft/ }).first().click()
+    await expect(page.getByRole('heading', { name: 'New purchase draft' })).toBeVisible()
+
+    // Primary input autofocus: supplier select is focused on entry.
+    await expect(page.locator('#purchase-supplier')).toBeFocused()
+    const startedAt = Date.now()
+
+    // Header via keyboard: supplier -> invoice no -> invoice date.
+    await page.locator('#purchase-supplier').selectOption({ label: 'Demo Distributors (SUP-01)' })
+    await page.locator('#purchase-supplier').press('Enter')
+    await expect(page.locator('input[name="purchaseInvoiceNo"]')).toBeFocused()
+    await page.keyboard.type('KBD-001')
+    await page.keyboard.press('Enter')
+    await expect(page.locator('input[name="purchaseInvoiceDate"]')).toBeFocused()
+
+    // Line 1: indexed medicine lookup, Enter selects the match and moves to Batch.
+    await page.locator('input[name="line-0-search"]').fill('Demo Para 500')
+    await page.locator('.supply-product-result').filter({ hasText: 'Demo Para 500' }).first().waitFor()
+    await page.locator('input[name="line-0-search"]').press('Enter')
+    await expect(page.locator('input[name="line-0-batch"]')).toBeFocused()
+    await page.keyboard.type('KBD-B1')
+    await page.keyboard.press('Enter')
+    await expect(page.locator('input[name="line-0-expiry"]')).toBeFocused()
+    await page.locator('input[name="line-0-expiry"]').fill('2027-12-31')
+    await page.keyboard.press('Enter')
+    await expect(page.locator('input[name="line-0-qty"]')).toBeFocused()
+    // Prefilled/numeric cells are replaced (not appended) then Enter moves on.
+    await page.locator('input[name="line-0-qty"]').fill('2')
+    await page.keyboard.press('Enter') // free
+    await expect(page.locator('input[name="line-0-free"]')).toBeFocused()
+    await page.locator('input[name="line-0-free"]').fill('0')
+    await page.keyboard.press('Enter') // accepted (auto-synced with billed qty)
+    await expect(page.locator('input[name="line-0-accepted"]')).toBeFocused()
+    await expect(page.locator('input[name="line-0-accepted"]')).toHaveValue('2')
+    await page.keyboard.press('Enter') // rejected
+    await expect(page.locator('input[name="line-0-rejected"]')).toBeFocused()
+    await page.keyboard.press('Enter') // short
+    await expect(page.locator('input[name="line-0-short"]')).toBeFocused()
+    await page.keyboard.press('Enter') // unit
+    await expect(page.locator('select[name="line-0-unit"]')).toBeFocused()
+    await page.keyboard.press('Enter') // PTR
+    await expect(page.locator('input[name="line-0-ptr"]')).toBeFocused()
+    await page.keyboard.type('24.00')
+    await page.keyboard.press('Enter') // MRP (prefilled from the catalogue pack MRP)
+    await expect(page.locator('input[name="line-0-mrp"]')).toBeFocused()
+    await page.locator('input[name="line-0-mrp"]').fill('30.00')
+    await page.keyboard.press('Enter') // GST (prefilled 12)
+    await expect(page.locator('input[name="line-0-tax"]')).toBeFocused()
+    await page.keyboard.press('Enter') // HSN (prefilled 30049099)
+    await expect(page.locator('input[name="line-0-hsn"]')).toBeFocused()
+    await page.keyboard.press('Enter') // discount (prefilled 0.00)
+    await expect(page.locator('input[name="line-0-discount"]')).toBeFocused()
+    await page.keyboard.press('Enter') // Enter on the last cell adds a new row and focuses its medicine lookup
+    // Enter in the last cell adds a new row and focuses its medicine lookup.
+    await expect(page.locator('input[name="line-1-search"]')).toBeFocused()
+
+    // Line 2 via keyboard, then Enter at the last cell would add a third row: remove that spare row.
+    await page.keyboard.type('Demo Para 650')
+    await page.locator('.supply-product-result').filter({ hasText: 'Demo Para 650' }).first().waitFor()
+    await page.keyboard.press('Enter')
+    await expect(page.locator('input[name="line-1-batch"]')).toBeFocused()
+    await page.keyboard.type('KBD-B2')
+    await page.keyboard.press('Enter')
+    await page.locator('input[name="line-1-expiry"]').fill('2027-11-30')
+    await page.keyboard.press('Enter')
+    await page.locator('input[name="line-1-qty"]').fill('1')
+    await page.keyboard.press('Enter') // free
+    await expect(page.locator('input[name="line-1-free"]')).toBeFocused()
+    await page.locator('input[name="line-1-free"]').fill('0')
+    await page.keyboard.press('Enter') // accepted
+    await expect(page.locator('input[name="line-1-accepted"]')).toBeFocused()
+    await page.keyboard.press('Enter') // rejected
+    await expect(page.locator('input[name="line-1-rejected"]')).toBeFocused()
+    await page.keyboard.press('Enter') // short
+    await expect(page.locator('input[name="line-1-short"]')).toBeFocused()
+    await page.keyboard.press('Enter') // unit
+    await expect(page.locator('select[name="line-1-unit"]')).toBeFocused()
+    await page.keyboard.press('Enter') // PTR
+    await expect(page.locator('input[name="line-1-ptr"]')).toBeFocused()
+    await page.keyboard.type('26.00')
+    await page.keyboard.press('Enter')
+    await expect(page.locator('input[name="line-1-mrp"]')).toBeFocused()
+    await page.locator('input[name="line-1-mrp"]').fill('36.00')
+    await page.keyboard.press('Enter') // tax
+    await expect(page.locator('input[name="line-1-tax"]')).toBeFocused()
+    await page.keyboard.press('Enter') // hsn
+    await expect(page.locator('input[name="line-1-hsn"]')).toBeFocused()
+    await page.keyboard.press('Enter') // discount
+    await expect(page.locator('input[name="line-1-discount"]')).toBeFocused()
+    await page.keyboard.press('Enter') // Enter on the last cell adds row 3
+    await expect(page.locator('.pgrid tbody tr[data-line]')).toHaveCount(3)
+    await page.getByRole('button', { name: 'Remove line 3' }).click()
+    await expect(page.locator('.pgrid tbody tr[data-line]')).toHaveCount(2)
+
+    // Live computed total: line1 2*24.00 + 12% = 53.76; line2 1*26.00 + 12% = 29.12 -> 82.88.
+    const summary = page.locator('.pgrid-summary')
+    await expect(summary).toContainText('₹82.88')
+    await expect(summary).toContainText('No bill total entered')
+    await page.locator('input[name="purchaseDeclaredTotal"]').fill('80.00')
+    await expect(summary).toContainText('Difference −₹2.88 vs source')
+    await page.locator('input[name="purchaseDeclaredTotal"]').fill('82.88')
+    await expect(summary).toContainText('Source total matches computed total')
+
+    // Duplicate-row warning is advisory: duplicating line 2 repeats product+batch+expiry; nothing is blocked yet.
+    await page.getByRole('button', { name: 'Duplicate line 2' }).click()
+    await expect(page.locator('.pgrid tbody tr[data-line]')).toHaveCount(3)
+    await expect(page.locator('.pgrid-warning-summary')).toContainText('DUPLICATE_LINE')
+    await page.getByRole('button', { name: 'Remove line 3' }).click()
+    await expect(page.locator('.pgrid tbody tr[data-line]')).toHaveCount(2)
+
+    // Inline blocking error + jump-to-blocking-cell while keeping every other entry.
+    await page.locator('input[name="line-0-batch"]').fill('')
+    await page.getByRole('button', { name: 'Save purchase draft', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'New purchase draft' })).toBeVisible()
+    await expect(page.getByRole('alert', { name: 'Validation issues' })).toContainText('1 issue blocks posting')
+    await expect(page.getByRole('alert', { name: 'Validation issues' })).toContainText('BATCH_REQUIRED')
+    await expect(page.locator('input[name="line-0-batch"]')).toHaveAttribute('aria-invalid', 'true')
+    await expect(page.locator('input[name="line-0-batch"]')).toBeFocused()
+    await expect(page.locator('input[name="line-0-qty"]')).toHaveValue('2')
+    await page.keyboard.type('KBD-B1')
+    await expect(page.locator('.pgrid-issue-summary')).toHaveCount(0)
+
+    await page.getByRole('button', { name: 'Save purchase draft', exact: true }).click()
+    await expect(page.getByRole('heading', { name: /Invoice KBD-001/ })).toBeVisible()
+    await expect(page.getByText('Validation passed — ready to post')).toBeVisible()
+    await expect(page.getByText('Declared total matches')).toBeVisible()
+    await expect(page.getByText('Computed bill total').locator('..')).toContainText('₹82.88')
+    const elapsedMs = Date.now() - startedAt
+    test.info().annotations.push({ type: 'keyboard-entry', description: `2-line keyboard entry + validation completed in ${elapsedMs} ms` })
+
+    // Post once, then verify the ledger/receipt reconciliation through the API.
+    await page.getByRole('button', { name: 'Post purchase', exact: true }).click()
+    await page.getByRole('button', { name: /Yes, post purchase/ }).click()
+    await expect(page.getByText(/Purchase KBD-001 posted\./)).toBeVisible()
+    await expect(page.locator('.supply-detail-head .status-pill').first()).toHaveText('Posted')
+    await expect(page.getByRole('button', { name: 'Post purchase', exact: true })).toHaveCount(0)
+
+    const list = await apiGet(page, '/purchases?q=KBD-001')
+    expect(list.body.total).toBe(1)
+    const posted = list.body.items[0]
+    expect(posted.status).toBe('posted')
+    expect(posted.total_paise).toBe(8288)
+    const detail = await apiGet(page, `/purchases/${posted.id}`)
+    expect(detail.body.lots).toHaveLength(2)
+    expect(detail.body.lots.reduce((sum: number, lot: { received_base_qty: number }) => sum + lot.received_base_qty, 0)).toBe(30)
+    expect(detail.body.ledgerEntries.some((entry: { amount_paise: number }) => entry.amount_paise === 8288)).toBe(true)
+
+    // A repeated post attempt is rejected and cannot duplicate stock or the payable.
+    const duplicate = await apiPost(page, `/purchases/${posted.id}/post`, { idempotencyKey: 'kbd-001-second-post' })
+    expect(duplicate.status).toBe(409)
+    expect(duplicate.body.error.code).toBe('PURCHASE_ALREADY_POSTED')
+    const lotsAfter = await apiGet(page, `/purchases/${posted.id}`)
+    expect(lotsAfter.body.lots).toHaveLength(2)
+    expect(lotsAfter.body.ledgerEntries.filter((entry: { amount_paise: number }) => entry.amount_paise === 8288)).toHaveLength(1)
+  })
+
+  test('OCR review workspace: mixed correct/unmatched/unreadable rows, mapping + total filters and jump-to-error, explicit verification, reviewed draft into the edit grid, mismatch caught before a single post', async ({ page }) => {
+    await signIn(page, 'owner', 'Owner#2026')
+    await page.goto('/scanner')
+    const scan = JSON.parse(readFileSync(new URL('../fixtures/ocr/synthetic-a-photo.json', import.meta.url), 'utf8'))
+    scan.scanId = 'ocr-ux-workspace-0001'
+    const imported = await apiPost(page, '/ocr/import', scan)
+    expect(imported.status).toBe(200)
+    expect(imported.body).toMatchObject({ scanId: 'ocr-ux-workspace-0001', status: 'parsed', rowCount: 2 })
+
+    await page.getByRole('button', { name: /Refresh scans/ }).click()
+    await page.locator('.supply-scan-table tbody tr').filter({ hasText: 'ocr-ux-workspace-0001' }).getByRole('button', { name: /Review/ }).click()
+    await expect(page.getByRole('heading', { name: 'Review invoice against the source' })).toBeVisible()
+    await expect(page.getByTestId('row-outcome-1')).toContainText('Matched')
+    await expect(page.getByTestId('row-outcome-2')).toContainText('Matched')
+
+    // Source photo is loaded beside the rows from the authenticated, permissioned image endpoint.
+    const img = page.locator('.ocrw-source-img')
+    await expect(img).toBeVisible()
+    expect(await img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true)
+    expect(await noHorizontalOverflow(page)).toBe(true)
+    // Raw image bytes / base64 never appear in the JSON API.
+    const scanApi = await apiGet(page, '/ocr/scans/ocr-ux-workspace-0001')
+    expect(JSON.stringify(scanApi.body)).not.toContain('imageBase64')
+    expect(JSON.stringify(scanApi.body)).not.toContain(scan.imageBase64)
+    await expect(page.getByRole('button', { name: 'Create purchase draft', exact: true })).toBeDisabled()
+
+    // Mixed review: row 1 becomes unmatched + missing batch; row 2 gets an invalid (past) expiry.
+    await page.locator('input[name="ocrLine-1-batch"]').fill('')
+    await page.locator('input[name="ocrLine-1-product"]').fill('Totally Unknown Medicine')
+    await expect(page.getByTestId('row-outcome-1')).toContainText('Unmatched')
+    await expect(page.locator('.pgrid-issue-summary')).toContainText('PRODUCT_UNMATCHED')
+    await expect(page.locator('.pgrid-issue-summary')).toContainText('BATCH_REQUIRED')
+    await page.locator('input[name="ocrLine-2-expiry"]').fill('2026-12-01')
+    await expect(page.locator('.pgrid-issue-summary')).toContainText('EXPIRY_NOT_FUTURE')
+
+    // Textual filters: unmatched/ambiguous and needs-attention show only the problem row; all rows restores both.
+    await page.getByRole('button', { name: /Unmatched \/ ambiguous/ }).click()
+    await expect(page.locator('.ocrw-row')).toHaveCount(1)
+    await expect(page.locator('.ocrw-row').first()).toContainText('Unmatched')
+    await page.getByRole('button', { name: /Needs attention/ }).click()
+    await expect(page.locator('.ocrw-row')).toHaveCount(2)
+    await page.getByRole('button', { name: /All rows/ }).click()
+    await expect(page.locator('.ocrw-row')).toHaveCount(2)
+
+    // Jump to next issue puts focus into a flagged field without losing the other row's edits.
+    await page.getByRole('button', { name: 'Jump to next issue', exact: true }).click()
+    await expect(page.locator('.ocrw-fields input:focus, .ocrw-fields select:focus')).toHaveCount(1)
+
+    // Correct row 1 via the indexed medicine lookup (Enter picks the match) and type the batch.
+    const productInput = page.locator('input[name="ocrLine-1-product"]')
+    await productInput.fill('Demo Para 500')
+    await page.locator('.ocrw-lookup .supply-product-result').filter({ hasText: 'Demo Para 500' }).first().waitFor()
+    await productInput.press('Enter')
+    await expect(page.getByTestId('row-outcome-1')).toContainText('Matched')
+    await page.locator('input[name="ocrLine-1-batch"]').fill('DP500-A')
+    await page.locator('input[name="ocrLine-2-expiry"]').fill('2027-10-31')
+    await expect(page.getByText('EXPIRY_NOT_FUTURE')).toHaveCount(0)
+
+    // Source vs computed discrepancy: changing the declared total blocks draft creation until reconciled.
+    await page.locator('input[name="draftDeclaredTotal"]').fill('860.00')
+    await expect(page.locator('.ocrw-totals')).toContainText('Differs from the declared total')
+    await expect(page.locator('.pgrid-issue-summary')).toContainText('TOTAL_MISMATCH')
+    await page.locator('input[name="draftDeclaredTotal"]').fill('868.00')
+    await expect(page.locator('.ocrw-totals')).toContainText('Source total matches computed total')
+    await expect(page.locator('.ocrw-totals')).toContainText('₹868.00')
+
+    // Explicit verification: rows must be confirmed and the final checkbox ticked before the button enables.
+    await page.locator('input[name="ocrConfirmRow-2"]').check()
+    await expect(page.getByRole('button', { name: 'Create purchase draft', exact: true })).toBeDisabled()
+    await page.getByRole('button', { name: /Confirm all reviewed rows/ }).click()
+    await expect(page.locator('.pgrid-issue-summary')).toContainText('REVIEW_CONFIRMATION_REQUIRED')
+    await page.locator('input[name="ocrConfirmReview"]').check()
+    await expect(page.locator('.pgrid-issue-summary')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Create purchase draft', exact: true })).toBeEnabled()
+
+    // Unique invoice for this reviewed draft; header edits reset the final confirmation until ticked again.
+    await page.locator('input[name="draftInvoiceNo"]').fill('UX-OCR-0001')
+    await expect(page.locator('input[name="ocrConfirmReview"]')).not.toBeChecked()
+    await page.locator('input[name="ocrConfirmReview"]').check()
+    await page.getByRole('button', { name: 'Create purchase draft', exact: true }).click()
+    await expect(page.getByText('Purchase draft created', { exact: true })).toBeVisible()
+    await expect(page.getByText(/2 of 2 row\(s\) matched a catalogue product/)).toBeVisible()
+    await expect(page.locator('.supply-mapping-result tbody tr')).toHaveCount(2)
+    await expect(page.locator('.supply-mapping-result')).toContainText('matched')
+
+    // Draft creation never posts stock/ledger and stores the verified review snapshot with the scan.
+    const createdList = await apiGet(page, '/purchases?q=UX-OCR-0001')
+    expect(createdList.body.total).toBe(1)
+    const purchaseId = createdList.body.items[0].id
+    const createdDetail = await apiGet(page, `/purchases/${purchaseId}`)
+    expect(createdDetail.body.purchase.status).toBe('draft')
+    expect(createdDetail.body.validation.valid).toBe(true)
+    expect(createdDetail.body.lots).toHaveLength(0)
+    expect(createdDetail.body.ledgerEntries).toHaveLength(0)
+    const scanAfter = await apiGet(page, '/ocr/scans/ocr-ux-workspace-0001')
+    expect(scanAfter.body.scan.status).toBe('draft_created')
+    expect(scanAfter.body.scan.draftPurchaseId).toBe(purchaseId)
+    expect(scanAfter.body.scan.review).toMatchObject({ confirmed: true })
+    expect(scanAfter.body.scan.review.rows).toHaveLength(2)
+    expect(scanAfter.body.scan.review.rows[0]).toMatchObject({ confirmed: true, batchNo: 'DP500-A', outcome: 'matched' })
+
+    // The reviewed draft opens in the same editable purchase grid.
+    await page.getByRole('button', { name: /Open purchase draft/ }).first().click()
+    await expect(page.getByRole('heading', { name: /Invoice UX-OCR-0001/ })).toBeVisible()
+    await expect(page.getByText('Validation passed — ready to post')).toBeVisible()
+    await page.getByRole('button', { name: /Edit draft/ }).click()
+    await expect(page.getByRole('heading', { name: /Edit purchase draft/ })).toBeVisible()
+    await page.waitForTimeout(900)
+    await expect(page.locator('.pgrid tbody tr[data-line]')).toHaveCount(2)
+
+    // Change a reviewed quantity -> live computed total no longer reconciles with the declared bill total.
+    await page.locator('input[name="line-0-qty"]').fill('12')
+    await expect(page.locator('.pgrid-summary')).toContainText('Difference −₹134.40 vs source')
+    await page.getByRole('button', { name: 'Save & validate draft', exact: true }).click()
+    // Blocked in the editor: entries are kept and the declared-total cell is focused for correction.
+    await expect(page.getByRole('heading', { name: /Edit purchase draft/ })).toBeVisible()
+    await expect(page.getByRole('alert', { name: 'Validation issues' })).toContainText('TOTAL_MISMATCH')
+    await expect(page.locator('input[name="purchaseDeclaredTotal"]')).toBeFocused()
+    await expect(page.locator('input[name="line-0-qty"]')).toHaveValue('12')
+
+    await page.locator('input[name="purchaseDeclaredTotal"]').fill('1002.40')
+    await expect(page.locator('.pgrid-summary')).toContainText('Source total matches computed total')
+    await page.getByRole('button', { name: 'Save & validate draft', exact: true }).click()
+    await expect(page.getByRole('heading', { name: /Invoice UX-OCR-0001/ })).toBeVisible()
+    await expect(page.getByText(/updated and validated/)).toBeVisible()
+    await expect(page.getByText('Validation passed — ready to post')).toBeVisible()
+    await expect(page.getByText('Computed bill total').locator('..')).toContainText('₹1,002.40')
+
+    // Still draft (no stock) until the explicit owner post.
+    const beforePost = await apiGet(page, `/purchases/${purchaseId}`)
+    expect(beforePost.body.purchase.status).toBe('draft')
+    expect(beforePost.body.lots).toHaveLength(0)
+
+    await page.getByRole('button', { name: 'Post purchase', exact: true }).click()
+    await page.getByRole('button', { name: /Yes, post purchase/ }).click()
+    await expect(page.getByText(/Purchase UX-OCR-0001 posted\./)).toBeVisible()
+    await expect(page.locator('.supply-detail-head .status-pill').first()).toHaveText('Posted')
+
+    const afterPost = await apiGet(page, `/purchases/${purchaseId}`)
+    expect(afterPost.body.purchase.status).toBe('posted')
+    expect(afterPost.body.purchase.total_paise).toBe(100240)
+    expect(afterPost.body.lots).toHaveLength(2)
+    // 12 accepted packs (10 base each) + the 2 free packs from the reviewed row = 140 base units.
+    expect(afterPost.body.lots.find((lot: { batch_no: string }) => lot.batch_no === 'DP500-A').received_base_qty).toBe(140)
+    expect(afterPost.body.lots.find((lot: { batch_no: string }) => lot.batch_no === 'VC-A').received_base_qty).toBe(50)
+    expect(afterPost.body.ledgerEntries.some((entry: { amount_paise: number }) => entry.amount_paise === 100240)).toBe(true)
+  })
+
+  test('CSV/XLSX import preview loads matched and unmatched rows into the same editable grid; unmatched mapping blocks save until corrected', async ({ page }) => {
+    await signIn(page, 'owner', 'Owner#2026')
+    await page.goto('/receiving')
+    await page.getByRole('button', { name: /New purchase draft/ }).first().click()
+    await page.getByRole('heading', { name: 'New purchase draft' }).waitFor()
+    await page.locator('#purchase-supplier').selectOption({ label: 'Demo Distributors (SUP-01)' })
+    await page.locator('input[name="purchaseInvoiceNo"]').fill('CSV-GRID-001')
+
+    const csv = [
+      'Product,Batch,Expiry,Qty,Free,PTR,MRP,Tax%,HSN,Discount,Total',
+      'Demo Para 500,CSV-B1,12/2027,2,0,24.00,30.00,12,30049099,0,53.76',
+      'Mystery Tonic 100ml,CSV-B2,12/2027,1,0,35.00,42.00,12,,0,39.20',
+    ].join('\r\n')
+    await page.locator('input[name="purchaseImportFile"]').setInputFiles({ name: 'csv-grid.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) })
+
+    await expect(page.getByText('CSV / XLSX preview loaded into the grid')).toBeVisible()
+    await expect(page.locator('.pgrid tbody tr[data-line]')).toHaveCount(2)
+    await expect(page.locator('input[name="line-0-batch"]')).toHaveValue('CSV-B1')
+    await expect(page.locator('input[name="line-0-ptr"]')).toHaveValue('24.00')
+    await expect(page.locator('input[name="line-0-mrp"]')).toHaveValue('30.00')
+    // A CSV preview is read-only: nothing is saved until the grid is validated/saved.
+    expect((await apiGet(page, '/purchases?q=CSV-GRID-001')).body.total).toBe(0)
+
+    // The unmatched CSV row has no catalogue product and blocks saving until mapped.
+    await page.getByRole('button', { name: 'Save purchase draft', exact: true }).click()
+    await expect(page.getByRole('alert', { name: 'Validation issues' })).toContainText('PRODUCT_UNMATCHED')
+    await expect(page.getByRole('heading', { name: 'New purchase draft' })).toBeVisible()
+
+    // Resolve the unmatched row through the indexed medicine lookup (reviewer choice), reconcile the bill total and save.
+    await page.locator('input[name="line-1-search"]').fill('Demo Vitamin C')
+    await page.locator('.supply-product-result').filter({ hasText: 'Demo Vitamin C' }).first().waitFor()
+    await page.locator('.supply-product-result').filter({ hasText: 'Demo Vitamin C' }).first().click()
+    await page.waitForTimeout(600)
+    await page.locator('input[name="purchaseDeclaredTotal"]').fill('92.96')
+    await page.getByRole('button', { name: 'Save purchase draft', exact: true }).click()
+
+    await expect(page.getByRole('heading', { name: /Invoice CSV-GRID-001/ })).toBeVisible()
+    await expect(page.getByText('Validation passed — ready to post')).toBeVisible()
+    await expect(page.getByText('CSV / XLSX import')).toBeVisible()
+    const saved = await apiGet(page, '/purchases?q=CSV-GRID-001')
+    expect(saved.body.total).toBe(1)
+    expect(saved.body.items[0]).toMatchObject({ status: 'draft', source: 'csv_import', source_filename: 'csv-grid.csv', total_paise: 9296 })
+    const detail = await apiGet(page, `/purchases/${saved.body.items[0].id}`)
+    expect(detail.body.purchase.source_fingerprint).toMatch(/^[0-9a-f]{64}$/)
+    expect(detail.body.lines[1]).toMatchObject({ product_id: expect.any(String), batch_no: 'CSV-B2', qty_units: 1, unit_code: 'pack' })
+    expect(detail.body.lots).toHaveLength(0)
+  })
+
+  test('125% scaling equivalent (1093×614): receiving list/edit grid and the scanner review workspace stay inside the viewport and preserve edits across the source toggle', async ({ page }) => {
+    await signIn(page, 'owner', 'Owner#2026')
+    await page.setViewportSize({ width: 1093, height: 614 })
+
+    // A draft to open in the edit grid.
+    const supplierLookup = await apiGet(page, '/suppliers?q=SUP-01')
+    const productLookup = await apiGet(page, '/products?q=Demo%20Para%20500')
+    const product = productLookup.body.items.find((item: { skuCode: string }) => item.skuCode === 'DEMO-PARA-500')
+    const created = await apiPost(page, '/purchases', {
+      supplierId: supplierLookup.body.items[0].id,
+      invoiceNo: 'SCALE-001',
+      invoiceDate: '2026-12-22',
+      declaredTotalPaise: 2688,
+      lines: [
+        {
+          productId: product.id,
+          productNameText: 'Demo Para 500',
+          batchNo: 'SCALE-B1',
+          expiryDate: '2027-12-31',
+          expiryPrecision: 'day',
+          qtyUnits: 1,
+          unitCode: 'pack',
+          ptrPaise: 2400,
+          mrpPaise: 3000,
+          taxRateBp: 1200,
+        },
+      ],
+    })
+    expect(created.status).toBe(200)
+
+    await page.goto('/receiving')
+    await expect(page.getByRole('heading', { name: 'Purchase bills' })).toBeVisible()
+    expect(await noHorizontalOverflow(page)).toBe(true)
+    await page.locator('.supply-purchase-table tbody tr').filter({ hasText: 'SCALE-001' }).getByRole('button', { name: /Open/ }).click()
+    await expect(page.getByRole('heading', { name: /Invoice SCALE-001/ })).toBeVisible()
+    expect(await noHorizontalOverflow(page)).toBe(true)
+    await page.getByRole('button', { name: /Edit draft/ }).click()
+    await expect(page.getByRole('heading', { name: /Edit purchase draft/ })).toBeVisible()
+    await page.waitForTimeout(700)
+    // The wide grid scrolls inside its own region; the page itself must not scroll horizontally.
+    expect(await noHorizontalOverflow(page)).toBe(true)
+    expect(await page.locator('.pgrid-scroll').evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true)
+
+    // Scanner review workspace at 125%-equivalent width: source starts collapsed; toggling it keeps edits.
+    const scan = JSON.parse(readFileSync(new URL('../fixtures/ocr/synthetic-a-photo.json', import.meta.url), 'utf8'))
+    scan.scanId = 'ocr-ux-scale-0001'
+    const imported = await apiPost(page, '/ocr/import', scan)
+    expect(imported.status).toBe(200)
+    await page.goto('/scanner')
+    await page.getByRole('button', { name: /Refresh scans/ }).click()
+    await page.locator('.supply-scan-table tbody tr').filter({ hasText: 'ocr-ux-scale-0001' }).getByRole('button', { name: /Review/ }).click()
+    await expect(page.getByRole('heading', { name: 'Review invoice against the source' })).toBeVisible()
+    await expect(page.getByTestId('row-outcome-1')).toContainText('Matched')
+    expect(await noHorizontalOverflow(page)).toBe(true)
+    await expect(page.locator('.ocrw-source-img')).not.toBeVisible()
+    await page.locator('input[name="ocrLine-1-batch"]').fill('SCALE-X')
+    await page.getByRole('button', { name: /Show source photo/ }).click()
+    await expect(page.locator('.ocrw-source-img')).toBeVisible()
+    await expect(page.locator('input[name="ocrLine-1-batch"]')).toHaveValue('SCALE-X')
+    expect(await noHorizontalOverflow(page)).toBe(true)
   })
 })

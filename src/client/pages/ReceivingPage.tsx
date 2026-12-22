@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, errorCode, errorMessage, formatBusinessDate, formatDateTime, type User } from '../api'
 import { Icon } from '../components/Icons'
-import { Alert, Field, PageHeader, Spinner, StatusPill } from '../components/Ui'
+import { Alert, PageHeader, Spinner, StatusPill } from '../components/Ui'
 import { canAccess } from '../routes'
+import PurchaseGridEditor from './PurchaseGridEditor'
 import {
   formatINR,
   parseRupeesToPaise,
@@ -12,7 +13,7 @@ import {
   type PurchaseStatus,
 } from './supply-helpers'
 
-interface SupplierLite {
+export interface SupplierLite {
   id: string
   code: string
   name: string
@@ -51,7 +52,7 @@ interface PurchaseSummary {
   invalid_line_count?: number
 }
 
-interface ValidationIssue {
+export interface ValidationIssue {
   code: string
   message: string
   field?: string
@@ -68,7 +69,7 @@ interface DuplicateInfo {
   matchedOn: 'invoice' | 'fingerprint'
 }
 
-interface PurchaseLine {
+export interface PurchaseLine {
   id: string
   line_no: number
   product_id: string | null
@@ -156,7 +157,7 @@ interface PurchaseEvaluation {
   }
 }
 
-interface PurchaseDetail {
+export interface PurchaseDetail {
   purchase: PurchaseSummary & { supplier: SupplierLite | null }
   lines: PurchaseLine[]
   lots: Lot[]
@@ -186,66 +187,10 @@ interface SupplierListResponse {
   total: number
 }
 
-interface ProductUnitView {
-  id: string
-  code: string
-  label: string
-  factorToBase: number
-  canSell: boolean
-  canPurchase: boolean
-  isDefaultSale: boolean
-  isDefaultPurchase: boolean
-}
-
-interface ProductSearchItem {
-  id: string
-  skuCode: string
-  name: string
-  strength: string | null
-  dosageForm: string | null
-  packLabel: string
-  packSizeBase: number
-  baseUnitLabel: string
-  barcode: string | null
-  mrpPaise: number | null
-  rule: { hsn: string; gstRateBp: number; schedule: string; classificationVerified: boolean } | null
-}
-
-interface ProductSearchResponse {
-  items: ProductSearchItem[]
-  total: number
-}
-
-interface ProductDetailResponse {
-  product: ProductSearchItem
-  units: ProductUnitView[]
-  currentRule: { hsn: string; gstRateBp: number } | null
-}
-
-interface DraftLineState {
-  key: string
-  product: ProductSearchItem | null
-  units: ProductUnitView[]
-  unitCode: string
-  batchNo: string
-  expiryDate: string
-  qtyUnits: string
-  freeUnits: string
-  ptrRupees: string
-  mrpRupees: string
-  taxPercent: string
-  hsn: string
-}
-
 interface ReceivingPageProps {
   user: User
   navigate: (path: string) => void
   businessDate: string
-}
-
-function roundHalfUp(numerator: number, denominator: number): number {
-  if (denominator <= 0) return numerator
-  return Math.floor((numerator * 2 + denominator) / (2 * denominator))
 }
 
 function unitCostLabel(micros: number): string {
@@ -253,513 +198,13 @@ function unitCostLabel(micros: number): string {
   return formatINR(Math.round(micros / 1_000_000))
 }
 
-function newLine(): DraftLineState {
-  return {
-    key: `line-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    product: null,
-    units: [],
-    unitCode: '',
-    batchNo: '',
-    expiryDate: '',
-    qtyUnits: '1',
-    freeUnits: '0',
-    ptrRupees: '',
-    mrpRupees: '',
-    taxPercent: '',
-    hsn: '',
-  }
-}
-
-function defaultUnit(units: ProductUnitView[], product: ProductSearchItem): ProductUnitView | undefined {
-  const purchasable = units.filter((unit) => unit.canPurchase)
-  return (
-    purchasable.find((unit) => unit.isDefaultPurchase) ??
-    purchasable.find((unit) => unit.factorToBase === product.packSizeBase) ??
-    purchasable[0] ??
-    units[0]
-  )
-}
-
-function derivedUnitMrp(product: ProductSearchItem, unit: ProductUnitView | undefined): string {
-  if (product.mrpPaise === null || product.mrpPaise === undefined || !unit) return ''
-  const value = roundHalfUp(product.mrpPaise * unit.factorToBase, product.packSizeBase || 1)
-  return (value / 100).toFixed(2)
-}
-
 function ocrRowMeta(sourceEvidence: unknown): string | null {
   if (!sourceEvidence || typeof sourceEvidence !== 'object') return null
-  const value = sourceEvidence as { rowNo?: unknown; outcome?: unknown; matchedBy?: unknown }
+  const value = sourceEvidence as { rowNo?: unknown; outcome?: unknown; matchedBy?: unknown; reviewed?: unknown }
   if (typeof value.rowNo !== 'number') return null
   const outcome = typeof value.outcome === 'string' ? value.outcome : 'reviewed'
   const matchedBy = typeof value.matchedBy === 'string' && value.matchedBy !== 'null' ? ` · via ${value.matchedBy}` : ''
-  return `OCR row ${value.rowNo} · ${outcome}${matchedBy}`
-}
-
-/* ------------------------------------------------------------------ */
-/* Line editor (product search + batch / expiry / money)               */
-/* ------------------------------------------------------------------ */
-
-function DraftLineEditor({
-  line,
-  index,
-  canRemove,
-  onPatch,
-  onRemove,
-}: {
-  line: DraftLineState
-  index: number
-  canRemove: boolean
-  onPatch: (patch: Partial<DraftLineState>) => void
-  onRemove: () => void
-}) {
-  const [search, setSearch] = useState('')
-  const [results, setResults] = useState<ProductSearchItem[]>([])
-  const [searching, setSearching] = useState(false)
-  const [searchError, setSearchError] = useState('')
-  const [detailLoading, setDetailLoading] = useState(false)
-  const [pickerError, setPickerError] = useState('')
-  const seq = useRef(0)
-
-  useEffect(() => {
-    if (line.product) return
-    const seqNow = ++seq.current
-    const handle = window.setTimeout(() => {
-      setSearching(true)
-      setSearchError('')
-      api<ProductSearchResponse>(`/products?status=active&limit=8&q=${encodeURIComponent(search.trim())}`)
-        .then((result) => {
-          if (seqNow !== seq.current) return
-          setResults(result.items)
-        })
-        .catch((err) => {
-          if (seqNow !== seq.current) return
-          setResults([])
-          setSearchError(errorMessage(err))
-        })
-        .finally(() => {
-          if (seqNow === seq.current) setSearching(false)
-        })
-    }, 250)
-    return () => window.clearTimeout(handle)
-  }, [search, line.product])
-
-  const chooseProduct = async (product: ProductSearchItem) => {
-    setPickerError('')
-    onPatch({ product, units: [], unitCode: '', taxPercent: product.rule ? String(product.rule.gstRateBp / 100) : '', hsn: product.rule?.hsn ?? '', mrpRupees: '' })
-    setDetailLoading(true)
-    try {
-      const detail = await api<ProductDetailResponse>(`/products/${product.id}`)
-      const unit = defaultUnit(detail.units, product)
-      const rule = detail.currentRule ?? product.rule
-      onPatch({
-        units: detail.units,
-        unitCode: unit?.code ?? '',
-        taxPercent: rule ? String(rule.gstRateBp / 100) : '',
-        hsn: rule?.hsn ?? '',
-        mrpRupees: derivedUnitMrp(product, unit),
-      })
-    } catch {
-      // Keep the product selected; server-side validation still checks pack/unit rules.
-      setPickerError('Product pack details could not be loaded; the default purchase unit will be used.')
-    } finally {
-      setDetailLoading(false)
-    }
-  }
-
-  const changeUnit = (code: string) => {
-    const unit = line.units.find((item) => item.code === code)
-    onPatch({ unitCode: code, mrpRupees: line.product ? derivedUnitMrp(line.product, unit) : line.mrpRupees })
-  }
-
-  const selectedUnit = line.units.find((unit) => unit.code === line.unitCode)
-
-  return (
-    <div className="supply-line-editor" role="group" aria-label={`Purchase line ${index + 1}`}>
-      <div className="supply-line-head">
-        <span className="supply-line-number">Line {index + 1}</span>
-        {canRemove && (
-          <button type="button" className="text-button supply-remove-line" onClick={onRemove} aria-label={`Remove line ${index + 1}`}>
-            <Icon name="close" size={14} /> Remove
-          </button>
-        )}
-      </div>
-
-      {line.product ? (
-        <div className="supply-product-picked">
-          <div>
-            <strong>{line.product.name}</strong>
-            <span>
-              {line.product.skuCode} · {line.product.packLabel}
-              {line.product.strength ? ` · ${line.product.strength}` : ''}
-            </span>
-          </div>
-          <button
-            type="button"
-            className="btn btn-secondary btn-xs"
-            onClick={() => {
-              setPickerError('')
-              setSearch('')
-              setResults([])
-              onPatch({ product: null, units: [], unitCode: '', mrpRupees: '' })
-            }}
-          >
-            Change product
-          </button>
-        </div>
-      ) : (
-        <div className="supply-product-picker">
-          <div className="supply-search supply-search-block">
-            <Icon name="search" size={16} />
-            <input
-              type="search"
-              name={`line-${index}-search`}
-              aria-label={`Search catalogue for line ${index + 1}`}
-              placeholder="Search catalogue by name, SKU or barcode"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              autoComplete="off"
-            />
-            {searching && <Spinner size={15} />}
-          </div>
-          {searchError && <span className="field-error">{searchError}</span>}
-          {!searchError && results.length === 0 && !searching && (
-            <p className="supply-picker-hint">No active catalogue products match “{search.trim()}”. Check the spelling or add the product in the catalogue first.</p>
-          )}
-          {results.length > 0 && (
-            <ul className="supply-product-results" aria-label={`Catalogue results for line ${index + 1}`}>
-              {results.map((product) => (
-                <li key={product.id}>
-                  <button type="button" className="supply-product-result" onClick={() => void chooseProduct(product)}>
-                    <span>
-                      <strong>{product.name}</strong>
-                      <span>
-                        {product.skuCode} · {product.packLabel}
-                        {product.strength ? ` · ${product.strength}` : ''}
-                      </span>
-                    </span>
-                    <span className="supply-product-result-meta">
-                      {product.mrpPaise !== null ? `MRP ${formatINR(product.mrpPaise)}` : 'No MRP yet'}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-      {detailLoading && (
-        <div className="supply-inline-loading">
-          <Spinner size={15} /> Reading pack units &amp; tax rule…
-        </div>
-      )}
-      {pickerError && <span className="field-error">{pickerError}</span>}
-
-      {line.product && (
-        <>
-          <div className="form-grid form-grid-three supply-line-grid">
-            <Field label="Batch number" name={`line-${index}-batch`} value={line.batchNo} onChange={(value) => onPatch({ batchNo: value })} placeholder="As printed on the bill" />
-            <Field label="Expiry date" name={`line-${index}-expiry`} type="date" value={line.expiryDate} onChange={(value) => onPatch({ expiryDate: value })} hint="Must be after the business date." />
-            <div className="field">
-              <label htmlFor={`line-${index}-unit`}>Purchase unit</label>
-              <select
-                id={`line-${index}-unit`}
-                name={`line-${index}-unit`}
-                value={line.unitCode}
-                onChange={(event) => changeUnit(event.target.value)}
-                disabled={line.units.length === 0}
-              >
-                {line.units.filter((unit) => unit.canPurchase).length === 0 && <option value="">Default purchase unit</option>}
-                {line.units
-                  .filter((unit) => unit.canPurchase)
-                  .map((unit) => (
-                    <option key={unit.code} value={unit.code}>
-                      {unit.label} (×{unit.factorToBase})
-                    </option>
-                  ))}
-              </select>
-              <span className="field-hint">{selectedUnit ? `1 ${selectedUnit.label} = ${selectedUnit.factorToBase} base unit(s)` : 'Default purchase unit will be used.'}</span>
-            </div>
-            <Field label="Billed quantity" name={`line-${index}-qty`} value={line.qtyUnits} onChange={(value) => onPatch({ qtyUnits: value })} inputMode="numeric" required hint="Paid units of the selected pack." />
-            <Field label="Free / scheme units" name={`line-${index}-free`} value={line.freeUnits} onChange={(value) => onPatch({ freeUnits: value })} inputMode="numeric" hint="FOC quantity, not billed." />
-            <Field label="PTR (₹)" name={`line-${index}-ptr`} value={line.ptrRupees} onChange={(value) => onPatch({ ptrRupees: value })} inputMode="decimal" placeholder="e.g. 24.00" hint="Per selected purchase unit." required />
-            <Field label="MRP (₹)" name={`line-${index}-mrp`} value={line.mrpRupees} onChange={(value) => onPatch({ mrpRupees: value })} inputMode="decimal" hint="Per selected purchase unit." required />
-            <Field label="GST %" name={`line-${index}-tax`} value={line.taxPercent} onChange={(value) => onPatch({ taxPercent: value })} inputMode="decimal" hint="From the product's effective tax rule." />
-            <Field label="HSN" name={`line-${index}-hsn`} value={line.hsn} onChange={(value) => onPatch({ hsn: value })} maxLength={8} hint="From the product's effective tax rule." />
-          </div>
-          <p className="supply-fineprint">
-            Full billed quantity is treated as accepted at this step. Rejected, short and free-unit handling, plus per-line editing after saving, are not part of this screen yet.
-          </p>
-        </>
-      )}
-    </div>
-  )
-}
-
-/* ------------------------------------------------------------------ */
-/* Create form                                                         */
-/* ------------------------------------------------------------------ */
-
-function PurchaseCreateForm({
-  suppliers,
-  businessDate,
-  onCreated,
-  onCancel,
-  onOpenSuppliers,
-}: {
-  suppliers: SupplierLite[]
-  businessDate: string
-  onCreated: (detail: PurchaseDetail) => void
-  onCancel: () => void
-  onOpenSuppliers: () => void
-}) {
-  const activeSuppliers = suppliers.filter((supplier) => supplier.active)
-  const [supplierId, setSupplierId] = useState('')
-  const [invoiceNo, setInvoiceNo] = useState('')
-  const [invoiceDate, setInvoiceDate] = useState(businessDate)
-  const [paymentMode, setPaymentMode] = useState<'credit' | 'cash'>('credit')
-  const [declaredTotal, setDeclaredTotal] = useState('')
-  const [notes, setNotes] = useState('')
-  const [lines, setLines] = useState<DraftLineState[]>([newLine()])
-  const [error, setError] = useState('')
-  const [saving, setSaving] = useState(false)
-
-  const patchLine = (index: number, patch: Partial<DraftLineState>) => {
-    setLines((current) => current.map((line, i) => (i === index ? { ...line, ...patch } : line)))
-  }
-
-  const submit = async (event: FormEvent) => {
-    event.preventDefault()
-    setError('')
-    if (!supplierId) {
-      setError('Choose the supplier this bill belongs to.')
-      return
-    }
-    if (invoiceNo.trim() === '') {
-      setError('Enter the supplier invoice number.')
-      return
-    }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(invoiceDate)) {
-      setError('Enter the invoice date as YYYY-MM-DD.')
-      return
-    }
-    let declaredTotalPaise: number | null = null
-    if (declaredTotal.trim() !== '') {
-      declaredTotalPaise = parseRupeesToPaise(declaredTotal)
-      if (declaredTotalPaise === null) {
-        setError('Declared bill total must be a rupee amount such as 868.00, or leave it blank.')
-        return
-      }
-    }
-    const payloadLines: Array<Record<string, unknown>> = []
-    for (let index = 0; index < lines.length; index += 1) {
-      const line = lines[index]
-      const label = `Line ${index + 1}`
-      if (!line.product) {
-        setError(`${label}: choose a catalogue product.`)
-        return
-      }
-      if (line.batchNo.trim() === '') {
-        setError(`${label}: enter the batch number.`)
-        return
-      }
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(line.expiryDate)) {
-        setError(`${label}: enter the expiry date as YYYY-MM-DD.`)
-        return
-      }
-      if (line.expiryDate <= businessDate) {
-        setError(`${label}: expiry ${line.expiryDate} must be after the store business date ${businessDate}.`)
-        return
-      }
-      const qty = /^\d{1,6}$/.test(line.qtyUnits.trim()) ? Number(line.qtyUnits.trim()) : null
-      if (qty === null || qty < 1) {
-        setError(`${label}: billed quantity must be a positive whole number.`)
-        return
-      }
-      const free = line.freeUnits.trim() === '' ? 0 : /^\d{1,6}$/.test(line.freeUnits.trim()) ? Number(line.freeUnits.trim()) : null
-      if (free === null) {
-        setError(`${label}: free units must be a non-negative whole number.`)
-        return
-      }
-      const ptrPaise = parseRupeesToPaise(line.ptrRupees)
-      if (ptrPaise === null) {
-        setError(`${label}: PTR must be a rupee amount such as 24.00.`)
-        return
-      }
-      const mrpPaise = parseRupeesToPaise(line.mrpRupees)
-      if (mrpPaise === null || mrpPaise <= 0) {
-        setError(`${label}: MRP must be a positive rupee amount such as 30.00.`)
-        return
-      }
-      const unit = line.units.find((item) => item.code === line.unitCode)
-      if (unit && line.product.packSizeBase > 0) {
-        const unitMrp = roundHalfUp(mrpPaise * unit.factorToBase, line.product.packSizeBase)
-        if (ptrPaise > unitMrp) {
-          setError(`${label}: PTR ${formatINR(ptrPaise)} exceeds the MRP-derived value ${formatINR(unitMrp)} for ${unit.label}.`)
-          return
-        }
-      }
-      let taxRateBp: number | null = null
-      if (line.taxPercent.trim() !== '') {
-        const percent = Number(line.taxPercent)
-        if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
-          setError(`${label}: GST % must be between 0 and 100.`)
-          return
-        }
-        taxRateBp = Math.round(percent * 100)
-      }
-      payloadLines.push({
-        productId: line.product.id,
-        productNameText: line.product.name,
-        batchNo: line.batchNo.trim(),
-        expiryDate: line.expiryDate,
-        expiryPrecision: 'day',
-        qtyUnits: qty,
-        freeUnits: free,
-        unitCode: line.unitCode || undefined,
-        ptrPaise,
-        mrpPaise,
-        taxRateBp: taxRateBp === null ? undefined : taxRateBp,
-        hsn: line.hsn.trim() === '' ? undefined : line.hsn.trim(),
-      })
-    }
-
-    setSaving(true)
-    try {
-      const detail = await api<PurchaseDetail>('/purchases', {
-        method: 'POST',
-        body: {
-          supplierId,
-          invoiceNo: invoiceNo.trim(),
-          invoiceDate,
-          paymentMode,
-          declaredTotalPaise,
-          notes: notes.trim() === '' ? null : notes.trim(),
-          lines: payloadLines,
-        },
-      })
-      onCreated(detail)
-    } catch (err) {
-      setError(errorMessage(err))
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  if (activeSuppliers.length === 0) {
-    return (
-      <section className="panel supply-create-panel" aria-label="New purchase draft">
-        <div className="panel-heading">
-          <div>
-            <span className="eyebrow">PUR-02</span>
-            <h3>New purchase draft</h3>
-          </div>
-        </div>
-        <Alert tone="warning" title="No active suppliers are available">
-          A purchase draft needs an active supplier from the supplier master. Add or reactivate a supplier first.
-          <div className="supply-alert-action">
-            <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenSuppliers}>
-              <Icon name="suppliers" size={15} /> Open suppliers
-            </button>
-          </div>
-        </Alert>
-        <div className="form-actions">
-          <span className="form-actions-spacer" />
-          <button type="button" className="btn btn-secondary" onClick={onCancel}>
-            Cancel
-          </button>
-        </div>
-      </section>
-    )
-  }
-
-  return (
-    <section className="panel supply-create-panel" aria-label="New purchase draft">
-      <div className="panel-heading">
-        <div>
-          <span className="eyebrow">PUR-02 · PUR-04</span>
-          <h3>New purchase draft</h3>
-          <p className="panel-sub">Enter the supplier bill header and one or more lines. The draft is validated against the catalogue, pack units and business date; posting is a separate step that creates lots and the supplier payable.</p>
-        </div>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={onCancel}>
-          Cancel
-        </button>
-      </div>
-      {error && (
-        <Alert tone="error" title="Purchase draft could not be created" onDismiss={() => setError('')}>
-          {error}
-        </Alert>
-      )}
-      <form onSubmit={submit} noValidate>
-        <div className="form-grid form-grid-three">
-          <div className="field">
-            <label htmlFor="purchase-supplier">
-              Supplier<span className="required-mark" aria-hidden="true"> *</span>
-            </label>
-            <select id="purchase-supplier" name="purchaseSupplier" value={supplierId} onChange={(event) => setSupplierId(event.target.value)} required>
-              <option value="">Choose an active supplier…</option>
-              {activeSuppliers.map((supplier) => (
-                <option key={supplier.id} value={supplier.id}>
-                  {supplier.name} ({supplier.code})
-                </option>
-              ))}
-            </select>
-          </div>
-          <Field label="Supplier invoice number" name="purchaseInvoiceNo" value={invoiceNo} onChange={setInvoiceNo} placeholder="e.g. DD/2026/0043" required />
-          <Field label="Invoice date" name="purchaseInvoiceDate" type="date" value={invoiceDate} onChange={setInvoiceDate} required />
-          <div className="field">
-            <label htmlFor="purchase-payment-mode">Payment mode</label>
-            <select id="purchase-payment-mode" name="purchasePaymentMode" value={paymentMode} onChange={(event) => setPaymentMode(event.target.value as 'credit' | 'cash')}>
-              <option value="credit">Credit (supplier payable)</option>
-              <option value="cash">Cash (needs an open shift)</option>
-            </select>
-            <span className="field-hint">Cash purchases require an open cash shift when posted.</span>
-          </div>
-          <Field label="Declared bill total (₹)" name="purchaseDeclaredTotal" value={declaredTotal} onChange={setDeclaredTotal} inputMode="decimal" placeholder="Optional — as printed on the bill" hint="If entered, it is reconciled with the computed total." />
-          <Field label="Notes" name="purchaseNotes" value={notes} onChange={setNotes} placeholder="Optional note for the audit trail" />
-        </div>
-
-        <div className="supply-lines-head">
-          <div>
-            <span className="eyebrow">Bill lines</span>
-            <h3 className="supply-lines-title">
-              Products on this bill <span className="panel-count">{lines.length}</span>
-            </h3>
-          </div>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setLines((current) => [...current, newLine()])}>
-            <Icon name="plus" size={15} /> Add line
-          </button>
-        </div>
-        {lines.map((line, index) => (
-          <DraftLineEditor
-            key={line.key}
-            line={line}
-            index={index}
-            canRemove={lines.length > 1}
-            onPatch={(patch) => patchLine(index, patch)}
-            onRemove={() => setLines((current) => current.filter((_, i) => i !== index))}
-          />
-        ))}
-
-        <div className="form-actions">
-          <span className="form-actions-spacer" />
-          <button type="button" className="btn btn-secondary" onClick={onCancel} disabled={saving}>
-            Cancel
-          </button>
-          <button type="submit" className="btn btn-primary" disabled={saving}>
-            {saving ? (
-              <>
-                <Spinner size={17} /> Saving draft…
-              </>
-            ) : (
-              <>
-                <Icon name="check" size={17} /> Save purchase draft
-              </>
-            )}
-          </button>
-        </div>
-      </form>
-    </section>
-  )
+  return `OCR row ${value.rowNo} · ${outcome}${matchedBy}${value.reviewed === true ? ' · verified' : ''}`
 }
 
 /* ------------------------------------------------------------------ */
@@ -791,6 +236,7 @@ export default function ReceivingPage({ user, navigate, businessDate }: Receivin
   const [detailTick, setDetailTick] = useState(0)
 
   const [showCreate, setShowCreate] = useState(false)
+  const [editingDetail, setEditingDetail] = useState<PurchaseDetail | null>(null)
   const [notice, setNotice] = useState('')
   const [pageError, setPageError] = useState('')
   const [postError, setPostError] = useState<{ code: string; message: string } | null>(null)
@@ -935,18 +381,46 @@ export default function ReceivingPage({ user, navigate, businessDate }: Receivin
     setListTick((tick) => tick + 1)
   }
 
-  const onCreated = (created: PurchaseDetail) => {
+  /** Called by the purchase grid after create/edit. A blocking issue keeps the user in the grid. */
+  const onEditorSaved = (saved: PurchaseDetail, kind: 'validated' | 'draft') => {
+    const wasEdit = editingDetail !== null
     setShowCreate(false)
-    setDetail(created)
-    setSelectedId(created.purchase.id)
-    setNotice(`Purchase draft ${created.purchase.invoice_no} saved. Review the validation result, then post it when ready.`)
+    setEditingDetail(null)
+    setDetail(saved)
+    setSelectedId(saved.purchase.id)
+    if (kind === 'draft') {
+      setNotice(
+        saved.validation.valid
+          ? `Purchase draft ${saved.purchase.invoice_no} saved. Review the validation result, then post it when ready.`
+          : `Purchase draft ${saved.purchase.invoice_no} saved. It has validation issues and is on hold — use Edit draft to fix them before posting.`,
+      )
+    } else {
+      setNotice(
+        wasEdit
+          ? `Purchase draft ${saved.purchase.invoice_no} updated and validated. Review the result, then post it when ready.`
+          : `Purchase draft ${saved.purchase.invoice_no} saved. Review the validation result, then post it when ready.`,
+      )
+    }
     setPageError('')
     setPostError(null)
-    setQueryInput('')
-    setStatusInput('')
-    setSupplierInput('')
-    setApplied({ q: '', status: '', supplierId: '' })
+    if (!wasEdit) {
+      setQueryInput('')
+      setStatusInput('')
+      setSupplierInput('')
+      setApplied({ q: '', status: '', supplierId: '' })
+    }
     setListTick((tick) => tick + 1)
+    window.scrollTo({ top: 0, behavior: 'auto' })
+  }
+
+  const startEdit = () => {
+    if (!detail || detail.purchase.status !== 'draft') return
+    setEditingDetail(detail)
+    setShowCreate(false)
+    setNotice('')
+    setPageError('')
+    setPostError(null)
+    setConfirmPost(false)
     window.scrollTo({ top: 0, behavior: 'auto' })
   }
 
@@ -1001,7 +475,7 @@ export default function ReceivingPage({ user, navigate, businessDate }: Receivin
     navigate('/scanner')
   }
 
-  const headerActions = showCreate ? undefined : (
+  const headerActions = showCreate || editingDetail ? undefined : (
     <>
       {canScan && (
         <button type="button" className="btn btn-secondary" onClick={() => navigate('/scanner')}>
@@ -1014,6 +488,7 @@ export default function ReceivingPage({ user, navigate, businessDate }: Receivin
           className="btn btn-primary"
           onClick={() => {
             setShowCreate(true)
+            setEditingDetail(null)
             setNotice('')
             setPageError('')
             setPostError(null)
@@ -1349,6 +824,11 @@ export default function ReceivingPage({ user, navigate, businessDate }: Receivin
               {detailLoading ? <Spinner size={15} /> : <Icon name="refresh" size={15} />} Refresh
             </button>
             {isDraft && canManage && (
+              <button type="button" className="btn btn-secondary btn-sm" onClick={startEdit} disabled={validating || posting}>
+                <Icon name="edit" size={15} /> Edit draft
+              </button>
+            )}
+            {isDraft && canManage && (
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => void handleValidate()} disabled={validating || posting}>
                 {validating ? <Spinner size={15} /> : <Icon name="check" size={15} />} Validate draft
               </button>
@@ -1394,7 +874,13 @@ export default function ReceivingPage({ user, navigate, businessDate }: Receivin
                 <StatusPill tone={purchaseStatusTone(purchase.status)}>{purchaseStatusLabel(purchase.status)}</StatusPill>
                 <span className="supply-tag">{purchase.payment_mode === 'cash' ? 'Cash purchase' : 'Credit purchase'}</span>
                 {purchase.supplier && <span className="supply-tag">{purchase.supplier.code}</span>}
-                {purchase.source === 'android_ocr' || purchase.source === 'usb' ? <span className="supply-tag supply-tag-ok">Created from OCR scan</span> : <span className="supply-tag">Manual entry</span>}
+                {purchase.source === 'android_ocr' || purchase.source === 'usb' ? (
+                  <span className="supply-tag supply-tag-ok">Created from OCR scan</span>
+                ) : purchase.source === 'csv_import' ? (
+                  <span className="supply-tag">CSV / XLSX import</span>
+                ) : (
+                  <span className="supply-tag">Manual entry</span>
+                )}
                 {purchase.payment_mode === 'cash' && isDraft && canPost && <span className="supply-tag supply-tag-warn">Needs an open shift to post</span>}
               </div>
             </div>
@@ -1826,7 +1312,7 @@ export default function ReceivingPage({ user, navigate, businessDate }: Receivin
       <PageHeader
         eyebrow="PUR-01 – PUR-07 · PUR-12"
         title="Receive stock"
-        description="Search supplier purchase bills, review line-level validation and reconciliation, create a manual draft, and post accepted stock to lots and the supplier ledger."
+        description="Search supplier purchase bills, correct drafts in a compact keyboard-driven purchase grid, reconcile the bill and post accepted stock to lots and the supplier ledger."
         actions={headerActions}
       />
 
@@ -1852,12 +1338,28 @@ export default function ReceivingPage({ user, navigate, businessDate }: Receivin
       )}
 
       {showCreate ? (
-        <PurchaseCreateForm
+        <PurchaseGridEditor
+          mode="create"
           suppliers={suppliers}
           businessDate={businessDate}
-          onCreated={onCreated}
+          canManage={canManage}
+          onSaved={onEditorSaved}
           onCancel={() => {
             setShowCreate(false)
+            setNotice('')
+          }}
+          onOpenSuppliers={() => navigate('/suppliers')}
+        />
+      ) : editingDetail ? (
+        <PurchaseGridEditor
+          mode="edit"
+          initialDetail={editingDetail}
+          suppliers={suppliers}
+          businessDate={businessDate}
+          canManage={canManage}
+          onSaved={onEditorSaved}
+          onCancel={() => {
+            setEditingDetail(null)
             setNotice('')
           }}
           onOpenSuppliers={() => navigate('/suppliers')}
