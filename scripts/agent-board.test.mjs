@@ -159,17 +159,21 @@ test('board: real docs/agent-ops/board.json is in sync with ISSUE_INDEX.md and r
   assert.equal(board.projectSync.status, 'active');
   assert.equal(board.projectSync.updated, true);
   assert.ok(board.blockers[0].evidence.some((line) => /read:project/.test(line)));
-  assert.deepEqual(board.mergeState.merged, ['#90', '#97', '#89', '#91', '#92', '#93', '#94', '#95', '#96', '#98', '#99']);
-  assert.equal(board.mergeState.mainCommit, 'f5b964e8759bb3b9e2d2f3da1bf13f4d6301ebe2');
-  assert.equal(board.mergeState.auditSnapshot.mainCommit, 'f5b964e8759bb3b9e2d2f3da1bf13f4d6301ebe2');
-  assert.equal(board.mergeState.previousAudit.mainCommit, '71f2e7caa4');
-  assert.deepEqual(board.mergeState.inReview, ['#100 chore/demo-docs']);
+  assert.deepEqual(board.mergeState.merged, ['#90', '#97', '#89', '#91', '#92', '#93', '#94', '#95', '#96', '#98', '#99', '#100', '#101', '#102', '#103', '#104', '#105', '#106']);
+  assert.equal(board.mergeState.mainCommit, '7e75c50639d3263a7914a85296ea8d576ad6916a');
+  assert.equal(board.mergeState.auditSnapshot.mainCommit, '7e75c50639d3263a7914a85296ea8d576ad6916a');
+  assert.equal(board.mergeState.previousAudit.mainCommit, 'f5b964e8759bb3b9e2d2f3da1bf13f4d6301ebe2');
+  assert.deepEqual(board.mergeState.inReview, []);
   assert.deepEqual(board.mergeState.notCoveredByAudit, []);
-  assert.match(board.mergeState.note, /Audit refresh snapshot/);
+  assert.match(board.mergeState.note, /UI phase 2 slices merged/);
   assert.match(board.blockers[0].title, /RESOLVED/);
   assert.deepEqual(board.projectSync.lastAudit.done, [14, 30, 32, 37, 40, 76]);
   assert.deepEqual(board.projectSync.lastAudit.statusCounts, { done: 6, 'in-progress': 56, todo: 26 });
-  assert.equal(board.projectSync.lastAudit.report, 'docs/agent-ops/audits/2026-12-22-post-merge-refresh.md');
+  assert.equal(board.projectSync.lastAudit.report, 'docs/agent-ops/audits/2026-12-22-owner-ux-acceptance-update.md');
+  assert.equal(board.ownerUxUpdate.updatedIssues.length, 17);
+  assert.ok(board.ownerUxUpdate.updatedIssues.includes(72));
+  assert.deepEqual(board.ownerUxUpdate.followUpTasks, [50, 51, 52, 53]);
+  assert.match(board.ownerUxUpdate.decision, /partial slices/);
 });
 
 test('board: validation detects stale next, dependency drift, bad status/blocker and count mismatch', () => {
