@@ -11607,3 +11607,15 @@ kbd {
     display: none;
   }
 }
+
+.acct-report .rpt-report-head > div:first-child {
+  min-width: 0;
+  flex: 1 1 360px;
+}
+
+.acct-report .rpt-head-actions {
+  flex-shrink: 1;
+  max-width: 100%;
+  min-width: 0;
+  justify-content: flex-start;
+}
