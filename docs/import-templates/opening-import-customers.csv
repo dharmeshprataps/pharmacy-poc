@@ -1,0 +1,3 @@
+Source ID,Name,Phone,GSTIN,Customer Type,State Code,Address,Credit Limit,Consent Reminders,Notes
+CUST-OPEN-1,Opening Demo Customer,9000000600,,individual,27,2 Synthetic Lane,5000.00,No,Synthetic opening customer
+CUST-OPEN-2,Opening Demo Clinic,9000000601,27AAACX1234E1Z6,business,27,3 Synthetic Plaza,25000.00,No,Synthetic opening clinic

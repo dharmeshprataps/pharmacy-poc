@@ -1115,9 +1115,69 @@ CREATE TRIGGER print_events_no_delete BEFORE DELETE ON print_events
 BEGIN SELECT RAISE(ABORT, 'print_events is append-only'); END;
 `
 
+const v5 = `
+-- v5: ON-02 opening catalogue / parties / opening lots / balances import.
+-- Staging holds the uploaded source rows and the source-ID mapping only; a
+-- preview never persists business rows (it dry-runs the same application
+-- path inside a rolled-back transaction). Approval applies all rows in one
+-- transaction and records applied source keys so the same source row cannot
+-- post twice across different files/batches. A partial unique index makes a
+-- second approved batch for identical file bytes impossible at the DB layer.
+CREATE TABLE import_batches (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  status TEXT NOT NULL DEFAULT 'staged' CHECK (status IN ('staged','approved','cancelled')),
+  content_hash TEXT NOT NULL,
+  files_json TEXT NOT NULL DEFAULT '[]',
+  mapping_json TEXT NOT NULL DEFAULT '{}',
+  source_label TEXT,
+  notes TEXT,
+  row_count INTEGER NOT NULL DEFAULT 0,
+  summary_json TEXT,
+  result_json TEXT,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  approved_by TEXT,
+  approved_at TEXT,
+  cancelled_by TEXT,
+  cancelled_at TEXT
+);
+CREATE INDEX idx_import_batches_store_created ON import_batches(store_id, created_at);
+CREATE UNIQUE INDEX uq_import_batches_approved_hash ON import_batches(store_id, content_hash) WHERE status = 'approved';
+
+CREATE TABLE import_rows (
+  id TEXT PRIMARY KEY,
+  batch_id TEXT NOT NULL REFERENCES import_batches(id) ON DELETE CASCADE,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  dataset TEXT NOT NULL CHECK (dataset IN ('products','suppliers','customers','opening_lots','opening_balances')),
+  row_no INTEGER NOT NULL,
+  source_file TEXT,
+  source_row INTEGER,
+  source_id TEXT,
+  raw_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE (batch_id, dataset, row_no)
+);
+CREATE INDEX idx_import_rows_batch_dataset ON import_rows(batch_id, dataset, row_no);
+
+CREATE TABLE import_applied_items (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  dataset TEXT NOT NULL CHECK (dataset IN ('products','suppliers','customers','opening_lots','opening_balances')),
+  source_key TEXT NOT NULL,
+  batch_id TEXT NOT NULL REFERENCES import_batches(id) ON DELETE RESTRICT,
+  target_id TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE (store_id, dataset, source_key)
+);
+CREATE INDEX idx_import_applied_batch ON import_applied_items(batch_id);
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'initial_schema', sql: v1 },
   { version: 2, name: 'ledger_non_negative_and_single_open_shift', sql: v2 },
   { version: 3, name: 'closed_shift_and_open_shift_guards', sql: v3 },
   { version: 4, name: 'print_events_append_only', sql: v4 },
+  { version: 5, name: 'onboarding_import_staging', sql: v5 },
 ]
