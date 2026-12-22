@@ -1,0 +1,342 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import request from 'supertest'
+import { DEMO, authHeaders, login, makeHarness } from '../helpers/app'
+import { closeOpenShifts, insertCashMovement, insertSale, seedLookup } from './finance-fixtures'
+
+const cleanups: Array<() => void> = []
+afterEach(() => {
+  while (cleanups.length) cleanups.pop()!()
+})
+
+describe('FIN-01 / FIN-03 shift open, expenses and daily close', () => {
+  it('reconciles opening ₹1000 + cash ₹300 - refund ₹50 - expense ₹100 = ₹1150; variance -₹10 needs a reason; pending UPI is excluded and close is final', async () => {
+    const h = makeHarness()
+    cleanups.push(h.close)
+    const ids = seedLookup(h.db)
+    const owner = await login(h.app, ...DEMO.owner)
+    const cashier = await login(h.app, ...DEMO.cashier)
+    const accountant = await login(h.app, ...DEMO.accountant)
+
+    expect(ids.openShiftId).toBeTruthy()
+    const seedShiftId = ids.openShiftId as string
+
+    // The seeded shift opens at ₹2000 with no movements; cashier closes it with no variance.
+    const seedClose = await request(h.app).post(`/api/shifts/${seedShiftId}/close`).set(authHeaders(cashier)).send({ countedCashPaise: 200000 })
+    expect(seedClose.status).toBe(200)
+    expect(seedClose.body.variancePaise).toBe(0)
+    expect(seedClose.body.shift.status).toBe('closed')
+    expect(seedClose.body.expectedCashPaise).toBe(200000)
+
+    // Current shift is now null.
+    const none = await request(h.app).get('/api/shifts/current').set(authHeaders(cashier))
+    expect(none.status).toBe(200)
+    expect(none.body.shift).toBeNull()
+    expect(none.body.expectedCashPaise).toBeNull()
+
+    // Double close rejected.
+    const doubleSeedClose = await request(h.app).post(`/api/shifts/${seedShiftId}/close`).set(authHeaders(cashier)).send({ countedCashPaise: 200000 })
+    expect(doubleSeedClose.status).toBe(409)
+    expect(doubleSeedClose.body.error.code).toBe('SHIFT_ALREADY_CLOSED')
+
+    // Open a fresh shift with ₹1000.
+    const opened = await request(h.app).post('/api/shifts/open').set(authHeaders(owner)).send({ openingCashPaise: 100000, notes: 'Main counter morning' })
+    expect(opened.status).toBe(200)
+    expect(opened.body.shift).toMatchObject({ status: 'open', openingCashPaise: 100000, notes: 'Main counter morning', openedBy: ids.ownerId })
+    expect(opened.body.expectedCashPaise).toBe(100000)
+    const shiftId = opened.body.shift.id as string
+
+    // Opening cash is mirrored as an 'opening' cash movement.
+    const openingRows = h.db.prepare("SELECT * FROM cash_movements WHERE shift_id = ? AND type = 'opening'").all(shiftId) as Array<Record<string, any>>
+    expect(openingRows).toHaveLength(1)
+    expect(openingRows[0]).toMatchObject({ amount_paise: 100000, reference_type: 'shift', reference_id: shiftId, created_by: ids.ownerId })
+
+    // A second open shift is rejected.
+    const secondOpen = await request(h.app).post('/api/shifts/open').set(authHeaders(cashier)).send({ openingCashPaise: 5000 })
+    expect(secondOpen.status).toBe(409)
+    expect(secondOpen.body.error.code).toBe('SHIFT_ALREADY_OPEN')
+
+    // Fixture sales on this shift: a confirmed cash sale ₹300 and a pending UPI sale ₹500.
+    const cashSale = insertSale(h.db, {
+      storeId: ids.storeId,
+      invoiceNo: 'FIX-1001',
+      businessDate: '2026-12-22',
+      shiftId,
+      createdBy: ids.cashierId,
+      customerSnapshot: {},
+      lines: [
+        {
+          productId: ids.productIds['DEMO-PARA-500'],
+          productSnapshot: { name: 'Demo Para 500' },
+          hsn: '30049099',
+          taxRateBp: 1200,
+          qtyBase: 5,
+          qtyUnits: 1,
+          unitPricePaise: 30000,
+          taxablePaise: 26786,
+          cgstPaise: 1607,
+          sgstPaise: 1607,
+          lineTotalPaise: 30000,
+          cogsPaise: 15000,
+        },
+      ],
+      tenders: [{ mode: 'cash', amountPaise: 30000 }],
+    })
+    insertCashMovement(h.db, { storeId: ids.storeId, shiftId, type: 'sale', amountPaise: 30000, referenceType: 'sale', referenceId: cashSale.saleId, createdBy: ids.cashierId, createdAt: '2026-12-22T09:10:00.000Z' })
+
+    insertSale(h.db, {
+      storeId: ids.storeId,
+      invoiceNo: 'FIX-1002',
+      businessDate: '2026-12-22',
+      shiftId,
+      createdBy: ids.cashierId,
+      customerSnapshot: {},
+      lines: [
+        {
+          productId: ids.productIds['DEMO-VITC-500'],
+          productSnapshot: { name: 'Demo Vitamin C' },
+          hsn: '30045090',
+          taxRateBp: 1200,
+          qtyBase: 10,
+          qtyUnits: 1,
+          unitPricePaise: 50000,
+          taxablePaise: 44643,
+          cgstPaise: 2679,
+          sgstPaise: 2678,
+          lineTotalPaise: 50000,
+          cogsPaise: 20000,
+        },
+      ],
+      tenders: [{ mode: 'upi', amountPaise: 50000, status: 'pending', reference: 'UPI-PENDING-1' }],
+    })
+
+    // Refund cash movement ₹50 (sales/returns coder writes this directly; no customer payable here).
+    insertCashMovement(h.db, { storeId: ids.storeId, shiftId, type: 'refund', amountPaise: -5000, referenceType: 'sale_return', referenceId: 'FIX-RET-1', note: 'Cash refund', createdBy: ids.cashierId, createdAt: '2026-12-22T09:20:00.000Z' })
+
+    // Expense ₹100 via API (owner has expense.manage).
+    const expense = await request(h.app).post('/api/expenses').set(authHeaders(owner)).send({ category: 'Cleaning', amountPaise: 10000, note: 'Shop cleaning', paidTo: 'Demo Vendor' })
+    expect(expense.status).toBe(200)
+    expect(expense.body.expense).toMatchObject({ category: 'Cleaning', amountPaise: 10000, shiftId, paidTo: 'Demo Vendor' })
+    expect(expense.body.expectedCashPaise).toBe(115000)
+
+    // Expense created a negative cash movement of type expense.
+    const expenseCash = h.db.prepare("SELECT * FROM cash_movements WHERE shift_id = ? AND type = 'expense'").all(shiftId) as Array<Record<string, any>>
+    expect(expenseCash).toHaveLength(1)
+    expect(expenseCash[0]).toMatchObject({ amount_paise: -10000, reference_type: 'expense', reference_id: expense.body.expense.id })
+
+    // Shift summary: expected = 1000 + 300 - 50 - 100 = 1150; pending UPI 500 is shown but excluded.
+    const summary = await request(h.app).get(`/api/shifts/${shiftId}/summary`).set(authHeaders(owner))
+    expect(summary.status).toBe(200)
+    expect(summary.body.openingCashPaise).toBe(100000)
+    expect(summary.body.netCashMovementsPaise).toBe(15000)
+    expect(summary.body.expectedCashPaise).toBe(115000)
+    expect(summary.body.computedExpectedCashPaise).toBe(115000)
+    expect(summary.body.refundsPaise).toBe(5000)
+    expect(summary.body.refundCashMovementPaise).toBe(-5000)
+    expect(summary.body.expensesTotalPaise).toBe(10000)
+    expect(summary.body.cashMovementExpensesPaise).toBe(10000)
+    expect(summary.body.reconciliation.expenseRowsMatchCashMovements).toBe(true)
+    expect(summary.body.reconciliation.postCloseChangeDetected).toBe(false)
+    expect(summary.body.cashByType).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: 'opening', amountPaise: 100000 }),
+        expect.objectContaining({ type: 'sale', amountPaise: 30000 }),
+        expect.objectContaining({ type: 'refund', amountPaise: -5000 }),
+        expect.objectContaining({ type: 'expense', amountPaise: -10000 }),
+      ]),
+    )
+    // opening + sale + refund + expense
+    expect(summary.body.cashMovements).toHaveLength(4)
+    expect(summary.body.totalSalesPaise).toBe(80000)
+    expect(summary.body.salesCount).toBe(2)
+    expect(summary.body.pendingDigital).toMatchObject({ count: 1, amountPaise: 50000, excludedFromCash: true })
+    expect(summary.body.pendingDigitalPaise).toBe(50000)
+    expect(summary.body.pendingDigitalCount).toBe(1)
+    expect(summary.body.tenderTotals).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ mode: 'cash', confirmedPaise: 30000, pendingPaise: 0 }),
+        expect.objectContaining({ mode: 'upi', confirmedPaise: 0, pendingPaise: 50000 }),
+      ]),
+    )
+    expect(summary.body.variancePaise).toBeNull()
+
+    // Move the injected clock to the evening so close timestamps come after the day's movements.
+    h.setNow(new Date('2026-12-22T18:00:00.000Z'))
+
+    // Closing with a variance but no reason is rejected and leaves the shift open.
+    const noReason = await request(h.app).post(`/api/shifts/${shiftId}/close`).set(authHeaders(owner)).send({ countedCashPaise: 114000 })
+    expect(noReason.status).toBe(400)
+    expect(noReason.body.error.code).toBe('VARIANCE_REASON_REQUIRED')
+    expect(noReason.body.error.details).toMatchObject({ expectedCashPaise: 115000, countedCashPaise: 114000, variancePaise: -1000 })
+    const blankReason = await request(h.app).post(`/api/shifts/${shiftId}/close`).set(authHeaders(owner)).send({ countedCashPaise: 114000, varianceReason: '   ' })
+    expect(blankReason.status).toBe(400)
+    expect((await request(h.app).get('/api/shifts/current').set(authHeaders(owner))).body.shift.id).toBe(shiftId)
+
+    // Closing with a reason succeeds: counted 1140 vs expected 1150 -> variance -10.
+    const closed = await request(h.app).post(`/api/shifts/${shiftId}/close`).set(authHeaders(owner)).send({ countedCashPaise: 114000, varianceReason: 'Short by ten rupees', notes: 'Evening close' })
+    expect(closed.status).toBe(200)
+    expect(closed.body.shift.status).toBe('closed')
+    expect(closed.body.shift.closedBy).toBe(ids.ownerId)
+    expect(closed.body.shift.varianceReason).toBe('Short by ten rupees')
+    expect(closed.body.expectedCashPaise).toBe(115000)
+    expect(closed.body.countedCashPaise).toBe(114000)
+    expect(closed.body.variancePaise).toBe(-1000)
+    expect(closed.body.computedVariancePaise).toBe(-1000)
+
+    // Second close rejected.
+    const secondClose = await request(h.app).post(`/api/shifts/${shiftId}/close`).set(authHeaders(owner)).send({ countedCashPaise: 115000, varianceReason: 'Oops' })
+    expect(secondClose.status).toBe(409)
+    expect(secondClose.body.error.code).toBe('SHIFT_ALREADY_CLOSED')
+
+    // Post-close changes through the API are rejected.
+    const postCloseExpense = await request(h.app).post('/api/expenses').set(authHeaders(owner)).send({ category: 'Late expense', amountPaise: 500, shiftId })
+    expect(postCloseExpense.status).toBe(409)
+    expect(postCloseExpense.body.error.code).toBe('SHIFT_CLOSED')
+    const postClosePayment = await request(h.app)
+      .post('/api/payments')
+      .set(authHeaders(owner))
+      .send({ partyType: 'customer', partyId: ids.customer1Id, amountPaise: 1000, mode: 'cash', shiftId, idempotencyKey: 'post-close-payment-1' })
+    expect(postClosePayment.status).toBe(409)
+    expect(postClosePayment.body.error.code).toBe('SHIFT_CLOSED')
+
+    // A cash movement inserted outside the service is detected by the closing report.
+    insertCashMovement(h.db, { storeId: ids.storeId, shiftId, type: 'receipt', amountPaise: 1000, note: 'Injected after close', createdAt: '2026-12-22T20:00:00.000Z' })
+    const drifted = await request(h.app).get(`/api/shifts/${shiftId}/summary`).set(authHeaders(owner))
+    expect(drifted.status).toBe(200)
+    expect(drifted.body.expectedCashPaise).toBe(115000) // persisted close snapshot
+    expect(drifted.body.computedExpectedCashPaise).toBe(116000)
+    expect(drifted.body.computedVariancePaise).toBe(-2000)
+    expect(drifted.body.variancePaise).toBe(-1000)
+    expect(drifted.body.reconciliation.postCloseChangeDetected).toBe(true)
+    expect(drifted.body.reconciliation.postCloseCashMovements).toBe(1)
+
+    // No current shift after close; lists expose both closed shifts to permitted roles.
+    expect((await request(h.app).get('/api/shifts/current').set(authHeaders(owner))).body.shift).toBeNull()
+    const closedList = await request(h.app).get('/api/shifts?status=closed').set(authHeaders(accountant))
+    expect(closedList.status).toBe(200)
+    expect(closedList.body.total).toBe(2)
+    expect(closedList.body.items.map((s: { id: string }) => s.id)).toEqual(expect.arrayContaining([seedShiftId, shiftId]))
+    const closedItems = closedList.body.items as Array<Record<string, any>>
+    expect(closedItems.find((s) => s.id === shiftId)).toMatchObject({ status: 'closed', variancePaise: -1000, countedCashPaise: 114000, expectedCashPaise: 115000 })
+  })
+
+  it('enforces shift/expense permissions and validations; only owner/accountant may record expenses', async () => {
+    const h = makeHarness()
+    cleanups.push(h.close)
+    const ids = seedLookup(h.db)
+    const owner = await login(h.app, ...DEMO.owner)
+    const cashier = await login(h.app, ...DEMO.cashier)
+    const accountant = await login(h.app, ...DEMO.accountant)
+    const stock = await login(h.app, ...DEMO.stock)
+    const pharmacist = await login(h.app, ...DEMO.pharmacist)
+
+    const seedShiftId = ids.openShiftId as string
+    closeOpenShifts(h.db)
+
+    // No open shift -> expense rejected.
+    const noShift = await request(h.app).post('/api/expenses').set(authHeaders(owner)).send({ category: 'Rent', amountPaise: 5000 })
+    expect(noShift.status).toBe(409)
+    expect(noShift.body.error.code).toBe('NO_OPEN_SHIFT')
+
+    // Cashier (shift.open) can open; stock clerk cannot.
+    const opened = await request(h.app).post('/api/shifts/open').set(authHeaders(cashier)).send({ openingCashPaise: 50000 })
+    expect(opened.status).toBe(200)
+    const shiftId = opened.body.shift.id as string
+    expect((await request(h.app).post('/api/shifts/open').set(authHeaders(stock)).send({ openingCashPaise: 1000 })).status).toBe(403)
+
+    // Cashier cannot record an expense without expense.manage.
+    const cashierExpense = await request(h.app).post('/api/expenses').set(authHeaders(cashier)).send({ category: 'Tea', amountPaise: 500 })
+    expect(cashierExpense.status).toBe(403)
+
+    // Accountant has expense.manage.
+    const expense = await request(h.app).post('/api/expenses').set(authHeaders(accountant)).send({ category: 'Rent', amountPaise: 12345, paidTo: 'Synthetic Landlord' })
+    expect(expense.status).toBe(200)
+    expect(expense.body.expense).toMatchObject({ category: 'Rent', amountPaise: 12345, shiftId, paidTo: 'Synthetic Landlord', createdBy: ids.accountantId })
+
+    // Expense list permissions: cashier via shift.close can read; stock clerk cannot.
+    const list = await request(h.app).get('/api/expenses').set(authHeaders(cashier))
+    expect(list.status).toBe(200)
+    expect(list.body.total).toBe(1)
+    expect(list.body.items[0]).toMatchObject({ id: expense.body.expense.id, amountPaise: 12345, shiftId })
+    expect((await request(h.app).get('/api/expenses').set(authHeaders(stock))).status).toBe(403)
+    const byCategory = await request(h.app).get('/api/expenses?category=Rent&from=2026-12-22&to=2026-12-22').set(authHeaders(accountant))
+    expect(byCategory.body.total).toBe(1)
+    expect((await request(h.app).get('/api/expenses?category=Utilities').set(authHeaders(accountant))).body.total).toBe(0)
+
+    // Expense validation.
+    expect((await request(h.app).post('/api/expenses').set(authHeaders(owner)).send({ category: 'Bad', amountPaise: 0 })).status).toBe(400)
+    expect((await request(h.app).post('/api/expenses').set(authHeaders(owner)).send({ category: 'Bad', amountPaise: -100 })).status).toBe(400)
+    expect((await request(h.app).post('/api/expenses').set(authHeaders(owner)).send({ category: '   ', amountPaise: 100 })).status).toBe(400)
+    // Explicitly pointing at the already-closed seeded shift is rejected.
+    const closedShiftExpense = await request(h.app).post('/api/expenses').set(authHeaders(owner)).send({ category: 'Late', amountPaise: 100, shiftId: seedShiftId })
+    expect(closedShiftExpense.status).toBe(409)
+    expect(closedShiftExpense.body.error.code).toBe('SHIFT_CLOSED')
+
+    // Summary permissions.
+    expect((await request(h.app).get(`/api/shifts/${shiftId}/summary`).set(authHeaders(stock))).status).toBe(403)
+    // Pharmacist role holds shift.open/shift.close in the canonical permission matrix.
+    expect((await request(h.app).get(`/api/shifts/${shiftId}/summary`).set(authHeaders(pharmacist))).status).toBe(200)
+    expect((await request(h.app).get(`/api/shifts/${shiftId}/summary`).set(authHeaders(cashier))).status).toBe(200)
+    expect((await request(h.app).get(`/api/shifts/${shiftId}/summary`).set(authHeaders(accountant))).status).toBe(200)
+    expect((await request(h.app).get('/api/shifts/00000000-0000-0000-0000-000000000000/summary').set(authHeaders(owner))).status).toBe(404)
+
+    // Listing shifts: stock clerk has no shift/report permissions; the other roles can list.
+    expect((await request(h.app).get('/api/shifts').set(authHeaders(accountant))).status).toBe(200)
+    expect((await request(h.app).get('/api/shifts').set(authHeaders(cashier))).status).toBe(200)
+    expect((await request(h.app).get('/api/shifts').set(authHeaders(pharmacist))).status).toBe(200)
+    expect((await request(h.app).get('/api/shifts').set(authHeaders(stock))).status).toBe(403)
+    // Unauthenticated requests are rejected.
+    expect((await request(h.app).get('/api/shifts/current')).status).toBe(401)
+    expect((await request(h.app).get('/api/expenses')).status).toBe(401)
+
+    // Accountant cannot close a shift (no shift.close).
+    const accountantClose = await request(h.app).post(`/api/shifts/${shiftId}/close`).set(authHeaders(accountant)).send({ countedCashPaise: 37655 })
+    expect(accountantClose.status).toBe(403)
+  })
+
+  it('handles zero-variance close without a reason, rejects negative counts, invalid opening and unknown shifts', async () => {
+    const h = makeHarness()
+    cleanups.push(h.close)
+    const owner = await login(h.app, ...DEMO.owner)
+    const ids = seedLookup(h.db)
+    closeOpenShifts(h.db)
+
+    // Opening cash validation.
+    expect((await request(h.app).post('/api/shifts/open').set(authHeaders(owner)).send({ openingCashPaise: -1 })).status).toBe(400)
+    expect((await request(h.app).post('/api/shifts/open').set(authHeaders(owner)).send({ openingCashPaise: 1.5 })).status).toBe(400)
+    // Zero opening is valid.
+    const zeroOpen = await request(h.app).post('/api/shifts/open').set(authHeaders(owner)).send({ openingCashPaise: 0 })
+    expect(zeroOpen.status).toBe(200)
+    const zeroShiftId = zeroOpen.body.shift.id as string
+
+    // Negative count rejected.
+    expect((await request(h.app).post(`/api/shifts/${zeroShiftId}/close`).set(authHeaders(owner)).send({ countedCashPaise: -1 })).status).toBe(400)
+    // Zero variance with no reason succeeds.
+    const zeroClose = await request(h.app).post(`/api/shifts/${zeroShiftId}/close`).set(authHeaders(owner)).send({ countedCashPaise: 0 })
+    expect(zeroClose.status).toBe(200)
+    expect(zeroClose.body.variancePaise).toBe(0)
+    expect(zeroClose.body.shift.varianceReason).toBeNull()
+
+    // Variance with a reason on the next shift.
+    const open2 = await request(h.app).post('/api/shifts/open').set(authHeaders(owner)).send({ openingCashPaise: 50000 })
+    const shift2 = open2.body.shift.id as string
+    const mismatchNoReason = await request(h.app).post(`/api/shifts/${shift2}/close`).set(authHeaders(owner)).send({ countedCashPaise: 49999 })
+    expect(mismatchNoReason.status).toBe(400)
+    const mismatch = await request(h.app).post(`/api/shifts/${shift2}/close`).set(authHeaders(owner)).send({ countedCashPaise: 49999, varianceReason: 'One rupee short' })
+    expect(mismatch.status).toBe(200)
+    expect(mismatch.body.variancePaise).toBe(-1)
+    expect(mismatch.body.shift.varianceReason).toBe('One rupee short')
+
+    // Unknown shift close.
+    expect((await request(h.app).post('/api/shifts/unknown-shift/close').set(authHeaders(owner)).send({ countedCashPaise: 0 })).status).toBe(404)
+    // Invalid opening body.
+    expect((await request(h.app).post('/api/shifts/open').set(authHeaders(owner)).send({})).status).toBe(400)
+
+    // Summary/list filters.
+    const openList = await request(h.app).get('/api/shifts?status=open').set(authHeaders(owner))
+    expect(openList.status).toBe(200)
+    expect(openList.body.total).toBe(0)
+    const closedByOwner = await request(h.app).get(`/api/shifts?openedBy=${ids.ownerId}`).set(authHeaders(owner))
+    expect(closedByOwner.body.total).toBe(2)
+    expect(closedByOwner.body.currentShiftId).toBeNull()
+  })
+})
