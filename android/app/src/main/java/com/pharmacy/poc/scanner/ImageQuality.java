@@ -39,8 +39,12 @@ public final class ImageQuality {
         public final float meanLuma;
         public final boolean usable;
         public final List<String> warnings;
+        /** Plain-guidance flags used by the scanner UI (blur / glare-or-washout). */
+        public final boolean blurry;
+        public final boolean glare;
 
-        Result(float blurScore, float glareFraction, float contrast, float darkPercentile, float meanLuma, List<String> warnings) {
+        Result(float blurScore, float glareFraction, float contrast, float darkPercentile, float meanLuma,
+               List<String> warnings, boolean blurry, boolean glare) {
             this.blurScore = blurScore;
             this.glareFraction = glareFraction;
             this.contrast = contrast;
@@ -48,6 +52,8 @@ public final class ImageQuality {
             this.meanLuma = meanLuma;
             this.warnings = Collections.unmodifiableList(warnings);
             this.usable = warnings.isEmpty();
+            this.blurry = blurry;
+            this.glare = glare;
         }
     }
 
@@ -125,13 +131,15 @@ public final class ImageQuality {
         float blurScore = (float) lapVar;
 
         List<String> warnings = new ArrayList<>();
-        if (blurScore < BLUR_THRESHOLD) {
+        boolean blurry = blurScore < BLUR_THRESHOLD;
+        boolean glare = contrast < CONTRAST_THRESHOLD || p2 > DARK_PERCENTILE_LIMIT;
+        if (blurry) {
             warnings.add("Image may be blurry - hold the phone steady and retake, or choose a sharper photo.");
         }
-        if (contrast < CONTRAST_THRESHOLD || p2 > DARK_PERCENTILE_LIMIT) {
+        if (glare) {
             warnings.add("Washed-out contrast - possible glare or overexposure. Retake away from direct light or shadow.");
         }
-        return new Result(blurScore, glareFraction, contrast, p2, mean, warnings);
+        return new Result(blurScore, glareFraction, contrast, p2, mean, warnings, blurry, glare);
     }
 
     public static String summary(Result r) {

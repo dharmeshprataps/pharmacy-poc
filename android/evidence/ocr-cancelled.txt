@@ -1,4 +1,43 @@
-12-22 22:59:44.069 10154 10154 I PharmacyScanner: OCR_CANCELLED
-OCR cancelled. No package was created; pending scans are unchanged.
-pending before: '3ed2d20b-d5b3-4983-b72a-20c36026fc0f  45444c6a-42bc-4802-949b-7a7f286bbb31'
-pending after: '3ed2d20b-d5b3-4983-b72a-20c36026fc0f  45444c6a-42bc-4802-949b-7a7f286bbb31'
+Scan supplier invoice
+
+Works offline. Photos and text stay on this phone until you send them.
+
+No online login. The bundled text reader works without internet; the shop decides when to send.
+
+1 Photo
+
+2 Check
+
+3 Read
+
+4 Send
+
+Step 2 of 4 — Check the photo, then read the invoice.
+
+Reading cancelled. Nothing was saved; invoices already on this phone are unchanged.
+
+Photo
+
+Photo looks clear — ready to read.
+
+You can read the text now.
+
+Take photo
+
+Choose photo
+
+Sample invoice
+
+Rotate left
+
+Rotate right
+
+Trim edges
+
+Reset edits
+
+Read invoice text
+
+Send to the store computer
+
+Pharmacy Scanner

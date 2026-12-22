@@ -40,6 +40,7 @@ public final class ScanStore {
     private static final String KEY_DEVICE_ID = "device_id";
     private static final String KEY_TOKEN = "token";
     private static final String KEY_DEVICE_NAME = "device_name";
+    private static final String KEY_STORE_NAME = "store_name";
 
     public static final class PendingItem {
         public final String scanId;
@@ -68,6 +69,21 @@ public final class ScanStore {
         ExportResult(int count, String directory) {
             this.count = count;
             this.directory = directory;
+        }
+    }
+
+    /** One line from files/acknowledged.log: a scan the store computer has acknowledged. */
+    public static final class RecentAck {
+        public final String scanId;
+        public final String acknowledgedAt;
+        public final String hostStatus;
+        public final String hostUrl;
+
+        RecentAck(String scanId, String acknowledgedAt, String hostStatus, String hostUrl) {
+            this.scanId = scanId;
+            this.acknowledgedAt = acknowledgedAt;
+            this.hostStatus = hostStatus;
+            this.hostUrl = hostUrl;
         }
     }
 
@@ -238,6 +254,32 @@ public final class ScanStore {
         }
     }
 
+    /** Most recent host acknowledgements (newest first) for the "sent" state on screen. */
+    public synchronized List<RecentAck> listRecentAcknowledged(int limit) {
+        List<RecentAck> out = new ArrayList<>();
+        if (!ackLog.isFile()) {
+            return out;
+        }
+        try {
+            String text = new String(readAll(ackLog), StandardCharsets.UTF_8);
+            String[] lines = text.split("\r?\n");
+            for (int i = lines.length - 1; i >= 0 && out.size() < limit; i--) {
+                String line = lines[i].trim();
+                if (line.isEmpty()) {
+                    continue;
+                }
+                String[] parts = line.split("\t", -1);
+                if (parts.length < 2 || parts[0].isEmpty() || parts[1].isEmpty()) {
+                    continue;
+                }
+                out.add(new RecentAck(parts[1], parts[0], parts.length > 2 ? parts[2] : "", parts.length > 3 ? parts[3] : ""));
+            }
+        } catch (IOException ignored) {
+            // History is only for display; pending state is authoritative.
+        }
+        return out;
+    }
+
     public synchronized void deletePending(String scanId) {
         deleteRecursively(scanDir(scanId));
     }
@@ -284,26 +326,33 @@ public final class ScanStore {
             throw new IOException("Could not create export folder " + exportsDir.getAbsolutePath());
         }
         int count = 0;
+        // Same naming pattern as the "Save invoice for USB" system picker:
+        // invoice-<yyyyMMdd-HHmm>-<shortid>.json. Both fallback paths therefore
+        // produce an "invoice-*.json" file that office staff can recognise.
+        String stamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(new java.util.Date());
         for (PendingItem item : items) {
             File srcDir = scanDir(item.scanId);
             byte[] json = readAll(new File(srcDir, "package.json"));
             byte[] jpg = readAll(new File(srcDir, "image.jpg"));
-            writeAtomic(new File(exportsDir, "scan-" + item.scanId + ".json"), json);
-            writeAtomic(new File(exportsDir, "scan-" + item.scanId + ".jpg"), jpg);
+            String sid = item.scanId.length() > 8 ? item.scanId.substring(0, 8) : item.scanId;
+            String baseName = "invoice-" + stamp + "-" + sid;
+            writeAtomic(new File(exportsDir, baseName + ".json"), json);
+            writeAtomic(new File(exportsDir, baseName + ".jpg"), jpg);
             count++;
         }
-        String readme = "Pharmacy Scanner - exported scan packages\n"
-                + "==============================================\n"
-                + "Each scan-<scanId>.json is the complete package: schemaVersion 1, scanId,\n"
-                + "capturedAt, imageBase64 (JPEG), mime, pages[] with positioned text blocks,\n"
-                + "textBlocks (lines/elements), row candidates and quality diagnostics.\n"
-                + "scan-<scanId>.jpg is the same image as a standalone file.\n\n"
-                + "Import on the store PC (file/USB fallback):\n"
-                + "  Use the PC's OCR / invoice-import screen to import the JSON package\n"
-                + "  (host endpoint POST /api/ocr/import, same validator and scanId dedupe as\n"
-                + "  the LAN upload). Importing the same scanId twice must not create a second\n"
-                + "  draft. Review parsed rows before creating a purchase draft; the phone\n"
-                + "  never posts stock or creates purchases.\n\n"
+        String readme = "Pharmacy Scanner - invoice file for USB / local import\n"
+                + "======================================================\n"
+                + "What to do:\n"
+                + "  1. Copy the invoice-<date>-<shortid>.json file to a USB stick. Files saved with\n"
+                + "     'Save invoice for USB' in the app use the same invoice-<date>-<shortid>.json naming.\n"
+                + "  2. Hand the file to office staff to import on the store computer. The desktop 'Import file'\n"
+                + "     control is a separate host follow-up in this POC build - keep the file until it is available.\n"
+                + "  3. Importing the same invoice twice must not add a second invoice or draft.\n"
+                + "  4. Office staff still verify the rows before anything is posted to stock.\n\n"
+                + "The invoice file is the complete package: schemaVersion 1, scanId, capturedAt,\n"
+                + "imageBase64 (JPEG), mime, pages[] with positioned text blocks, textBlocks\n"
+                + "(lines/elements), row candidates and quality diagnostics. invoice-<date>-<shortid>.jpg is\n"
+                + "the same photo as a standalone file (not needed for import).\n\n"
                 + "The pairing token is NOT in these files.\n";
         writeAtomic(new File(exportsDir, "README-EXPORT.txt"), readme.getBytes(StandardCharsets.UTF_8));
         // Keep the folder browsable on-device by dropping a small marker file.
@@ -321,17 +370,27 @@ public final class ScanStore {
         prefs.edit().putString(KEY_HOST, hostUrl).apply();
     }
 
-    public synchronized void savePairing(String hostUrl, String deviceId, String token, String deviceName) {
+    public synchronized void savePairing(String hostUrl, String deviceId, String token, String deviceName, String storeName) {
         prefs.edit()
                 .putString(KEY_HOST, hostUrl)
                 .putString(KEY_DEVICE_ID, deviceId)
                 .putString(KEY_TOKEN, token)
                 .putString(KEY_DEVICE_NAME, deviceName == null ? "" : deviceName)
+                .putString(KEY_STORE_NAME, storeName == null ? "" : storeName)
                 .apply();
     }
 
+    /** Set/refresh the shop name shown on screen (from the computer's setup status). */
+    public synchronized void setStoreName(String storeName) {
+        prefs.edit().putString(KEY_STORE_NAME, storeName == null ? "" : storeName).apply();
+    }
+
+    public synchronized String getStoreName() {
+        return prefs.getString(KEY_STORE_NAME, "");
+    }
+
     public synchronized void clearPairing() {
-        prefs.edit().remove(KEY_DEVICE_ID).remove(KEY_TOKEN).remove(KEY_DEVICE_NAME).apply();
+        prefs.edit().remove(KEY_DEVICE_ID).remove(KEY_TOKEN).remove(KEY_DEVICE_NAME).remove(KEY_STORE_NAME).apply();
     }
 
     public synchronized boolean isPaired() {

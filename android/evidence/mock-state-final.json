@@ -1,53 +1,54 @@
 {
-  "startedAt": "2026-12-22T17:23:59.420Z",
+  "startedAt": "2026-12-22T19:57:42.280Z",
+  "storeName": "Shree Medical Store, Pune",
   "codes": [
     {
       "code": "PAIR2026",
       "used": true,
       "expired": false,
-      "expiresAt": "2026-12-22T17:28:59.420Z"
+      "expiresAt": "2026-12-22T20:17:42.280Z"
     },
     {
       "code": "EXPIRED1",
       "used": false,
       "expired": true,
-      "expiresAt": "2026-12-22T17:23:58.420Z"
+      "expiresAt": "2026-12-22T19:57:41.280Z"
     },
     {
       "code": "USED0001",
       "used": true,
       "expired": false,
-      "expiresAt": "2026-12-22T17:28:59.420Z"
+      "expiresAt": "2026-12-22T20:17:42.280Z"
     },
     {
-      "code": "J837ZTAA",
+      "code": "RMNCKXZ7",
       "used": true,
       "expired": false,
-      "expiresAt": "2026-12-22T17:32:33.474Z"
+      "expiresAt": "2026-12-22T20:23:24.633Z"
     }
   ],
   "devices": [
     {
-      "deviceId": "dev_677b9e8855",
+      "deviceId": "dev_7ffd66633c",
       "name": "Pharmacy Scanner (sdk_gphone64_arm64)",
       "storeId": "store_mock_1",
       "revoked": true,
-      "authorizedAt": "2026-12-22T17:26:01.117Z"
+      "authorizedAt": "2026-12-22T20:02:00.481Z"
     },
     {
-      "deviceId": "dev_de2f957dd0",
+      "deviceId": "dev_c750cf3089",
       "name": "Pharmacy Scanner (sdk_gphone64_arm64)",
       "storeId": "store_mock_1",
       "revoked": true,
-      "authorizedAt": "2026-12-22T17:27:47.848Z"
+      "authorizedAt": "2026-12-22T20:03:36.047Z"
     }
   ],
   "scans": [
     {
-      "scanId": "066b6f16-0719-45d1-8aee-481653028511",
-      "payloadHash": "a9e7c349e8f921d2b3ccc1d5fd5014b54069c9fb4b5397ac86925ab0eecee11c",
-      "receivedAt": "2026-12-22T17:26:13.861Z",
-      "deviceId": "dev_677b9e8855",
+      "scanId": "22ff617c-3445-4e98-a538-d59aa596aa10",
+      "payloadHash": "5774a0adc4055e1c84cbf067e03cec62bb1d47aad8c24b1f3b4db108f9e22bbf",
+      "receivedAt": "2026-12-22T20:03:10.815Z",
+      "deviceId": "dev_7ffd66633c",
       "deviceName": "Pharmacy Scanner (sdk_gphone64_arm64)",
       "blocks": 33,
       "rows": 10,
@@ -64,14 +65,14 @@
       "imageBytes": 80924,
       "imageSha256": "06816aadf3412fd0bb7c5954ae58cc78ba78cb27f2a1209989991c7e2f5f154f",
       "sourceChannel": "android",
-      "capturedAt": "2026-12-22T17:24:26.777Z",
+      "capturedAt": "2026-12-22T20:02:52.465Z",
       "qualityWarnings": []
     },
     {
-      "scanId": "bae91198-d45c-460d-8ec3-2af320462956",
-      "payloadHash": "465f30a6e638b9a59ced5657bf1a0c151745b0d791ee0fb4ea8239c094fc68a4",
-      "receivedAt": "2026-12-22T17:27:53.973Z",
-      "deviceId": "dev_de2f957dd0",
+      "scanId": "f067e9af-95c6-4a8c-ab8c-b67bc434ceeb",
+      "payloadHash": "aa56edd476f39203f57ca6c4a94ca5d209476a86fb24604ee33479ff2ad2c477",
+      "receivedAt": "2026-12-22T20:03:43.189Z",
+      "deviceId": "dev_c750cf3089",
       "deviceName": "Pharmacy Scanner (sdk_gphone64_arm64)",
       "blocks": 33,
       "rows": 10,
@@ -88,7 +89,7 @@
       "imageBytes": 80924,
       "imageSha256": "06816aadf3412fd0bb7c5954ae58cc78ba78cb27f2a1209989991c7e2f5f154f",
       "sourceChannel": "android",
-      "capturedAt": "2026-12-22T17:26:37.060Z",
+      "capturedAt": "2026-12-22T19:59:50.185Z",
       "qualityWarnings": []
     }
   ],

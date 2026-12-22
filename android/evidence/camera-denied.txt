@@ -1,0 +1,55 @@
+Scan supplier invoice
+
+Works offline. Photos and text stay on this phone until you send them.
+
+No online login. The bundled text reader works without internet; the shop decides when to send.
+
+1 Photo
+
+2 Check
+
+3 Read
+
+4 Send
+
+Step 1 of 4 — Add a photo of the invoice.
+
+Camera isn’t allowed. Choose a photo from the gallery instead.
+
+Photo
+
+Photograph the whole bill on a flat surface, in even light. Check that all rows and the total are inside the frame.
+
+Camera permission wasn’t allowed. Choose a photo from the gallery instead, or allow camera access in the phone’s Settings.
+
+Take photo
+
+Choose photo
+
+Sample invoice
+
+Send to the store computer
+
+Sent — received for desktop review
+
+Connected to Shree Medical Store, Pune
+
+Paired as “Pharmacy Scanner (sdk_gphone64_arm64)”.
+
+Forget this computer
+
+Nothing waiting to send. Read a new invoice when you have one.
+
+✓ Sent 20:03 UTC — received for desktop review
+✓ Sent 20:03 UTC — received for desktop review
+The store computer has received this invoice. Office staff will verify the rows before anything is posted to stock.
+
+No connection? Save a copy for USB
+
+Save the invoice file to this phone, copy it to a USB stick, then hand it to office staff to import on the store computer. An imported invoice still needs the same review and is added only once.
+
+Save invoice for USB
+
+Save copies on this phone
+
+Pharmacy Scanner

@@ -55,12 +55,15 @@ public final class HostClient {
         public final String token;
         public final String storeId;
         public final String deviceName;
+        /** Optional shop name if the host includes it in the pairing response (not guaranteed). */
+        public final String storeName;
 
-        Pairing(String deviceId, String token, String storeId, String deviceName) {
+        Pairing(String deviceId, String token, String storeId, String deviceName, String storeName) {
             this.deviceId = deviceId;
             this.token = token;
             this.storeId = storeId;
             this.deviceName = deviceName;
+            this.storeName = storeName == null ? "" : storeName;
         }
     }
 
@@ -100,7 +103,7 @@ public final class HostClient {
     public static String normalizeBaseUrl(String raw) throws HostException {
         String s = raw == null ? "" : raw.trim();
         if (s.isEmpty()) {
-            throw invalid("Enter the PC address, e.g. http://192.168.1.20:4310 (emulator: http://10.0.2.2:8787).");
+            throw invalid("Enter the store computer’s address, for example 192.168.1.20:4310.");
         }
         if (!s.contains("://")) {
             s = "http://" + s;
@@ -109,30 +112,30 @@ public final class HostClient {
         try {
             uri = new URI(s);
         } catch (URISyntaxException e) {
-            throw invalid("That PC address is not a valid URL. Use e.g. http://192.168.1.20:4310");
+            throw invalid("That doesn’t look like the computer’s address. It should look like 192.168.1.20:4310.");
         }
         String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
         if (!scheme.equals("http") && !scheme.equals("https")) {
-            throw invalid("Only http:// or https:// addresses are supported.");
+            throw invalid("Enter the computer’s local address and port, for example 192.168.1.20:4310. Ask the operator for the local address — the pairing screen shows the port.");
         }
         String host = uri.getHost();
         if (host == null || host.isEmpty()) {
-            throw invalid("Could not read the PC address. Use e.g. http://192.168.1.20:4310");
+            throw invalid("That doesn’t look like the computer’s address. It should look like 192.168.1.20:4310.");
         }
         if (!isLocalHost(host)) {
             throw new HostException("HOST_NOT_LOCAL",
-                    "Only local/LAN addresses are allowed (192.168.x.x, 10.x.x.x, 172.16-31.x.x, 127.x.x.x or localhost). "
-                            + "This scanner never calls public internet hosts.", 0, false);
+                    "For safety, this phone only connects to a computer on your local Wi-Fi or hotspot. "
+                            + "Check that the address is a local one, or use 10.0.2.2 when testing on this emulator.", 0, false);
         }
         if (uri.getUserInfo() != null) {
-            throw invalid("Do not include a username or password in the PC address.");
+            throw invalid("Remove the username and password from the address.");
         }
         if (uri.getRawQuery() != null || uri.getRawFragment() != null) {
-            throw invalid("Enter just the PC address and port (no ?query or #fragment).");
+            throw invalid("Enter only the computer’s address and port, for example 192.168.1.20:4310.");
         }
         String path = uri.getPath();
         if (path != null && !path.isEmpty() && !path.equals("/")) {
-            throw invalid("Enter just the PC address and port, e.g. http://192.168.1.20:4310 (no path).");
+            throw invalid("Enter only the computer’s address and port, for example 192.168.1.20:4310.");
         }
         String authority = uri.getRawAuthority();
         if (authority == null || authority.isEmpty()) {
@@ -204,13 +207,42 @@ public final class HostClient {
             String token = o.optString("token", "");
             if (deviceId.isEmpty() || token.isEmpty()) {
                 throw new HostException("PAIR_RESPONSE",
-                        "Unexpected pairing response from the PC. Check that this is the Pharmacy POC host.", r.status, false);
+                        "The store computer didn’t finish pairing. Check that Pharmacy POC is open on the computer and try again.", r.status, false);
             }
-            return new Pairing(deviceId, token, o.optString("storeId", ""), o.optString("deviceName", ""));
+            return new Pairing(deviceId, token, o.optString("storeId", ""), o.optString("deviceName", ""), o.optString("storeName", ""));
         }
         String errCode = errorCode(r.body);
         String serverMsg = errorMessage(r.body);
         throw new HostException(errCode, pairingMessage(errCode, serverMsg, r.status), r.status, false);
+    }
+
+    /**
+     * Best-effort shop name from the store computer's public setup status (no login
+     * needed). Returns "" when unavailable; the app still shows the paired device name
+     * and tells the user the shop name is on the computer's Scanner screen.
+     */
+    public static String fetchStoreName(String baseUrl) {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(baseUrl + "/api/setup/status").openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(4000);
+            conn.setReadTimeout(6000);
+            conn.setUseCaches(false);
+            conn.setRequestProperty("Accept", "application/json");
+            conn.setRequestProperty("Connection", "close");
+            int status = conn.getResponseCode();
+            InputStream in = status >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            String body = in == null ? "" : readStream(in);
+            JSONObject o = parseObject(body);
+            return o.optString("storeName", "");
+        } catch (Exception e) {
+            return "";
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
     }
 
     public static UploadResult uploadScan(String baseUrl, String token, String packageJson) throws HostException, IOException {
@@ -226,17 +258,19 @@ public final class HostClient {
                 || "INVALID_DEVICE_TOKEN".equals(errCode) || "DEVICE_REVOKED".equals(errCode);
         String message;
         if ("DEVICE_REVOKED".equals(errCode)) {
-            message = "This device was revoked on the PC. Pair again with a new code; pending scans are kept.";
+            message = "This phone was removed on the store computer. Pair again with a new code — your invoice is still saved on this phone.";
         } else if (unauthorized) {
-            message = "The PC did not accept this device's pairing token. Pair again with a new code; pending scans are kept.";
+            message = "The store computer didn’t accept this phone. Pair again with a new code — your invoice is still saved on this phone.";
         } else if ("SCAN_ID_CONFLICT".equals(errCode)) {
-            message = "The PC already has a different scan with this scanId. Scan kept pending; export it for review.";
+            message = "The store computer already has a different invoice with the same reference. It is still saved on this phone; save a copy for USB.";
         } else if ("VALIDATION_ERROR".equals(errCode)) {
-            message = "The PC rejected the package: " + (serverMsg.isEmpty() ? "validation error" : serverMsg);
+            message = "The store computer couldn’t read this invoice file. It is still saved on this phone; save a copy for USB and tell your support contact.";
+        } else if (r.status >= 500) {
+            message = "The store computer is busy right now. Your invoice is still saved on this phone — try again in a moment.";
         } else if (!serverMsg.isEmpty()) {
             message = serverMsg;
         } else {
-            message = "Upload failed (HTTP " + r.status + "). The scan is kept pending.";
+            message = "The invoice couldn’t be sent. It is still saved on this phone — try again.";
         }
         throw new HostException(errCode, message, r.status, unauthorized);
     }
@@ -244,31 +278,42 @@ public final class HostClient {
     private static String pairingMessage(String code, String serverMsg, int status) {
         switch (code) {
             case "PAIRING_CODE_INVALID":
-                return "Pairing code is not valid. Check the 8-character code shown on the PC.";
+                return "That code isn’t right. Check the 8 characters shown on the computer and try again.";
             case "PAIRING_CODE_EXPIRED":
-                return "Pairing code has expired (codes are valid for 5 minutes). Generate a new code on the PC.";
+                return "That code has expired. Ask the computer to show a new code — codes last 5 minutes.";
             case "PAIRING_CODE_USED":
-                return "That pairing code was already used. Generate a new code on the PC.";
+                return "That code has already been used. Ask the computer for a new code.";
             default:
-                if (!serverMsg.isEmpty()) {
+                if (status == 404) {
+                    return "This computer doesn’t seem to be showing the pairing screen. Open Pharmacy POC on the computer, then Invoice scanner → Devices & pairing, and try again.";
+                }
+                if (status == 410) {
+                    return "That code has expired. Ask the computer to show a new code — codes last 5 minutes.";
+                }
+                if (status == 409) {
+                    return "That code has already been used. Ask the computer for a new code.";
+                }
+                if (status == 400 && (serverMsg.toLowerCase(Locale.ROOT).contains("code"))) {
+                    return "That code isn’t right. Check the 8 characters shown on the computer and try again.";
+                }
+                if (!serverMsg.isEmpty() && status < 500) {
                     return serverMsg;
                 }
-                return "Pairing failed (HTTP " + status + "). Check the PC address and that Pharmacy POC is running.";
+                return "Couldn’t pair with the store computer. Check the code and address, then try again.";
         }
     }
 
     public static String friendlyNetworkError(IOException e) {
         if (e instanceof SocketTimeoutException) {
-            return "Timed out talking to the PC. Check the same Wi-Fi/LAN and that Pharmacy POC is running; the scan is kept pending.";
+            return "The store computer didn’t answer in time. Check the phone and computer are on the same Wi-Fi or hotspot, then try again. The invoice is still saved on this phone.";
         }
         if (e instanceof ConnectException) {
-            return "Cannot reach the PC at that address. Check the same Wi-Fi/LAN, the PC address/port and that Pharmacy POC is running; the scan is kept pending.";
+            return "Can’t reach the store computer. Check the phone and computer are on the same Wi-Fi or hotspot and that Pharmacy POC is open, then try again. The invoice is still saved on this phone.";
         }
         if (e instanceof UnknownHostException) {
-            return "The PC address could not be resolved. Use the numeric LAN IP shown on the PC, e.g. http://192.168.1.20:4310.";
+            return "Can’t find the store computer. Check the local address from the computer operator and the port shown on the pairing screen. The invoice is still saved on this phone.";
         }
-        String m = e.getMessage();
-        return "Network error" + (m == null || m.trim().isEmpty() ? "" : ": " + m) + ". The scan is kept pending.";
+        return "Couldn’t reach the store computer. Check the Wi-Fi or hotspot and that Pharmacy POC is open, then try again. The invoice is still saved on this phone.";
     }
 
     private static HttpResult postJson(String url, String bearer, String body, int connectMs, int readMs) throws IOException {

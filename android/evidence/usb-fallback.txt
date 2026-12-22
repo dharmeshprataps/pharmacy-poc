@@ -1,0 +1,42 @@
+Send to the store computer
+
+1 invoice saved on this phone — pair the computer to send
+
+1. On the store computer, open Pharmacy POC, then Invoice scanner → Devices & pairing.
+2. Under “Pair a shop Android phone”, choose Generate pairing code. A one-time 8-character code appears for 5 minutes.
+3. Type that code into this phone and tap Pair phone.
+4. For the address, ask the computer operator for this computer’s local address — the pairing screen shows the port to add after it.
+
+Pairing code from the computer
+
+8-character code from the computer
+
+Store computer address
+
+Store computer address (for example 192.168.1.20:4310)
+
+Ask the operator for this computer’s local address. The pairing screen shows the port number to add after it, for example 192.168.1.20:4310.
+
+Pair phone
+
+Invoice from 19:59 UTC
+Waiting to send
+
+No connection? Save a copy for USB
+
+Save the invoice file to this phone, copy it to a USB stick, then hand it to office staff to import on the store computer. An imported invoice still needs the same review and is added only once.
+
+Save invoice for USB
+
+Save copies on this phone
+
+Copy saved on this phone. On a real phone, use “Save invoice for USB” to choose where to put it.
+
+Recent activity
+
+01:31  Saved 1 copy on this phone.
+01:29  Invoice read and saved on this phone — awaiting verification.
+01:29  Sample invoice added.
+01:29  Ready. Add a photo of the supplier invoice.
+
+Pharmacy Scanner

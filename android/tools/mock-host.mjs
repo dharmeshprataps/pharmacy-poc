@@ -39,6 +39,7 @@ function parseArgs(argv) {
     rejectUploads: 0,
     revokeAfterUpload: false,
     quiet: false,
+    storeName: 'Shree Medical Store, Pune',
   }
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i]
@@ -53,6 +54,7 @@ function parseArgs(argv) {
     else if (a === '--reject-uploads') opts.rejectUploads = Number(next())
     else if (a === '--revoke-after-upload') opts.revokeAfterUpload = true
     else if (a === '--quiet') opts.quiet = true
+    else if (a === '--store-name') opts.storeName = String(next())
     else if (a === '--help' || a === '-h') {
       console.log('node android/tools/mock-host.mjs --port 8787 --code PAIR2026 --out-dir /tmp/pharmacy-mock [--ttl-ms N] [--expired-code X] [--used-code Y] [--reject-uploads N] [--revoke-after-upload]')
       process.exit(0)
@@ -143,6 +145,7 @@ function summarizePayload(pkg) {
 function listState() {
   return {
     startedAt: STATE.startedAt,
+    storeName: opts.storeName,
     codes: [...STATE.codes.entries()].map(([code, v]) => ({ code, used: v.used, expired: Date.now() > v.expiresAt, expiresAt: new Date(v.expiresAt).toISOString() })),
     devices: [...STATE.devices.entries()].map(([deviceId, d]) => ({ deviceId, name: d.name, storeId: d.storeId, revoked: d.revoked, authorizedAt: d.authorizedAt })),
     scans: [...STATE.scans.entries()].map(([scanId, s]) => ({ scanId, ...s })),
@@ -156,6 +159,10 @@ async function handle(req, res) {
   const path = url.pathname
   if (req.method === 'GET' && path === '/__mock/state') return send(res, 200, listState())
   if (req.method === 'GET' && path === '/api/health') return send(res, 200, { ok: true, mock: true, service: 'pharmacy-poc-mock' })
+  if (req.method === 'GET' && path === '/api/setup/status') {
+    // Mirrors the real public setup status endpoint (includes storeName once set up).
+    return send(res, 200, { needsSetup: false, hasStore: true, hasUsers: true, storeName: opts.storeName })
+  }
 
   if (req.method === 'POST' && path === '/__mock/new-code') {
     const code = randomCode()

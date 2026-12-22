@@ -1,50 +1,58 @@
-[22:54:00] STEP reset app data, install (optional), launch
-[22:54:13] STEP enable airplane mode (offline proof) and check WAN unreachable
-[22:54:17] airplane_mode_on=1; ping exit=2; output='connect: Network is unreachable'
-[22:54:17] STEP load synthetic sample invoice and read quality hint
-[22:54:23] screenshot 01-sample-quality.png (246319 bytes)
-[22:54:23] STEP run bundled on-device OCR while offline (airplane mode)
-[22:54:34] screenshot 02-ocr-result.png (255398 bytes)
-[22:54:36] screenshot 03-ocr-rows.png (331454 bytes)
-[22:54:36] STEP verify pending queue contains the scan
-[22:54:44] screenshot 04-pending-queue.png (305563 bytes)
-[22:54:44] STEP save export files (USB/file fallback)
-[22:54:48] pulled /sdcard/Android/data/com.pharmacy.poc.scanner/files/exports -> android/evidence/exports
-[22:54:48] exported files: ['.nomedia', 'README-EXPORT.txt', 'scan-066b6f16-0719-45d1-8aee-481653028511.jpg', 'scan-066b6f16-0719-45d1-8aee-481653028511.json']
-[22:54:49] screenshot 05-export-saved.png (304666 bytes)
-[22:54:49] STEP enable LAN again for pairing/upload
-[22:54:52] STEP pairing error handling: expired, wrong, used codes
-[22:55:18] pairing expired-code: Pairing code has expired (codes are valid for 5 minutes). Generate a new code on the PC.
-[22:55:35] pairing wrong-code: Pairing code is not valid. Check the 8-character code shown on the PC.
-[22:55:50] pairing used-code: That pairing code was already used. Generate a new code on the PC.
-[22:55:50] screenshot 06-pairing-errors.png (291564 bytes)
-[22:55:50] STEP pair with valid single-use code
-[22:56:04] screenshot 07-paired.png (312284 bytes)
-[22:56:04] STEP capture app-private files/pending before upload
-[22:56:04] run-as files/pending: '066b6f16-0719-45d1-8aee-481653028511'
-[22:56:04] STEP upload attempt 1: mock returns 503 -> scan kept pending
-[22:56:11] screenshot 08-upload-failed-kept-pending.png (308095 bytes)
-[22:56:11] STEP retry upload -> host acknowledges, scan removed from pending
-[22:56:17] screenshot 09-upload-acknowledged.png (301772 bytes)
-[22:56:17] mock received scans: ['066b6f16-0719-45d1-8aee-481653028511']
-[22:56:17] STEP revoked-token flow: device auto-revoked after first upload; scan again, upload -> 401, pairing cleared, scan kept
-[22:56:41] second scanId: bae91198-d45c-460d-8ec3-2af320462956
-[22:57:33] pairing cleared: Not paired. Enter the PC address and an 8-character pairing code, then tap Pair device.
-[22:57:33] screenshot 10-revoked-token-kept-pending.png (310234 bytes)
-[22:57:33] STEP re-pair with fresh code from mock and retry scan2
-[22:57:33] new pairing code from mock: J837ZTAA
-[22:57:58] screenshot 11-repaired-upload-acknowledged.png (301902 bytes)
-[22:57:58] mock received scans final: ['066b6f16-0719-45d1-8aee-481653028511', 'bae91198-d45c-460d-8ec3-2af320462956']
-[22:57:58] final pending dir entries: ''
-[22:57:58] STEP cancel-OCR best effort: run OCR then tap Cancel OCR
-[22:58:29] cancel button not captured in time (OCR may have completed already)
-[22:58:29] STEP quality guidance: degraded synthetic test assets via debug-only intent extra
-[22:58:48] screenshot 13-quality-blur.png (239560 bytes)
-[22:58:48] quality guidance for invoice_blur.png: Quality warning - review before relying on OCR:
-[22:59:02] blur OCR status: OCR finished but very little text was found (2 lines). Possible glare/blur or the wrong image - retake and compare before uploading. Saved to the pending queue.
-[22:59:17] screenshot 14-quality-glare.png (268737 bytes)
-[22:59:17] quality guidance for invoice_glare.png: Quality warning - review before relying on OCR:
-[22:59:17] STEP collect logcat and finish
-[22:59:19] logcat saved: logcat-main.txt (11250 bytes)
-[22:59:19] SMOKE PASS
-[22:59:45] screenshot 12-ocr-cancelled.png (229808 bytes)
+[01:27:53] STEP reset app data, install (optional), launch scanner
+[01:28:27] dismissing System UI ANR dialog (Wait)
+[01:28:34] screenshot ux-01-capture.png (239620 bytes)
+[01:28:36] capture start screen captured
+[01:28:36] STEP quality guidance: bundled blur and glare assets via debug-only --es debugSample
+[01:28:54] screenshot ux-03-quality-blur.png (188226 bytes)
+[01:28:56] quality guidance invoice_blur.png: ['Photo is blurry — retake\nGlare detected — move away from light', 'Hold the phone steady and keep the whole bill in view. Avoid direct sunlight, lamps or shadows on the bill. You can still read the text if it looks readable.']
+[01:29:09] screenshot ux-04-quality-glare.png (202938 bytes)
+[01:29:11] quality guidance invoice_glare.png: ['Glare detected — move away from light', 'Avoid direct sunlight, lamps or shadows on the bill. You can still read the text if it looks readable.']
+[01:29:14] STEP enable airplane mode (offline proof) and check WAN unreachable
+[01:29:18] airplane_mode_on=1; ping exit=2; output='connect: Network is unreachable'
+[01:29:18] STEP sample photo -> clear guidance -> trim edges -> reset edits
+[01:29:28] screenshot ux-02-photo-clear.png (174157 bytes)
+[01:29:40] screenshot ux-05-photo-edited.png (232639 bytes)
+[01:29:47] trim + reset edits OK
+[01:29:47] STEP read invoice text on-device while offline; capture progress then result
+[01:29:51] screenshot ux-06-reading.png (175665 bytes)
+[01:30:03] screenshot ux-07-awaiting-verification.png (213001 bytes)
+[01:30:05] STEP optional 'See what was read' preview (rows are review candidates, not final)
+[01:30:12] screenshot ux-08-what-was-read.png (225980 bytes)
+[01:30:20] STEP save a copy on this phone (local-file fallback) and capture the USB instructions
+[01:31:01] pulled /sdcard/Android/data/com.pharmacy.poc.scanner/files/exports -> android/evidence/exports
+[01:31:03] screenshot ux-09-usb-fallback.png (261574 bytes)
+[01:31:07] STEP enable local Wi-Fi again for pairing/upload
+[01:31:10] STEP pairing error messages: expired, wrong, used codes
+[01:31:28] pairing expired-code: That code has expired. Ask the computer to show a new code — codes last 5 minutes.
+[01:31:31] screenshot ux-10-pairing-error.png (246005 bytes)
+[01:31:41] pairing wrong-code: That code isn’t right. Check the 8 characters shown on the computer and try again.
+[01:31:51] pairing used-code: That code has already been used. Ask the computer for a new code.
+[01:31:53] STEP pair with a valid single-use code -> connected with shop + device name
+[01:32:06] screenshot ux-11-paired-connected.png (252247 bytes)
+[01:32:09] STEP send attempt 1: mock returns 503 -> needs attention, invoice kept on this phone
+[01:32:17] screenshot ux-12-send-failed.png (269103 bytes)
+[01:32:19] STEP rescan while the failed invoice stays queued -> 2 invoices on this phone
+[01:33:08] screenshot ux-13-rescan-two-queued.png (200736 bytes)
+[01:33:08] STEP retry: scan1 accepted (mock auto-revokes), scan2 rejected 401 -> pairing cleared, scan2 needs attention
+[01:33:20] screenshot ux-14-revoked-needs-attention.png (266891 bytes)
+[01:33:24] STEP re-pair with a fresh code from the mock and send the kept invoice -> sent for desktop review
+[01:33:24] new pairing code from mock: RMNCKXZ7
+[01:33:48] screenshot ux-15-sent-desktop-review.png (265407 bytes)
+[01:33:51] STEP diagnostic details toggle: raw IDs/heuristics hidden until requested
+[01:35:49] screenshot ux-17-diagnostics.png (313500 bytes)
+[01:35:51] diagnostics hidden by default: True
+[01:35:57] STEP camera permission denial -> plain notice + gallery/sample fallback
+[01:36:12] permission dialog deny tapped: True
+[01:36:20] screenshot ux-16-camera-denied.png (256399 bytes)
+[01:36:28] gallery picker opened after camera denial: True
+[01:36:36] sample fallback after camera denial OK
+[01:36:36] STEP cancel reading: plain notice, nothing saved, queued/sent state unchanged
+[01:36:54] cancel tap did not beat OCR; OCR may have completed
+[01:37:01] screenshot ux-18-ocr-cancelled.png (188957 bytes)
+[01:37:04] cancel verified=False; pending before='' after='fa263bf5-0fd3-4444-9f8c-9b75672f6cd3'
+[01:37:04] STEP collect logcat and restore connectivity state
+[01:37:05] logcat saved: logcat-main.txt (13026 bytes)
+[01:37:05] SMOKE PASS
+[01:37:47] screenshot ux-18-ocr-cancelled.png (180405 bytes)
+[01:38:53] screenshot ux-19-usb-picker.png (71717 bytes)
+[01:39:06] screenshot ux-20-usb-saved.png (246405 bytes)
