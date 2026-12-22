@@ -20,6 +20,11 @@ import { DesktopExtractError } from './errors'
 
 export const BITMAP_OCR_VERSION = 'bitmap-ocr-v1'
 export const BITMAP_OCR_THRESHOLD = 190
+/** Bounds checked from the image header BEFORE any decode/allocation. A small
+ * compressed PNG/JPEG can expand to a huge raster; the single Node process must
+ * never allocate that (or block checkout) for a hostile/corrupt upload. */
+export const MAX_IMAGE_PIXELS = 20_000_000
+export const MAX_IMAGE_DIMENSION = 20_000
 /** Below this block confidence a field is flagged for review (LOW_CONFIDENCE). */
 export const BITMAP_LOW_CONFIDENCE = 0.8
 
@@ -66,15 +71,77 @@ function toGrayFromRgba(width: number, height: number, rgba: Uint8Array | Buffer
   return { width, height, data: gray }
 }
 
+/** Read PNG IHDR dimensions without decoding pixels. Returns null if the
+ * header is not a valid PNG signature/IHDR (decoder will report the format error). */
+export function readPngDimensions(bytes: Buffer): { width: number; height: number } | null {
+  if (bytes.length < 24) return null
+  const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+  for (let i = 0; i < 8; i++) if (bytes[i] !== sig[i]) return null
+  if (bytes.toString('latin1', 12, 16) !== 'IHDR') return null
+  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) }
+}
+
+/** Read baseline/progressive JPEG SOF dimensions without decoding pixels. */
+export function readJpegDimensions(bytes: Buffer): { width: number; height: number } | null {
+  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null
+  let offset = 2
+  while (offset + 3 < bytes.length) {
+    if (bytes[offset] !== 0xff) {
+      offset += 1
+      continue
+    }
+    let marker = bytes[offset + 1]
+    while (marker === 0xff && offset + 2 < bytes.length) {
+      offset += 1
+      marker = bytes[offset + 1]
+    }
+    if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+      offset += 2
+      continue
+    }
+    if (marker === 0xd9 || marker === 0xda) break
+    if (offset + 4 > bytes.length) break
+    const segmentLength = bytes.readUInt16BE(offset + 2)
+    if (segmentLength < 2) break
+    const isSof = (marker >= 0xc0 && marker <= 0xc3) || (marker >= 0xc5 && marker <= 0xc7) || (marker >= 0xc9 && marker <= 0xcb) || (marker >= 0xcd && marker <= 0xcf)
+    if (isSof) {
+      if (offset + 9 > bytes.length) break
+      const height = bytes.readUInt16BE(offset + 5)
+      const width = bytes.readUInt16BE(offset + 7)
+      return { width, height }
+    }
+    offset += 2 + segmentLength
+  }
+  return null
+}
+
+/** Reject absurd rasters from their header dimensions before allocation. */
+export function assertImageWithinBounds(width: number, height: number, mime: string): void {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1) return
+  const pixels = width * height
+  if (width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION || pixels > MAX_IMAGE_PIXELS) {
+    throw new DesktopExtractError(
+      'IMAGE_TOO_LARGE',
+      `Image ${width}×${height} (${pixels.toLocaleString('en-IN')} pixels) exceeds the local OCR limit of ${(MAX_IMAGE_PIXELS / 1_000_000).toFixed(0)} megapixels / ${MAX_IMAGE_DIMENSION} px per side.`,
+      { mime, width, height, pixels, maxImagePixels: MAX_IMAGE_PIXELS, maxImageDimension: MAX_IMAGE_DIMENSION, hint: 'Downscale or crop the invoice image (e.g. to ≤ 5000×4000), or enter the bill manually.' },
+      false,
+    )
+  }
+}
+
 /** Decode a PNG or JPEG source document to 8-bit grayscale. */
 export function decodeImageToGray(bytes: Buffer, mime: string): GrayImage {
   if (bytes.length === 0) throw new DesktopExtractError('EMPTY_SOURCE_FILE', 'The selected file is empty', { mime }, false)
   const kind = mime === 'image/jpeg' || mime === 'image/jpg' ? 'image/jpeg' : mime === 'image/png' ? 'image/png' : null
   if (!kind) throw new DesktopExtractError('UNSUPPORTED_DESKTOP_FILE', 'Only PDF, PNG and JPEG invoices are supported by desktop extraction', { mime }, false)
+  // Header-dimension bounds BEFORE PNG.sync.read / jpeg.decode allocate RGBA+gray buffers.
+  const headerDims = kind === 'image/png' ? readPngDimensions(bytes) : readJpegDimensions(bytes)
+  if (headerDims) assertImageWithinBounds(headerDims.width, headerDims.height, kind)
   try {
     if (kind === 'image/png') {
       const png = PNG.sync.read(bytes)
       if (png.width < 1 || png.height < 1) throw new Error('zero-sized PNG')
+      assertImageWithinBounds(png.width, png.height, kind)
       return toGrayFromRgba(png.width, png.height, png.data)
     }
     const decoded = jpeg.decode(bytes, { useTArray: true, formatAsRGBA: true, maxMemoryUsageInMB: 128 }) as {
@@ -82,6 +149,7 @@ export function decodeImageToGray(bytes: Buffer, mime: string): GrayImage {
       height: number
       data: Uint8Array
     }
+    assertImageWithinBounds(decoded.width, decoded.height, kind)
     return toGrayFromRgba(decoded.width, decoded.height, decoded.data)
   } catch (error) {
     if (error instanceof DesktopExtractError) throw error

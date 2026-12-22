@@ -16,7 +16,7 @@
  */
 import { inflateSync } from 'node:zlib'
 import { DesktopExtractError } from './errors'
-import { decodeImageToGray } from './bitmap'
+import { decodeImageToGray, MAX_IMAGE_PIXELS } from './bitmap'
 
 export const PDF_TEXT_ENGINE_VERSION = 'pdf-text-v1'
 
@@ -59,7 +59,11 @@ interface PdfObject {
 }
 
 const MAX_OBJECTS = 5000
-const MAX_STREAM_BYTES = 40 * 1024 * 1024
+/** Largest compressed stream slice read from the (≤ 8 MB) source file. */
+export const MAX_STREAM_BYTES = 8 * 1024 * 1024
+/** Inflated (decompressed) stream bound: a small Flate stream can expand to
+ * gigabytes; `inflateSync(..., {maxOutputLength})` rejects it before allocation. */
+export const MAX_INFLATED_STREAM_BYTES = 24 * 1024 * 1024
 
 function sliceStream(bytes: Buffer, start: number, end: number): Buffer {
   return bytes.subarray(start, end)
@@ -141,8 +145,17 @@ function streamBytes(obj: PdfObject): Buffer | null {
   if (!obj.stream) return null
   if (hasFilter(obj.dict, 'FlateDecode')) {
     try {
-      return inflateSync(obj.stream)
-    } catch {
+      return inflateSync(obj.stream, { maxOutputLength: MAX_INFLATED_STREAM_BYTES })
+    } catch (error) {
+      const anyErr = error as { code?: string; message?: string }
+      if (anyErr?.code === 'ERR_BUFFER_TOO_LARGE' || /maxOutputLength|larger than|Cannot create a Buffer/i.test(String(anyErr?.message ?? ''))) {
+        throw new DesktopExtractError(
+          'PDF_STREAM_TOO_LARGE',
+          `A compressed PDF stream expands beyond the ${(MAX_INFLATED_STREAM_BYTES / 1024 / 1024).toFixed(0)} MB local extraction limit.`,
+          { maxInflatedBytes: MAX_INFLATED_STREAM_BYTES, hint: 'Split or re-export the PDF, or enter the bill manually.' },
+          false,
+        )
+      }
       return null
     }
   }
@@ -391,7 +404,7 @@ function decodeImageXObject(obj: PdfObject, pageNumber: number): { image: PdfIma
   if (!widthMatch || !heightMatch) return { image: null, diagnostic: 'image XObject without Width/Height' }
   const width = Number(widthMatch[1])
   const height = Number(heightMatch[1])
-  if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1 || width * height > 20_000_000) {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1 || width * height > MAX_IMAGE_PIXELS) {
     return { image: null, diagnostic: `image XObject has unsupported dimensions ${width}×${height}` }
   }
   const bits = bitsMatch ? Number(bitsMatch[1]) : 8
@@ -403,6 +416,7 @@ function decodeImageXObject(obj: PdfObject, pageNumber: number): { image: PdfIma
       const gray = decodeImageToGray(Buffer.from(obj.stream), 'image/jpeg')
       return { image: { pageNumber, width: gray.width, height: gray.height, gray: gray.data, filter: 'DCTDecode' } }
     } catch (error) {
+      if (error instanceof DesktopExtractError) throw error
       return { image: null, diagnostic: `embedded JPEG could not be decoded: ${String((error as Error)?.message ?? error).slice(0, 120)}` }
     }
   }
@@ -417,7 +431,8 @@ function decodeImageXObject(obj: PdfObject, pageNumber: number): { image: PdfIma
   let raw: Buffer | null
   try {
     raw = streamBytes(obj)
-  } catch {
+  } catch (error) {
+    if (error instanceof DesktopExtractError) throw error
     raw = null
   }
   if (!raw) return { image: null, diagnostic: 'embedded image stream could not be decoded (FlateDecode)' }
@@ -508,7 +523,8 @@ export function extractPdf(bytes: Buffer): PdfExtractionResult {
       let content: Buffer | null = null
       try {
         content = streamBytes(obj)
-      } catch {
+      } catch (error) {
+        if (error instanceof DesktopExtractError) throw error
         content = null
       }
       if (!content) {

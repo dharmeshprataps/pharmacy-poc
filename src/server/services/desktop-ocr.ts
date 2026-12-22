@@ -341,7 +341,7 @@ export function evaluateExtractedPages(
     imageSha256: sourceSha256,
     pages: pages as OcrPageInput[],
   }
-  const { normalized } = normalizeScanPayload(payload, 'usb', { allowPdfSource: mime === 'application/pdf' })
+  const { normalized } = normalizeScanPayload(payload, 'usb', { allowPdfSource: mime === 'application/pdf', trustedDesktop: true })
   const parsed = parseOcrScan(normalized)
   const blockCount = pages.reduce((sum, p) => sum + p.blocks.length, 0)
   const issues = [...parsed.issues, ...confidenceReviewIssues(parsed.parsed)]
@@ -743,6 +743,7 @@ class DesktopExtractionRunner {
             extraIssues: outcome.issues,
             originalName: job.filename,
             allowPdfSource: job.mime === 'application/pdf',
+            trustedDesktop: true,
           }
           scanAck = intakeScan(ctx, payload, intakeOptions)
           scanRecordId = String(scanAck.scanRecordId ?? '') || null
@@ -874,7 +875,17 @@ function getRunner(db: Db, dataDir: string, now: () => Date): DesktopExtractionR
   return runner
 }
 
-/** Mark jobs abandoned by a previous process as failed/recoverable. */
+/**
+ * Mark jobs abandoned by a previous process as failed/recoverable.
+ *
+ * Writer-only: called from job-creating/retrying/cancelling actions (which
+ * already need `purchase.import`/`ocr.review`), never from read-only list/get
+ * views, so an `ocr.review`/`purchase.read` reader cannot trigger state writes.
+ * The audit actor is the job's original requester (system-style recovery), with
+ * the acting writer recorded in metadata. Single-process assumption: a live
+ * runner is tracked in memory; cross-process coordination is out of scope for
+ * the POC (only one local API process owns the SQLite file).
+ */
 export function recoverStaleDesktopJobs(ctx: ServiceContext): number {
   const db = ctx.db
   const now = ctx.now()
@@ -903,11 +914,14 @@ export function recoverStaleDesktopJobs(ctx: ServiceContext): number {
       )
       writeAudit(db, {
         storeId: row.store_id,
-        actorUserId: ctx.actor.userId,
+        // Attribute recovery to the original requester (not the writer who
+        // happened to trigger the sweep); record who ran the sweep in metadata.
+        actorUserId: row.requested_by,
         action: 'ocr.desktop.failed',
         entityType: 'desktop_extract_job',
         entityId: row.id,
         after: { filename: row.filename, mode: row.mode, errorCode: 'WORKER_RESTARTED', recovered: true },
+        metadata: { recoveredBy: ctx.actor.userId, trigger: 'writer_action' },
         now,
       })
     })
@@ -1053,7 +1067,7 @@ export interface DesktopJobListQuery {
 export function listDesktopJobs(ctx: ServiceContext, query: DesktopJobListQuery = {}): Record<string, unknown> {
   assertAnyPermission(ctx, ['ocr.review', 'purchase.read'])
   const db = ctx.db
-  recoverStaleDesktopJobs(ctx)
+  // Read-only view: no stale-recovery writes here (writer-triggered recovery only).
   const where: string[] = ['store_id = ?']
   const params: unknown[] = [ctx.actor.storeId]
   if (query.status) {
@@ -1075,7 +1089,7 @@ export function listDesktopJobs(ctx: ServiceContext, query: DesktopJobListQuery 
 
 export function getDesktopJob(ctx: ServiceContext, id: string): Record<string, unknown> {
   assertAnyPermission(ctx, ['ocr.review', 'purchase.read'])
-  recoverStaleDesktopJobs(ctx)
+  // Read-only view: no stale-recovery writes here (writer-triggered recovery only).
   return { job: publicDesktopJob(getJobRow(ctx.db, ctx.actor.storeId, id)) }
 }
 
@@ -1083,6 +1097,11 @@ export function getDesktopJob(ctx: ServiceContext, id: string): Record<string, u
  * Request cancellation. Queued jobs are cancelled immediately; a running job
  * is flagged and stops at its next cooperative yield (it can never create a
  * scan after the flag is observed, and never posts/drafts anything).
+ *
+ * POC ownership intent: any user in the same store with `purchase.import` or
+ * `ocr.review` may cancel/retry ANY desktop job in that store (shared
+ * workstation workflow; the job retains `requested_by` for audit). There is no
+ * per-job ownership restriction; adding one would be a follow-up policy change.
  */
 export function cancelDesktopJob(ctx: ServiceContext, id: string): Record<string, unknown> {
   assertAnyPermission(ctx, ['purchase.import', 'ocr.review'])
@@ -1090,6 +1109,11 @@ export function cancelDesktopJob(ctx: ServiceContext, id: string): Record<string
   const now = ctx.now()
   const nowIso = now.toISOString()
   const runner = getRunner(db, ctx.dataDir, ctx.now)
+  // Cancel is itself a writer action, but it does NOT sweep stale jobs here:
+  // the whole writeRoute runs in one immediate transaction, so a recovery
+  // followed by a JOB_NOT_CANCELLABLE conflict would be rolled back. A stale
+  // running/queued row with no live runner is simply cancelled (nothing was
+  // stored/drafted/posted); retry/create writer actions perform the stale sweep.
   return withImmediate(db, () => {
     const job = getJobRow(db, ctx.actor.storeId, id)
     if (job.status === 'cancelled') return { job: publicDesktopJob(job) }
@@ -1133,12 +1157,19 @@ export function cancelDesktopJob(ctx: ServiceContext, id: string): Record<string
  * The retry is a NEW job row (linked by `retry_of`) and may switch mode
  * (e.g. a text-layer-only attempt that failed can be retried with `ocr`/auto
  * fallback). Nothing is posted/drafted by the retry itself.
+ *
+ * POC ownership intent: any user in the same store with `purchase.import` or
+ * `ocr.review` may retry ANY desktop job (shared workstation); the new job's
+ * `requested_by` is the retrying user and `retry_of` keeps the chain/audit.
  */
 export function retryDesktopJob(ctx: ServiceContext, id: string, input: { mode?: DesktopJobMode } = {}): Record<string, unknown> {
   assertAnyPermission(ctx, ['purchase.import', 'ocr.review'])
   const db = ctx.db
   const now = ctx.now()
   const nowIso = now.toISOString()
+  // Writer-triggered recovery first: an abandoned queued/running job becomes
+  // failed/retryable, so retrying a stale job works without a separate sweep.
+  recoverStaleDesktopJobs(ctx)
   const original = getJobRow(db, ctx.actor.storeId, id)
   if (original.status === 'queued' || original.status === 'running') {
     throw conflict('JOB_IN_PROGRESS', 'This extraction is still running; wait for it to finish or cancel it before retrying', { jobId: id, status: original.status })
@@ -1158,7 +1189,6 @@ export function retryDesktopJob(ctx: ServiceContext, id: string, input: { mode?:
       reason: String((error as Error)?.message ?? error).slice(0, 160),
     })
   }
-  recoverStaleDesktopJobs(ctx)
   const job = withImmediate(db, () =>
     insertJobRow(db, {
       storeId: ctx.actor.storeId,

@@ -84,6 +84,20 @@ async function waitJob(h: TestHarness, session: Session, id: string, timeoutMs =
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
+/** A positioned scan package from the existing synthetic OCR fixtures (used to
+ * prove device/LAN/USB payloads cannot self-declare desktop provenance). */
+function ocrFixture(name: string): Record<string, any> {
+  return JSON.parse(readFileSync(join(FIX_DIR, '../ocr/', name), 'utf8'))
+}
+
+async function pairScanner(h: TestHarness, owner: Session, name = 'Android Scanner 1'): Promise<{ deviceId: string; token: string }> {
+  const challenge = await request(h.app).post('/api/devices/pairing').set(authHeaders(owner)).send({})
+  if (challenge.status !== 200) throw new Error(`pairing challenge failed: ${challenge.status}`)
+  const paired = await request(h.app).post('/api/devices/pair').send({ code: challenge.body.code, name })
+  if (paired.status !== 200) throw new Error(`pair failed: ${paired.status}`)
+  return { deviceId: paired.body.deviceId as string, token: paired.body.token as string }
+}
+
 describe('PUR-08 desktop fallback: text PDF extraction, positions and review→draft→post', () => {
   it('extracts positioned text from a text-layer PDF without WAN, stores a normal scan and only drafts/posts after explicit review', async () => {
     const h = setup()
@@ -512,9 +526,11 @@ describe('PUR-08 retry/fallback, cancellation, restart recovery and parallel che
     expect(count(h, 'SELECT COUNT(*) AS c FROM lots')).toBe(before.lots)
   }, 60000)
 
-  it('recovers a job abandoned by a previous worker as failed (retryable) and lets it be retried', async () => {
+  it('recovers a stale job only on a writer action, attributes the audit to the original requester, and lets it be retried', async () => {
     const h = setup()
     const owner = await login(h.app, ...DEMO.owner)
+    const stock = await login(h.app, ...DEMO.stock)
+    const accountant = await login(h.app, ...DEMO.accountant)
     addDemoMappings(h)
     process.env.PHARMACY_DESKTOP_OCR_STALE_MS = '1000'
     // A completed job gives us a real source attachment to reference.
@@ -523,35 +539,69 @@ describe('PUR-08 retry/fallback, cancellation, restart recovery and parallel che
     expect(baseDone.body.job.status).toBe('completed')
     const baseRow = h.db.prepare('SELECT * FROM desktop_extract_jobs WHERE id = ?').get(baseline.body.job.id) as Record<string, any>
 
-    // Insert a stale `running` row as if the process died mid-extraction.
+    const insertStale = (id: string) => {
+      h.db
+        .prepare(
+          `INSERT INTO desktop_extract_jobs(id, store_id, filename, mime, size_bytes, source_sha256, source_attachment_id, mode, status, stage,
+             progress_pct, pages_total, pages_done, evidence_version, requested_by, created_at, started_at, updated_at)
+           VALUES (?, ?, 'synthetic-a.png', 'image/png', ?, ?, ?, 'auto', 'running', 'extracting', 42, 1, 0, 1, ?, '2020-01-01T00:00:00.000Z', '2020-01-01T00:00:00.000Z', '2020-01-01T00:00:00.000Z')`,
+        )
+        .run(id, storeIdOf(h), baseRow.size_bytes, baseRow.source_sha256, baseRow.source_attachment_id, baseRow.requested_by)
+    }
     const staleId = 'stale-desktop-job-1'
-    h.db
-      .prepare(
-        `INSERT INTO desktop_extract_jobs(id, store_id, filename, mime, size_bytes, source_sha256, source_attachment_id, mode, status, stage,
-           progress_pct, pages_total, pages_done, evidence_version, requested_by, created_at, started_at, updated_at)
-         VALUES (?, ?, 'synthetic-a.png', 'image/png', ?, ?, ?, 'auto', 'running', 'extracting', 42, 1, 0, 1, ?, '2020-01-01T00:00:00.000Z', '2020-01-01T00:00:00.000Z', '2020-01-01T00:00:00.000Z')`,
-      )
-      .run(staleId, storeIdOf(h), baseRow.size_bytes, baseRow.source_sha256, baseRow.source_attachment_id, baseRow.requested_by)
+    insertStale(staleId)
+    const auditBefore = count(h, "SELECT COUNT(*) AS c FROM audit_events WHERE action = 'ocr.desktop.failed' AND entity_id = ?", staleId)
 
-    // Reading the queue recovers the abandoned job (no live runner owns it).
-    const list = await request(h.app).get('/api/ocr/desktop/jobs?status=failed').set(authHeaders(owner))
-    expect(list.status).toBe(200)
-    const recovered = list.body.items.find((j: { id: string }) => j.id === staleId)
-    expect(recovered).toMatchObject({ status: 'failed', errorCode: 'WORKER_RESTARTED', reviewRequired: false })
-    expect(recovered.diagnostics).toMatchObject({ recovered: true, retryable: true })
-    expect(count(h, "SELECT COUNT(*) AS c FROM audit_events WHERE action = 'ocr.desktop.failed' AND entity_id = ?", staleId)).toBe(1)
+    // Writer-only recovery: a read-only accountant (purchase.read) viewing the
+    // queue/detail must NOT mutate the stale row or write an audit event.
+    const readList = await request(h.app).get('/api/ocr/desktop/jobs?status=running').set(authHeaders(accountant))
+    expect(readList.status).toBe(200)
+    expect(readList.body.items.find((j: { id: string }) => j.id === staleId)).toMatchObject({ status: 'running', errorCode: null })
+    const readOne = await request(h.app).get(`/api/ocr/desktop/jobs/${staleId}`).set(authHeaders(accountant))
+    expect(readOne.status).toBe(200)
+    expect(readOne.body.job).toMatchObject({ status: 'running', errorCode: null, cancelRequested: false })
+    expect(count(h, "SELECT COUNT(*) AS c FROM audit_events WHERE action = 'ocr.desktop.failed' AND entity_id = ?", staleId)).toBe(auditBefore)
+
+    // A writer action triggers recovery first: a different permitted user (stock
+    // clerk) retries the stale job; the audit attributes recovery to the
+    // ORIGINAL requester (owner) and records the writer in metadata.
+    const retry = await request(h.app).post(`/api/ocr/desktop/jobs/${staleId}/retry`).set(authHeaders(stock)).send({})
+    expect(retry.status).toBe(200)
+    expect(retry.body.job.retryOf).toBe(staleId)
+    const recovered = h.db.prepare('SELECT * FROM desktop_extract_jobs WHERE id = ?').get(staleId) as Record<string, any>
+    expect(recovered).toMatchObject({ status: 'failed', stage: 'failed', error_code: 'WORKER_RESTARTED' })
+    expect(JSON.parse(recovered.diagnostics_json)).toMatchObject({ recovered: true, retryable: true })
+    const failureAudits = h.db.prepare("SELECT * FROM audit_events WHERE action = 'ocr.desktop.failed' AND entity_id = ?").all(staleId) as Array<Record<string, any>>
+    expect(failureAudits).toHaveLength(1)
+    expect(failureAudits[0].actor_user_id).toBe(owner.body.user.id)
+    expect(JSON.parse(failureAudits[0].metadata_json)).toMatchObject({ recoveredBy: stock.body.user.id, trigger: 'writer_action' })
     // Recovery did not create any scan/draft/stock for the interrupted job.
     expect(count(h, 'SELECT COUNT(*) AS c FROM purchases')).toBe(0)
     expect(count(h, 'SELECT COUNT(*) AS c FROM stock_movements WHERE type = ?', 'purchase_receipt')).toBe(0)
 
-    // The recovered job can be retried; the retry completes normally.
-    const retry = await request(h.app).post(`/api/ocr/desktop/jobs/${staleId}/retry`).set(authHeaders(owner)).send({})
-    expect(retry.status).toBe(200)
-    expect(retry.body.job.retryOf).toBe(staleId)
     const done = await waitJob(h, owner, retry.body.job.id)
     expect(done.body.job.status).toBe('completed')
     expect(done.body.job.result.rows).toBe(2)
     expect(done.body.job.scanId).toBe(baseDone.body.job.scanId) // same content → same deduped scan
+    // A read-only view after the writer-triggered sweep sees the recovered failure.
+    const after = await request(h.app).get(`/api/ocr/desktop/jobs/${staleId}`).set(authHeaders(accountant))
+    expect(after.body.job).toMatchObject({ status: 'failed', errorCode: 'WORKER_RESTARTED', reviewRequired: false })
+
+    // Cancelling an abandoned running row with no live runner is a plain cancel
+    // (the whole writeRoute is one transaction, so a sweep + conflict would roll
+    // back): it becomes cancelled, creates no scan/draft/stock, and remains
+    // retryable. Writer sweeps happen on create/retry.
+    const stale2 = 'stale-desktop-job-2'
+    insertStale(stale2)
+    const cancel = await request(h.app).post(`/api/ocr/desktop/jobs/${stale2}/cancel`).set(authHeaders(owner)).send({})
+    expect(cancel.status).toBe(200)
+    expect(cancel.body.job).toMatchObject({ id: stale2, status: 'cancelled', scanId: null, scanRecordId: null })
+    expect((h.db.prepare('SELECT status, error_code FROM desktop_extract_jobs WHERE id = ?').get(stale2) as { status: string; error_code: string })).toMatchObject({ status: 'cancelled', error_code: null })
+    expect(count(h, 'SELECT COUNT(*) AS c FROM purchases')).toBe(0)
+    const retryStale2 = await request(h.app).post(`/api/ocr/desktop/jobs/${stale2}/retry`).set(authHeaders(stock)).send({})
+    expect(retryStale2.status).toBe(200)
+    expect(retryStale2.body.job.retryOf).toBe(stale2)
+    expect((await waitJob(h, owner, retryStale2.body.job.id)).body.job.status).toBe('completed')
   }, 60000)
 
   it('keeps an unrelated cash sale working while OCR runs (bounded worker) and records resource numbers in the result evidence', async () => {
@@ -720,6 +770,47 @@ describe('PUR-08 permissions, CSRF, validation and audit boundaries', () => {
     // explicitly created draft (still unposted, still no stock movement).
     expect(count(h, 'SELECT COUNT(*) AS c FROM stock_movements WHERE type = ?', 'purchase_receipt')).toBe(0)
     expect(count(h, 'SELECT COUNT(*) AS c FROM purchases')).toBe(1)
+  }, 60000)
+
+  it('strips self-declared desktopExtraction provenance from device/LAN and USB scan payloads (trusted desktop path only)', async () => {
+    const h = setup()
+    const owner = await login(h.app, ...DEMO.owner)
+    addDemoMappings(h)
+    const spoof = { engine: 'pdf-text-v1', jobId: 'spoofed-job-1', evidenceVersion: 1, textLayer: true }
+
+    // USB/local session import: a package may carry passthrough fields, but
+    // desktop provenance is not trusted from this path.
+    const usbPayload = { ...ocrFixture('synthetic-a.json'), scanId: 'ocr-spoof-usb-0001', desktopExtraction: spoof }
+    const usb = await request(h.app).post('/api/ocr/import').set(authHeaders(owner)).send({ package: usbPayload })
+    expect(usb.status).toBe(200)
+
+    // Device Bearer / LAN path: same — passthrough accepted, provenance stripped.
+    const { token } = await pairScanner(h, owner)
+    const devicePayload = { ...ocrFixture('synthetic-a.json'), scanId: 'ocr-spoof-device-0001', desktopExtraction: spoof }
+    const device = await request(h.app).post('/api/ocr/scans').set('Authorization', `Bearer ${token}`).send(devicePayload)
+    expect(device.status).toBe(200)
+
+    // Session /api/ocr/scans path: also stripped (CSRF required, normal session).
+    const sessionPayload = { ...ocrFixture('synthetic-a.json'), scanId: 'ocr-spoof-session-0001', desktopExtraction: spoof }
+    const session = await request(h.app).post('/api/ocr/scans').set(authHeaders(owner)).send(sessionPayload)
+    expect(session.status).toBe(200)
+
+    for (const scanId of ['ocr-spoof-usb-0001', 'ocr-spoof-device-0001', 'ocr-spoof-session-0001']) {
+      const detail = await request(h.app).get(`/api/ocr/scans/${scanId}`).set(authHeaders(owner))
+      expect(detail.status).toBe(200)
+      expect(detail.body.scan.payloadMeta.desktopExtraction).toBeNull()
+      expect(JSON.stringify(detail.body.scan)).not.toContain('spoofed-job-1')
+      const row = h.db.prepare('SELECT payload_json FROM ocr_scans WHERE scan_id = ?').get(scanId) as { payload_json: string }
+      expect(row.payload_json).not.toContain('desktopExtraction')
+      expect(row.payload_json).not.toContain('spoofed-job-1')
+    }
+
+    // Sanity: the trusted desktop path still records provenance (text PDF job).
+    const job = await createJob(h, owner, 'synthetic-a-text.pdf')
+    const done = await waitJob(h, owner, job.body.job.id)
+    expect(done.body.job.status).toBe('completed')
+    const trusted = await request(h.app).get(`/api/ocr/scans/${done.body.job.scanId}`).set(authHeaders(owner))
+    expect(trusted.body.scan.payloadMeta.desktopExtraction).toMatchObject({ engine: 'pdf-text-v1', jobId: job.body.job.id, evidenceVersion: 1, textLayer: true })
   }, 60000)
 
   it('completes extraction with outbound fetch disabled (no WAN dependency)', async () => {

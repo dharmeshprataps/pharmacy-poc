@@ -3,13 +3,32 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { PNG } from 'pngjs'
-import { decodeImageToGray, ocrBitmap, BITMAP_LOW_CONFIDENCE } from '../../src/server/services/desktop-ocr/bitmap'
-import { extractPdf, extractTextBlocksFromContent } from '../../src/server/services/desktop-ocr/pdf'
+import { deflateSync } from 'node:zlib'
+import {
+  decodeImageToGray,
+  ocrBitmap,
+  BITMAP_LOW_CONFIDENCE,
+  readPngDimensions,
+  readJpegDimensions,
+  assertImageWithinBounds,
+  MAX_IMAGE_PIXELS,
+  MAX_IMAGE_DIMENSION,
+} from '../../src/server/services/desktop-ocr/bitmap'
+import { extractPdf, extractTextBlocksFromContent, MAX_INFLATED_STREAM_BYTES, MAX_STREAM_BYTES } from '../../src/server/services/desktop-ocr/pdf'
 import { DesktopExtractError } from '../../src/server/services/desktop-ocr/errors'
 import { renderBlocksToGray, grayToRgba, PAGE_WIDTH, PAGE_HEIGHT } from '../fixtures/desktop-ocr/render'
 
 const FIX_DIR = fileURLToPath(new URL('../fixtures/desktop-ocr/', import.meta.url))
 const fx = (name: string): Buffer => readFileSync(join(FIX_DIR, name))
+
+function thrown(fn: () => unknown): DesktopExtractError {
+  try {
+    fn()
+  } catch (error) {
+    return error as DesktopExtractError
+  }
+  throw new Error('expected a DesktopExtractError')
+}
 
 describe('PUR-08 local bitmap OCR engine (synthetic 5×7 fixtures)', () => {
   it('recognises positioned text, spaces and punctuation from a rendered page', () => {
@@ -69,6 +88,34 @@ describe('PUR-08 local bitmap OCR engine (synthetic 5×7 fixtures)', () => {
       expect(result.diagnostics.glyphs.unknown).toBe(0)
       expect(result.diagnostics.avgConfidence).toBeGreaterThan(0.9)
     }
+  })
+
+  it('rejects hostile oversized PNG/JPEG rasters from header dimensions BEFORE allocating pixels', () => {
+    const png = Buffer.alloc(33)
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(png, 0)
+    png.writeUInt32BE(13, 8)
+    png.write('IHDR', 12, 'latin1')
+    png.writeUInt32BE(50000, 16)
+    png.writeUInt32BE(50000, 20)
+    expect(readPngDimensions(png)).toEqual({ width: 50000, height: 50000 })
+    const pngErr = thrown(() => decodeImageToGray(png, 'image/png'))
+    expect(pngErr.code).toBe('IMAGE_TOO_LARGE')
+    expect(pngErr.retryable).toBe(false)
+    expect(pngErr.diagnostics).toMatchObject({ width: 50000, height: 50000, maxImagePixels: MAX_IMAGE_PIXELS, maxImageDimension: MAX_IMAGE_DIMENSION })
+    expect(pngErr.message).toMatch(/exceeds the local OCR limit/i)
+
+    // A tiny JPEG header declaring a huge SOF raster is rejected before decode too.
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0xc3, 0x50, 0xc3, 0x50, 0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01])
+    expect(readJpegDimensions(jpeg)).toEqual({ width: 50000, height: 50000 })
+    const jpgErr = thrown(() => decodeImageToGray(jpeg, 'image/jpeg'))
+    expect(jpgErr.code).toBe('IMAGE_TOO_LARGE')
+    expect(jpgErr.diagnostics).toMatchObject({ mime: 'image/jpeg', width: 50000, height: 50000 })
+
+    // Boundary policy: exactly the pixel cap is allowed by the guard; one more pixel is not.
+    expect(() => assertImageWithinBounds(5000, 4000, 'image/png')).not.toThrow()
+    expect(MAX_IMAGE_PIXELS).toBe(20_000_000)
+    expect(() => assertImageWithinBounds(5001, 4000, 'image/png')).toThrow(/exceeds the local OCR limit/i)
+    expect(() => assertImageWithinBounds(MAX_IMAGE_DIMENSION + 1, 10, 'image/png')).toThrow(/exceeds the local OCR limit/i)
   })
 
   it('rejects corrupt images, unsupported mime types and empty sources with stable error codes', () => {
@@ -166,6 +213,25 @@ describe('PUR-08 minimal PDF text/image extractor', () => {
     expect(pdf.images[0]).toMatchObject({ width: PAGE_WIDTH, height: PAGE_HEIGHT, filter: 'DCTDecode' })
     const ocr = ocrBitmap({ width: pdf.images[0].width, height: pdf.images[0].height, data: pdf.images[0].gray })
     expect(ocr.blocks.some((b) => b.text === 'DEMO PARA 500')).toBe(true)
+  })
+
+  it('rejects a FlateDecode decompression bomb with PDF_STREAM_TOO_LARGE (bounded inflate, before allocation)', () => {
+    // 25 MB of spaces compresses to a tiny stream; the bound is 24 MB.
+    expect(MAX_INFLATED_STREAM_BYTES).toBe(24 * 1024 * 1024)
+    expect(MAX_STREAM_BYTES).toBe(8 * 1024 * 1024)
+    const bomb = deflateSync(Buffer.alloc(MAX_INFLATED_STREAM_BYTES + 1024 * 1024, 0x20))
+    const head = Buffer.from(
+      `%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R >>\nendobj\n4 0 obj\n<< /Filter /FlateDecode /Length ${bomb.length} >>\nstream\n`,
+      'latin1',
+    )
+    const bytes = Buffer.concat([head, bomb, Buffer.from('\nendstream\nendobj\n%%EOF\n', 'latin1')])
+    expect(bytes.length).toBeLessThan(200_000) // tiny input, huge potential output
+    const err = thrown(() => extractPdf(bytes))
+    expect(err.code).toBe('PDF_STREAM_TOO_LARGE')
+    expect(err.retryable).toBe(false)
+    expect(err.diagnostics).toMatchObject({ maxInflatedBytes: MAX_INFLATED_STREAM_BYTES })
+    expect(err.diagnostics.hint).toMatch(/split|re-export|manual/i)
+    expect(err.message).toMatch(/expands beyond/i)
   })
 
   it('fails safely for non-PDF, encrypted and object-stream PDFs with actionable diagnostics', () => {

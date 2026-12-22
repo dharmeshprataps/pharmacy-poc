@@ -48,7 +48,13 @@ only (`UNSUPPORTED_DESKTOP_FILE`), valid base64 (`INVALID_FILE_DATA`), `mode`
 enum, `mode='text'` only for PDFs (`INVALID_EXTRACTION_MODE`). Public/device
 scan endpoints are unchanged: `application/pdf` is **not** accepted on
 `POST /api/ocr/scans`/`/api/ocr/import` (only the trusted local extractor passes
-an internal `allowPdfSource` option to intake).
+an internal `allowPdfSource` option to intake). **`desktopExtraction`
+provenance is trusted-only too:** the same intake call must pass the internal
+`trustedDesktop` flag (set only by the desktop job runner), otherwise any
+passthrough `desktopExtraction` field in a device-Bearer, session
+`/api/ocr/scans` or USB `/api/ocr/import` package is stripped before it reaches
+`payload_json`/`payloadMeta` — a scan package cannot self-declare desktop
+provenance (tested in `desktop-ocr.test.ts`).
 
 ## Job model and bounded worker
 
@@ -82,12 +88,28 @@ id, mode, `status` (`queued|running|completed|failed|cancelled`), `stage`,
   with `ocr`; `mode='ocr'` or `auto` then runs the bitmap OCR fallback. Retrying
   a successful extraction returns the same scan (intake dedupe by scanId+content,
   `result.duplicateScan=true`).
-* **Restart recovery**: when the queue is next read, any `queued`/`running` job
-  not owned by the live runner and older than `PHARMACY_DESKTOP_OCR_STALE_MS`
-  (default 120 s) is marked `failed` with `errorCode='WORKER_RESTARTED'`,
-  `diagnostics={recovered:true, retryable:true, hint}` and an audit event. The
-  original document is kept and the job can be retried. Interrupted jobs never
-  create draft/stock.
+* **Restart recovery (writer-triggered):** a `queued`/`running` job not owned
+  by the live runner and older than `PHARMACY_DESKTOP_OCR_STALE_MS` (default
+  120 s) is marked `failed` with `errorCode='WORKER_RESTARTED'`,
+  `diagnostics={recovered:true, retryable:true, hint}`. This sweep runs only on
+  **writer actions** (`POST /ocr/desktop/jobs`, `POST …/retry`) — read-only
+  `GET` list/detail by `purchase.read`/`ocr.review` never writes or audits. The
+  audit actor is the job's **original requester** (`requested_by`), with
+  `metadata={recoveredBy: <acting writer>, trigger:'writer_action'}`. Retrying
+  a stale job works directly (the sweep runs before the status check). The
+  original document is kept and the job can be retried; interrupted jobs never
+  create draft/stock. *Limitation:* recovery is single-process (an in-memory
+  runner registry owns active ids; multi-process SQLite coordination is out of
+  scope). A `cancel` is a plain cancel and does not sweep: an abandoned
+  running/queued row with no live runner is marked `cancelled` (retryable,
+  nothing stored/drafted/posted) — the whole `writeRoute` is one transaction, so
+  a sweep followed by a `JOB_NOT_CANCELLABLE` conflict would roll back.
+* **Ownership intent (POC):** any user in the same store with
+  `purchase.import` or `ocr.review` may cancel/retry **any** desktop job in
+  that store (shared workstation); the job retains `requested_by` and retry
+  chains via `retry_of`, and the new retry job records the retrying user.
+  There is no per-job ownership restriction; adding one would be a policy
+  follow-up.
 * **Source retention/privacy**: original bytes are stored AES-256-GCM-encrypted
   in `attachments` (`kind='desktop_invoice_source'`, `ref_type='desktop_extract_job'`).
   Scan JSON never contains base64; the resulting scan's own attachment is the
@@ -123,6 +145,26 @@ filters (`PDF_NO_OCR_IMAGE` / `PDF_IMAGE_UNSUPPORTED` diagnostics), vector-only
 page rendering (no PDF rasteriser), rotated text/scaled matrices beyond
 translation. A text layer that is present but not a recognised supplier table
 is kept as a `received` scan with `LAYOUT_UNRECOGNIZED` (review exception).
+
+### Resource bounds (hostile/corrupt inputs)
+
+The single Node process must not allocate an unbounded raster/stream for a
+hostile 8 MB upload (synchronous decode would also block checkout):
+
+* PNG **IHDR** and JPEG **SOF** dimensions are read from the header **before**
+  `PNG.sync.read` / `jpeg.decode` allocate RGBA+gray buffers. More than
+  **20,000,000 pixels** or **20,000 px per side** → non-retryable
+  `IMAGE_TOO_LARGE` with dimensions and a downscale/crop/manual hint
+  (`assertImageWithinBounds` also re-checks decoded dimensions). Constants:
+  `MAX_IMAGE_PIXELS`, `MAX_IMAGE_DIMENSION` in `bitmap.ts`.
+* PDF compressed streams: the raw slice limit is **8 MB** (`MAX_STREAM_BYTES`,
+  aligned with the 8 MB source cap); `inflateSync(..., { maxOutputLength:
+  MAX_INFLATED_STREAM_BYTES })` caps decompressed output at **24 MB**
+  (`MAX_INFLATED_STREAM_BYTES` in `pdf.ts`) → non-retryable
+  `PDF_STREAM_TOO_LARGE` with a split/re-export/manual hint instead of
+  allocating an expansion bomb.
+* Embedded PDF image XObjects keep the same 20M-pixel/20000-px check and report
+  an actionable diagnostic / `IMAGE_TOO_LARGE`.
 
 ### `bitmap-ocr-v1` (CPU-only synthetic-layout recogniser)
 
@@ -188,10 +230,13 @@ $ npx tsc --noEmit
 (exit 0)
 
 $ npx vitest run tests/unit/desktop-ocr.test.ts
- Tests  9 passed (9)
+ Tests  11 passed (11)
 
 $ npx vitest run tests/integration/desktop-ocr.test.ts
- Tests  10 passed (10)
+ Tests  11 passed (11)
+
+$ npx playwright test tests/e2e/ui-desktop-ocr.spec.ts
+ 3 passed (3)
 
 $ npx vitest run
  Test Files  40 passed (40)
@@ -203,7 +248,7 @@ shows a transient supertest client `Parse Error` in unrelated foundation tests;
 isolated and repeated runs at this head passed 337/337. Desktop-only tests passed
 repeatedly.)
 
-Integration coverage (`tests/integration/desktop-ocr.test.ts`, 10 tests):
+Integration coverage (`tests/integration/desktop-ocr.test.ts`, 11 tests):
 
 1. **Text PDF, no WAN:** job queued→completed; `pdf-text-v1`/textLayer true;
    parsed rows + positions/confidence 1; encrypted original PDF + audited
@@ -226,9 +271,14 @@ Integration coverage (`tests/integration/desktop-ocr.test.ts`, 10 tests):
 6. **Cancellation:** running job cancelled at a checkpoint → `cancelled`, no
    scan/draft/stock/ledger/audit-post; cancelled job cannot have auto-posted;
    cancel after completion → 409 `JOB_NOT_CANCELLABLE`.
-7. **Restart recovery:** stale `running` row recovered as failed
-   `WORKER_RESTARTED` (retryable, recovered diagnostics, audit); retry succeeds;
-   no scan/stock from interrupted job.
+7. **Restart recovery (writer-triggered, requester-attributed):** read-only
+   accountant list/detail does **not** mutate a stale `running` row or write an
+   audit; a stock-clerk retry triggers recovery first → stale row `failed`
+   `WORKER_RESTARTED` (retryable, recovered diagnostics), audit actor = original
+   requester (owner) with `metadata.recoveredBy` = stock clerk; retry completes
+   and dedupes to the same scan; no scan/stock from interrupted job. Cancelling a
+   stale running row is a plain `cancelled` (no scan/draft/stock) and remains
+   retryable.
 8. **Parallel checkout:** cash sale (1 pack DEMO-PARA-500, ₹30 cash) posted
    while a paced OCR job was running → sale 200 in **5 ms**; job completed;
    no purchase/stock movement from extraction; process RSS ≈256 MB, heapUsed
@@ -242,13 +292,32 @@ Integration coverage (`tests/integration/desktop-ocr.test.ts`, 10 tests):
    encrypted source attachment verified; no stock/ledger from any failed path.
 10. **No WAN:** with `globalThis.fetch` replaced by a throwing stub, extraction
     completes (fetchCalls 0).
+11. **Provenance spoof:** a device-Bearer, session `/api/ocr/scans` or USB
+    `/api/ocr/import` package that self-declares
+    `desktopExtraction:{engine:'pdf-text-v1',jobId:'spoofed-job-1'}` is accepted
+    as a normal scan but the field is **stripped** (`payloadMeta.desktopExtraction
+    === null`, `payload_json` clean); the trusted desktop path still records
+    provenance.
 
-Unit coverage (`tests/unit/desktop-ocr.test.ts`, 9 tests): glyph/space/colon
+UI E2E (`tests/e2e/ui-desktop-ocr.spec.ts`, 3 Playwright tests, synthetic
+fixtures on the seeded demo server): (1) text-PDF upload → auto-opened review
+workspace, PDF source card + `Open source PDF`, desktop provenance, mapped rows
+`DEMO PARA 500`/`DEMO VITAMIN C`, evidence 100%, one new scan and **zero** new
+purchases, audited PDF source read returns `application/pdf`; (2) low-ink PNG →
+`Warnings — review but not blocking` with `LOW_CONFIDENCE`/35% confidence, no
+auto-draft; (3) corrupt PDF → `PDF_PARSE_FAILED` diagnostics + Retry creates a
+new linked job that fails the same way (no scan/draft change) + `Enter bill
+manually` → `/receiving`.
+
+Unit coverage (`tests/unit/desktop-ocr.test.ts`, 11 tests): glyph/space/colon
 recognition + pixel bboxes; ink-intensity confidence, faded ink omission, blank
 page; PNG+JPEG decode; corrupt/unsupported/empty image errors; PNG round-trip;
 PDF text extraction/coordinates/confidence; scanned-PDF image extraction; `TJ`/
 `Td`/`T*`/escapes + DCTDecode embedded JPEG; non-PDF/encrypted/object-stream PDF
-behaviour.
+behaviour; header-dimension `IMAGE_TOO_LARGE` rejection for a hostile 50000×50000
+PNG/JPEG header (before decode) + 20M-pixel boundary; FlateDecode expansion bomb
+(25 KB → 25 MB) → `PDF_STREAM_TOO_LARGE` with `maxInflatedBytes` diagnostics;
+`MAX_STREAM_BYTES=8MB`/`MAX_INFLATED_STREAM_BYTES=24MB` aligned.
 
 Migration test updated (`tests/unit/migrations.test.ts`) to assert v9 adds
 `desktop_extract_jobs` + indexes on an existing v5 database; existing migration
@@ -282,7 +351,8 @@ conductor-approved manifest lives at `docs/agent-ops/screens/pr-<N>/manifest.jso
 in the PR's screenshot commit. Screens cover: desktop extraction entry panel,
 running job with progress + cancel, text-PDF review workspace with PDF source
 panel and evidence positions, scanned-PDF review, low-confidence warning
-exceptions, failed job + retry, and 1024×768 entry.
+exceptions, failed job + retry, 1024×768 entry, and the 1024×768 PDF review
+workspace (PDF source card opened via “Show source document”).
 
 ## Gaps / honest limitations
 

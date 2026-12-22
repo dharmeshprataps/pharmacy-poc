@@ -308,7 +308,7 @@ function cleanBbox(bbox: unknown, fallback: OcrBbox): OcrBbox {
  * Validate and canonicalize a scan package. Shared by the device/LAN path and
  * the USB import path. Throws 400/413 for schema/size/mime/hash problems.
  */
-export function normalizeScanPayload(input: OcrScanPayloadInput, forcedChannel?: 'lan' | 'usb', options: { allowPdfSource?: boolean } = {}): {
+export function normalizeScanPayload(input: OcrScanPayloadInput, forcedChannel?: 'lan' | 'usb', options: { allowPdfSource?: boolean; trustedDesktop?: boolean } = {}): {
   normalized: NormalizedScanPayload
   bytes: Buffer
   scanId: string
@@ -373,7 +373,11 @@ export function normalizeScanPayload(input: OcrScanPayloadInput, forcedChannel?:
   if (totalBlocks > MAX_SCAN_BLOCKS) throw badRequest('SCAN_TOO_MANY_BLOCKS', `A scan may contain at most ${MAX_SCAN_BLOCKS} OCR text blocks`, { blocks: totalBlocks })
 
   const sourceChannel: 'lan' | 'usb' = forcedChannel ?? (input.sourceChannel === 'usb' ? 'usb' : 'lan')
-  const dx = input.desktopExtraction
+  // Provenance is integrity-sensitive: only the trusted local desktop extractor
+  // may attach `desktopExtraction`. Device/LAN/USB packages pass through the
+  // same payload schema (passthrough) but can never self-declare desktop
+  // provenance — it is stripped unless this call came from the trusted path.
+  const dx = options.trustedDesktop === true ? input.desktopExtraction : undefined
   const desktopExtraction =
     dx && typeof dx === 'object' && typeof dx.engine === 'string' && dx.engine.trim() !== '' && typeof dx.jobId === 'string' && dx.jobId.trim() !== ''
       ? {
@@ -1005,6 +1009,8 @@ export interface IntakeScanOptions {
   originalName?: string | null
   /** Trusted local desktop extractor: allow a PDF source document (never for device/LAN payloads). */
   allowPdfSource?: boolean
+  /** Trusted local desktop extractor: accept `desktopExtraction` provenance (never for device/LAN/USB payloads). */
+  trustedDesktop?: boolean
 }
 
 /**
@@ -1019,7 +1025,10 @@ export function intakeScan(ctx: ServiceContext, input: OcrScanPayloadInput, opti
   if (!deviceId) {
     assertAnyPermission(ctx, options.sessionPermissions ?? ['ocr.review', 'purchase.import'])
   }
-  const { normalized, bytes, scanId } = normalizeScanPayload(input, options.forcedChannel, { allowPdfSource: options.allowPdfSource === true })
+  const { normalized, bytes, scanId } = normalizeScanPayload(input, options.forcedChannel, {
+    allowPdfSource: options.allowPdfSource === true,
+    trustedDesktop: options.trustedDesktop === true,
+  })
   const contentHash = scanContentHash(normalized)
   const parsedResult = parseOcrScan(normalized)
   const reviewIssues: ValidationIssue[] = [...parsedResult.issues, ...(options.extraIssues ?? [])]

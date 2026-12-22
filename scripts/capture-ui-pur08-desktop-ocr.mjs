@@ -247,6 +247,22 @@ try {
       syntheticNote +
       '1024×768 viewport: the local fallback panel and recent desktop extractions list (showing this capture run’s failed corrupt-PDF job with Retry + Enter bill manually) wrap without horizontal overflow. No scanner hardware or Windows benchmark is implied.',
   })
+  /* 7. 1024×768 text-PDF review workspace (PDF source card + rows) ---------- */
+  await narrow.page.locator('input[name="desktopExtractFile"]').setInputFiles(join(FIX, 'synthetic-a-text.pdf'))
+  await narrow.page.getByRole('heading', { name: 'Review invoice against the source' }).waitFor({ timeout: 30000 })
+  await narrow.page.locator('.ocrw-source-pdf').waitFor({ timeout: 10000 })
+  const sourceToggle = narrow.page.locator('.ocrw-source-toggle')
+  if ((await sourceToggle.getAttribute('aria-expanded')) === 'false') await sourceToggle.click()
+  await narrow.page.waitForTimeout(450)
+  await scrollTo(narrow.page, '.ocrw', 70)
+  await shot(narrow.page, {
+    id: 'desktop-ocr-review-pdf-1024',
+    title: 'PUR-08 text-PDF review at 1024×768 — PDF source card (Open source PDF), desktop provenance and parsed rows wrap without overflow',
+    route: '/scanner',
+    notes:
+      syntheticNote +
+      '1024×768 review workspace for the same synthetic text PDF (content dedupes to the existing scan). The source panel is opened via “Show source document”: PDF source card + Open source PDF, extraction provenance (PDF text layer · evidence v1), source meta and the editable rows remain usable at this width with no horizontal overflow. Nothing is drafted or posted here.',
+  })
   await narrow.context.close()
 
   await owner.context.close()
