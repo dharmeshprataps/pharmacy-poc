@@ -2,6 +2,12 @@
 
 **Recorded:** 22 Dec 2026, 19:30 UTC · **main:** `7e75c50639d3263a7914a85296ea8d576ad6916a` · **task:** task-49.
 
+> **Superseded counts:** this is the `7e75c50` record (6 Done / 56 In Progress /
+> 26 Todo; follow-up tasks 50–53 open). See the
+> [post-UX follow-up audit](2026-12-22-post-ux-followup-audit.md) at main
+> `f6ee2df` for the merged follow-up batch (#108–#113, incl. the host scanner follow-up), the new Done (#35) and
+> the current counts (7 Done / 55 In Progress / 26 Todo).
+
 ## What changed (owner, 22 Dec 2026, 19:00Z)
 
 - Owner comment on PRs **#104, #105, #106** (2026-12-22T19:00:28Z) and updated issue

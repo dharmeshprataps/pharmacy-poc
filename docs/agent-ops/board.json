@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "project": "pharmacy-poc",
   "source": "ISSUE_INDEX.md",
-  "generatedAt": "2026-12-22T16:54:36.584Z",
+  "generatedAt": "2026-12-22T20:53:50.719Z",
   "sourceIssueCount": 88,
   "statusModel": {
     "open": "No status label. Not claimed; may or may not have satisfied prerequisites (eligibility is computed in `next`).",
@@ -18,17 +18,18 @@
     "previousBlocker": "BLOCK-001",
     "mode": "github-project+labels+board.json",
     "updated": true,
-    "lastSyncedAt": "2026-12-22T18:04:44.383Z",
-    "note": "GitHub Project V2 sync restored (gh token has project scope). BLOCK-001 resolved 2026-12-22. Post-merge acceptance audit updated Project Statuses; see docs/agent-ops/audits/2026-12-22-post-merge.md. Never claim a Project change without an actual verified write.",
+    "lastSyncedAt": "2026-12-22T20:53:50.719Z",
+    "note": "GitHub Project V2 sync active (BLOCK-001 resolved). Post-UX follow-up audit at main 9a23b25 updated Project Status (#35 PUR-02 -> Done) and verified 7 Done / 55 In Progress / 26 Todo; see docs/agent-ops/audits/2026-12-22-post-ux-followup-audit.md. Never claim a Project change without an actual verified write.",
     "lastAudit": {
-      "at": "2026-12-22T19:31:44.722Z",
-      "mainCommit": "7e75c50639d3263a7914a85296ea8d576ad6916a",
-      "previousReport": "docs/agent-ops/audits/2026-12-22-post-merge-refresh.md",
-      "report": "docs/agent-ops/audits/2026-12-22-owner-ux-acceptance-update.md",
+      "at": "2026-12-22T20:53:50.719Z",
+      "mainCommit": "f6ee2df506709250919fa6a79c886fc98667425a",
+      "previousReport": "docs/agent-ops/audits/2026-12-22-owner-ux-acceptance-update.md",
+      "report": "docs/agent-ops/audits/2026-12-22-post-ux-followup-audit.md",
       "done": [
         14,
         30,
         32,
+        35,
         37,
         40,
         76
@@ -41,6 +42,7 @@
         7,
         10,
         11,
+        12,
         13,
         15,
         18,
@@ -56,7 +58,6 @@
         29,
         31,
         34,
-        35,
         36,
         38,
         39,
@@ -85,18 +86,45 @@
         71,
         72,
         74,
+        75,
+        79,
         81,
         87
       ],
       "todo": [
-        73
+        2,
+        3,
+        8,
+        9,
+        16,
+        17,
+        28,
+        33,
+        41,
+        42,
+        50,
+        55,
+        58,
+        59,
+        65,
+        66,
+        73,
+        77,
+        78,
+        80,
+        82,
+        83,
+        84,
+        85,
+        86,
+        88
       ],
       "statusCounts": {
-        "done": 6,
-        "in-progress": 56,
+        "done": 7,
+        "in-progress": 55,
         "todo": 26
       },
-      "note": "Post-UI-slice record after UI phase 2b-2d merged (main 7e75c50). Owner-directed chemist UX acceptance criteria added to 17 requirements; PRs #103/#104/#105/#106 accepted as partial slices; no requirement marked Done; counts unchanged 6 Done / 56 In Progress / 26 Todo."
+      "note": "Post-UX follow-up audit (main f6ee2df, incl. host follow-up #113): #35 PUR-02 newly Done; 7 Done / 55 In Progress / 26 Todo; Project Statuses re-read and verified. #45 accuracy/real-format gaps, #43/#44 real phone/USB/NIC, #72/#67/#60 residuals, #80 benchmark remain."
     }
   },
   "next": [
@@ -983,17 +1011,17 @@
         "MD-03"
       ],
       "prerequisiteNote": null,
-      "status": "open",
-      "owner": null,
-      "taskId": null,
-      "pr": null,
+      "status": "done",
+      "owner": "coder-ui-6",
+      "taskId": "task-51",
+      "pr": 111,
       "blockedBy": [],
       "blockedFrom": null,
       "blockedNote": null,
       "startedAt": null,
       "inReviewAt": null,
-      "completedAt": null,
-      "updatedAt": null
+      "completedAt": "2026-12-22T20:30:11.004Z",
+      "updatedAt": "2026-12-22T20:30:11.004Z"
     },
     {
       "issue": 36,
@@ -2701,15 +2729,15 @@
     }
   ],
   "mergeState": {
-    "recordedAt": "2026-12-22T19:31:44.722Z",
-    "mainCommit": "7e75c50639d3263a7914a85296ea8d576ad6916a",
+    "recordedAt": "2026-12-22T20:53:50.719Z",
+    "mainCommit": "f6ee2df506709250919fa6a79c886fc98667425a",
     "auditSnapshot": {
-      "mainCommit": "7e75c50639d3263a7914a85296ea8d576ad6916a",
-      "recordedAt": "2026-12-22T19:31:44.722Z"
+      "mainCommit": "f6ee2df506709250919fa6a79c886fc98667425a",
+      "recordedAt": "2026-12-22T20:53:50.719Z"
     },
     "previousAudit": {
-      "mainCommit": "f5b964e8759bb3b9e2d2f3da1bf13f4d6301ebe2",
-      "recordedAt": "2026-12-22T18:39:29.507Z"
+      "mainCommit": "9a23b25b87056aa727da1e262b92f43a2933e618",
+      "recordedAt": "2026-12-22T20:30:11.004Z"
     },
     "merged": [
       "#90",
@@ -2729,12 +2757,19 @@
       "#103",
       "#104",
       "#105",
-      "#106"
+      "#106",
+      "#107",
+      "#108",
+      "#109",
+      "#110",
+      "#111",
+      "#112",
+      "#113"
     ],
     "inReview": [],
     "notCoveredByAudit": [],
-    "note": "UI phase 2 slices merged after the f5b964e audit refresh: #103 UI 2a (244bc2d), #106 UI 2c (5f5f8f6), #105 UI 2d (801ebad), #104 UI 2b (7e75c50); plus #100/#101/#102. All merged PRs are in `merged`; no open PRs. Owner UX acceptance update recorded (17 requirements updated; PRs #103/#104/#105/#106 accepted as partial slices only; no new Done; counts unchanged 6/56/26). See docs/agent-ops/audits/2026-12-22-owner-ux-acceptance-update.md.",
-    "updatedAt": "2026-12-22T19:31:44.722Z"
+    "note": "Owner-UX follow-up batch and host scanner follow-up merged after the 7e75c50 owner update: #107 record (7cdbc05), #108 Android UX (eeae9cd), #109 #72 shell/shortcut/overview + closing findings (a478fed), #110 POS keyboard/holds/recovery (5a76ad0), #111 purchase grid + OCR review (bc1dc27), #112 polish (9a23b25), #113 host /scanner USB import + LAN pairing address + OCR follow-ups (f6ee2df). All six UI/Android follow-up PRs conductor screen-approved at frozen heads, reviewer-reviewed and gate-merged; no open PRs. Post-UX follow-up audit at main f6ee2df: #35 PUR-02 newly Done (7 Done / 55 In Progress / 26 Todo); #45, #43, #44, #72, #67, #60, #7, #18, #19, #23, #24, #80 remain In Progress. See docs/agent-ops/audits/2026-12-22-post-ux-followup-audit.md.",
+    "updatedAt": "2026-12-22T20:53:50.719Z"
   },
   "ownerUxUpdate": {
     "recordedAt": "2026-12-22T19:31:44.722Z",
@@ -2767,5 +2802,29 @@
       53
     ],
     "followUpNote": "task-50 Android UX (#43/#44); task-51 receiving grid + OCR review (#35/#45); task-52 #72 shell/keyboard/overview; task-53 POS keyboard/holds (#7/#18/#19/#23/#24). Proposed: ops queue compact UX (#13/#46/#48/#51), #80 benchmark, hardware validation."
+  },
+  "postUxAudit": {
+    "recordedAt": "2026-12-22T20:53:50.719Z",
+    "mainCommit": "f6ee2df506709250919fa6a79c886fc98667425a",
+    "report": "docs/agent-ops/audits/2026-12-22-post-ux-followup-audit.md",
+    "newlyDone": [
+      35
+    ],
+    "counts": {
+      "done": 7,
+      "in-progress": 55,
+      "todo": 26
+    },
+    "followUpTasksCompleted": [
+      50,
+      51,
+      52,
+      53,
+      60,
+      61
+    ],
+    "followUpTasksInProgress": [],
+    "followUpTasksNote": "task-50 Android UX -> #108; task-51 purchase grid + OCR review -> #111; task-52 #72 shell/overview -> #109; task-53 POS keyboard/holds/recovery -> #110; task-60 host /scanner USB import + LAN address + OCR follow-ups -> #113; task-61 PR109 polish -> #112.",
+    "note": "Owner-UX follow-up batch (#107-#113) audited at main f6ee2df; task-60 host /scanner follow-up merged as #113 (16/16 at 16b352b). #35 PUR-02 newly Done; #45 NOT Done (95% exact-match accuracy/held-out layouts, 2-3 real supplier formats, two-page sample, review/correction time, real Android OCR remain unmeasured). #43/#44 real phone/USB/NIC; #72/#67/#60 residuals; #80 benchmark remain In Progress. Cross-cutting physical Windows/4GB/25k benchmark not claimed."
   }
 }
