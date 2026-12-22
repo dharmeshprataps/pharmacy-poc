@@ -6,6 +6,8 @@ import { AppError } from '../shared/errors'
 import { requireCsrf } from './auth'
 import { authRouter } from './routes/auth'
 import { platformRouter } from './routes/platform'
+import { inventoryRouter } from './routes/inventory'
+import { catalogRouter } from './routes/catalog'
 import { reorderRouter } from './routes/reorder'
 import { expiryRouter } from './routes/expiry'
 import { claimsRouter } from './routes/claims'
@@ -58,6 +60,8 @@ export function createApp(options: AppOptions): express.Express {
     requireCsrf(req, res, next)
   })
   app.use('/api', platformRouter())
+  app.use('/api', inventoryRouter())
+  app.use('/api', catalogRouter())
   app.use('/api', reorderRouter())
   app.use('/api', expiryRouter())
   app.use('/api', claimsRouter())
