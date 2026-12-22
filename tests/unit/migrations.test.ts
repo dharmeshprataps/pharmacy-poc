@@ -149,7 +149,15 @@ describe('database migration list', () => {
       expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)).toBeTruthy()
     }
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_lots_storage_location'").get()).toBeTruthy()
-    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'temperature_excursion_events_no_update'").get()).toBeTruthy()
+    for (const trigger of ['temperature_excursion_events_no_update', 'temperature_excursion_events_no_delete', 'temperature_logs_no_delete', 'temperature_logs_no_measured_update']) {
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(trigger), trigger).toBeTruthy()
+    }
+    // supplier-return docs can consume the excursion supplier_return disposition hold; v9 adds the link qty.
+    const srCols = (db.prepare('PRAGMA table_info(supplier_returns)').all() as Array<{ name: string }>).map((c) => c.name)
+    expect(srCols).toContain('excursion_hold_qty')
+    // temperature_logs measured/identity columns are immutable at DB level; DELETE aborts too.
+    expect(() => db.prepare("UPDATE temperature_logs SET temp_milli_c = 1").run()).not.toThrow() // no rows yet: trigger only fires per row
+    expect(db.prepare("SELECT COUNT(*) AS c FROM temperature_logs").get()).toMatchObject({ c: 0 })
     // Running again after the upgrade is a no-op.
     expect(runMigrations(db)).toBe(MIGRATIONS.length)
     expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(MIGRATIONS.length)

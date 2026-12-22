@@ -281,6 +281,16 @@ describe('SYS-14 consistent encrypted backup → guided restore on a fresh insta
     expect(restoredUsers).toEqual(beforeUsers)
     expect(restoredDb.prepare('SELECT name FROM stores LIMIT 1').get()).toMatchObject({ name: 'Backup Restore Chemist (Synthetic)' })
     expect(restoredDb.prepare("SELECT COUNT(*) AS c FROM attachments WHERE kind = 'prescription'").get()).toMatchObject({ c: 1 })
+    // INV-08 v9 tables, temperature-log/excursion triggers and the supplier-return hold link survive backup/restore.
+    const restoredTables = (restoredDb.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((r) => r.name)
+    for (const table of ['storage_locations', 'temperature_logs', 'temperature_excursions', 'temperature_excursion_lots', 'temperature_excursion_events']) {
+      expect(restoredTables, table).toContain(table)
+    }
+    const restoredTriggers = (restoredDb.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all() as Array<{ name: string }>).map((r) => r.name)
+    for (const trigger of ['temperature_excursion_events_no_update', 'temperature_excursion_events_no_delete', 'temperature_logs_no_delete', 'temperature_logs_no_measured_update']) {
+      expect(restoredTriggers, trigger).toContain(trigger)
+    }
+    expect((restoredDb.prepare('PRAGMA table_info(supplier_returns)').all() as Array<{ name: string }>).map((c) => c.name)).toContain('excursion_hold_qty')
 
     // The restored app works through the normal API and the archived accounts.
     const app2 = createApp({ db: restoredDb, dataDir: freshDir, now: () => h.now() })

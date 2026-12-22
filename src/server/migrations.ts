@@ -1322,13 +1322,21 @@ const v9 = `
 -- follow-up). If another branch merges with a v9, renumber this migration and
 -- keep the list contiguous/unique (tests/unit/migrations.test.ts enforces it).
 --
+-- Temperature logs are append-only in their measured/identity columns: a correction inserts
+-- a new linked row and only status, superseded_by_log_id and correction_reason may be
+-- updated on the original. DELETE is always aborted. (See triggers below, after the tables.)
+--
 -- Storage locations carry approved temperature limits in milli-degrees Celsius
 -- (2000 = 2.000 C, 8000 = 8.000 C). Each log snapshots the limits in force at
 -- recording time so later limit edits do not rewrite history. An out-of-range
 -- reading opens a temperature_excursions review row and quarantines the
--- saleable stock of affected lots (lots explicitly assigned to the location, or
--- lots with no explicit location whose effective product rule storage_class
--- matches the location class; saleable -> quarantined via the existing ledger).
+-- saleable AND reserved stock of affected lots (lots explicitly assigned to the
+-- location, or lots with no explicit location whose effective product rule
+-- storage_class matches the location class; both saleable -> quarantined and
+-- reserved -> quarantined via the existing ledger). Reserved units are covered
+-- too: active holds on an affected lot are suspended (reservation expired,
+-- sweepReason 'cold_chain_excursion'), so a linked sale cannot consume held units
+-- and a later hold expiry/release cannot move affected stock back to saleable.
 -- A lot's storage_location_id is metadata only; it never changes stock.
 CREATE TABLE storage_locations (
   id TEXT PRIMARY KEY,
@@ -1405,6 +1413,8 @@ CREATE TABLE temperature_excursion_lots (
   lot_id TEXT NOT NULL REFERENCES lots(id) ON DELETE RESTRICT,
   product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
   qty_base INTEGER NOT NULL CHECK (qty_base > 0),
+  saleable_qty_base INTEGER NOT NULL DEFAULT 0,
+  reserved_qty_base INTEGER NOT NULL DEFAULT 0,
   quarantine_movement_group_id TEXT,
   disposition TEXT NOT NULL DEFAULT 'pending' CHECK (disposition IN ('pending','released_saleable','disposed','supplier_return')),
   disposition_reason TEXT,
@@ -1429,10 +1439,41 @@ CREATE TABLE temperature_excursion_events (
   created_at TEXT NOT NULL
 );
 CREATE INDEX idx_temperature_excursion_events_excursion ON temperature_excursion_events(excursion_id, created_at);
+
+-- A supplier-return document can consume the excursion's supplier_return disposition hold.
+-- excursion_hold_qty records how much of that return's qty came from the disposition hold:
+-- it reduces the excursion hold while the return is live (draft/dispatched/settled) and is
+-- ignored when the return is cancelled/rejected (the hold returns). Stock leaves quarantine as
+-- returned only on dispatch; the link then keeps the disposition hold cleared.
+ALTER TABLE supplier_returns ADD COLUMN excursion_hold_qty INTEGER NOT NULL DEFAULT 0 CHECK (excursion_hold_qty >= 0);
+
 CREATE TRIGGER temperature_excursion_events_no_update BEFORE UPDATE ON temperature_excursion_events
 BEGIN SELECT RAISE(ABORT, 'temperature_excursion_events is append-only'); END;
 CREATE TRIGGER temperature_excursion_events_no_delete BEFORE DELETE ON temperature_excursion_events
 BEGIN SELECT RAISE(ABORT, 'temperature_excursion_events is append-only'); END;
+
+-- temperature_logs: measured values, identity and provenance are immutable. A correction adds a
+-- new row (corrects_log_id) and supersedes the original via status/superseded_by_log_id.
+CREATE TRIGGER temperature_logs_no_delete BEFORE DELETE ON temperature_logs
+BEGIN SELECT RAISE(ABORT, 'temperature_logs is append-only: DELETE is not allowed'); END;
+CREATE TRIGGER temperature_logs_no_measured_update BEFORE UPDATE ON temperature_logs
+WHEN NEW.store_id IS NOT OLD.store_id
+  OR NEW.location_id IS NOT OLD.location_id
+  OR NEW.observed_at IS NOT OLD.observed_at
+  OR NEW.recorded_at IS NOT OLD.recorded_at
+  OR NEW.temp_milli_c IS NOT OLD.temp_milli_c
+  OR NEW.min_temp_milli_c IS NOT OLD.min_temp_milli_c
+  OR NEW.max_temp_milli_c IS NOT OLD.max_temp_milli_c
+  OR NEW.source IS NOT OLD.source
+  OR NEW.sensor_id IS NOT OLD.sensor_id
+  OR NEW.operator_user_id IS NOT OLD.operator_user_id
+  OR NEW.notes IS NOT OLD.notes
+  OR NEW.external_ref IS NOT OLD.external_ref
+  OR NEW.corrects_log_id IS NOT OLD.corrects_log_id
+  OR NEW.id IS NOT OLD.id
+BEGIN
+  SELECT RAISE(ABORT, 'temperature_logs measured/identity columns are immutable: record a correction instead');
+END;
 `
 
 export const MIGRATIONS: Migration[] = [

@@ -50,6 +50,8 @@ import {
   type ProductRow,
   type StockState,
 } from './inventory-core'
+import { expireStaleReservations, quarantineReservedForColdExcursion } from './inventory'
+import { getQuarantineHoldSummary, holdDetails } from './quarantine-holds'
 
 const MANAGE_PERMISSION = 'inventory.temperature.manage' as const
 const REVIEW_PERMISSION = 'inventory.temperature.review' as const
@@ -178,6 +180,8 @@ export interface TemperatureExcursionLotRow {
   lot_id: string
   product_id: string
   qty_base: number
+  saleable_qty_base: number
+  reserved_qty_base: number
   quarantine_movement_group_id: string | null
   disposition: LotDisposition
   disposition_reason: string | null
@@ -209,8 +213,12 @@ export interface TemperatureExcursionLotView {
   expiryDate: string
   rackDisplay: string
   baseUnitLabel: string
-  /** Quantity quarantined by this excursion (snapshot at detection). */
+  /** Total quantity quarantined by this excursion (saleable + reserved snapshot at detection). */
   qtyBase: number
+  /** Saleable component moved to quarantine at detection. */
+  saleableQtyBase: number
+  /** Reserved-hold component moved to quarantine at detection (holds expired, request reconciled). */
+  reservedQtyBase: number
   disposition: LotDisposition
   dispositionReason: string | null
   dispositionBy: string | null
@@ -404,31 +412,40 @@ interface AffectedLot {
   lot: LotRow & { storage_location_id?: string | null }
   product: ProductRow
   qtyBase: number
+  saleableQtyBase: number
+  reservedQtyBase: number
   matchReason: 'assigned' | 'storage_class'
 }
 
 /**
- * Saleable lots that would be affected by an excursion at `location` right now.
- * Explicit lot assignment wins over the product-rule storage-class fallback.
+ * Lots with saleable OR reserved stock that would be affected by an excursion at
+ * `location` right now. Reserved units are covered too: a hold on an affected
+ * lot is suspended/quarantined, so it cannot be consumed by a linked sale and
+ * no later release/expiry can move it back to saleable. Explicit lot assignment
+ * wins over the product-rule storage-class fallback.
  */
 function findAffectedLots(db: Db, storeId: string, location: StorageLocationRow, bd: string): AffectedLot[] {
   const lots = db
     .prepare(
-      `SELECT l.*, COALESCE(SUM(CASE WHEN m.state = 'saleable' THEN m.qty_delta ELSE 0 END), 0) AS saleable_balance
+      `SELECT l.*,
+              COALESCE(SUM(CASE WHEN m.state = 'saleable' THEN m.qty_delta ELSE 0 END), 0) AS saleable_balance,
+              COALESCE(SUM(CASE WHEN m.state = 'reserved' THEN m.qty_delta ELSE 0 END), 0) AS reserved_balance
        FROM lots l LEFT JOIN stock_movements m ON m.lot_id = l.id
        WHERE l.store_id = ?
        GROUP BY l.id
-       HAVING saleable_balance > 0
+       HAVING saleable_balance > 0 OR reserved_balance > 0
        ORDER BY l.expiry_date ASC, l.created_at ASC, l.id ASC`,
     )
-    .all(storeId) as unknown as Array<LotRow & { storage_location_id?: string | null; saleable_balance: number }>
+    .all(storeId) as unknown as Array<LotRow & { storage_location_id?: string | null; saleable_balance: number; reserved_balance: number }>
   const ruleByProduct = new Map<string, string | null>()
   const affected: AffectedLot[] = []
   for (const lot of lots) {
     const assigned = lot.storage_location_id ?? null
     if (assigned) {
       if (assigned === location.id) {
-        affected.push({ lot, product: getProduct(db, storeId, lot.product_id), qtyBase: Number(lot.saleable_balance), matchReason: 'assigned' })
+        const saleableQtyBase = Number(lot.saleable_balance)
+        const reservedQtyBase = Number(lot.reserved_balance)
+        affected.push({ lot, product: getProduct(db, storeId, lot.product_id), qtyBase: saleableQtyBase + reservedQtyBase, saleableQtyBase, reservedQtyBase, matchReason: 'assigned' })
       }
       continue
     }
@@ -439,7 +456,9 @@ function findAffectedLots(db: Db, storeId: string, location: StorageLocationRow,
       ruleByProduct.set(lot.product_id, storageClass)
     }
     if (storageClass && storageClass === location.storage_class) {
-      affected.push({ lot, product: getProduct(db, storeId, lot.product_id), qtyBase: Number(lot.saleable_balance), matchReason: 'storage_class' })
+      const saleableQtyBase = Number(lot.saleable_balance)
+      const reservedQtyBase = Number(lot.reserved_balance)
+      affected.push({ lot, product: getProduct(db, storeId, lot.product_id), qtyBase: saleableQtyBase + reservedQtyBase, saleableQtyBase, reservedQtyBase, matchReason: 'storage_class' })
     }
   }
   return affected
@@ -769,6 +788,8 @@ function buildExcursionView(ctx: ServiceContext, row: TemperatureExcursionRow, o
     rackDisplay: clean(lot.lot_rack) ?? clean(lot.default_rack) ?? 'Unassigned',
     baseUnitLabel: lot.base_unit_label,
     qtyBase: Number(lot.qty_base),
+    saleableQtyBase: Number(lot.saleable_qty_base ?? 0),
+    reservedQtyBase: Number(lot.reserved_qty_base ?? 0),
     disposition: lot.disposition,
     dispositionReason: lot.disposition_reason,
     dispositionBy: lot.disposition_by,
@@ -931,9 +952,13 @@ function insertExcursionEvent(
 }
 
 /**
- * Open a review record for an out-of-range log and quarantine the saleable stock
- * of every affected lot (saleable -> quarantined via inventory-core). Caller must
- * already hold `inventory.temperature.manage` and be inside the transaction.
+ * Open a review record for an out-of-range log and quarantine every affected lot:
+ * saleable -> quarantined via inventory-core, and reserved -> quarantined with
+ * active holds suspended (expired, request reconciled) via
+ * `quarantineReservedForColdExcursion`. Stale/recalled holds are swept first under
+ * the existing rules (a hold on a recalled batch goes to `recalled`, never into
+ * cold-excursion quarantine). Caller must already hold
+ * `inventory.temperature.manage` and be inside the transaction.
  */
 function createExcursionForLog(ctx: ServiceContext, log: TemperatureLogRow, location: StorageLocationRow, now: Date, options: ExcursionCreateOptions = {}): string {
   const db = ctx.db
@@ -951,6 +976,9 @@ function createExcursionForLog(ctx: ServiceContext, log: TemperatureLogRow, loca
      VALUES (?, ?, ?, ?, 'pending_review', ?, ?, ?, ?, ?, NULL, ?, ?)`,
   ).run(excursionId, storeId, location.id, log.id, log.observed_at, temp, min, max, deviation, nowStr, nowStr)
 
+  // Sweep stale holds first so elapsed/lot-expired/recalled holds resolve under the existing
+  // rules (recall takes precedence: a recalled batch hold moves to `recalled`, not cold quarantine).
+  expireStaleReservations(ctx, { now })
   const affected = findAffectedLots(db, storeId, location, bd)
   const readReason = `Out-of-range reading ${formatTemp(temp)} at ${location.code} (${location.name}); approved ${formatTemp(min)}–${formatTemp(max)}`
   insertExcursionEvent(db, {
@@ -961,38 +989,82 @@ function createExcursionForLog(ctx: ServiceContext, log: TemperatureLogRow, loca
     actorUserId: ctx.actor.userId,
     now,
   })
+  const quarantineReason = `Cold-storage excursion at ${location.code}: ${formatTemp(temp)} outside approved ${formatTemp(min)}–${formatTemp(max)} (log ${log.id})`
   for (const affectedLot of affected) {
     const before = lotBalances(db, affectedLot.lot.id)
-    const movementGroupId = moveStockState(db, {
-      storeId,
-      lotId: affectedLot.lot.id,
-      productId: affectedLot.lot.product_id,
-      type: 'cold_excursion_quarantine',
-      from: 'saleable',
-      to: 'quarantined',
-      qtyBase: affectedLot.qtyBase,
-      sourceType: 'temperature_excursion',
-      sourceId: excursionId,
-      reason: `Cold-storage excursion at ${location.code}: ${formatTemp(temp)} outside approved ${formatTemp(min)}–${formatTemp(max)} (log ${log.id})`,
-      actorUserId: ctx.actor.userId,
-      businessDate: bd,
-      now,
-    })
+    let movementGroupId: string | null = null
+    if (affectedLot.saleableQtyBase > 0) {
+      movementGroupId = moveStockState(db, {
+        storeId,
+        lotId: affectedLot.lot.id,
+        productId: affectedLot.lot.product_id,
+        type: 'cold_excursion_quarantine',
+        from: 'saleable',
+        to: 'quarantined',
+        qtyBase: affectedLot.saleableQtyBase,
+        sourceType: 'temperature_excursion',
+        sourceId: excursionId,
+        reason: quarantineReason,
+        actorUserId: ctx.actor.userId,
+        businessDate: bd,
+        now,
+      })
+    }
+    // Reserved units are affected stock too: suspend every active hold on the lot and move
+    // held units reserved -> quarantined. Expired holds never auto-restore.
+    let reservedQtyBase = 0
+    let reservationIds: string[] = []
+    let customerRequestsUpdated: Array<{ id: string; fromStatus: string; toStatus: string; readyQtyBase: number }> = []
+    if (affectedLot.reservedQtyBase > 0) {
+      const held = quarantineReservedForColdExcursion(ctx, {
+        lotId: affectedLot.lot.id,
+        excursionId,
+        reason: quarantineReason,
+        now,
+      })
+      reservedQtyBase = held.movedQtyBase
+      reservationIds = held.reservationIds
+      customerRequestsUpdated = held.customerRequestsUpdated
+    }
+    const quarantinedQtyBase = affectedLot.saleableQtyBase + reservedQtyBase
     const after = lotBalances(db, affectedLot.lot.id)
     db.prepare(
-      `INSERT INTO temperature_excursion_lots(id, excursion_id, store_id, lot_id, product_id, qty_base, quarantine_movement_group_id, disposition, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
-    ).run(newId(), excursionId, storeId, affectedLot.lot.id, affectedLot.lot.product_id, affectedLot.qtyBase, movementGroupId, nowStr)
+      `INSERT INTO temperature_excursion_lots(id, excursion_id, store_id, lot_id, product_id, qty_base, saleable_qty_base, reserved_qty_base, quarantine_movement_group_id, disposition, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+    ).run(
+      newId(),
+      excursionId,
+      storeId,
+      affectedLot.lot.id,
+      affectedLot.lot.product_id,
+      quarantinedQtyBase,
+      affectedLot.saleableQtyBase,
+      reservedQtyBase,
+      movementGroupId,
+      nowStr,
+    )
     insertExcursionEvent(db, {
       storeId,
       excursionId,
       type: 'lot_quarantined',
-      qtyBase: affectedLot.qtyBase,
+      qtyBase: quarantinedQtyBase,
       lotId: affectedLot.lot.id,
-      reason: `Quarantined ${affectedLot.qtyBase} base unit(s) from saleable (${affectedLot.matchReason === 'assigned' ? 'explicitly assigned lot' : `storage class "${location.storage_class}"`})`,
+      reason: `Quarantined ${quarantinedQtyBase} base unit(s) (${affectedLot.saleableQtyBase} saleable, ${reservedQtyBase} reserved) from ${affectedLot.matchReason === 'assigned' ? 'explicitly assigned lot' : `storage class "${location.storage_class}"`}${reservationIds.length > 0 ? `; ${reservationIds.length} hold(s) suspended` : ''}`,
       actorUserId: ctx.actor.userId,
       now,
     })
+    if (reservationIds.length > 0) {
+      insertExcursionEvent(db, {
+        storeId,
+        excursionId,
+        type: 'reservation_quarantined',
+        qtyBase: reservedQtyBase,
+        lotId: affectedLot.lot.id,
+        reason: `Moved ${reservedQtyBase} reserved base unit(s) to quarantine and expired ${reservationIds.length} active hold(s) (reservation ${reservationIds.join(', ')}); customer-request readiness reconciled`,
+        actorUserId: ctx.actor.userId,
+        now,
+      })
+    }
     writeAudit(db, {
       storeId,
       actorUserId: ctx.actor.userId,
@@ -1000,8 +1072,19 @@ function createExcursionForLog(ctx: ServiceContext, log: TemperatureLogRow, loca
       entityType: 'lot',
       entityId: affectedLot.lot.id,
       reason: `Cold-storage excursion at ${location.code}`,
-      before: { balances: before, saleableQtyBase: affectedLot.qtyBase },
-      after: { balances: after, saleableQtyBase: affectedLot.qtyBase, excursionId, temperatureLogId: log.id, movementGroupId, matchReason: affectedLot.matchReason },
+      before,
+      after: {
+        balances: after,
+        qtyBase: quarantinedQtyBase,
+        saleableQtyBase: affectedLot.saleableQtyBase,
+        reservedQtyBase,
+        reservationIds,
+        customerRequestsUpdated,
+        excursionId,
+        temperatureLogId: log.id,
+        movementGroupId,
+        matchReason: affectedLot.matchReason,
+      },
       now,
     })
   }
@@ -1440,6 +1523,20 @@ function applyLotDisposition(
   const bd = businessDate(ctx)
   const qtyBase = Number(lotRow.qty_base)
   const before = lotBalances(db, lotRow.lot_id)
+  // Pooled quarantine: the excursion's qty is a HOLD. Releasing/disposing it must leave enough
+  // quarantined stock to cover every other hold on this lot (other pending excursion lots,
+  // supplier-return disposition holds, supplier-return draft holds). `supplier_return` only
+  // converts this row's hold type (no movement), so it cannot under-cover other holds.
+  const holds = getQuarantineHoldSummary(db, storeId, lotRow.lot_id)
+  const otherHeldQtyBase = Math.max(0, holds.totalHeldQtyBase - qtyBase)
+  if (disposition !== 'supplier_return' && before.quarantined - qtyBase < otherHeldQtyBase) {
+    throw conflict('QUARANTINE_HELD_BY_EXCURSION', 'Releasing/disposing this excursion quantity would consume quarantined stock held by another excursion or supplier-return hold', {
+      ...holdDetails(holds),
+      excursionLotId: lotRow.id,
+      releasingQtyBase: qtyBase,
+      otherHeldQtyBase,
+    })
+  }
   let movementGroupId: string | null = null
   let action: string
   let movementType: string | null = null
@@ -1513,7 +1610,16 @@ function applyLotDisposition(
     entityId: lotRow.lot_id,
     reason,
     before: { balances: before, excursionDisposition: lotRow.disposition, qtyBase },
-    after: { balances: after, excursionDisposition: disposition, qtyBase, excursionId: excursion.id, movementGroupId, stockRemainsQuarantined: disposition === 'supplier_return' },
+    after: {
+      balances: after,
+      excursionDisposition: disposition,
+      qtyBase,
+      excursionId: excursion.id,
+      movementGroupId,
+      stockRemainsQuarantined: disposition === 'supplier_return',
+      otherHeldQtyBase,
+      holdsAtDisposition: holdDetails(getQuarantineHoldSummary(db, storeId, lotRow.lot_id)),
+    },
     now,
   })
   return { movementGroupId, before, after }

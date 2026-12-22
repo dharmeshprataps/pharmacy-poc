@@ -1,6 +1,6 @@
 # Cold-chain validation — INV-08 (#17)
 
-**Suite:** `tests/integration/coldchain.test.ts` (9 tests)
+**Suite:** `tests/integration/coldchain.test.ts` (16 tests)
 **UI journey:** `tests/e2e/ui-cold-chain.spec.ts` (1 Playwright test, seeded demo)
 **Requirement:** INV-08 — cold-storage location, temperature log and excursion quarantine.
 **Prerequisites used:** INV-02 stock states/quarantine gate, MD-02 effective-dated `product_rules.storage_class`.
@@ -22,13 +22,18 @@ npx vitest run            # full suite
 > **Required outcome:** A failed storage check creates a quarantine action and review record.
 
 An out-of-range reading (`temp < min || temp > max`) writes the `temperature_logs` row, opens a
-`temperature_excursions` row with `status='pending_review'`, and moves every affected lot's saleable
-quantity to `quarantined` through the existing INV-02 transition (`saleable → quarantined`, one
-movement group, `source_type='temperature_excursion'`). It writes `coldchain.excursion.detected` and
-`inventory.lot.cold_quarantined` audit rows plus append-only `temperature_excursion_events`
-(`detected`, `lot_quarantined`). Quarantined stock is excluded by the sale eligibility gate: a normal
-`POST /api/sales` is refused with `409 INSUFFICIENT_STOCK` and no invoice/movement is created. The
-log, excursion, quarantine, events and audit commit or roll back atomically.
+`temperature_excursions` row with `status='pending_review'`, and quarantines every affected lot's
+**saleable AND reserved** stock through the existing INV-02 transitions (`saleable → quarantined` and
+`reserved → quarantined`, `source_type='temperature_excursion'`; reserved units are swept from active
+reservations in the same transaction, the holds become `expired` with `sweepReason
+'cold_chain_excursion'`, and customer-request readiness is reconciled). It writes
+`coldchain.excursion.detected`, `inventory.lot.cold_quarantined` and
+`inventory.reservation.expired` audit rows plus append-only `temperature_excursion_events`
+(`detected`, `lot_quarantined`, `reservation_quarantined`). Quarantined stock is excluded by the sale
+eligibility gate: a normal `POST /api/sales` is refused with `409 INSUFFICIENT_STOCK` and no
+invoice/movement is created; a lot with a pending excursion-lot row is additionally excluded from
+FEFO/explicit-lot/quote/availability paths (`LOT_UNDER_EXCURSION_REVIEW`). The log, excursion,
+quarantine (both buckets), holds, events and audit commit or roll back atomically.
 
 An in-range reading (`min <= temp <= max`, inclusive) records the log with its operator, observed
 time, sensor ID, source and limit snapshot; it creates no excursion and no stock movement.
@@ -53,6 +58,34 @@ invalid range rejected in the UI; location configured; saleable demo lot assigne
 actions; in-range reading corrected with original retained as Superseded + Correction; pharmacist
 claims action owner, adds note, releases the lot to saleable and closes the review (history shows
 all six event types); correction history survives reload; cashier gets the read-only page.
+
+## Architecture-review round — reserved stock, pooled quarantine holds, gates, immutability
+
+The first version quarantined only `saleable` and released from the shared `quarantined` bucket without
+holds. Architecture review at `12fbd99` required the following safety model; the suite now has 16 tests
+(11 original/round-1 + 5 in `INV-08 reserved-stock coverage (safety review follow-up)` and
+`INV-08 architecture-review probes: reserved holds, pooled quarantine, gates and DB immutability`).
+
+| Required behaviour | Test evidence (`coldchain.test.ts`) |
+| --- | --- |
+| **Reserved stock is affected and suspended** | `findAffectedLots`/location previews select lots with `saleable + reserved > 0`; `createExcursionForLog` moves `saleable → quarantined` and active reservations `reserved → quarantined` in the same `BEGIN IMMEDIATE` transaction. Reservation rows become `expired` (`released_at`, `consumed_*` NULL), audit `inventory.reservation.expired` with `sweepReason: 'cold_chain_excursion'`, `quarantineExcursionId`; customer-request readiness is reconciled via the CRM-02 helper (`ready → partially_ready/waiting`, `reservation_id` cleared/updated). `temperature_excursion_lots.qty_base` = total moved with `saleable_qty_base`/`reserved_qty_base` breakdown. Probes: **5 reserved + 15 saleable → affected 20**, `saleable 0 / reserved 0 / quarantined 20`, hold expired, request `waiting`, linked `customerRequestId` sale → 409/no invoice/no movement; **fully held 20 → affected 20 (not 0)**, release endpoint → 409 `RESERVATION_NOT_ACTIVE`, sale → 409. |
+| **Reservation sweep + gate precedence** | `expireStaleReservations` adds the pending-excursion candidate; precedence **recall (`recalled`) > cold-chain excursion (`quarantined`) > elapsed (`saleable`) > lot-expired (`saleable`)**; `releaseReservation`/expiry on such a lot target `quarantined`; `createReservation` → 409 `LOT_UNDER_EXCURSION_REVIEW`. `listEligibleLots` excludes lots with a `disposition='pending'` excursion-lot row in a `pending_review` excursion (FEFO, explicit-lot revalidation, quote, availability, request readiness). `resolveSaleReservations` never consumes holds on such lots; explicit `reservationIds` → 409. Gate lifts per lot on `released_saleable` (tested: release → sale succeeds before whole-excursion resolve; `disposed` stays refused). Injected saleable stock on a pending lot is still unsellable (`INSUFFICIENT_STOCK` normal, `LOT_UNDER_EXCURSION_REVIEW` explicit lot); direct-DB stray active holds cannot be consumed (`LOT_UNDER_EXCURSION_REVIEW`), and `releaseReservation`/expiry route them to `quarantined` (never saleable). |
+| **No saleable/reserved injection while pending** | `voidSale` → 409 `LOT_UNDER_EXCURSION_REVIEW` before any write (no `sale_voids`, sale stays posted); `approveStockCount` variance line on a pending lot → 409 (count stays `submitted`, no `count_adjustment`); new reservation → 409; supplier-return create/update/dispatch/cancel → 409 `LOT_UNDER_EXCURSION_REVIEW`; sale-return disposition `saleable`/`disposed` → 409 `QUARANTINE_HELD_BY_EXCURSION`; generic release limited to free qty. `createRecall`/`quarantineLot` remain allowed (they only move stock out of saleable). |
+| **Pooled quarantine holds (`quarantined >= holds`)** | `pendingExcursion` + `supplierReturnHold` + `supplierReturnDraftHeld`; `free = quarantined − holds`. Mixed manual quarantine 5 + excursion 15 on one lot (quarantined 20, pending 15, free 5): release 6 → 409 `QUARANTINE_HELD_BY_EXCURSION` (details `pendingExcursionQtyBase: 15, freeQtyBase: 5`); release 5 → 200; release 1 more → 409; excursion resolve releases its 15 → saleable 20. `applyLotDisposition` preserves other holds (`otherHeldQtyBase` check; audit holds). Supplier-return draft before an excursion (4 units) + excursion (16): quarantined 20, pending 16, draft 4; no generic release; resolve `supplier_return` → pending hold becomes a **real supplier-return hold** (16); dispatch of the 4-unit draft → returned 4, quarantined 16; create a new supplier return for 16 consumes the disposition hold (`excursion_hold_qty: 16`), generic release still blocked (draft hold); dispatch → returned 20, quarantined 0, saleable 0. `supplier_return` is never advisory: no supplier-return movement ever adds saleable units. |
+| **Sale-return interaction** | Sale 4 → return 2 (quarantined) → excursion on remaining 16 (quarantined 18, pending hold 16; return's 2 units free but conservatively blocked). Return disposition `saleable`/`disposed` → 409 `QUARANTINE_HELD_BY_EXCURSION`, no `return_disposition` movement; after releasing the excursion lot, the free returned 2 units can be dispositioned `saleable` (saleable 18). |
+| **`temperature_logs` DB immutability** | v9 triggers: `DELETE` aborts (`temperature_logs_no_delete`); UPDATE of measured/identity columns (`store_id, location_id, observed_at, recorded_at, temp_milli_c, min/max, source, sensor_id, operator_user_id, notes, external_ref, corrects_log_id, id`) aborts (`temperature_logs_no_measured_update`); only `status`, `superseded_by_log_id`, `correction_reason` may update. Direct SQL tamper aborts; legitimate supersede via `POST /temperature-logs/:id/correct` still works and does not auto-release quarantine. `temperature_excursion_events` append-only triggers verified by direct DELETE/UPDATE abort. |
+| **Migration/v8→v9 + backup** | `tests/integration/migrations.test.ts` adds a v8→v9 upgrade test (only v9 row new; earlier rows/timestamps preserved; 5 tables, `supplier_returns.excursion_hold_qty`, log/event triggers and v8 triggers live; integrity OK; idempotent rerun). `tests/integration/backup.test.ts` asserts the restored DB contains all 5 new tables, the 4 log/event triggers and the supplier-return hold column; schema version 9; dynamic reconciliation counts pass. `tests/unit/migrations.test.ts` extended with the new triggers/column. |
+| **Pooled-hold / multi-lot / multi-excursion** | Existing multi-lot tests (two cold lots in one excursion; explicit assignment override) plus the probes (two pending excursions on different lots) pass; `applyLotDisposition` held-cover check added. Recall precedence in the sweep retains `lot_recalled` (existing reservation-lifecycle tests + coldchain recall-path tests pass). |
+
+New error codes introduced/used: `LOT_UNDER_EXCURSION_REVIEW`, `QUARANTINE_HELD_BY_EXCURSION`
+(plus existing `RESERVATION_NOT_ACTIVE`, `INSUFFICIENT_QUARANTINE`, `INSUFFICIENT_RETURNABLE_QTY`).
+New audit/fields: `inventory.reservation.expired` (`sweepReason: cold_chain_excursion`,
+`quarantineExcursionId`, `targetState: quarantined`), `inventory.reservation.released` (`targetState`,
+`sweepReason`), `inventory.lot.cold_quarantined` (saleable/reserved breakdown, reservation ids,
+request reconciliation), `supplier_returns.excursion_hold_qty` (create/update audit
+`excursionHoldQty`, `holdsAtCreate`; dispatch/cancel hold snapshots). UI copy on `/cold-chain` was
+updated to say affected stock is saleable **and reserved**, holds are suspended/expired, and the
+pooled-hold restrictions; screenshots were recaptured at the fix head.
 
 ## Key invariants asserted
 
@@ -89,12 +122,22 @@ all six event types); correction history survives reload; cashier gets the read-
 - The system makes **no automatic medicine-stability judgment**: any out-of-range reading quarantines
   affected saleable stock; only a human with `inventory.temperature.review` can release, dispose or
   mark a supplier return and must give a reason. A correction never auto-releases a quarantine.
-- Affected lots are limited to lots with saleable qty > 0; stock already `quarantined` or `recalled`
+- Affected lots are lots with **saleable + reserved > 0**; stock already `quarantined` or `recalled`
   remains unavailable and is not re-flagged or counted in `affectedQtyBase`. Lots are linked either
   explicitly (`lots.storage_location_id`) or by effective `product_rules.storage_class`; there is no
   multi-location quantity split — one explicit location per lot (metadata only).
-- `supplier_return` disposition leaves the units `quarantined`; completing the return uses the
-  existing EXP-02 supplier-return flow (it is not automatically created here).
+- `supplier_return` disposition is a **real hold**: the units stay `quarantined`, generic
+  release/disposition cannot touch them, and a supplier-return document is the only consumer. Linking
+  is tracked by `supplier_returns.excursion_hold_qty` (create consumes free quarantine first, then the
+  disposition hold; dispatch clears the hold as stock moves to `returned`; cancel/reject restores it;
+  a linked draft cannot be edited). Conservative POC limits: supplier-return create/update/dispatch/
+  cancel are blocked while the lot has a pending excursion; supplier-return reduce/cancel are blocked
+  while a supplier-return disposition hold remains; sale-return `saleable`/`disposed` is blocked for
+  the whole lot while pending or while a supplier-return disposition hold exists (even if some free
+  qty is available). A dispatched supplier return is reconciled through the existing EXP-02 claim
+  events; a rejected return restores the disposition hold. Residual limitation: dispatch consumes the
+  hold by aggregate link qty, not per-unit provenance; mixed manual-quarantine + draft + excursion
+  holds are accounted by qty, not by physical unit identity.
 - Storage-location editing is supported by `PATCH /api/storage-locations/:id` (audited; limits are
   snapshotted per reading); the UI exposes create + activate/deactivate and lot assignment, not an
   inline limit-edit form.

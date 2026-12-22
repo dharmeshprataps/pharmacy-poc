@@ -74,6 +74,8 @@ interface ExcursionLotView {
   rackDisplay: string
   baseUnitLabel: string
   qtyBase: number
+  saleableQtyBase: number
+  reservedQtyBase: number
   disposition: 'pending' | 'released_saleable' | 'disposed' | 'supplier_return'
   dispositionReason: string | null
   dispositionByName: string | null
@@ -176,6 +178,7 @@ const EVENT_LABELS: Record<string, string> = {
   lot_disposition: 'Lot disposition',
   resolved: 'Review resolved',
   log_corrected: 'Reading corrected',
+  reservation_quarantined: 'Reserved hold quarantined',
 }
 
 const SOURCE_LABELS: Record<string, string> = {
@@ -375,7 +378,10 @@ function ExcursionCard({
                         <div className="cell-muted">{lot.skuCode} · batch {lot.batchNo} · rack {lot.rackDisplay}</div>
                       </td>
                       <td>{lot.expiryDate}</td>
-                      <td><strong>{formatNumber(lot.qtyBase)}</strong> {lot.baseUnitLabel}(s)</td>
+                      <td>
+                        <strong>{formatNumber(lot.qtyBase)}</strong> {lot.baseUnitLabel}(s)
+                        <div className="cell-muted">{formatNumber(lot.saleableQtyBase)} saleable + {formatNumber(lot.reservedQtyBase)} reserved at detection</div>
+                      </td>
                       <td>
                         <div className="ops-state-list">
                           {states.length === 0 && <span className="cell-muted">No balance</span>}
@@ -425,7 +431,7 @@ function ExcursionCard({
             <h4>Close the review</h4>
             <p className="cell-muted">
               {pendingLots.length > 0
-                ? `${pendingLots.length} lot(s) still await a disposition. Resolving here applies the chosen disposition to every pending lot with the review reason above.`
+                ? `${pendingLots.length} lot(s) still await a disposition. Resolving here applies the chosen disposition to every pending lot with the review reason above. Releasing returns every quarantined unit (saleable-origin and reserved-origin) to saleable; suspended holds are not automatically restored.`
                 : 'All lots are dispositioned. Close the review with the reason above to record the pharmacist’s final decision.'}
             </p>
             <div className="cold-review-inline">
@@ -762,7 +768,7 @@ export default function ColdChainPage({ user }: { user: User }) {
             </div>
             <span className="panel-count">{summaryData ? `business date ${formatBusinessDate(summaryData.businessDate)}` : ''}</span>
           </div>
-          <p className="panel-sub">Every reading is stamped with the operator from your session, the observed time, the sensor/thermometer ID and the approved range in force now. A reading outside the range quarantines affected saleable lots immediately and opens a pharmacist review.</p>
+          <p className="panel-sub">Every reading is stamped with the operator from your session, the observed time, the sensor/thermometer ID and the approved range in force now. A reading outside the range immediately quarantines affected saleable <strong>and reserved</strong> stock (suspending any active holds) and opens a pharmacist review.</p>
           {recordError && <Alert tone="error" title="Reading was not recorded">{recordError}</Alert>}
           <form className="inline-create-form" onSubmit={submitRecord} noValidate>
             <div className="form-grid">
@@ -842,7 +848,7 @@ export default function ColdChainPage({ user }: { user: User }) {
             </button>
           )}
         </div>
-        <p className="panel-sub">Affected lots are those explicitly assigned to the location, or — when no explicit assignment exists — lots whose effective product storage class matches the location class. Limits are snapshotted on every reading, so changing a range never rewrites old logs.</p>
+        <p className="panel-sub">Affected lots are those explicitly assigned to the location, or — when no explicit assignment exists — lots whose effective product storage class matches the location class. Affected stock includes <strong>saleable and reserved</strong> units: an excursion quarantines both and suspends active holds. Limits are snapshotted on every reading, so changing a range never rewrites old logs.</p>
 
         {showLocationForm && canManage && (
           <form className="inline-create-form" onSubmit={submitLocation} noValidate data-testid="location-form">
@@ -880,7 +886,7 @@ export default function ColdChainPage({ user }: { user: User }) {
                   <th>Storage class</th>
                   <th>Approved range</th>
                   <th>Rack</th>
-                  <th>Affected saleable lots</th>
+                  <th>Affected stock (saleable + reserved)</th>
                   <th>Status</th>
                   {canManage && <th>Manage</th>}
                 </tr>
@@ -892,7 +898,7 @@ export default function ColdChainPage({ user }: { user: User }) {
                     <td>{loc.storageClass}</td>
                     <td><strong>{tempText(loc.minTempMilliC)} – {tempText(loc.maxTempMilliC)}</strong></td>
                     <td>{loc.rack ?? '—'}</td>
-                    <td>{loc.affectedLotCount} lot(s) · {formatNumber(loc.affectedQtyBase)} base units</td>
+                    <td>{loc.affectedLotCount} lot(s) · {formatNumber(loc.affectedQtyBase)} base units<div className="cell-muted">all saleable + reserved units would be quarantined</div></td>
                     <td><StatusPill tone={loc.active ? 'good' : 'neutral'}>{loc.active ? 'Active' : 'Inactive'}</StatusPill></td>
                     {canManage && (
                       <td>
@@ -953,7 +959,7 @@ export default function ColdChainPage({ user }: { user: User }) {
           </div>
           <span className="panel-count">{excursions.data ? `${pendingExcursions} pending · ${excursionItems.length} shown` : 'loading…'}</span>
         </div>
-        <p className="panel-sub">A failed storage check creates a quarantine action and a review record. Nothing here automatically judges medicine stability: affected stock stays quarantined until a pharmacist or owner records a disposition and a reason. “Supplier return” leaves the stock quarantined for the expiry/supplier-return flow — it never becomes saleable.</p>
+        <p className="panel-sub">A failed storage check creates a quarantine action and a review record. Affected <strong>saleable and reserved</strong> stock is quarantined and active holds are suspended (expired, customer-request readiness reconciled); a suspended hold is never consumed by a sale and is not automatically restored on release. Nothing here judges medicine stability automatically: stock stays quarantined until a pharmacist or owner records a disposition and a reason. While a lot is pending review it cannot be voided, stock-count-adjusted, manually released from quarantine, dispositioned as a sale-return, or sent through the supplier-return flow. “Supplier return” is a hold consumed only by the supplier-return flow — it never becomes saleable.</p>
         {!canReview && <ReadOnlyNote>Review, disposition and release actions require a pharmacist or owner (inventory.temperature.review). You can read every review, its action owner and history here.</ReadOnlyNote>}
         {excursions.error && !excursions.data && <ErrorPanel message={excursions.error} onRetry={excursions.reload} />}
         {excursions.loading && !excursions.data && <LoadingPanel label="Loading temperature excursions…" />}
@@ -977,7 +983,7 @@ export default function ColdChainPage({ user }: { user: User }) {
           </div>
           <span className="panel-count">{logs.data ? `${logs.data.total} log(s)` : 'loading…'}</span>
         </div>
-        <p className="panel-sub">Original readings are never deleted. A correction creates a new linked row; the original becomes “Superseded” and remains visible here with its correction reason. Correcting a reading does not auto-release any quarantine.</p>
+        <p className="panel-sub">Original readings are never deleted (measured/identity columns are immutable at DB level; DELETE is blocked). A correction creates a new linked row; the original becomes “Superseded” and remains visible here with its correction reason. Correcting a reading does not auto-release any quarantine.</p>
         <div className="ops-toolbar ops-toolbar-end">
           <div className="ops-chip-row" role="group" aria-label="Temperature log filter">
             {([
