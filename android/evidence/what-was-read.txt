@@ -1,0 +1,46 @@
+Photo looks clear — ready to read.
+
+You can read the text now.
+
+Take photo
+
+Choose photo
+
+Sample invoice
+
+Rotate left
+
+Rotate right
+
+Trim edges
+
+Reset edits
+
+Read invoice text
+
+Read result
+
+Invoice read — awaiting verification
+
+Office staff must check the product, batch, expiry, quantity, price and tax on the store computer before anything is posted to stock. Nothing is posted from this phone.
+
+10 text rows recognised · saved on this phone
+
+Hide what was read
+
+ 1. SUNRISE PHARMA DISTRIBUTORS
+ 2. GSTIN: 27ABCDE1234F125 Invoice No: INV-2026-0042 | Date: 22-12-2026
+ 3. Supplier: Sunrise Pharma Distributors, Mumbai
+ 4. Buyer: Shree Medical Store, Pune
+ 5. Medicine | Batch | Exp | Qty | Rate | Amount
+ 6. 1 | Paracetamol 500mg | PC-2401 | 08/2027 | 10 | 25.50 | 255.00
+ 7. 2 | Amoxicillin 250mg | AM-1187 | 03/2027 | 5 | 62.00 | 310.00
+ 8. 3 | Cetirizine 10mg | CT-5520 | 11/2026 | 8 | 18.75 | 150.00
+ 9. Total: Rs. 715.00
+10. GST @ 12%: Rs. 85.80 | Grand Total: Rs. 800.80
+
+These are the lines the phone read. Office staff check them on the store computer.
+
+Send to the store computer
+
+Pharmacy Scanner

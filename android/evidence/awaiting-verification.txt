@@ -1,0 +1,47 @@
+Photo looks clear — ready to read.
+
+You can read the text now.
+
+Take photo
+
+Choose photo
+
+Sample invoice
+
+Rotate left
+
+Rotate right
+
+Trim edges
+
+Reset edits
+
+Read invoice text
+
+Read result
+
+Invoice read — awaiting verification
+
+Office staff must check the product, batch, expiry, quantity, price and tax on the store computer before anything is posted to stock. Nothing is posted from this phone.
+
+10 text rows recognised · saved on this phone
+
+See what was read
+
+Send to the store computer
+
+1 invoice saved on this phone — pair the computer to send
+
+1. On the store computer, open Pharmacy POC, then Scanner → Pair a phone. A code appears for 5 minutes.
+2. Type the 8-character code shown on the computer into this phone.
+3. Tap Pair phone. The computer’s address is shown on that same screen.
+
+Pairing code from the computer
+
+8-character code from the computer
+
+Store computer address
+
+Store computer address (for example 192.168.1.20:4310)
+
+Pharmacy Scanner

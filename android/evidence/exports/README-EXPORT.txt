@@ -1,15 +1,14 @@
-Pharmacy Scanner - exported scan packages
-==============================================
-Each scan-<scanId>.json is the complete package: schemaVersion 1, scanId,
-capturedAt, imageBase64 (JPEG), mime, pages[] with positioned text blocks,
-textBlocks (lines/elements), row candidates and quality diagnostics.
-scan-<scanId>.jpg is the same image as a standalone file.
+Pharmacy Scanner - invoice file for USB / local import
+======================================================
+What to do:
+  1. Copy the invoice-*.json file to a USB stick (or to the store computer).
+  2. On the store computer open Pharmacy POC, then Scanner -> Import file.
+  3. Pick the invoice file. Importing it twice does not add a second invoice.
+  4. Office staff still verify the rows before anything is posted to stock.
 
-Import on the store PC (file/USB fallback):
-  Use the PC's OCR / invoice-import screen to import the JSON package
-  (host endpoint POST /api/ocr/import, same validator and scanId dedupe as
-  the LAN upload). Importing the same scanId twice must not create a second
-  draft. Review parsed rows before creating a purchase draft; the phone
-  never posts stock or creates purchases.
+The invoice file is the complete package: schemaVersion 1, scanId, capturedAt,
+imageBase64 (JPEG), mime, pages[] with positioned text blocks, textBlocks
+(lines/elements), row candidates and quality diagnostics. scan-<scanId>.jpg is
+the same photo as a standalone file (not needed for import).
 
 The pairing token is NOT in these files.

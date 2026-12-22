@@ -4,50 +4,166 @@ Lightweight single-activity Java app for the Pharmacy POC. It captures/imports a
 printed supplier invoice, checks basic image quality, runs **bundled ML Kit Latin
 OCR on-device** (airplane-mode safe), builds a positioned-text JSON package with
 y-centre row candidates, keeps it in a private pending queue, pairs with the store
-PC and uploads over the local Wi-Fi/LAN. Exporting JSON + JPEG to app files is the
-USB/file-import fallback.
+PC and uploads over the local Wi-Fi/LAN. Saving the invoice file for USB / local
+import is the fallback when the computer is unavailable.
+
+This revision implements the **owner-directed Android UX follow-up (task-50 /
+19:00Z chemist-focused acceptance update for #43 + #44)**: one simple four-step
+sequence, plain-language photo guidance, an explicit “awaiting verification”
+result state, clear connected/queued/sending/sent/needs-attention transfer states,
+step-by-step pairing with shop + device names, concise USB instructions, and
+technical detail hidden behind an optional diagnostics area.
 
 - Application ID: `com.pharmacy.poc.scanner`
-- Debug APK (built 2026-12-22): `app/build/outputs/apk/debug/app-debug.apk`
-  — **46,855,275 bytes (44.7 MiB)**, SHA-256 `333ffaa6a66bee71234f9b29afee17d29833f7df182a5c42b9089a07b487ea7e`
+- Debug APK (built 2026-12-23, after the UX changes):
+  `app/build/outputs/apk/debug/app-debug.apk` — **46,937,109 bytes**, SHA-256
+  `6b89ba03fc1a71fae37b2a40b9e059b1597f93e913e5c7d9056926a4c03a44eb`
   (build output is git-ignored; rebuild with the command below).
-- Evidence: [`evidence/`](evidence/) — emulator screenshots, logcat, exported package, mock receipts.
-- Host contract: agreed with coder-purchasing (task-5) — see “Payload contract” below.
+- Evidence: [`evidence/`](evidence/) — real emulator screenshots (20), logcat,
+  exported package, mock receipts, run state.
+- Screen manifest for this PR: `docs/agent-ops/screens/pr-<PR>/` (see the PR body).
+- Host contract: agreed with task-5 / #95 — see “Payload contract” below.
 
 > **Evidence scope:** everything marked “verified” below was run on the **headless
 > Android emulator** (`Medium_Phone_API_37.0`, Android 17 / API 37, arm64-v8a,
-> 1080×2400) against the **local mock host** (`tools/mock-host.mjs`), not on a real
-> phone, not against the merged production host, and not with real invoices. See
-> [Unverified / limitations](#unverified--limitations).
+> 1080×2400) with the **synthetic invoice** and the **local mock host**
+> (`tools/mock-host.mjs`), **not** on a real phone, not with real supplier
+> invoices, and not against the production host. Real-phone camera, OCR accuracy
+> and latency on budget Android hardware remain **unverified** — see
+> [Unverified / limitations](#unverified--limitations). #43 and #44 stay open.
 
-## What it does
+## What the user sees — one simple sequence
+
+The screen has a four-chip progress indicator (`1 Photo → 2 Check → 3 Read → 4 Send`)
+and a plain sentence for the current step. The primary next action is always the
+teal button in the current step's card.
+
+| Step | What the user sees | What they can do |
+|---|---|---|
+| **1 Photo** | “Step 1 of 4 — Add a photo of the invoice.” Photo card with a one-line tip and privacy line: “Works offline. Photos and text stay on this phone until you send them.” | `Take photo` (primary), `Choose photo` (system gallery picker), `Sample invoice` (bundled synthetic sample). |
+| **2 Check** | Large photo preview, then **plain guidance**: green “Photo looks clear — ready to read.” or amber “Photo is blurry — retake” / “Glare detected — move away from light” with a short hint. | `Rotate left`, `Rotate right`, `Trim edges` (auto-trim to the invoice content), `Reset edits`, `Read invoice text` (teal primary). Warnings never block reading; the hint says “You can still read the text if it looks readable.” |
+| **3 Read** | “Step 3 of 4 — Reading the invoice on this phone…”; progress bar, `Reading…` and `Cancel`. The bundled model runs on-device (airplane mode is fine). | `Cancel` — plain notice “Reading cancelled. Nothing was saved; invoices already on this phone are unchanged.” |
+| **4 Send** | “Invoice read — awaiting verification”: “Office staff must check the product, batch, expiry, quantity, price and tax on the store computer before anything is posted to stock. Nothing is posted from this phone.” Summary: “10 text rows recognised · saved on this phone”. Optional `See what was read` shows the numbered row candidates. | Pair / send / save a copy for USB (below). Retaking a photo or reading a new invoice never removes invoices already queued. |
+
+**Photo guidance is advice, not a field guess.** The plain lines come from the same
+quality check as before (Laplacian-variance blur; contrast / dark-percentile
+washout for glare), but raw numbers are no longer in the main screen. Camera
+permission denial shows: “Camera isn’t allowed. Choose a photo from the gallery
+instead.” plus a banner and the gallery/sample fallback; the `Choose photo` picker
+still works. (Verified on emulator: permission dialog → deny → plain notice →
+gallery picker opened → `Sample invoice` still loaded.)
+
+**Rows are not final.** The result card says “awaiting verification”; after a
+successful upload the status says **“Sent — received for desktop review”** and
+explains that office staff verify the rows before anything is posted. Nothing is
+auto-posted from the phone; the host parses `blocks[]` and a reviewer confirms
+fields (PUR-12 / #45).
+
+### Send states (at a glance)
+
+| State | Headline shown in “Send to the store computer” |
+|---|---|
+| Not connected | “Not connected yet — pair the store computer to send” / “N invoices saved on this phone — pair the computer to send” |
+| Connected, queue empty | “Connected — nothing waiting to send” |
+| Connected, queued | “Connected — 1 invoice waiting to send” (+ `Send invoice now` / `Send N invoices now`) |
+| Sending | “Sending invoice to the store computer…” + progress bar |
+| Sent | “Sent — received for desktop review” + “✓ Sent 19:32 UTC — received for desktop review” lines and the desktop-review explanation |
+| Needs attention | “Needs attention — 1 invoice still saved on this phone” + per-invoice line “Needs attention — could not send” (or “pair the computer again” after a revoked token) + a plain retry hint |
+
+Per-invoice queue lines read “Invoice from 19:15 UTC / Waiting to send”,
+“Sending…”, “Needs attention — could not send”, or “Needs attention — pair the
+computer again”. The queue survives rescanning, app restarts and failed uploads.
+`Send invoice now` sends every queued invoice in order; a network failure stops
+early and keeps the rest; a revoked/invalid device token clears the pairing once
+and keeps every invoice pending. After the mock auto-revoked the device in the
+evidence run: scan 1 was accepted, scan 2 returned 401 `DEVICE_REVOKED` → pairing
+cleared, “Needs attention — pair the computer again”, invoice kept → fresh code
+→ re-pair → send → “Sent — received for desktop review”.
+
+### Pairing — plain steps, shop + device name
+
+Not connected yet shows three numbered steps and two fields:
+
+1. “On the store computer, open Pharmacy POC, then Scanner → Pair a phone. A code appears for 5 minutes.”
+2. “Type the 8-character code shown on the computer into this phone.”
+3. “Tap Pair phone. The computer’s address is shown on that same screen.”
+
+Fields: **Pairing code from the computer** (8 characters, upper-case) and **Store
+computer address** (e.g. `192.168.1.20:4310`; the address is only needed because
+local discovery is not implemented — no protocol/API/URL wording is shown).
+Errors are plain: “That code isn’t right…”, “That code has expired. Ask the
+computer to show a new code — codes last 5 minutes.”, “That code has already been
+used. Ask the computer for a new code.”, “Can’t reach the store computer…”.
+
+After pairing the card shows **“Connected to Shree Medical Store, Pune”** (the
+shop name is read from the computer’s public `GET /api/setup/status`; if the host
+does not return it the app says “Connected to the store computer” and “The shop
+name is shown on the computer’s Scanner screen.”) and **“Paired as ‘Pharmacy
+Scanner (sdk_gphone64_arm64)’.”** — the device name the computer displays in its
+device list. `Forget this computer` asks for confirmation. Tokens/device ids are
+app-private and are never shown as primary copy.
+
+### No connection? Save a copy for USB
+
+The fallback box says: “Save the invoice file to this phone, copy it to a USB
+stick, then open it on the store computer with Scanner → Import file. An imported
+invoice still needs the same review and is added only once.”
+
+- **Save invoice for USB** — the system file picker (`ACTION_CREATE_DOCUMENT`,
+  suggested name `invoice-<date>-<shortid>.json`), one picker per queued invoice;
+  the confirmation says “Invoice file saved. Copy it to a USB stick and import it
+  on the store computer (Scanner → Import file).” (Verified on emulator: system
+  “Save to Downloads” picker → SAVE → `USB_SAVE_DONE count=1`.)
+- **Save copies on this phone** — writes copies of all unsent invoices
+  (`scan-<id>.json` + `.jpg` + `README-EXPORT.txt`) into the app’s exports folder
+  without a picker (useful on test devices; the activity line says “Saved 1 copy
+  on this phone.”). The exported file is the exact upload body.
+
+An acknowledged LAN upload and a USB import share the same host-side `scanId`
+dedupe: importing the same invoice twice must not create a second draft.
+
+### Diagnostics stay optional
+
+Raw quality metrics (blur score, contrast, dark p2, highlight share), scan id,
+image sha-256, byte sizes, block/line/element counts, pairing device id/address,
+storage paths and the technical event log are **hidden by default** behind
+`Diagnostic details (support)` at the bottom of the screen. The evidence run
+asserts `Scan ID:` is not present in the UI hierarchy until that toggle is opened
+(`run-state.json` → `diagnosticsHiddenByDefault: true`). Source evidence and
+technical metadata are still retained: the pending package JSON + JPEG + meta in
+`files/pending/<scanId>/`, the acknowledged log and the exported copies.
+“See what was read” is a separate optional preview of the rows; it does not expose
+payload internals.
+
+## What it does (technical summary)
 
 | Area | Implementation |
 |---|---|
-| Image source | Bundled synthetic sample (`Load sample`); system photo picker (`ACTION_OPEN_DOCUMENT`); camera (`ACTION_IMAGE_CAPTURE` + `FileProvider` + runtime `CAMERA` permission, output in app cache). EXIF rotation is applied on import; decoded images are limited to 1800 px max dimension. |
-| Corrections | Rotate left/right 90°; auto-trim blank margins to the dark-ink bounding box (+24 px padding); reset edits. Rotation and trim are the implemented corrections — there is **no manual touch crop, perspective correction or deskew**. |
-| Quality guidance | Blur score = variance of 4-neighbour Laplacian; contrast = p95−p2 luminance; dark p2; highlight share. Warnings: “Image may be blurry…” (blur < 120) and “Washed-out contrast — possible glare or overexposure” (contrast < 120 or dark p2 > 110). Thresholds calibrated on the bundled invoice + degraded variants. Heuristics are advisory; the app never estimates or invents fields. |
-| OCR | `com.google.mlkit:text-recognition:16.0.1` **bundled** Latin model inside the APK (no Play Services, no model download). `OCR` runs with airplane mode on; progress bar + Cancel; `OCR_START`/`OCR_SUCCESS`/`OCR_ROW` logged under tag `PharmacyScanner`. |
-| Package | `scanId` (UUID v4, generated at OCR start), `capturedAt` (UTC ISO-8601), JPEG ≤ 2 MB (max dim 1800, quality 84→60 then a 0.75 downscale fallback), `imageBase64`, `imageSha256`, `mime: image/jpeg`, `pages[]`. |
-| Positioned text | `blocks[]` = flat line-level fragments with **pixel** `bbox {x,y,w,h}`, `confidence`, `angle`; `textBlocks[]` = ML Kit blocks → lines → elements (all positioned, confidences, angles); `rows[]` = candidates rebuilt by clustering line bounding boxes on y-centre (vertical overlap ≥ 50% of the smaller height) and ordering cells left-to-right. `result.getText()` is never used for table rows. |
-| Pending queue | `files/pending/<scanId>/{package.json,image.jpg,meta.json}` (app-private). Saved immediately after OCR before any upload attempt; status, attempts and last error are shown. Retry = upload again; `Clear pending` asks confirmation. |
-| Pairing | Host base URL + 8-character code entered manually; `POST /api/devices/pair {code, name}` → `{deviceId, token, …}`. Token/deviceId are kept in app-private `SharedPreferences` (`allowBackup=false`, excluded from backup/device transfer). Pairing errors 410 expired / 400 invalid / 409 used are shown with specific messages. Only loopback/RFC1918/link-local numeric hosts (and `localhost`) are accepted — **public internet hosts are rejected**. |
-| Upload | `POST /api/ocr/scans` with `Authorization: Bearer <token>` and the package JSON. 2xx → the scan is removed from pending and logged to `files/acknowledged.log`; network/4xx/5xx errors keep it pending (attempts++). 401 `DEVICE_REVOKED`/`INVALID_DEVICE_TOKEN` clears the stored pairing, keeps every scan pending and asks for a new code. A scan stays pending on 409 conflict / 400 validation. |
-| USB/file fallback | `Save export files (pending)` writes `scan-<id>.json` (exact upload body, image embedded) + `scan-<id>.jpg` + `README-EXPORT.txt` to `/sdcard/Android/data/com.pharmacy.poc.scanner/files/exports/`. `Export last package…` uses `ACTION_CREATE_DOCUMENT` to save the JSON at a user-chosen location. Import on the PC via the host’s OCR/file import (same scanId dedupe). |
-| Safety | No stock/purchase posting from the phone; no patient data; pairing token is never included in packages, exports or logs; the host parses and a reviewer must confirm fields before creating a draft. |
+| Image source | Bundled synthetic sample (`Sample invoice`); system photo picker (`ACTION_OPEN_DOCUMENT`, `Choose photo`); camera (`ACTION_IMAGE_CAPTURE` + `FileProvider` + runtime `CAMERA` permission, `Take photo`, output in app cache). EXIF rotation is applied on import; decoded images are limited to 1800 px max dimension. Camera denial → plain notice + banner; gallery/sample fallback. |
+| Corrections | `Rotate left` / `Rotate right` 90°; `Trim edges` auto-trims blank margins to the dark-ink bounding box (+24 px padding); `Reset edits`. **No manual touch crop, perspective correction or deskew** (documented limit). |
+| Quality guidance | Blur = variance of 4-neighbour Laplacian (< 120 → blurry); glare/washout = contrast p95−p2 < 120 or dark p2 > 110. UI shows the plain lines from `ScannerStates.qualityAdvice()`; `quality` in the package still carries `blurScore`, `glareFraction`, `contrast`, `darkPercentile`, `usable`, `warnings`. Advisory only; no field values are estimated. |
+| OCR | `com.google.mlkit:text-recognition:16.0.1` **bundled** Latin model inside the APK (no Play Services, no model download). `OCR_START`/`OCR_SUCCESS`/`OCR_ROW` logged under tag `PharmacyScanner`. Progress + Cancel. |
+| Package | `scanId` (UUID v4, generated at OCR start), `capturedAt` (UTC ISO-8601), JPEG ≤ 2 MB (max dim 1800, quality 84→60 then 0.75 downscale fallback), `imageBase64`, `imageSha256`, `mime: image/jpeg`, `pages[]`. |
+| Positioned text | `blocks[]` = flat line-level fragments with **pixel** `bbox {x,y,w,h}`, `confidence`, `angle`; `textBlocks[]` = ML Kit blocks → lines → elements; `rows[]` = candidates rebuilt by clustering line bounding boxes on y-centre (vertical overlap ≥ 50% of the smaller height) and ordering cells left-to-right. `result.getText()` is never used for table rows. |
+| Pending queue | `files/pending/<scanId>/{package.json,image.jpg,meta.json}` (app-private). Saved immediately after OCR before any upload attempt; status, attempts and last error are shown in plain language. Retry = send again; “Delete unsent invoices” lives under diagnostics and asks for confirmation. |
+| Pairing | Store-computer address + 8-character code; `POST /api/devices/pair {code, name}` → `{deviceId, token, storeId, deviceName, authorizedAt}`; optional shop name from `GET /api/setup/status` (public, best effort). Token/deviceId are in app-private `SharedPreferences` (`allowBackup=false`, excluded from backup/device transfer). 410 expired / 400 invalid / 409 used are mapped to plain messages. Only loopback/RFC1918/link-local numeric hosts (+ `localhost`) are accepted — **public internet hosts are rejected**. No QR scanning (manual code is the “code or QR” path). |
+| Upload | `POST /api/ocr/scans` with `Authorization: Bearer <token>` and the package JSON. 2xx → invoice removed from pending and appended to `files/acknowledged.log` (shown as “Sent … — received for desktop review”); network/4xx/5xx keep it pending (attempts++). 401 `DEVICE_REVOKED`/`INVALID_DEVICE_TOKEN` clears pairing, keeps every invoice pending and asks to pair again. 409 conflict / 400 validation keep it pending for USB export. |
+| USB / local file | `Save invoice for USB` (`ACTION_CREATE_DOCUMENT`, `application/json`) and `Save copies on this phone` (app exports folder). Import on the PC via Scanner → Import file (same host validator + scanId dedupe). |
+| Safety | No stock/purchase posting from the phone; no patient data; token never in packages/exports/logs; only private LAN hosts; the host parses and a reviewer confirms before posting. |
 
 ### Payload contract (schemaVersion 1)
 
-`blocks[]` is the array the host parser reads (per coder-purchasing: “only `blocks`
-is parsed”; one block per ML Kit line/cell is ideal). `textBlocks`, `rows`, `quality`
-and `imageSha256` are additive; the host ignores unknown keys. Bboxes are **pixels
-with top-left origin** in the stored page image (`width`/`height`).
+Unchanged from #98. `blocks[]` is the array the host parser reads (one block per
+ML Kit line/cell); `textBlocks`, `rows`, `quality`, `imageSha256` are additive and
+ignored by the non-strict host schema. Bboxes are **pixels, top-left origin**, in
+the stored page image (`width`/`height`). The pairing token is never in the
+package.
 
 ```json
 {
   "schemaVersion": 1,
-  "scanId": "066b6f16-0719-45d1-8aee-481653028511",
-  "capturedAt": "2026-12-22T17:24:26.777Z",
+  "scanId": "c4fbe2ea-c24b-4736-934a-ae9546232ff0",
+  "capturedAt": "2026-12-22T19:29:29.178Z",
   "sourceChannel": "android",
   "mime": "image/jpeg",
   "imageBase64": "<base64 JPEG>",
@@ -56,7 +172,7 @@ with top-left origin** in the stored page image (`width`/`height`).
   "width": 1140,
   "height": 1350,
   "rotation": 0,
-  "device": { "deviceId": "dev_677b…", "name": "Pharmacy Scanner (sdk_gphone64_arm64)" },
+  "device": { "deviceId": "dev_f8ca…", "name": "Pharmacy Scanner (sdk_gphone64_arm64)" },
   "quality": { "blurScore": 6323, "glareFraction": 0.95, "contrast": 176, "darkPercentile": 79, "usable": true, "warnings": [] },
   "pages": [{
     "pageNumber": 1, "width": 1140, "height": 1350,
@@ -77,9 +193,11 @@ with top-left origin** in the stored page image (`width`/`height`).
 }
 ```
 
-The pairing token is intentionally **not** in the schema. `android/tools/validate-scan-package.mjs`
-enforces the contract (image hash, JPEG signature, pixel bbox inside page, row cells
-matching blocks, no token fields) and is used by the mock host and unit tests.
+`android/tools/validate-scan-package.mjs` enforces the contract (image hash, JPEG
+signature, pixel bbox inside the page, row cells matching `blocks[]`, no token
+fields); the mock host and unit tests use it. `node android/tools/validate-scan-package.mjs --json <file>`
+prints a machine-readable result for the test harness (child-process invocation is
+Windows-safe).
 
 ### Actual row reconstruction (emulator, synthetic invoice)
 
@@ -96,171 +214,202 @@ matching blocks, no token fields) and is used by the mock host and unit tests.
 10. GST @ 12%: Rs. 85.80 | Grand Total: Rs. 800.80
 ```
 
-33 lines / 64 elements / 10 rows. Known OCR character noise on this synthetic bill:
-GSTIN `…F1Z5` read as `…F125` (Z→2) and the row-number `#` column read as `1/2/3`.
-The host parser and a human reviewer must treat these as candidates, not facts.
-Row 10 merges two footer labels because ML Kit returned them as one line — the host
-parses `blocks[]`, not `rows[]`.
+33 lines / 64 elements / 10 row candidates. Known OCR noise on this synthetic bill:
+GSTIN `…F1Z5` read as `…F125` (Z→2) and the row-number `#` column read as 1/2/3.
+Rows are candidates shown only in “See what was read”; the host parses `blocks[]`
+and a reviewer decides. Row 10 merges two footer labels because ML Kit returned
+one line — same as before.
 
 ## Build
 
-Toolchain verified on this Mac (2026-12-22): OpenJDK 17.0.21.1, Gradle 8.11.1
-(wrapper, cached), AGP 8.7.3, Android SDK platform 35, build-tools 36.0.0,
-ML Kit 16.0.1, `androidx.core:core:1.13.1` (only for `FileProvider`).
+Toolchain verified on this Mac (2026-12-23): OpenJDK 17.0.21.1, Gradle 8.11.1
+(wrapper, cached), AGP 8.7.3, compileSdk 35, build-tools 36.0.0,
+ML Kit 16.0.1, `androidx.core:core:1.13.1` (FileProvider only), JUnit 4.13.2 for
+JVM unit tests.
 
 ```bash
 export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
 export ANDROID_HOME="$HOME/Library/Android/sdk"
 cd android
 printf 'sdk.dir=%s/Library/Android/sdk\n' "$HOME" > local.properties   # git-ignored
-./gradlew assembleDebug --console=plain
+./gradlew testDebugUnitTest assembleDebug --console=plain
 # -> app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Notes:
-- The APK is ~46.9 MB because the bundled OCR model + native pipeline are inside
-  (`assets/mlkit-google-ocr-models/…`, `lib/*/libmlkit_google_ocr_pipeline.so`).
-- `app/build.gradle.kts` adds `implementation(platform("org.jetbrains.kotlin:kotlin-bom:1.8.22"))`
-  to align kotlin-stdlib 1.8.22 (from androidx.core) with kotlin-stdlib-jdk7/jdk8
-  1.6.21 (from ML Kit); without it `checkDebugDuplicateClasses` fails.
+- `ScannerStates.java` holds the pure-Java state sequence + plain-language copy;
+  `app/src/test/java/com/pharmacy/poc/scanner/ScannerStatesTest.java` has **7 JVM
+  unit tests** (step sequence, blur/glare/clear guidance, awaiting-verification
+  explanation, transfer states, pairing steps + shop/device names, USB
+  instructions, and “no protocol/payload/raw-metric jargon in primary copy”).
+  `./gradlew testDebugUnitTest` → **BUILD SUCCESSFUL, 7 tests passed**.
+- `app/build.gradle.kts` adds `junit:junit:4.13.2` + UTF-8 Java compile encoding
+  (em dash/curly quotes in the copy) and the `kotlin-bom:1.8.22` alignment needed
+  for ML Kit + androidx.core.
 - Debug build only; no release signing/R8. `local.properties`, `.gradle/`,
   `app/build/`, `*.apk` are git-ignored.
+
+## Tests / checks (this branch, `main` at `5f5f8f6`)
+
+```text
+$ npx tsc --noEmit                  -> exit 0
+$ npx vitest run                    -> 26 files / 231 tests passed
+$ npm run build                     -> Vite (dist/public) + dist/server.mjs OK
+$ cd android && ./gradlew testDebugUnitTest assembleDebug
+                                    -> BUILD SUCCESSFUL; 7 JUnit tests passed
+$ node android/tools/validate-scan-package.mjs android/evidence/exports/scan-*.json
+                                    -> PASS (33 blocks, 80,924 B JPEG)
+```
+
+`tests/unit/platform-delivery.test.ts` (from #98) still reads the exported
+package in `android/evidence/exports/` and passes (1140×1350, 33 blocks, 10 rows,
+80,924 B).
 
 ## Emulator smoke test (what the evidence shows)
 
 The emulator is the pre-existing headless AVD `Medium_Phone_API_37.0` (Android 17 /
-API 37, arm64-v8a, 1080×2400). Boot takes ~1–3 min; software GPU is slow and can
-show a “System UI isn’t responding” dialog — the driver taps **Wait** and
-continues; the app itself was unaffected. Do not benchmark on this emulator.
+API 37, arm64-v8a, 1080×2400). Boot took ~15 s this run; software GPU can show a
+“System UI isn’t responding” dialog (the driver taps **Wait**) — do not benchmark
+on this emulator. The driver is committed so the run is repeatable; it uses the
+real app UI via `adb` + `uiautomator`.
 
 ```bash
 export PATH="$HOME/Library/Android/sdk/platform-tools:$PATH"
-
-# 1. Boot headless emulator (cold boot ~75-210 s)
 android/scripts/start-emulator.sh
 
-# 2. Start the local mock host (test double aligned with task-5; port 18787
-#    because 8787 was taken on this Mac). Flags create all failure scenarios:
+# Mock host (test double). --ttl-ms is raised for the long scripted run; the app's
+# expiry path is exercised with the pre-expired EXPIRED1 code.
 node android/tools/mock-host.mjs --port 18787 --code PAIR2026 \
   --expired-code EXPIRED1 --used-code USED0001 --reject-uploads 1 \
-  --revoke-after-upload --out-dir /tmp/pharmacy-mock
+  --revoke-after-upload --out-dir /tmp/pharmacy-mock \
+  --store-name "Shree Medical Store, Pune" --ttl-ms 1200000
 
-# 3. Install the APK (driver's default is app/build/outputs/apk/debug/app-debug.apk)
-android/scripts/install-run.sh
-
-# 4. Drive the real UI: airplane-mode OCR -> export -> pairing errors ->
-#    upload 503 kept pending -> retry ack -> revoked token -> re-pair -> ack ->
-#    cancel OCR -> blur/glare guidance. Resets app data first (pm clear).
-python3 android/scripts/emulator-smoke.py --skip-install \
-  --host http://10.0.2.2:18787 --mock-state-url http://127.0.0.1:18787 \
-  --evidence-dir android/evidence
+# Drives the whole owner UX flow and saves real screenshots into android/evidence/
+python3 android/scripts/emulator-smoke.py --evidence-dir android/evidence \
+  --host http://10.0.2.2:18787 --mock-state-url http://127.0.0.1:18787
 ```
 
-The emulator reaches the host Mac at `10.0.2.2` (10/8 ⇒ allowed by the LAN-only
-host check). The script is committed so the run is repeatable; it uses the real
-app UI via `adb` + `uiautomator` (no app test hooks except the debug-only asset
-extra described below).
+The driver resets app data, installs the debug APK and runs: initial capture →
+blur asset → glare asset → airplane-mode offline proof → sample → clear guidance
+→ trim → reset → read (progress capture) → awaiting verification → what-was-read →
+save copies on phone → USB instructions → expired/wrong/used pairing errors →
+valid pair → 503 send failure → rescan while queued (2 invoices) → retry with
+auto-revoke (scan1 accepted, scan2 401) → re-pair fresh code → send → sent for
+desktop review → diagnostics toggle → camera permission denial + gallery picker +
+sample fallback. (The cancel-reading and USB file-picker captures are targeted
+follow-ups after the main run; see below.)
 
-### Measured results (run of 2026-12-22 22:54–22:59 IST; see `evidence/`)
+### Measured results (run 2026-12-23 00:58–01:05 IST; follow-ups 01:13–01:16 IST)
 
 | Step | Result |
 |---|---|
-| Offline proof | `airplane_mode_on=1`; `ping -c 1 -W 2 8.8.8.8` → `connect: Network is unreachable` (`offline-proof.txt`). WAN stayed unreachable while sample loaded + OCR ran. |
-| Sample load + quality | `Quality looks usable for OCR.` blur 6323, contrast 176, dark p2 79, highlight 95%, 0 warnings (`01-sample-quality.png`). |
-| On-device OCR (offline) | 2,954 ms; 32 ML Kit blocks / 33 lines / 64 elements / 10 row candidates; JPEG 80,924 B; JSON 127,671 B; scanId `066b6f16-…-028511` (`02-ocr-result.png`, `03-ocr-rows.png`, `logcat-main.txt`). |
-| Pending queue | `Pending scans (1)` with attempts 0 before upload; saved in app-private `files/pending` (`04-pending-queue.png`, `pending-before-upload.txt`). |
-| Export files | `EXPORT_OK count=1`, files pulled: `scan-066b6f16-….json` (127,671 B), `.jpg` (80,924 B), `README-EXPORT.txt` (`05-export-saved.png`, `evidence/exports/`). Validator PASS: 33 blocks, 80,924 image bytes. |
-| Pairing errors | expired → 410 `PAIRING_CODE_EXPIRED`; wrong → 400 `PAIRING_CODE_INVALID`; used → 409 `PAIRING_CODE_USED`; messages shown in the UI (`06-pairing-errors.png`, `pairing-*.txt`). |
-| Valid pairing | 200; device `dev_677b…`; “Paired with http://10.0.2.2:18787 …” (`07-paired.png`, `pairing-valid.txt`). |
-| Upload failure | mock returns 503 `MOCK_UNAVAILABLE`; status “Upload finished: 0 acknowledged, 1 failed and kept pending.”; pending meta attempts=1, lastError kept (`08-upload-failed-kept-pending.png`, `pending-meta-after-failure.json`). |
-| Upload retry | 201 `received`; pending removed (empty); mock receipt + raw package stored (`09-upload-acknowledged.png`, `mock-state-after-retry.json`, `mock-received/`). |
-| Revoked token | after first ack the mock auto-revoked the device; second scan upload → 401 `DEVICE_REVOKED`; pairing cleared (“Not paired…”), scan kept pending, attempts=1 (`10-revoked-token-kept-pending.png`, `pending-after-revoke.txt`). |
-| Re-pair + retry | fresh single-use code from mock → pair 200 → upload 201; pending empty; 2 scans on mock (`11-repaired-upload-acknowledged.png`, `mock-state-final.json`). |
-| Cancel OCR | targeted follow-up (right half of the OCR row, because `uiautomator dump` waits for UI idle and misses the transient Cancel button): `OCR_CANCELLED` logged; “OCR cancelled. No package was created; pending scans are unchanged.”; pending list identical before/after (`12-ocr-cancelled.png`, `ocr-cancelled.txt`). |
-| Blur guidance | bundled `invoice_blur.png` (Gaussian radius 3.2) → warning “Image may be blurry…” + washed-out contrast; blur 27, contrast 91, dark p2 164. OCR then found only **2 lines** and the UI warned “very little text was found”. (`13-quality-blur.png`, `quality-invoice_blur.txt`, `blur-lowtext-warning`… see `blur-ocr-status.txt`). |
-| Glare guidance | bundled `invoice_glare.png` (synthetic overexposed band + haze) → “Washed-out contrast — possible glare or overexposure.”; blur 2713, contrast 97, dark p2 158 (`14-quality-glare.png`, `quality-invoice_glare.txt`). |
-| Host-side validation | `node android/tools/validate-scan-package.mjs android/evidence/exports/scan-*.json` → PASS; both mock-received packages PASS; mock logged 33 blocks / 10 rows / 80,924 B image for both (`evidence/mock-host.log`). |
+| Offline proof | `airplane_mode_on=1`; `ping -c 1 -W 2 8.8.8.8` → `connect: Network is unreachable` while sample loaded + OCR ran (`offline-proof.txt`). |
+| Capture start | Step 1 of 4; `Take photo` / `Choose photo` / `Sample invoice`; privacy line; pairing steps visible below (`ux-01-capture.png`). |
+| Quality — blur | Bundled `invoice_blur.png` (Gaussian radius 3.2) → **“Photo is blurry — retake”** + **“Glare detected — move away from light”** + short hints; raw metrics only in diagnostics (`ux-03-quality-blur.png`, `quality-blur.txt`). |
+| Quality — glare | Bundled `invoice_glare.png` → **“Glare detected — move away from light”** (`ux-04-quality-glare.png`, `quality-glare.txt`). |
+| Quality — clear | Sample → “Photo looks clear — ready to read.” (`ux-02-photo-clear.png`). |
+| Edit | `Trim edges` → “Empty edges trimmed. Check the photo, then read the invoice again.” (trimmed 1097×525 preview); `Reset edits` restores 1140×1350 (`ux-05-photo-edited.png`, `photo-edited.txt`). |
+| Read (offline) | Captured in-progress state: Step 3, “Reading the invoice on this phone…”, progress bar, `Reading…` + `Cancel` (`ux-06-reading.png`). OCR 842 ms; 32 blocks / 33 lines / 64 elements / 10 rows; JPEG 80,924 B; package 127,671 B; scanId `c4fbe2ea-…-2ff0` (`logcat-main.txt`). |
+| Awaiting verification | “Invoice read — awaiting verification” + office-staff review paragraph + “10 text rows recognised · saved on this phone” + `See what was read`; Send card: “1 invoice saved on this phone — pair the computer to send” (`ux-07-awaiting-verification.png`). |
+| See what was read | Optional row preview expanded with the 10 numbered rows; no raw IDs/metrics (`ux-08-what-was-read.png`). Toggle hidden again. |
+| USB fallback | `Save copies on this phone` → “Copy saved on this phone…” in the USB box; instructions + both buttons visible (`ux-09-usb-fallback.png`); exported `scan-c4fbe2ea….json` (127,671 B) + `.jpg` (80,924 B) pulled; validator PASS. |
+| Pairing errors | expired → “That code has expired. Ask the computer to show a new code — codes last 5 minutes.” (410); wrong → “That code isn’t right. Check the 8 characters shown on the computer and try again.” (400); used → “That code has already been used. Ask the computer for a new code.” (409). Screenshot of expired state (`ux-10-pairing-error.png`). |
+| Paired / connected | “Connected — 1 invoice waiting to send”; “Connected to Shree Medical Store, Pune” (from `/api/setup/status`); “Paired as ‘Pharmacy Scanner (sdk_gphone64_arm64)’.” (`ux-11-paired-connected.png`). |
+| Send failure | mock 503 → “Needs attention — 1 invoice still saved on this phone”; pending line “Needs attention — could not send” + hint; attempts=1, lastError stored (`ux-12-send-failed.png`, `pending-meta-after-failure.json`). |
+| Rescan while queued | After the failure, `Sample invoice` + read again → queue has the old failed invoice **and** the new “Waiting to send” invoice; “Send 2 invoices now” (`ux-13-rescan-two-queued.png`). |
+| Retry / revocation | `Send 2 invoices now`: scan1 accepted (201; mock auto-revoked the device) → scan2 `401 DEVICE_REVOKED` → pairing cleared, scan2 kept: “Needs attention — pair the computer again”; pairing steps shown again (`ux-14-revoked-needs-attention.png`). |
+| Re-pair / sent | Fresh code from mock → paired (`dev_7171…`) → `Send invoice now` → 201 → **“Sent — received for desktop review”**, recent-send lines for both invoices, “nothing waiting to send” (`ux-15-sent-desktop-review.png`, `mock-state-final.json`). |
+| Camera denial | `pm revoke CAMERA` → `Take photo` → system dialog “Don’t allow” → “Camera isn’t allowed. Choose a photo from the gallery instead.” + banner; `Choose photo` opened the system picker; `Sample invoice` still loaded the photo (`ux-16-camera-denied.png`, `camera-denied.txt`, `run-state.json`). |
+| Diagnostics | `Diagnostic details (support)` expands raw scan id, sha-256, image/package sizes, block/line/element counts, blur/contrast/p2/highlight numbers, pairing id/address, paths and log; `Scan ID:` is absent before opening (`ux-17-diagnostics.png`, `diagnostics.txt`). |
+| Cancel reading | **Targeted follow-up** on cleared app data: tap Read then Cancel → `OCR_CANCELLED`; “Reading cancelled. Nothing was saved; invoices already on this phone are unchanged.”; pending list identical before/after (empty) (`ux-18-ocr-cancelled.png`, `ocr-cancelled.txt`). |
+| USB file picker | **Targeted follow-up**: `Save invoice for USB` → system “Save to Downloads” picker with suggested `invoice-20261223-0115-d6bf7069.json` (`ux-19-usb-picker.png`) → SAVE → `USB_SAVE_DONE count=1`; “Invoice file saved. Copy it to a USB stick and import it on the store computer (Scanner → Import file).”; activity “Saved 1 invoice file for USB.” (`ux-20-usb-saved.png`). |
+| Host received | mock: `RECEIVED scanId=1efa099d… blocks=33 rows=10 image=80924B` and `RECEIVED c4fbe2ea…`; both packages validate; pending cleared after acks (`mock-received/scan-*.json` + `receipts.jsonl`, `mock-state-final.json`). |
 
-`evidence/run-state.json` records scan IDs, exported files and quality metrics;
-`evidence/emulator-run.log` is the driver’s step log; `evidence/logcat-main.txt`
-contains `OCR_START/OCR_SUCCESS/OCR_ROW/QUALITY/PAIR_*/UPLOAD_*/EXPORT_*` lines.
-The mock received the same `imageSha256` (`06816aad…5f154f`) that the app logged.
+`evidence/run-state.json` records scan IDs, capture names, quality text, pairing
+text, camera-denial result, follow-up notes and screenshot list;
+`evidence/emulator-run.log` is the driver's step log; `evidence/logcat-main.txt`
+has `OCR_*`, `QUALITY`, `PAIR_*`, `UPLOAD_*`, `EXPORT_*`, `USB_*`,
+`CAMERA_PERMISSION_DENIED` lines. `evidence/exports/` holds the exported invoice
+JSON + JPEG; `evidence/mock-received/` holds the two packages the mock host
+received (copied from its `--out-dir`) plus `receipts.jsonl`; `mock-state-final.json`
+is the mock state after the run.
 
-### Debug-only test hook
+### Debug-only test hooks
 
 Debuggable builds accept `--es debugSample invoice_blur.png|invoice_glare.png` on
-the launch intent; pressing **Load sample** then loads that bundled degraded asset
-instead of `invoice.png`. This is only used to exercise the quality heuristics on
-emulator (screenshots 13/14). Release builds ignore the extra (it is gated on
-`ApplicationInfo.FLAG_DEBUGGABLE`). No sample is fabricated or uploaded as a real
-invoice.
+the launch intent; `Sample invoice` then loads that bundled degraded asset instead
+of `invoice.png` (quality-warning screenshots). Release builds ignore the extra
+(gated on `ApplicationInfo.FLAG_DEBUGGABLE`). No synthetic asset is presented as a
+real invoice; no field is fabricated.
 
-## Unverified / limitations (read before claiming PUR-10/PUR-11 complete)
+## Unverified / limitations (read before claiming #43/#44 complete)
 
 **Verified only on the emulator with the synthetic invoice and the local mock
-host; the real Windows host routes and merged host were not available on this
-branch.** Specifically not verified here:
+host. #43 and #44 remain open.** Specifically not verified here:
 
-1. **Real phone hardware / camera.** `Take photo` (`ACTION_IMAGE_CAPTURE` +
-   `FileProvider`) and runtime `CAMERA` permission are implemented and compile,
-   but were **not exercised** (emulator virtual camera not tested). Photo-picker
-   import (`Choose photo`) was not exercised with a real gallery photo either;
-   only the bundled sample path was run. A real phone camera photo can be large,
-   rotated via EXIF, or skewed — EXIF rotation and 1800 px downscaling are
-   implemented but not tested on a real capture.
-2. **Real invoice accuracy.** Only the synthetic 1140×1350 invoice was measured
-   (`Paracetamol/Cetirizine/Amoxicillin`). No real supplier bills, thermal
-   paper, stamps, handwriting, regional fonts or 30–50 sample benchmark. No
-   accuracy/precision figures can be claimed. Known confusions: `Z→2` in the
-   GSTIN, `#` header → `1`.
-3. **Real Windows/POC host implementation.** Pairing/upload were tested against
-   `android/tools/mock-host.mjs`, which implements the contract agreed with
-   coder-purchasing (task-5) — not the merged `src/server/routes/ocr.ts` on
-   `main`. Re-run the smoke against the real host once task-5 is merged.
-4. **Manual crop / perspective / deskew.** Not implemented. Only 90° rotation,
-   automatic ink-bbox trim and reset. Multi-page capture is not implemented
-   (one page per scan; `pages[]` is an array for future use).
-5. **Pairing QR scan.** Host pairing generates a QR payload, but the phone app
-   only accepts a manually typed host URL + 8-character code. QR scanning is not
-   implemented (manual entry is the “or” path in the task).
-6. **No Android instrumentation/JUnit tests.** Correctness evidence is the
-   emulator script + host contract unit tests. Row reconstruction logic is
-   exercised by the real OCR run; there is no pure-Java unit test for it.
-7. **Security envelope.** LAN HTTP is cleartext (`usesCleartextTraffic=true`)
-   because the POC host has no TLS certificate; the token is in app-private
-   `SharedPreferences` (not Android Keystore/encrypted). App backup and device
-   transfer are disabled and tokens are never exported/logged. Only private
-   LAN/loopback numeric hosts are accepted, but there is no certificate pinning
-   or mitigation against a hostile LAN. Not production security.
-8. **Other.** Only the bundled Latin recognizer (no Devanagari/other scripts);
-   uploads cannot be cancelled mid-request (connect 8 s / read 120 s timeouts;
-   failed scans stay pending for retry); OCR Cancel works on-device and was
-   verified separately; no Play Store/signing/release APK; `Export last package…`
-   (SAF picker) is implemented but not exercised on the emulator; emulator ANR
-   dialogs and slow software GPU are not representative of phone performance.
+1. **Real phone hardware / camera / gallery selection.** `Take photo`,
+   `ACTION_IMAGE_CAPTURE`, EXIF rotation and gallery selection of a real photo are
+   implemented and compile, but only the **permission-denied** path and the
+   **picker opening** were exercised on the emulator; no real camera photo was
+   captured or read. Real invoice accuracy/latency on budget Android hardware —
+   there are **no real-invoice measurements**. Known synthetic-bill OCR noise:
+   `Z→2` in the GSTIN, `#` header → `1`.
+2. **Real host.** Pairing/upload were tested against `android/tools/mock-host.mjs`
+   (now also serving `GET /api/setup/status` for the shop name), implementing the
+   agreed task-5 contract; they were **not** re-run against the merged host routes
+   on this branch. Re-run the driver against the merged host.
+3. **Manual crop / perspective / deskew / multipage.** Not implemented. Only 90°
+   rotation, automatic ink-bbox trim (`Trim edges`) and reset; one page per scan.
+4. **Pairing QR scan.** The PC can show a QR (`qrPayload`) but the phone only
+   accepts the manually typed 8-character code + computer address. No QR scanning;
+   no local discovery (the address is typed once).
+5. **Shop name.** It is read best-effort from the public `GET /api/setup/status`
+   store name; the pair response itself does not include it. If the host does not
+   return a store name, the screen says “Connected to the store computer” and the
+   paired device name is shown. If a different shop is configured, the app shows
+   whatever that endpoint reports.
+6. **USB details.** The system file picker → Downloads position was exercised, but
+   not an actual removable USB/SD drive; the imported invoice was not posted on the
+   PC in this run (host import side is task-5 / prior coverage). USB copy from
+   `Save copies on this phone` uses the app-specific external folder, which is
+   awkward for real users on Android 11+ — `Save invoice for USB` (picker) is the
+   intended path.
+7. **No Android instrumentation tests.** `ScannerStatesTest` covers the copy and
+   state sequence on the JVM; the real UI is covered by the emulator driver.
+   Row/bbox logic is covered by the real OCR run and the host contract unit tests.
+8. **Security envelope unchanged.** LAN HTTP is cleartext; token in app-private
+   `SharedPreferences` (not Keystore); no pinning; only private/LAN numeric hosts
+   accepted; backup/device transfer disabled; token never exported/logged. POC,
+   not production security.
+9. **Other.** Latin recognizer only; uploads not cancellable mid-request (retry
+   keeps pending); one rescan flow tested; emulator software GPU timings not
+   representative; no release signing/Play Store build. `Save invoice for USB`
+   and the cancel-reading state were captured in targeted follow-ups after the
+   main flow (noted in the table and `run-state.json`).
 
 ## Files
 
 ```
 android/
-  app/src/main/AndroidManifest.xml           permissions, FileProvider, backup rules
   app/src/main/java/com/pharmacy/poc/scanner/
-    MainActivity.java                        single-activity UI + capture/import/edit/OCR/queue/upload/export flows
-    OcrEngine.java                           bundled ML Kit wrapper, positioned blocks/lines/elements + y-centre rows, cancel
-    ScanPackage.java                         schemaVersion 1 JSON builder, SHA-256, bbox helpers
-    ImageQuality.java                        blur/contrast/glare heuristics + warnings
-    HostClient.java                          LAN-only URL validation, pair/upload HTTP, error mapping
-    ScanStore.java                           private pending queue, exports, pairing prefs, ack log
-  app/src/main/assets/{invoice,invoice_blur,invoice_glare}.png   synthetic test assets
-  tools/mock-host.mjs                        local test double for /api/devices/pair + /api/ocr/scans
-  tools/validate-scan-package.mjs            package validator (also used by unit tests)
-  scripts/start-emulator.sh                  boot headless AVD
-  scripts/install-run.sh                     adb install + launch
-  scripts/emulator-smoke.py                  full UI-driven smoke scenario (adb + uiautomator)
-  evidence/                                  screenshots, logs, exported package, mock receipts
+    MainActivity.java        step-based single-activity UI: 1 Photo → 2 Check → 3 Read → 4 Send,
+                             plain quality guidance, awaiting-verification result, transfer states,
+                             pairing steps, USB fallback, collapsed diagnostics
+    ScannerStates.java       pure-Java state sequence + plain-language copy (unit-tested)
+    OcrEngine.java           bundled ML Kit wrapper, positioned blocks/lines/elements + y-centre rows, cancel
+    ScanPackage.java         schemaVersion 1 JSON builder, SHA-256, bbox helpers
+    ImageQuality.java        blur/contrast/glare heuristics; plain flags + raw metrics
+    HostClient.java          LAN-only address validation, plain error messages, pair/upload HTTP, fetchStoreName()
+    ScanStore.java           private pending queue, exports, acknowledged history, pairing prefs, ack log
+  app/src/test/java/com/pharmacy/poc/scanner/ScannerStatesTest.java   7 JVM unit tests
+  app/src/main/assets/{invoice,invoice_blur,invoice_glare}.png       synthetic test assets
+  tools/mock-host.mjs        local test double for /api/devices/pair + /api/ocr/scans + /api/setup/status
+  tools/validate-scan-package.mjs   package validator (also used by unit tests / mock)
+  scripts/start-emulator.sh  boot headless AVD
+  scripts/install-run.sh     adb install + launch
+  scripts/emulator-smoke.py  UX evidence run (adb + uiautomator, 18 captures + follow-ups)
+  evidence/                  ux-01..ux-20 screenshots, logs, exported package, run-state, mock state
 ```
 
-Issue references: **PUR-10** (offline capture + bundled on-device OCR with
-positioned text/source image, progress, recapture) and **PUR-11** (short-lived
-pairing, local LAN transfer, offline queue, ack/retry, USB export fallback, one
-draft per scanId on the host side).
+Issue references: **PUR-10** (#43), **PUR-11** (#44); related **SYS-09** (#79),
+**SYS-10** (#80), **PUR-12** (#45). Keep #43/#44 open until real-phone validation
+and merged-host re-run are done.

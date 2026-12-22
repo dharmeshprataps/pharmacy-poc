@@ -1,0 +1,50 @@
+Photo looks clear — ready to read.
+
+You can read the text now.
+
+Take photo
+
+Choose photo
+
+Sample invoice
+
+Rotate left
+
+Rotate right
+
+Trim edges
+
+Reset edits
+
+Read invoice text
+
+Read result
+
+Invoice read — awaiting verification
+
+Office staff must check the product, batch, expiry, quantity, price and tax on the store computer before anything is posted to stock. Nothing is posted from this phone.
+
+10 text rows recognised · saved on this phone
+
+See what was read
+
+Send to the store computer
+
+Needs attention — 1 invoice still saved on this phone
+
+Connected to Shree Medical Store, Pune
+
+Paired as “Pharmacy Scanner (sdk_gphone64_arm64)”.
+
+Forget this computer
+
+Send 2 invoices now
+
+Invoice from 19:32 UTC
+Waiting to send
+
+Invoice from 19:29 UTC
+Needs attention — could not send
+The invoice is still saved on this phone. Check the phone and computer are on the same Wi-Fi or hotspot, then try again.
+
+Pharmacy Scanner

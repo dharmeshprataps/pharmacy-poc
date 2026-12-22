@@ -1,1 +1,1 @@
-Pairing code is not valid. Check the 8-character code shown on the PC.
+That code isn’t right. Check the 8 characters shown on the computer and try again.

@@ -1,0 +1,42 @@
+1. On the store computer, open Pharmacy POC, then Scanner → Pair a phone. A code appears for 5 minutes.
+2. Type the 8-character code shown on the computer into this phone.
+3. Tap Pair phone. The computer’s address is shown on that same screen.
+
+Pairing code from the computer
+
+8-character code from the computer
+
+Store computer address
+
+http://10.0.2.2:18787
+
+Shown on the computer’s Pair a phone screen. Ask your installer if you are unsure.
+
+Pair phone
+
+Invoice from 19:29 UTC
+Needs attention — pair the computer again
+Pair the computer again with a new code. The invoice stays on this phone.
+
+✓ Sent 19:32 UTC — received for desktop review
+The store computer has received this invoice. Office staff will verify the rows before anything is posted to stock.
+
+No connection? Save a copy for USB
+
+Save the invoice file to this phone, copy it to a USB stick, then open it on the store computer with Scanner → Import file. An imported invoice still needs the same review and is added only once.
+
+Save invoice for USB
+
+Save copies on this phone
+
+Copy saved on this phone. On a real phone, use “Save invoice for USB” to choose where to put it.
+
+Recent activity
+
+01:02  Sent 1 invoice(s); 1 kept on this phone.
+01:02  Invoice read and saved on this phone — awaiting verification.
+01:02  Sample invoice added.
+01:01  Couldn’t send — invoice kept on this phone.
+01:01  Connected to the store computer.
+
+Pharmacy Scanner

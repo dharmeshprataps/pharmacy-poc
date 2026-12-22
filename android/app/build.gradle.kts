@@ -24,6 +24,18 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    testOptions {
+        unitTests.all {
+            it.testLogging {
+                events("passed", "skipped", "failed")
+            }
+        }
+    }
+}
+
+tasks.withType<JavaCompile>().configureEach {
+    options.encoding = "UTF-8"
 }
 
 dependencies {
@@ -36,4 +48,6 @@ dependencies {
     // ML Kit 16.0.1 pulls kotlin-stdlib-jdk7/jdk8 1.6.21 while androidx.core pulls
     // kotlin-stdlib 1.8.22, which produces duplicate class errors. Align them via BOM.
     implementation(platform("org.jetbrains.kotlin:kotlin-bom:1.8.22"))
+    // JVM unit tests for the plain-language state/copy logic (ScannerStatesTest).
+    testImplementation("junit:junit:4.13.2")
 }

@@ -1,34 +1,140 @@
 {
-  "startedAt": "2026-12-22T22:54:00+0530",
+  "startedAt": "2026-12-23T00:58:09+0530",
   "host": "http://10.0.2.2:18787",
-  "sampleQuality": "Quality looks usable for OCR.\nHeuristics: blur score 6323 (min 120), contrast 176 (min 120), dark p2 79, highlight share 95%",
-  "scan1": "066b6f16-0719-45d1-8aee-481653028511",
-  "offlineOcrLogLine": "12-22 22:54:30.905  7825  7825 I PharmacyScanner: OCR_OK scanId=066b6f16-0719-45d1-8aee-481653028511 rows=10 lines=33 jpeg=80924B json=127671B pending=true",
+  "mode": "emulator + synthetic invoice + mock host",
+  "steps": [
+    "reset app data, install (optional), launch scanner",
+    "quality guidance: bundled blur and glare assets via debug-only --es debugSample",
+    "enable airplane mode (offline proof) and check WAN unreachable",
+    "sample photo -> clear guidance -> trim edges -> reset edits",
+    "read invoice text on-device while offline; capture progress then result",
+    "optional 'See what was read' preview (rows are review candidates, not final)",
+    "save a copy on this phone (local-file fallback) and capture the USB instructions",
+    "enable local Wi-Fi again for pairing/upload",
+    "pairing error messages: expired, wrong, used codes",
+    "pair with a valid single-use code -> connected with shop + device name",
+    "send attempt 1: mock returns 503 -> needs attention, invoice kept on this phone",
+    "rescan while the failed invoice stays queued -> 2 invoices on this phone",
+    "retry: scan1 accepted (mock auto-revokes), scan2 rejected 401 -> pairing cleared, scan2 needs attention",
+    "re-pair with a fresh code from the mock and send the kept invoice -> sent for desktop review",
+    "diagnostic details toggle: raw IDs/heuristics hidden until requested",
+    "camera permission denial -> plain notice + gallery/sample fallback",
+    "cancel reading: plain notice, nothing saved, queued/sent state unchanged",
+    "collect logcat and restore connectivity state"
+  ],
+  "captureStep": "Step 1 of 4 — Add a photo of the invoice.",
+  "quality_invoice_blur.png": [
+    "Photo is blurry — retake\nGlare detected — move away from light",
+    "Hold the phone steady and keep the whole bill in view. Avoid direct sunlight, lamps or shadows on the bill. You can still read the text if it looks readable."
+  ],
+  "quality_invoice_glare.png": [
+    "Glare detected — move away from light",
+    "Avoid direct sunlight, lamps or shadows on the bill. You can still read the text if it looks readable."
+  ],
+  "photoClear": "Photo looks clear — ready to read.",
+  "readingStep": "",
+  "offlineOcrLog": "12-23 00:59:30.679 13078 13078 I PharmacyScanner: OCR_OK scanId=c4fbe2ea-c24b-4736-934a-ae9546232ff0 rows=10 lines=33 jpeg=80924B json=127671B pending=true",
+  "scan1": {
+    "scanId": "c4fbe2ea-c24b-4736-934a-ae9546232ff0",
+    "rows": 10,
+    "lines": 33,
+    "jpegBytes": 80924,
+    "jsonBytes": 127671
+  },
+  "awaitingTitle": "Invoice read — awaiting verification",
   "exportedFiles": [
     ".nomedia",
     "README-EXPORT.txt",
-    "scan-066b6f16-0719-45d1-8aee-481653028511.jpg",
-    "scan-066b6f16-0719-45d1-8aee-481653028511.json"
+    "scan-c4fbe2ea-c24b-4736-934a-ae9546232ff0.jpg",
+    "scan-c4fbe2ea-c24b-4736-934a-ae9546232ff0.json"
   ],
-  "mockScansAfterRetry": [
-    "066b6f16-0719-45d1-8aee-481653028511"
+  "usbFallbackText": [
+    "No connection? Save a copy for USB",
+    "Save the invoice file to this phone, copy it to a USB stick, then open it on the store computer with Scanner → Import file. An imported invoice still needs the same review and is added only once.",
+    "Copy saved on this phone. On a real phone, use “Save invoice for USB” to choose where to put it."
   ],
-  "scan2": "bae91198-d45c-460d-8ec3-2af320462956",
-  "mockScansFinal": [
-    "066b6f16-0719-45d1-8aee-481653028511",
-    "bae91198-d45c-460d-8ec3-2af320462956"
+  "pairedHeadline": "Connected to Shree Medical Store, Pune",
+  "pairedDetail": [
+    "Paired as “Pharmacy Scanner (sdk_gphone64_arm64)”."
   ],
-  "cancel": {
-    "note": "Targeted follow-up test after the main run (uiautomator dump waits for UI idle, so the main-run cancel tap missed; coordinates were used for Cancel: right half of the OCR row).",
-    "log": "12-22 22:59:44.069 10154 10154 I PharmacyScanner: OCR_CANCELLED",
-    "status": "OCR cancelled. No package was created; pending scans are unchanged.",
-    "pendingUnchanged": [
-      "pending before: '3ed2d20b-d5b3-4983-b72a-20c36026fc0f  45444c6a-42bc-4802-949b-7a7f286bbb31'",
-      "pending after: '3ed2d20b-d5b3-4983-b72a-20c36026fc0f  45444c6a-42bc-4802-949b-7a7f286bbb31'"
-    ]
+  "pendingAfterFailure": "{\"scanId\":\"c4fbe2ea-c24b-4736-934a-ae9546232ff0\",\"capturedAt\":\"2026-12-22T19:29:29.705Z\",\"savedAt\":1797967770672,\"status\":\"failed\",\"attempts\":1,\"lastError\":\"The store computer is busy right now. Your invoice is still saved on this phone — try again in a moment.\",\"lastAttemptAt\":\"2026-12-22T19:31:47.323Z\"}",
+  "scan2": {
+    "scanId": "1efa099d-e934-419b-9c05-55e73a8d818f",
+    "rows": 10,
+    "lines": 33
   },
-  "quality_invoice_blur.png": "Quality warning - review before relying on OCR:\n  - Image may be blurry - hold the phone steady and retake, or choose a sharper photo.\n  - Washed-out contrast - possible glare or overexposure. Retake away from direct light or shadow.\nHeuristics: blur score 27 (min 120), contrast 91 (min 120), dark p2 164, highlight share 86%",
-  "blurOcrStatus": "OCR finished but very little text was found (2 lines). Possible glare/blur or the wrong image - retake and compare before uploading. Saved to the pending queue.",
-  "quality_invoice_glare.png": "Quality warning - review before relying on OCR:\n  - Washed-out contrast - possible glare or overexposure. Retake away from direct light or shadow.\nHeuristics: blur score 2713 (min 120), contrast 97 (min 120), dark p2 158, highlight share 95%",
-  "finishedAt": "2026-12-22T22:59:19+0530"
+  "rescanTexts": [
+    "Needs attention — 1 invoice still saved on this phone",
+    "Send 2 invoices now",
+    "Invoice from 19:32 UTC\nWaiting to send",
+    "Invoice from 19:29 UTC\nNeeds attention — could not send\nThe invoice is still saved on this phone. Check the phone and computer are on the same Wi-Fi or hotspot, then try again."
+  ],
+  "afterRevoked": [
+    "1. On the store computer, open Pharmacy POC, then Scanner → Pair a phone. A code appears for 5 minutes.\n2. Type the 8-character code shown on the computer into this phone.\n3. Tap Pair phone. The computer’s address is shown on that same screen.",
+    "Pair phone",
+    "Invoice from 19:29 UTC\nNeeds attention — pair the computer again\nPair the computer again with a new code. The invoice stays on this phone.",
+    "✓ Sent 19:32 UTC — received for desktop review\nThe store computer has received this invoice. Office staff will verify the rows before anything is posted to stock.",
+    "Save the invoice file to this phone, copy it to a USB stick, then open it on the store computer with Scanner → Import file. An imported invoice still needs the same review and is added only once.",
+    "Save invoice for USB",
+    "Copy saved on this phone. On a real phone, use “Save invoice for USB” to choose where to put it.",
+    "01:02  Sent 1 invoice(s); 1 kept on this phone.\n01:02  Invoice read and saved on this phone — awaiting verification.\n01:02  Sample invoice added.\n01:01  Couldn’t send — invoice kept on this phone.\n01:01  Connected to the store computer."
+  ],
+  "mockScans": [
+    "1efa099d-e934-419b-9c05-55e73a8d818f",
+    "c4fbe2ea-c24b-4736-934a-ae9546232ff0"
+  ],
+  "diagnosticsHiddenByDefault": true,
+  "cameraDenied": {
+    "denyTapped": true,
+    "message": "Camera isn’t allowed. Choose a photo from the gallery instead."
+  },
+  "galleryPickerOpened": true,
+  "sampleFallbackAfterDenial": true,
+  "cancel": {
+    "cancelled": true,
+    "followUp": "targeted cancel follow-up after the main run, on freshly cleared app data (pending list empty; not part of the main flow)",
+    "log": "12-23 01:13:39.478 17082 17082 I PharmacyScanner: OCR_CANCELLED",
+    "statusTexts": [
+      "Step 2 of 4 — Check the photo, then read the invoice.",
+      "Reading cancelled. Nothing was saved; invoices already on this phone are unchanged."
+    ],
+    "pendingBefore": "",
+    "pendingAfter": ""
+  },
+  "finishedAt": "2026-12-23T01:05:04+0530",
+  "screenshots": [
+    "ux-01-capture.png",
+    "ux-02-photo-clear.png",
+    "ux-03-quality-blur.png",
+    "ux-04-quality-glare.png",
+    "ux-05-photo-edited.png",
+    "ux-06-reading.png",
+    "ux-07-awaiting-verification.png",
+    "ux-08-what-was-read.png",
+    "ux-09-usb-fallback.png",
+    "ux-10-pairing-error.png",
+    "ux-11-paired-connected.png",
+    "ux-12-send-failed.png",
+    "ux-13-rescan-two-queued.png",
+    "ux-14-revoked-needs-attention.png",
+    "ux-15-sent-desktop-review.png",
+    "ux-16-camera-denied.png",
+    "ux-17-diagnostics.png",
+    "ux-18-ocr-cancelled.png",
+    "ux-19-usb-picker.png",
+    "ux-20-usb-saved.png"
+  ],
+  "wallSeconds": 414.9,
+  "usbPicker": {
+    "followUp": "targeted USB file-picker follow-up after the main run (DocumentsUI Save to Downloads); not part of the main flow",
+    "pickerOpened": true,
+    "saveTapped": true,
+    "suggestedName": "invoice-20261223-0115-d6bf7069.json",
+    "log": "12-23 01:15:32.519 17082 17082 I PharmacyScanner: USB_SAVE_DONE count=1",
+    "savedText": "Invoice file saved. Copy it to a USB stick and import it on the store computer (Scanner → Import file).",
+    "activity": "Saved 1 invoice file for USB.",
+    "pickerScreenshot": "ux-19-usb-picker.png",
+    "savedScreenshot": "ux-20-usb-saved.png",
+    "note": "The saved pending scan d6bf7069… from this follow-up is on the emulator only; evidence/exports and mock-received are from the main run."
+  }
 }

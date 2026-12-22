@@ -13,7 +13,6 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Matrix;
-import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.media.ExifInterface;
 import android.net.Uri;
@@ -64,19 +63,25 @@ import java.util.concurrent.Executors;
 /**
  * Pharmacy POC offline invoice scanner companion (single activity, no UI framework).
  *
- * P0 PUR-10: import/capture a printed supplier invoice, rotate/trim, check basic
- * image quality, run the BUNDLED ML Kit OCR on-device (airplane mode safe), and
- * build a positioned-text JSON package with row candidates. Only synthetic
- * invoices are used in this POC; no patient data.
+ * Owner-directed UX follow-up (task-50, 19:00Z chemist-focused acceptance update for
+ * PUR-10 / PUR-11). The screen follows one simple sequence:
  *
- * P0 PUR-11: pair with the store PC using a short-lived code, keep scans in a
- * private pending queue when the PC is unreachable, upload them over the local
- * Wi-Fi/LAN with the device Bearer token, and remove a scan from pending only
- * after the host acknowledges it. Exporting scan JSON + JPEG to app files is the
- * USB/file import fallback.
+ *   1 Photo -> 2 Check -> 3 Read -> 4 Send (or save a copy for USB)
  *
- * The app never invents invoice fields and never posts stock/purchases; parsed
- * values are produced and reviewed on the host.
+ * - Clear photo preview with plain guidance ("Photo is blurry — retake",
+ *   "Glare detected — move away from light"), rotate/trim/retry and progress/cancel.
+ * - Rows are described as awaiting verification; office staff verify them on the
+ *   store computer before anything is posted to stock.
+ * - Sending shows connected / waiting / sending / sent / needs-attention states and
+ *   explains that an acknowledged upload is received for desktop review.
+ * - If the computer is unavailable the invoice stays on this phone and can be saved
+ *   as a file for USB import (concise instructions).
+ * - Raw quality heuristics, IDs, OCR counts, payload sizes and event logs are hidden
+ *   behind the optional "Diagnostic details (support)" section. Source evidence and
+ *   technical metadata are still retained in storage (pending package + photo + meta).
+ *
+ * Everything runs on-device: the bundled ML Kit model needs no internet and there is
+ * no online login. The app never invents fields and never posts stock/purchases.
  */
 public class MainActivity extends Activity {
     private static final String TAG = "PharmacyScanner";
@@ -84,11 +89,12 @@ public class MainActivity extends Activity {
     private static final int REQ_PICK_IMAGE = 101;
     private static final int REQ_CAPTURE_IMAGE = 102;
     private static final int REQ_CAMERA_PERMISSION = 103;
-    private static final int REQ_EXPORT_PACKAGE = 104;
+    private static final int REQ_SAVE_USB = 104;
 
     private static final int MAX_IMAGE_DIM = 1800;
     private static final int MAX_JPEG_BYTES = 2_000_000;
     private static final int MAX_ROWS_SHOWN = 28;
+    private static final int MAX_ACTIVITY = 5;
 
     private static final int BG = 0xFFF4F7F5;
     private static final int CARD = 0xFFFFFFFF;
@@ -98,6 +104,9 @@ public class MainActivity extends Activity {
     private static final int OK = 0xFF1B6E4F;
     private static final int WARN = 0xFFB45309;
     private static final int ERR = 0xFFB3261E;
+    private static final int SOFT = 0xFFF1F5F3;
+    private static final int WARN_BG = 0xFFFFF4E0;
+    private static final int OK_BG = 0xFFE9F5EF;
 
     private ScanStore store;
     private OcrEngine ocrEngine;
@@ -116,6 +125,16 @@ public class MainActivity extends Activity {
     private String lastPackageJson;
     private String lastImageSha;
     private byte[] lastJpeg;
+    private String lastRowsText = "";
+    private int lastRowCount = 0;
+    private int lastLineCount = 0;
+    private int lastElementCount = 0;
+    private int lastBlockCount = 0;
+    private int lastJsonBytes = 0;
+
+    private boolean rowsExpanded = false;
+    private boolean diagnosticsExpanded = false;
+    private boolean cameraDenied = false;
 
     private int ocrGen = 0;
     private boolean ocrBusy = false;
@@ -124,35 +143,78 @@ public class MainActivity extends Activity {
     private File cameraFile;
 
     private final List<ScanStore.PendingItem> pendingItems = new ArrayList<>();
+    private final List<ScanStore.RecentAck> recentAcks = new ArrayList<>();
+    private final List<String> activityLines = new ArrayList<>();
     private final List<String> logLines = new ArrayList<>();
 
+    // USB export queue (newest pending first; falls back to the last in-memory read)
+    private final List<String> usbQueue = new ArrayList<>();
+    private int usbIndex = 0;
+    private int usbSavedCount = 0;
+
     // Views
-    private TextView statusView;
+    private TextView noticeView;
+    private TextView stepView;
+    private final TextView[] stepChips = new TextView[4];
+
+    // Photo section
+    private LinearLayout photoCard;
+    private TextView photoHintView;
+    private FrameLayout previewFrame;
     private ImageView preview;
-    private TextView qualityView;
-    private TextView resultView;
-    private TextView pairStatusView;
-    private TextView pendingView;
-    private TextView logView;
-    private EditText hostInput;
-    private EditText codeInput;
+    private TextView qualityHeadlineView;
+    private TextView qualityHintView;
+    private TextView permissionNoticeView;
+    private Button takePhotoBtn;
+    private Button choosePhotoBtn;
     private Button sampleBtn;
-    private Button pickBtn;
-    private Button cameraBtn;
+    private LinearLayout editRow1;
+    private LinearLayout editRow2;
     private Button rotateLeftBtn;
     private Button rotateRightBtn;
     private Button trimBtn;
     private Button resetBtn;
-    private Button ocrBtn;
+    private LinearLayout readRow;
+    private Button readBtn;
     private Button cancelBtn;
-    private Button saveExportBtn;
-    private Button exportPickerBtn;
+    private ProgressBar readProgress;
+    private TextView readProgressView;
+
+    // Result section
+    private LinearLayout resultCard;
+    private TextView awaitingSummaryView;
+    private Button rowsToggleBtn;
+    private TextView rowsView;
+
+    // Send section
+    private LinearLayout sendCard;
+    private TextView transferStateView;
+    private ProgressBar transferProgress;
+    private LinearLayout pairBox;
+    private EditText codeInput;
+    private EditText hostInput;
     private Button pairBtn;
+    private TextView pairStatusView;
+    private LinearLayout pairedBox;
+    private TextView pairedHeadlineView;
+    private TextView pairedDetailView;
     private Button forgetBtn;
-    private Button uploadBtn;
-    private Button refreshPendingBtn;
-    private Button clearPendingBtn;
-    private ProgressBar progressBar;
+    private Button sendBtn;
+    private LinearLayout pendingBox;
+    private TextView pendingEmptyView;
+    private TextView recentSentView;
+    private TextView usbStatusView;
+    private Button usbSaveBtn;
+    private Button phoneSaveBtn;
+
+    // Activity + diagnostics
+    private LinearLayout activityCard;
+    private TextView activityView;
+    private Button diagnosticsToggleBtn;
+    private LinearLayout diagnosticsBox;
+    private TextView diagnosticsView;
+    private TextView diagnosticsLogView;
+    private Button deletePendingBtn;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -166,11 +228,10 @@ public class MainActivity extends Activity {
 
         buildUi();
         hostInput.setText(store.getHostUrl());
-        refreshPairUi();
+        updateUiState();
         refreshPending();
-        updateActionStates();
         log("ACTIVITY_START build=" + BuildConfig.BUILD_LABEL + " app=" + BuildConfig.VERSION_NAME);
-        Log.i(TAG, "DATA_DIR files=" + getFilesDir().getAbsolutePath() + " externalFiles=" + (getExternalFilesDir(null) == null ? "null" : getExternalFilesDir(null).getAbsolutePath()));
+        activity("Ready. Add a photo of the supplier invoice.");
     }
 
     @Override
@@ -211,10 +272,10 @@ public class MainActivity extends Activity {
     private TextView section(String text) {
         TextView tv = new TextView(this);
         tv.setText(text);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
         tv.setTextColor(INK);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
-        tv.setPadding(0, dp(16), 0, dp(4));
+        tv.setPadding(0, 0, 0, dp(6));
         return tv;
     }
 
@@ -223,8 +284,8 @@ public class MainActivity extends Activity {
         tv.setText(text);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
         tv.setTextColor(color);
-        tv.setLineSpacing(dp(2), 1f);
-        tv.setPadding(dp(2), dp(2), dp(2), dp(2));
+        tv.setLineSpacing(dp(2), 1.05f);
+        tv.setPadding(dp(1), dp(2), dp(1), dp(2));
         return tv;
     }
 
@@ -261,16 +322,43 @@ public class MainActivity extends Activity {
         return e;
     }
 
+    private LinearLayout.LayoutParams weighted() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp.setMargins(dp(3), dp(3), dp(3), dp(3));
+        return lp;
+    }
+
+    private LinearLayout.LayoutParams full() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(dp(3), dp(3), dp(3), dp(3));
+        return lp;
+    }
+
     private LinearLayout row(View... views) {
         LinearLayout r = new LinearLayout(this);
         r.setOrientation(LinearLayout.HORIZONTAL);
-        r.setPadding(0, dp(2), 0, dp(2));
+        r.setPadding(0, dp(1), 0, dp(1));
         for (View v : views) {
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            lp.setMargins(dp(3), dp(3), dp(3), dp(3));
-            r.addView(v, lp);
+            r.addView(v, weighted());
         }
         return r;
+    }
+
+    private LinearLayout card() {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setBackgroundColor(CARD);
+        c.setPadding(dp(12), dp(12), dp(12), dp(12));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, dp(10), 0, 0);
+        c.setLayoutParams(lp);
+        return c;
+    }
+
+    private TextView smallLabel(String text) {
+        TextView tv = body(text, 12f, MUTED);
+        tv.setPadding(dp(3), dp(8), dp(2), dp(0));
+        return tv;
     }
 
     private void buildUi() {
@@ -279,116 +367,263 @@ public class MainActivity extends Activity {
         scroll.setBackgroundColor(BG);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(14), dp(8), dp(14), dp(30));
+        root.setPadding(dp(14), dp(10), dp(14), dp(36));
         root.setBackgroundColor(BG);
         scroll.addView(root);
 
-        // ---- Header / status
-        root.addView(title("Pharmacy Invoice Scanner"));
-        root.addView(body("Offline OCR companion for the Pharmacy POC - PUR-10 / PUR-11.\nSynthetic invoices only. No real patient data. The bundled ML Kit model runs on this phone; no internet is used for OCR.", 12f, MUTED));
-        statusView = body("Ready. Load the synthetic sample invoice or choose a photo.", 13f, ACCENT);
-        statusView.setPadding(dp(2), dp(8), dp(2), dp(4));
-        root.addView(statusView);
+        // ---- Header: title, privacy line, four-step indicator, plain step + notice
+        root.addView(title(ScannerStates.APP_TITLE));
+        root.addView(body(ScannerStates.APP_SUBTITLE, 12.5f, MUTED));
+        root.addView(body(ScannerStates.PRIVACY_LINE, 11.5f, MUTED));
 
-        // ---- Image source
-        sampleBtn = action("Load sample", v -> loadSample());
-        pickBtn = action("Choose photo", v -> pickPhoto());
-        cameraBtn = action("Take photo", v -> takePhoto());
-        root.addView(row(sampleBtn, pickBtn, cameraBtn));
+        LinearLayout chips = new LinearLayout(this);
+        chips.setOrientation(LinearLayout.HORIZONTAL);
+        chips.setPadding(0, dp(10), 0, dp(2));
+        for (int i = 0; i < 4; i++) {
+            TextView chip = new TextView(this);
+            chip.setText(ScannerStates.stepChip(i + 1));
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(dp(2), dp(6), dp(2), dp(6));
+            stepChips[i] = chip;
+            chips.addView(chip, weighted());
+        }
+        root.addView(chips);
+
+        stepView = body("", 14.5f, ACCENT);
+        stepView.setTypeface(Typeface.DEFAULT_BOLD);
+        stepView.setPadding(dp(2), dp(8), dp(2), dp(2));
+        root.addView(stepView);
+
+        noticeView = body("", 13f, ACCENT);
+        noticeView.setPadding(dp(8), dp(7), dp(8), dp(7));
+        noticeView.setVisibility(View.GONE);
+        root.addView(noticeView);
+
+        // ---- 1/2: Photo
+        photoCard = card();
+        photoCard.addView(section("Photo"));
+        photoHintView = body("Photograph the whole bill on a flat surface, in even light. Check that all rows and the total are inside the frame.", 12.5f, MUTED);
+        photoCard.addView(photoHintView);
 
         preview = new ImageView(this);
         preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
         preview.setBackgroundColor(0xFFE7ECEA);
-        preview.setContentDescription("Invoice image preview");
-        FrameLayout frame = new FrameLayout(this);
-        frame.setPadding(0, dp(6), 0, dp(6));
-        frame.addView(preview, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(330)));
-        root.addView(frame);
+        preview.setContentDescription("Invoice photo preview");
+        previewFrame = new FrameLayout(this);
+        previewFrame.setPadding(0, dp(6), 0, dp(6));
+        previewFrame.addView(preview, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(300)));
+        previewFrame.setVisibility(View.GONE);
+        photoCard.addView(previewFrame);
 
-        qualityView = body("No image loaded.", 12.5f, MUTED);
-        qualityView.setBackgroundColor(CARD);
-        qualityView.setPadding(dp(10), dp(8), dp(10), dp(8));
-        root.addView(qualityView);
+        qualityHeadlineView = body("", 15f, OK);
+        qualityHeadlineView.setTypeface(Typeface.DEFAULT_BOLD);
+        qualityHeadlineView.setPadding(dp(2), dp(4), dp(2), dp(1));
+        qualityHeadlineView.setVisibility(View.GONE);
+        photoCard.addView(qualityHeadlineView);
+        qualityHintView = body("", 12.5f, MUTED);
+        qualityHintView.setVisibility(View.GONE);
+        photoCard.addView(qualityHintView);
+
+        permissionNoticeView = body("", 12.5f, WARN);
+        permissionNoticeView.setBackgroundColor(WARN_BG);
+        permissionNoticeView.setPadding(dp(9), dp(8), dp(9), dp(8));
+        permissionNoticeView.setVisibility(View.GONE);
+        photoCard.addView(permissionNoticeView);
+
+        takePhotoBtn = action("Take photo", v -> takePhoto());
+        choosePhotoBtn = action("Choose photo", v -> pickPhoto());
+        sampleBtn = action("Sample invoice", v -> loadSample());
+        photoCard.addView(row(takePhotoBtn, choosePhotoBtn, sampleBtn));
 
         rotateLeftBtn = action("Rotate left", v -> rotate(-90));
         rotateRightBtn = action("Rotate right", v -> rotate(90));
-        trimBtn = action("Trim margins", v -> trimMargins());
+        editRow1 = row(rotateLeftBtn, rotateRightBtn);
+        trimBtn = action("Trim edges", v -> trimMargins());
         resetBtn = action("Reset edits", v -> resetEdits());
-        root.addView(row(rotateLeftBtn, rotateRightBtn));
-        root.addView(row(trimBtn, resetBtn));
+        editRow2 = row(trimBtn, resetBtn);
+        photoCard.addView(editRow1);
+        photoCard.addView(editRow2);
 
-        // ---- OCR
-        ocrBtn = primary("Run OCR on-device", v -> runOcr());
-        cancelBtn = action("Cancel OCR", v -> cancelOcr());
+        readBtn = primary("Read invoice text", v -> runOcr());
+        cancelBtn = action("Cancel", v -> cancelOcr());
         cancelBtn.setVisibility(View.GONE);
-        root.addView(row(ocrBtn, cancelBtn));
-        progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        progressBar.setIndeterminate(true);
-        progressBar.setVisibility(View.GONE);
-        root.addView(progressBar);
-        root.addView(body("The bundled ML Kit text recognizer runs entirely on-device (airplane-mode safe). Progress is shown above; Cancel discards the in-flight scan. OCR rows are candidates for review - nothing is posted automatically.", 11.5f, MUTED));
+        readRow = row(readBtn, cancelBtn);
+        photoCard.addView(readRow);
 
-        resultView = body("No OCR result yet.\nOCR builds: scanId, capturedAt, JPEG image, positioned blocks (pixels), ML Kit lines/elements, and y-centre row candidates. Rows are candidates for review only; the PC parses and reviews them.", 11.5f, INK);
-        resultView.setTypeface(Typeface.MONOSPACE);
-        resultView.setTextIsSelectable(true);
-        resultView.setBackgroundColor(CARD);
-        resultView.setPadding(dp(10), dp(8), dp(10), dp(8));
-        root.addView(resultView);
+        readProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        readProgress.setIndeterminate(true);
+        readProgress.setVisibility(View.GONE);
+        photoCard.addView(readProgress);
+        readProgressView = body("Reading the invoice on this phone…", 12.5f, ACCENT);
+        readProgressView.setVisibility(View.GONE);
+        photoCard.addView(readProgressView);
+        root.addView(photoCard);
 
-        // ---- Export
-        saveExportBtn = action("Save export files (pending)", v -> savePendingExports());
-        exportPickerBtn = action("Export last package...", v -> exportLastViaPicker());
-        root.addView(row(saveExportBtn, exportPickerBtn));
-        root.addView(body("USB / file fallback: 'Save export files' writes scan-<id>.json + scan-<id>.jpg into the app's exports folder. Copy the JSON to the PC and import it there (same scanId dedupe as LAN upload). 'Export last package...' lets you pick a location with the system file picker.", 11.5f, MUTED));
+        // ---- Read result: awaiting verification
+        resultCard = card();
+        resultCard.setVisibility(View.GONE);
+        resultCard.addView(section("Read result"));
+        TextView awaitingTitle = body(ScannerStates.AWAITING_TITLE, 18f, INK);
+        awaitingTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        awaitingTitle.setPadding(dp(1), dp(2), dp(1), dp(4));
+        resultCard.addView(awaitingTitle);
+        resultCard.addView(body(ScannerStates.AWAITING_BODY, 12.5f, MUTED));
+        awaitingSummaryView = body("", 13f, OK);
+        awaitingSummaryView.setTypeface(Typeface.DEFAULT_BOLD);
+        awaitingSummaryView.setPadding(dp(1), dp(8), dp(1), dp(2));
+        resultCard.addView(awaitingSummaryView);
+        rowsToggleBtn = action(ScannerStates.ROWS_TOGGLE_SHOW, v -> toggleRows());
+        resultCard.addView(rowsToggleBtn, full());
+        rowsView = body("", 11.5f, INK);
+        rowsView.setTypeface(Typeface.MONOSPACE);
+        rowsView.setBackgroundColor(SOFT);
+        rowsView.setPadding(dp(9), dp(8), dp(9), dp(8));
+        rowsView.setTextIsSelectable(true);
+        rowsView.setVisibility(View.GONE);
+        resultCard.addView(rowsView, full());
+        root.addView(resultCard);
 
-        // ---- Pairing
-        root.addView(section("Transfer to the store PC (local Wi-Fi / hotspot)"));
-        pairStatusView = body("Not paired.", 13f, MUTED);
-        pairStatusView.setBackgroundColor(CARD);
-        pairStatusView.setPadding(dp(10), dp(8), dp(10), dp(8));
-        root.addView(pairStatusView);
+        // ---- 4: Send or save
+        sendCard = card();
+        sendCard.addView(section("Send to the store computer"));
+        transferStateView = body("", 14.5f, INK);
+        transferStateView.setTypeface(Typeface.DEFAULT_BOLD);
+        transferStateView.setPadding(dp(1), dp(2), dp(1), dp(6));
+        sendCard.addView(transferStateView);
+        transferProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        transferProgress.setIndeterminate(true);
+        transferProgress.setVisibility(View.GONE);
+        sendCard.addView(transferProgress);
 
-        hostInput = edit("PC address, e.g. http://192.168.1.20:4310");
-        hostInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        root.addView(hostInput, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        // Pairing (not connected yet): readable numbered steps + code + computer address
+        pairBox = new LinearLayout(this);
+        pairBox.setOrientation(LinearLayout.VERTICAL);
+        TextView pairSteps = body(joinLines(ScannerStates.pairSteps()), 13f, INK);
+        pairSteps.setBackgroundColor(SOFT);
+        pairSteps.setPadding(dp(10), dp(9), dp(10), dp(9));
+        pairSteps.setLineSpacing(dp(5), 1.08f);
+        pairBox.addView(pairSteps, full());
 
-        codeInput = edit("8-character pairing code");
+        codeInput = edit(ScannerStates.CODE_FIELD_HINT);
         codeInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         codeInput.setFilters(new InputFilter[]{new InputFilter.AllCaps(), new InputFilter.LengthFilter(12)});
-        root.addView(codeInput, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        codeInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f);
+        pairBox.addView(smallLabel("Pairing code from the computer"));
+        pairBox.addView(codeInput, full());
 
-        pairBtn = primary("Pair device", v -> pairDevice());
-        forgetBtn = action("Forget pairing", v -> forgetPairing());
-        root.addView(row(pairBtn, forgetBtn));
-        root.addView(body("Ask the PC operator to open the Devices / pairing screen and read the 8-character code (valid 5 minutes, single use). Only private/LAN addresses are accepted (192.168.x.x, 10.x.x.x, 172.16-31.x.x, localhost; on the emulator use http://10.0.2.2:8170). The device token is stored app-privately and is never exported or logged. A revoked/expired token asks you to pair again; pending scans are kept.", 11.5f, MUTED));
+        hostInput = edit(ScannerStates.ADDRESS_FIELD_HINT);
+        hostInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        pairBox.addView(smallLabel("Store computer address"));
+        pairBox.addView(hostInput, full());
+        pairBox.addView(body(ScannerStates.PAIR_ADDRESS_HINT, 11.5f, MUTED));
 
-        // ---- Pending queue
-        root.addView(section("Pending scans (offline queue)"));
-        pendingView = body("No pending scans.", 12.5f, INK);
-        pendingView.setBackgroundColor(CARD);
-        pendingView.setPadding(dp(10), dp(8), dp(10), dp(8));
-        root.addView(pendingView);
-        uploadBtn = primary("Upload pending scans", v -> uploadPending());
-        refreshPendingBtn = action("Refresh", v -> refreshPending());
-        clearPendingBtn = action("Clear pending", v -> confirmClearPending());
-        root.addView(row(uploadBtn, refreshPendingBtn));
-        root.addView(row(clearPendingBtn));
-        root.addView(body("Every successful OCR is saved to the private pending queue immediately. Upload removes a scan only after the PC acknowledges it; network/validation failures keep it for retry. 409 conflict or 400 validation scans stay pending so you can export/inspect them. Retry = upload again (attempts are counted).", 11.5f, MUTED));
+        pairBtn = primary(ScannerStates.PAIR_BUTTON, v -> pairDevice());
+        pairBox.addView(pairBtn, full());
+        pairStatusView = body("", 12.5f, ACCENT);
+        pairStatusView.setVisibility(View.GONE);
+        pairBox.addView(pairStatusView);
+        sendCard.addView(pairBox);
 
-        // ---- Log
-        root.addView(section("Activity log (last 8 events)"));
-        logView = body("", 11f, MUTED);
-        logView.setTypeface(Typeface.MONOSPACE);
-        logView.setTextIsSelectable(true);
-        logView.setBackgroundColor(CARD);
-        logView.setPadding(dp(10), dp(8), dp(10), dp(8));
-        root.addView(logView);
-        root.addView(body("Build: " + BuildConfig.BUILD_LABEL + " - app " + BuildConfig.VERSION_NAME + ". Scan data stays on this phone until you upload or export it. No internet/cloud calls; only private LAN addresses are allowed.", 10.5f, MUTED));
+        // Paired / connected
+        pairedBox = new LinearLayout(this);
+        pairedBox.setOrientation(LinearLayout.VERTICAL);
+        pairedHeadlineView = body("", 15f, OK);
+        pairedHeadlineView.setTypeface(Typeface.DEFAULT_BOLD);
+        pairedHeadlineView.setPadding(dp(1), dp(2), dp(1), dp(2));
+        pairedBox.addView(pairedHeadlineView);
+        pairedDetailView = body("", 12.5f, INK);
+        pairedBox.addView(pairedDetailView);
+        forgetBtn = action(ScannerStates.FORGET_BUTTON, v -> confirmForgetPairing());
+        pairedBox.addView(forgetBtn, full());
+        pairedBox.setVisibility(View.GONE);
+        sendCard.addView(pairedBox);
+
+        sendBtn = primary("Send invoice now", v -> uploadPending());
+        sendBtn.setVisibility(View.GONE);
+        sendCard.addView(sendBtn, full());
+
+        pendingBox = new LinearLayout(this);
+        pendingBox.setOrientation(LinearLayout.VERTICAL);
+        pendingEmptyView = body("", 12.5f, MUTED);
+        pendingBox.addView(pendingEmptyView);
+        sendCard.addView(pendingBox, full());
+
+        recentSentView = body("", 12.5f, OK);
+        recentSentView.setPadding(dp(3), dp(6), dp(3), dp(2));
+        recentSentView.setVisibility(View.GONE);
+        sendCard.addView(recentSentView);
+
+        // Local file / USB fallback (always available, transfer unavailable or not)
+        LinearLayout usbBox = new LinearLayout(this);
+        usbBox.setOrientation(LinearLayout.VERTICAL);
+        usbBox.setBackgroundColor(SOFT);
+        usbBox.setPadding(dp(10), dp(10), dp(10), dp(10));
+        LinearLayout.LayoutParams usbLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        usbLp.setMargins(dp(3), dp(12), dp(3), dp(3));
+        usbBox.setLayoutParams(usbLp);
+        TextView usbTitle = body(ScannerStates.USB_TITLE, 14f, INK);
+        usbTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        usbBox.addView(usbTitle);
+        usbBox.addView(body(ScannerStates.USB_BODY, 12.5f, MUTED));
+        usbSaveBtn = primary(ScannerStates.USB_BUTTON, v -> startUsbSave());
+        phoneSaveBtn = action(ScannerStates.USB_PHONE_BUTTON, v -> saveCopiesOnPhone());
+        usbBox.addView(row(usbSaveBtn, phoneSaveBtn));
+        usbStatusView = body("", 12.5f, ACCENT);
+        usbStatusView.setVisibility(View.GONE);
+        usbBox.addView(usbStatusView);
+        sendCard.addView(usbBox);
+        root.addView(sendCard);
+
+        // ---- Recent activity (plain-language; technical log is under diagnostics)
+        activityCard = card();
+        activityCard.setVisibility(View.GONE);
+        activityCard.addView(section("Recent activity"));
+        activityView = body("", 12f, MUTED);
+        activityView.setLineSpacing(dp(3), 1.05f);
+        activityCard.addView(activityView);
+        root.addView(activityCard);
+
+        // ---- Optional diagnostic detail (collapsed by default)
+        diagnosticsToggleBtn = action(ScannerStates.DIAGNOSTICS_SHOW, v -> toggleDiagnostics());
+        root.addView(diagnosticsToggleBtn, full());
+        diagnosticsBox = new LinearLayout(this);
+        diagnosticsBox.setOrientation(LinearLayout.VERTICAL);
+        diagnosticsBox.setBackgroundColor(CARD);
+        diagnosticsBox.setPadding(dp(12), dp(12), dp(12), dp(12));
+        diagnosticsBox.setVisibility(View.GONE);
+        diagnosticsView = body("", 11f, INK);
+        diagnosticsView.setTypeface(Typeface.MONOSPACE);
+        diagnosticsView.setTextIsSelectable(true);
+        diagnosticsBox.addView(diagnosticsView);
+        diagnosticsLogView = body("", 10f, MUTED);
+        diagnosticsLogView.setTypeface(Typeface.MONOSPACE);
+        diagnosticsLogView.setPadding(0, dp(8), 0, 0);
+        diagnosticsBox.addView(diagnosticsLogView);
+        deletePendingBtn = action("Delete unsent invoices", v -> confirmClearPending());
+        diagnosticsBox.addView(deletePendingBtn, full());
+        root.addView(diagnosticsBox);
+        LinearLayout.LayoutParams dbgLp = (LinearLayout.LayoutParams) diagnosticsBox.getLayoutParams();
+        dbgLp.setMargins(dp(3), dp(6), dp(3), dp(3));
+        diagnosticsBox.setLayoutParams(dbgLp);
+
+        root.addView(body("Pharmacy Scanner · offline companion for Pharmacy POC · synthetic data only in this POC", 10.5f, MUTED));
 
         setContentView(scroll);
     }
 
     // ================================================================== small helpers
+
+    private static String joinLines(List<String> lines) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < lines.size(); i++) {
+            if (i > 0) {
+                sb.append('\n');
+            }
+            sb.append(lines.get(i));
+        }
+        return sb.toString();
+    }
 
     private static String isoNowUtc() {
         SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
@@ -397,6 +632,10 @@ public class MainActivity extends Activity {
     }
 
     private static String clock() {
+        return new SimpleDateFormat("HH:mm", Locale.US).format(new Date());
+    }
+
+    private static String clockSeconds() {
         return new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date());
     }
 
@@ -407,32 +646,53 @@ public class MainActivity extends Activity {
         return id.length() > 8 ? id.substring(0, 8) : id;
     }
 
+    /** UTC ISO timestamp -> "today 17:24" style short text for activity lines. */
     private static String shortTime(String iso) {
         if (iso == null || iso.length() < 16) {
-            return iso == null ? "" : iso;
+            return "";
         }
-        return iso.substring(0, 10) + " " + iso.substring(11, 16) + " UTC";
+        return iso.substring(11, 16) + " UTC";
     }
 
     private boolean isDebuggable() {
         return (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
     }
 
-    private void setStatus(String text) {
-        statusView.setText(text);
-        statusView.setTextColor(ACCENT);
-    }
-
-    private void setStatusColored(String text, int color) {
-        statusView.setText(text);
-        statusView.setTextColor(color);
+    private void notice(String text, int color) {
+        if (text == null || text.isEmpty()) {
+            noticeView.setText("");
+            noticeView.setVisibility(View.GONE);
+            return;
+        }
+        noticeView.setText(text);
+        noticeView.setTextColor(color);
+        noticeView.setBackgroundColor(color == ERR || color == WARN ? WARN_BG : OK_BG);
+        noticeView.setVisibility(View.VISIBLE);
     }
 
     private void setPairStatus(String text, int color) {
+        if (text == null || text.isEmpty()) {
+            pairStatusView.setText("");
+            pairStatusView.setVisibility(View.GONE);
+            return;
+        }
         pairStatusView.setText(text);
         pairStatusView.setTextColor(color);
+        pairStatusView.setVisibility(View.VISIBLE);
     }
 
+    private void setUsbStatus(String text, int color) {
+        if (text == null || text.isEmpty()) {
+            usbStatusView.setText("");
+            usbStatusView.setVisibility(View.GONE);
+            return;
+        }
+        usbStatusView.setText(text);
+        usbStatusView.setTextColor(color);
+        usbStatusView.setVisibility(View.VISIBLE);
+    }
+
+    /** Technical log (logcat + hidden diagnostics list). Not primary UI copy. */
     private void log(String msg) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             final String m = msg;
@@ -440,45 +700,278 @@ public class MainActivity extends Activity {
             return;
         }
         Log.i(TAG, msg);
-        logLines.add(0, clock() + "  " + msg);
-        while (logLines.size() > 8) {
+        logLines.add(0, clockSeconds() + "  " + msg);
+        while (logLines.size() > 14) {
             logLines.remove(logLines.size() - 1);
         }
-        if (logView != null) {
-            StringBuilder sb = new StringBuilder();
-            for (String line : logLines) {
-                if (sb.length() > 0) {
-                    sb.append('\n');
-                }
-                sb.append(line);
-            }
-            logView.setText(sb.toString());
+        if (diagnosticsLogView != null) {
+            diagnosticsLogView.setText(joinLines(logLines));
         }
     }
 
-    private void updateActionStates() {
-        if (sampleBtn == null) {
+    /** Plain-language activity line shown in "Recent activity". */
+    private void activity(String msg) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            final String m = msg;
+            main.post(() -> activity(m));
+            return;
+        }
+        activityLines.add(0, clock() + "  " + msg);
+        while (activityLines.size() > MAX_ACTIVITY) {
+            activityLines.remove(activityLines.size() - 1);
+        }
+        if (activityView != null) {
+            activityView.setText(joinLines(activityLines));
+            activityCard.setVisibility(activityLines.isEmpty() ? View.GONE : View.VISIBLE);
+        }
+        Log.i(TAG, "UX " + msg);
+    }
+
+    // ================================================================== state rendering
+
+    /** Central UI refresh: step sequence, photo/quality, result, transfer and diagnostics. */
+    private void updateUiState() {
+        if (stepView == null) {
             return;
         }
         boolean hasImage = workingBitmap != null;
-        boolean busy = ocrBusy;
-        sampleBtn.setEnabled(!busy);
-        pickBtn.setEnabled(!busy);
-        cameraBtn.setEnabled(!busy);
-        rotateLeftBtn.setEnabled(hasImage && !busy);
-        rotateRightBtn.setEnabled(hasImage && !busy);
-        trimBtn.setEnabled(hasImage && !busy);
-        resetBtn.setEnabled(hasImage && !busy);
-        ocrBtn.setEnabled(hasImage && !busy && quality != null);
-        cancelBtn.setVisibility(busy ? View.VISIBLE : View.GONE);
-        progressBar.setVisibility(busy ? View.VISIBLE : View.GONE);
-        pairBtn.setEnabled(!pairBusy && !uploadBusy && !busy);
-        forgetBtn.setEnabled(!uploadBusy && store.isPaired());
-        uploadBtn.setEnabled(!uploadBusy && !busy);
-        refreshPendingBtn.setEnabled(!uploadBusy);
-        clearPendingBtn.setEnabled(!uploadBusy && !pendingItems.isEmpty());
-        saveExportBtn.setEnabled(!busy && !uploadBusy);
-        exportPickerBtn.setEnabled(lastPackageJson != null && !busy && !uploadBusy);
+        boolean readComplete = lastPackageJson != null;
+        ScannerStates.Step step = ScannerStates.stepFor(hasImage, ocrBusy, readComplete);
+        stepView.setText(ScannerStates.stepText(step));
+        int stepIndex = step == ScannerStates.Step.PHOTO ? 1 : step == ScannerStates.Step.CHECK ? 2 : step == ScannerStates.Step.READ ? 3 : 4;
+        for (int i = 0; i < 4; i++) {
+            TextView chip = stepChips[i];
+            int idx = i + 1;
+            if (idx == stepIndex) {
+                chip.setBackgroundColor(ACCENT);
+                chip.setTextColor(Color.WHITE);
+                chip.setTypeface(Typeface.DEFAULT_BOLD);
+            } else if (idx < stepIndex) {
+                chip.setBackgroundColor(0xFFDCEDE7);
+                chip.setTextColor(OK);
+                chip.setTypeface(Typeface.DEFAULT);
+            } else {
+                chip.setBackgroundColor(0xFFE8EEEC);
+                chip.setTextColor(MUTED);
+                chip.setTypeface(Typeface.DEFAULT);
+            }
+        }
+
+        // Photo section
+        photoHintView.setVisibility(hasImage ? View.GONE : View.VISIBLE);
+        previewFrame.setVisibility(hasImage ? View.VISIBLE : View.GONE);
+        editRow1.setVisibility(hasImage ? View.VISIBLE : View.GONE);
+        editRow2.setVisibility(hasImage ? View.VISIBLE : View.GONE);
+        readRow.setVisibility(hasImage ? View.VISIBLE : View.GONE);
+        readBtn.setText(ocrBusy ? "Reading…" : "Read invoice text");
+        readBtn.setEnabled(hasImage && quality != null && !ocrBusy);
+        cancelBtn.setVisibility(ocrBusy ? View.VISIBLE : View.GONE);
+        readProgress.setVisibility(ocrBusy ? View.VISIBLE : View.GONE);
+        readProgressView.setVisibility(ocrBusy ? View.VISIBLE : View.GONE);
+        permissionNoticeView.setVisibility(cameraDenied ? View.VISIBLE : View.GONE);
+        if (cameraDenied) {
+            permissionNoticeView.setText("Camera permission wasn’t allowed. Choose a photo from the gallery instead, or allow camera access in the phone’s Settings.");
+        }
+
+        renderQuality();
+
+        // Result section
+        resultCard.setVisibility(readComplete ? View.VISIBLE : View.GONE);
+        if (readComplete) {
+            awaitingSummaryView.setText(ScannerStates.awaitingSummary(lastRowCount));
+            rowsToggleBtn.setText(rowsExpanded ? ScannerStates.ROWS_TOGGLE_HIDE : ScannerStates.ROWS_TOGGLE_SHOW);
+            rowsView.setText(lastRowsText);
+            rowsView.setVisibility(rowsExpanded ? View.VISIBLE : View.GONE);
+        }
+
+        // Photo buttons
+        takePhotoBtn.setEnabled(!ocrBusy);
+        choosePhotoBtn.setEnabled(!ocrBusy);
+        sampleBtn.setEnabled(!ocrBusy);
+        rotateLeftBtn.setEnabled(hasImage && !ocrBusy);
+        rotateRightBtn.setEnabled(hasImage && !ocrBusy);
+        trimBtn.setEnabled(hasImage && !ocrBusy);
+        resetBtn.setEnabled(hasImage && !ocrBusy);
+
+        renderTransfer();
+        renderDiagnostics();
+    }
+
+    private void renderQuality() {
+        if (workingBitmap == null) {
+            qualityHeadlineView.setVisibility(View.GONE);
+            qualityHintView.setVisibility(View.GONE);
+            return;
+        }
+        qualityHeadlineView.setVisibility(View.VISIBLE);
+        qualityHintView.setVisibility(View.VISIBLE);
+        if (quality == null) {
+            qualityHeadlineView.setText("Checking the photo…");
+            qualityHeadlineView.setTextColor(MUTED);
+            qualityHintView.setText("This takes a moment. The photo stays on this phone.");
+            qualityHintView.setVisibility(View.VISIBLE);
+            return;
+        }
+        boolean blurry = quality.blurry;
+        boolean glare = quality.glare;
+        List<String> advice = ScannerStates.qualityAdvice(blurry, glare);
+        if (advice.isEmpty()) {
+            qualityHeadlineView.setText(ScannerStates.QUALITY_CLEAR);
+            qualityHeadlineView.setTextColor(OK);
+            qualityHintView.setText(ScannerStates.qualityHints(false, false));
+            qualityHintView.setTextColor(MUTED);
+        } else {
+            StringBuilder head = new StringBuilder();
+            for (int i = 0; i < advice.size(); i++) {
+                if (i > 0) {
+                    head.append('\n');
+                }
+                head.append(advice.get(i));
+            }
+            qualityHeadlineView.setText(head.toString());
+            qualityHeadlineView.setTextColor(WARN);
+            qualityHintView.setText(ScannerStates.qualityHints(blurry, glare));
+            qualityHintView.setTextColor(WARN);
+        }
+    }
+
+    private void renderTransfer() {
+        boolean paired = store.isPaired();
+        int waiting = 0;
+        int needsAttention = 0;
+        for (ScanStore.PendingItem it : pendingItems) {
+            if ("failed".equals(it.status) || "auth".equals(it.status) || (it.lastError != null && !it.lastError.isEmpty())) {
+                needsAttention++;
+            } else {
+                waiting++;
+            }
+        }
+        String headline = ScannerStates.transferHeadline(paired, waiting, needsAttention, recentAcks.size(), uploadBusy);
+        transferStateView.setText(headline);
+        if (uploadBusy) {
+            transferStateView.setTextColor(ACCENT);
+        } else if (needsAttention > 0) {
+            transferStateView.setTextColor(WARN);
+        } else if (waiting > 0) {
+            transferStateView.setTextColor(paired ? OK : WARN);
+        } else if (recentAcks.size() > 0) {
+            transferStateView.setTextColor(OK);
+        } else {
+            transferStateView.setTextColor(MUTED);
+        }
+        transferProgress.setVisibility(uploadBusy ? View.VISIBLE : View.GONE);
+
+        pairBox.setVisibility(paired ? View.GONE : View.VISIBLE);
+        pairedBox.setVisibility(paired ? View.VISIBLE : View.GONE);
+        if (paired) {
+            pairedHeadlineView.setText(ScannerStates.pairedHeadline(store.getStoreName()));
+            pairedDetailView.setText(ScannerStates.pairedDetail(store.getDeviceName(), store.getStoreName()));
+        }
+        forgetBtn.setEnabled(!uploadBusy && !pairBusy);
+
+        sendBtn.setVisibility(paired && !pendingItems.isEmpty() ? View.VISIBLE : View.GONE);
+        sendBtn.setEnabled(paired && !pendingItems.isEmpty() && !uploadBusy && !ocrBusy);
+        if (!pendingItems.isEmpty()) {
+            sendBtn.setText(pendingItems.size() == 1 ? "Send invoice now" : "Send " + pendingItems.size() + " invoices now");
+        }
+
+        // Pending rows: "Waiting to send" / "Sending…" / "Needs attention — …"
+        pendingBox.removeAllViews();
+        if (pendingItems.isEmpty()) {
+            pendingEmptyView.setText(ScannerStates.emptyPendingText(paired));
+            pendingEmptyView.setTextColor(MUTED);
+            pendingBox.addView(pendingEmptyView);
+        } else {
+            for (ScanStore.PendingItem it : pendingItems) {
+                boolean authError = "auth".equals(it.status);
+                boolean failed = "failed".equals(it.status) || (it.lastError != null && !it.lastError.isEmpty());
+                String status = ScannerStates.pendingStatus(authError, failed, uploadBusy);
+                String when = shortTime(it.capturedAt);
+                TextView line = body("Invoice from " + when + "\n" + status, 12.5f, failed ? WARN : INK);
+                line.setPadding(dp(3), dp(7), dp(3), dp(3));
+                if (failed) {
+                    line.setBackgroundColor(WARN_BG);
+                    String hint = authError
+                            ? "Pair the computer again with a new code. The invoice stays on this phone."
+                            : ScannerStates.retryHint();
+                    line.setText("Invoice from " + when + "\n" + status + "\n" + hint);
+                }
+                pendingBox.addView(line, full());
+            }
+        }
+
+        // Recent sends (the host acknowledged these; they are received for desktop review)
+        if (recentAcks.isEmpty()) {
+            recentSentView.setVisibility(View.GONE);
+        } else {
+            StringBuilder sb = new StringBuilder();
+            int shown = Math.min(2, recentAcks.size());
+            for (int i = 0; i < shown; i++) {
+                if (i > 0) {
+                    sb.append('\n');
+                }
+                sb.append("✓ ").append(ScannerStates.sentLine(shortTime(recentAcks.get(i).acknowledgedAt)));
+            }
+            sb.append("\n").append(ScannerStates.SENT_BODY);
+            recentSentView.setText(sb.toString());
+            recentSentView.setVisibility(View.VISIBLE);
+        }
+
+        // USB / local-file fallback buttons
+        boolean hasSomethingToSave = !pendingItems.isEmpty() || lastPackageJson != null;
+        usbSaveBtn.setEnabled(hasSomethingToSave && !ocrBusy && !uploadBusy);
+        phoneSaveBtn.setEnabled(!pendingItems.isEmpty() && !ocrBusy && !uploadBusy);
+        pairBtn.setEnabled(!pairBusy && !uploadBusy && !ocrBusy);
+        pairBtn.setText(pairBusy ? ScannerStates.PAIR_BUTTON_BUSY : ScannerStates.PAIR_BUTTON);
+        deletePendingBtn.setEnabled(!pendingItems.isEmpty() && !uploadBusy && !ocrBusy);
+    }
+
+    private void renderDiagnostics() {
+        if (diagnosticsView == null) {
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("Scan ID: ").append(lastScanId == null ? "—" : lastScanId).append('\n');
+        sb.append("Captured (UTC): ").append(lastCapturedAt == null ? "—" : lastCapturedAt).append('\n');
+        sb.append("Image: ").append(workingBitmap == null ? "—" : workingBitmap.getWidth() + " x " + workingBitmap.getHeight())
+                .append(" · rotation ").append(rotationDegrees).append("°\n");
+        if (lastJpeg != null) {
+            sb.append("JPEG: ").append(lastJpeg.length).append(" B · sha256 ").append(lastImageSha).append('\n');
+        }
+        if (lastPackageJson != null) {
+            sb.append("Package: ").append(lastJsonBytes).append(" B\n");
+        }
+        if (lastBlockCount > 0) {
+            sb.append("Read: ").append(lastBlockCount).append(" blocks / ").append(lastLineCount).append(" lines / ")
+                    .append(lastElementCount).append(" elements / ").append(lastRowCount).append(" rows\n");
+        }
+        if (quality != null) {
+            sb.append(String.format(Locale.US, "Photo check: blur %.0f (min %.0f) · contrast %.0f (min %.0f) · dark p2 %.0f · highlight %.0f%% · usable %s · warnings %d\n",
+                    quality.blurScore, ImageQuality.BLUR_THRESHOLD, quality.contrast, ImageQuality.CONTRAST_THRESHOLD,
+                    quality.darkPercentile, quality.glareFraction * 100f, quality.usable, quality.warnings.size()));
+        }
+        sb.append("Source: ").append(loadedSource.isEmpty() ? "—" : loadedSource).append('\n');
+        sb.append("Pairing: ").append(store.isPaired()
+                ? "device " + shortId(store.getDeviceId()) + " @ " + store.getHostUrl() + " · shop=" + (store.getStoreName().isEmpty() ? "—" : store.getStoreName())
+                : "not paired").append('\n');
+        sb.append("Pending: ").append(pendingItems.size()).append(" · recent acks: ").append(recentAcks.size()).append('\n');
+        sb.append("Build: ").append(BuildConfig.BUILD_LABEL).append(" · app ").append(BuildConfig.VERSION_NAME).append('\n');
+        sb.append("Files: ").append(getFilesDir().getAbsolutePath()).append('\n');
+        sb.append("Exports: ").append(store.getExportsDir().getAbsolutePath());
+        diagnosticsView.setText(sb.toString());
+        diagnosticsLogView.setText(joinLines(logLines));
+        diagnosticsToggleBtn.setText(diagnosticsExpanded ? ScannerStates.DIAGNOSTICS_HIDE : ScannerStates.DIAGNOSTICS_SHOW);
+        diagnosticsBox.setVisibility(diagnosticsExpanded ? View.VISIBLE : View.GONE);
+    }
+
+    private void toggleRows() {
+        rowsExpanded = !rowsExpanded;
+        updateUiState();
+    }
+
+    private void toggleDiagnostics() {
+        diagnosticsExpanded = !diagnosticsExpanded;
+        updateUiState();
     }
 
     // ================================================================== image import / edits
@@ -495,7 +988,7 @@ public class MainActivity extends Activity {
             }
         }
         final String assetName = asset;
-        setStatus("Loading synthetic sample invoice...");
+        notice("Loading the sample invoice…", ACCENT);
         io.execute(() -> {
             try (InputStream in = getAssets().open(assetName)) {
                 Bitmap bmp = BitmapFactory.decodeStream(in);
@@ -503,9 +996,12 @@ public class MainActivity extends Activity {
                     throw new IOException("decode returned null");
                 }
                 final Bitmap limited = limitSize(bmp, MAX_IMAGE_DIM);
-                main.post(() -> setImage(limited, "sample:" + assetName));
+                main.post(() -> {
+                    setImage(limited, "sample:" + assetName);
+                    activity("Sample invoice added.");
+                });
             } catch (Exception e) {
-                main.post(() -> setStatusColored("Could not load sample invoice: " + e.getMessage(), ERR));
+                main.post(() -> notice("Could not load the sample invoice. Try again.", ERR));
             }
         });
     }
@@ -520,7 +1016,7 @@ public class MainActivity extends Activity {
         try {
             startActivityForResult(i, REQ_PICK_IMAGE);
         } catch (ActivityNotFoundException e) {
-            setStatusColored("No photo picker available on this device. Use 'Load sample' or 'Take photo'.", WARN);
+            notice("No gallery app is available on this phone. Use “Take photo” instead.", WARN);
         }
     }
 
@@ -532,6 +1028,7 @@ public class MainActivity extends Activity {
             requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA_PERMISSION);
             return;
         }
+        cameraDenied = false;
         launchCamera();
     }
 
@@ -550,7 +1047,7 @@ public class MainActivity extends Activity {
             startActivityForResult(i, REQ_CAPTURE_IMAGE);
             log("CAMERA_START");
         } catch (Exception e) {
-            setStatusColored("Could not start the camera app: " + e.getMessage() + ". Use 'Choose photo' or 'Load sample' instead.", WARN);
+            notice("Could not open the camera. Choose a photo from the gallery instead.", WARN);
             log("CAMERA_FAIL " + e.getMessage());
         }
     }
@@ -560,9 +1057,15 @@ public class MainActivity extends Activity {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_CAMERA_PERMISSION) {
             if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                cameraDenied = false;
+                notice("", ACCENT);
                 launchCamera();
             } else {
-                setStatusColored("Camera permission not granted. Use 'Choose photo' or 'Load sample' instead.", WARN);
+                cameraDenied = true;
+                notice("Camera isn’t allowed. Choose a photo from the gallery instead.", WARN);
+                activity("Camera permission not allowed — gallery is still available.");
+                log("CAMERA_PERMISSION_DENIED");
+                updateUiState();
             }
         }
     }
@@ -571,14 +1074,18 @@ public class MainActivity extends Activity {
         if (ocrBusy) {
             return;
         }
-        setStatus("Reading image...");
+        notice("Loading the photo…", ACCENT);
         io.execute(() -> {
             try {
                 final Bitmap bmp = decodeUri(uri);
-                main.post(() -> setImage(bmp, label));
+                main.post(() -> {
+                    setImage(bmp, label);
+                    activity("Photo added.");
+                });
             } catch (Exception e) {
                 final String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-                main.post(() -> setStatusColored("Could not read that image: " + msg, ERR));
+                main.post(() -> notice("Could not open that photo. Try another one, or retake it.", ERR));
+                log("DECODE_FAIL " + msg);
             }
         });
     }
@@ -665,10 +1172,10 @@ public class MainActivity extends Activity {
         return scaled;
     }
 
-    /** Called on the UI thread with a decoded bitmap and its source label. */
+    /** Called on the UI thread with a decoded photo and its source label. */
     private void setImage(Bitmap bmp, String source) {
         if (bmp == null) {
-            setStatusColored("Could not decode that image.", ERR);
+            notice("Could not open that photo. Try again.", ERR);
             return;
         }
         originalBitmap = bmp;
@@ -678,17 +1185,27 @@ public class MainActivity extends Activity {
         quality = null;
         qualityGen++;
         ocrGen++;
+        resetReadState();
+        preview.setImageBitmap(bmp);
+        notice("", ACCENT);
+        refreshQuality();
+        updateUiState();
+        log("IMAGE_LOADED source=" + source + " size=" + bmp.getWidth() + "x" + bmp.getHeight());
+    }
+
+    private void resetReadState() {
         lastScanId = null;
         lastCapturedAt = null;
         lastPackageJson = null;
         lastImageSha = null;
         lastJpeg = null;
-        preview.setImageBitmap(bmp);
-        resultView.setText("No OCR result yet.\nOCR builds: scanId, capturedAt, JPEG image, positioned blocks (pixels), ML Kit lines/elements, and y-centre row candidates. Rows are candidates for review only; the PC parses and reviews them.");
-        refreshQuality();
-        updateActionStates();
-        setStatusColored("Loaded " + source + " (" + bmp.getWidth() + " x " + bmp.getHeight() + "). Review the quality hint, then run OCR.", ACCENT);
-        log("IMAGE_LOADED source=" + source + " size=" + bmp.getWidth() + "x" + bmp.getHeight());
+        lastRowsText = "";
+        lastRowCount = 0;
+        lastLineCount = 0;
+        lastElementCount = 0;
+        lastBlockCount = 0;
+        lastJsonBytes = 0;
+        rowsExpanded = false;
     }
 
     private void refreshQuality() {
@@ -698,19 +1215,16 @@ public class MainActivity extends Activity {
         }
         final int gen = ++qualityGen;
         quality = null;
-        qualityView.setText("Analysing image quality...");
-        qualityView.setTextColor(MUTED);
-        updateActionStates();
+        updateUiState();
         io.execute(() -> {
             final ImageQuality.Result r;
             try {
                 r = ImageQuality.analyze(bmp);
             } catch (RuntimeException e) {
-                final String emsg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
                 main.post(() -> {
                     if (gen == qualityGen) {
-                        qualityView.setText("Quality check failed: " + emsg);
-                        qualityView.setTextColor(WARN);
+                        quality = null;
+                        updateUiState();
                     }
                 });
                 return;
@@ -720,25 +1234,18 @@ public class MainActivity extends Activity {
                     return;
                 }
                 quality = r;
-                qualityView.setText(ImageQuality.summary(r));
-                qualityView.setTextColor(r.usable ? OK : WARN);
                 log("QUALITY blur=" + Math.round(r.blurScore) + " contrast=" + Math.round(r.contrast)
                         + " darkP2=" + Math.round(r.darkPercentile) + " highlight=" + Math.round(r.glareFraction * 100f)
-                        + "% usable=" + r.usable + " warnings=" + r.warnings.size());
-                updateActionStates();
+                        + "% usable=" + r.usable + " warnings=" + r.warnings.size() + " blurry=" + r.blurry + " glare=" + r.glare);
+                updateUiState();
             });
         });
     }
 
     private void clearOcrForEdit() {
         ocrGen++;
-        lastScanId = null;
-        lastCapturedAt = null;
-        lastPackageJson = null;
-        lastImageSha = null;
-        lastJpeg = null;
-        resultView.setText("Image edited. Run OCR again to create a new scan package (a new scanId is used; previous pending scans stay queued).");
-        exportPickerBtn.setEnabled(false);
+        resetReadState();
+        updateUiState();
     }
 
     private static Bitmap rotateBitmap(Bitmap src, int degrees) {
@@ -760,7 +1267,7 @@ public class MainActivity extends Activity {
         }
         final Bitmap rotated = rotateBitmap(workingBitmap, delta);
         if (rotated == null) {
-            setStatusColored("Rotation failed on this image.", ERR);
+            notice("Could not rotate this photo. Try retaking it.", ERR);
             return;
         }
         workingBitmap = rotated;
@@ -768,8 +1275,7 @@ public class MainActivity extends Activity {
         clearOcrForEdit();
         preview.setImageBitmap(rotated);
         refreshQuality();
-        updateActionStates();
-        setStatusColored("Rotated " + (delta > 0 ? "right" : "left") + " by 90 deg (total " + rotationDegrees + " deg). Run OCR again to rebuild the package.", ACCENT);
+        notice("Photo rotated. Check it, then read the invoice again.", ACCENT);
         log("IMAGE_ROTATED total=" + rotationDegrees + " size=" + rotated.getWidth() + "x" + rotated.getHeight());
     }
 
@@ -782,8 +1288,7 @@ public class MainActivity extends Activity {
         clearOcrForEdit();
         preview.setImageBitmap(originalBitmap);
         refreshQuality();
-        updateActionStates();
-        setStatusColored("Edits reset to the imported image (" + originalBitmap.getWidth() + " x " + originalBitmap.getHeight() + ").", ACCENT);
+        notice("Edits reset to the photo you added.", ACCENT);
         log("IMAGE_RESET size=" + originalBitmap.getWidth() + "x" + originalBitmap.getHeight());
     }
 
@@ -792,22 +1297,18 @@ public class MainActivity extends Activity {
             return;
         }
         final Bitmap bmp = workingBitmap;
-        setStatus("Looking for the invoice content area...");
+        notice("Trimming empty edges…", ACCENT);
         io.execute(() -> {
             try {
                 final Bitmap trimmed = trimToInk(bmp);
                 if (trimmed == null) {
-                    main.post(() -> {
-                        setStatusColored("No dark ink found to trim - the image may be blank or washed out. Retake the photo.", WARN);
-                        log("TRIM_NONE");
-                    });
+                    main.post(() -> notice("No invoice text was found to trim. Retake the photo in better light.", WARN));
+                    log("TRIM_NONE");
                     return;
                 }
                 if (trimmed == bmp) {
-                    main.post(() -> {
-                        setStatusColored("Nothing to trim - the invoice content already fills the image.", ACCENT);
-                        log("TRIM_NOOP size=" + bmp.getWidth() + "x" + bmp.getHeight());
-                    });
+                    main.post(() -> notice("Nothing to trim — the invoice already fills the photo.", ACCENT));
+                    log("TRIM_NOOP size=" + bmp.getWidth() + "x" + bmp.getHeight());
                     return;
                 }
                 main.post(() -> {
@@ -818,22 +1319,20 @@ public class MainActivity extends Activity {
                     clearOcrForEdit();
                     preview.setImageBitmap(trimmed);
                     refreshQuality();
-                    updateActionStates();
-                    setStatusColored("Trimmed blank margins to " + trimmed.getWidth() + " x " + trimmed.getHeight() + ". Run OCR again to rebuild the package at the new size.", ACCENT);
+                    notice("Empty edges trimmed. Check the photo, then read the invoice again.", ACCENT);
                     log("IMAGE_TRIMMED size=" + trimmed.getWidth() + "x" + trimmed.getHeight());
                 });
             } catch (Exception e) {
                 final String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-                main.post(() -> setStatusColored("Trim failed: " + msg, ERR));
+                main.post(() -> notice("Could not trim the photo. Try retaking it.", ERR));
+                log("TRIM_FAIL " + msg);
             }
         });
     }
 
     /**
      * Auto-trim to the bounding box of dark ink pixels with a small margin.
-     * This is a simple automatic crop (not a touch-drag crop); rotation and
-     * auto-trim are the implemented corrections. Returns null when no ink is
-     * found and the original bitmap when the content already fills the page.
+     * This is an automatic crop; there is no manual touch-crop or deskew.
      */
     private static Bitmap trimToInk(Bitmap bmp) {
         int w = bmp.getWidth();
@@ -879,18 +1378,18 @@ public class MainActivity extends Activity {
         return Bitmap.createBitmap(bmp, x0, y0, cw, ch);
     }
 
-    // ================================================================== OCR
+    // ================================================================== read (on-device OCR)
 
     private void runOcr() {
         if (ocrBusy) {
             return;
         }
         if (workingBitmap == null) {
-            setStatusColored("Load or take an invoice photo first.", WARN);
+            notice("Add a photo of the invoice first.", WARN);
             return;
         }
         if (quality == null) {
-            setStatusColored("Still analysing image quality - tap Run OCR again in a moment.", WARN);
+            notice("Still checking the photo — tap “Read invoice text” again in a moment.", WARN);
             return;
         }
         final Bitmap bmp = workingBitmap;
@@ -900,10 +1399,10 @@ public class MainActivity extends Activity {
         final int gen = ++ocrGen;
         final long started = SystemClock.elapsedRealtime();
         final int qualityWarnings = quality.warnings.size();
+        resetReadState();
         ocrBusy = true;
-        updateActionStates();
-        setStatusColored("Running bundled ML Kit OCR on-device... (no network is used)", ACCENT);
-        resultView.setText("OCR in progress...");
+        updateUiState();
+        notice("Reading the invoice on this phone… You can cancel at any time.", ACCENT);
         Log.i(TAG, "OCR_START scanId=" + scanId + " size=" + bmp.getWidth() + "x" + bmp.getHeight()
                 + " rotation=" + rot + " qualityWarnings=" + qualityWarnings);
         ocrEngine.recognize(bmp, new OcrEngine.Listener() {
@@ -924,9 +1423,9 @@ public class MainActivity extends Activity {
                         return;
                     }
                     ocrBusy = false;
-                    updateActionStates();
-                    resultView.setText("OCR failed. No package was created and nothing was saved.");
-                    setStatusColored(message + " Nothing was saved - try again.", ERR);
+                    updateUiState();
+                    notice("Couldn’t read the invoice. Try again, or retake the photo.", ERR);
+                    activity("Reading failed — nothing was saved.");
                     log("OCR_FAIL " + message);
                 });
             }
@@ -940,9 +1439,9 @@ public class MainActivity extends Activity {
         ocrGen++;
         ocrBusy = false;
         ocrEngine.cancel();
-        updateActionStates();
-        resultView.setText("OCR cancelled. No package was created and nothing was saved.");
-        setStatusColored("OCR cancelled. No package was created; pending scans are unchanged.", WARN);
+        updateUiState();
+        notice("Reading cancelled. Nothing was saved; invoices already on this phone are unchanged.", WARN);
+        activity("Reading cancelled — nothing saved.");
         log("OCR_CANCELLED");
     }
 
@@ -955,6 +1454,7 @@ public class MainActivity extends Activity {
         final int blockCount = page.textBlocks.size();
         final String deviceId = store.getDeviceId();
         final String deviceName = store.getDeviceName();
+        final String rowsText = buildRowsText(page);
         Log.i(TAG, "OCR_SUCCESS scanId=" + scanId + " durationMs=" + (SystemClock.elapsedRealtime() - started)
                 + " textBlocks=" + blockCount + " lines=" + lineCount + " elements=" + elemCount + " rows=" + rowCount);
         for (OcrEngine.Row r : page.rows) {
@@ -971,7 +1471,6 @@ public class MainActivity extends Activity {
                 final String json = pkg.toString();
                 store.savePending(scanId, json, jpeg, capturedAt);
                 final long jsonBytes = json.getBytes(StandardCharsets.UTF_8).length;
-                final String resultText = buildResultText(page, scanId, capturedAt, rot, jpeg.length, jsonBytes, sha);
                 final int durationMs = (int) (SystemClock.elapsedRealtime() - started);
                 main.post(() -> {
                     if (gen != ocrGen) {
@@ -983,18 +1482,23 @@ public class MainActivity extends Activity {
                     lastPackageJson = json;
                     lastJpeg = jpeg;
                     lastImageSha = sha;
-                    resultView.setText(resultText);
-                    updateActionStates();
+                    lastRowsText = rowsText;
+                    lastRowCount = rowCount;
+                    lastLineCount = lineCount;
+                    lastElementCount = elemCount;
+                    lastBlockCount = blockCount;
+                    lastJsonBytes = (int) jsonBytes;
+                    updateUiState();
                     refreshPending();
                     if (rowCount <= 2 || lineCount < 4) {
-                        setStatusColored("OCR finished but very little text was found (" + lineCount
-                                + " lines). Possible glare/blur or the wrong image - retake and compare before uploading. Saved to the pending queue.", WARN);
+                        notice("Only a little text was found. Check the photo and retake if it looks wrong — the invoice is saved on this phone.", WARN);
+                        activity("Invoice read, but only a little text was found — check the photo and retake if needed.");
                     } else {
-                        setStatusColored("OCR complete: " + rowCount + " row candidates saved to the pending queue for review ("
-                                + durationMs + " ms). Export or upload when ready.", OK);
+                        notice("Invoice read. It is awaiting verification — send it, or save a copy for USB.", OK);
+                        activity("Invoice read and saved on this phone — awaiting verification.");
                     }
                     log("OCR_OK scanId=" + scanId + " rows=" + rowCount + " lines=" + lineCount + " jpeg=" + jpeg.length + "B json=" + jsonBytes + "B pending=true");
-                    log("PACKAGE_SAVED scanId=" + scanId + " imageSha256=" + sha);
+                    log("PACKAGE_SAVED scanId=" + scanId + " imageSha256=" + sha + " ms=" + durationMs);
                 });
             } catch (Exception e) {
                 final String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
@@ -1003,139 +1507,182 @@ public class MainActivity extends Activity {
                         return;
                     }
                     ocrBusy = false;
-                    updateActionStates();
-                    resultView.setText("OCR finished, but the package could not be saved. Nothing was queued.");
-                    setStatusColored("Saving OCR package failed: " + msg + " Nothing was saved - try again.", ERR);
+                    updateUiState();
+                    notice("The invoice was read, but it could not be saved on this phone. Try again.", ERR);
+                    activity("Could not save the read invoice — try again.");
                     log("OCR_SAVE_FAIL " + msg);
                 });
             }
         });
     }
 
-    private String buildResultText(OcrEngine.Page page, String scanId, String capturedAt, int rot, int jpegBytes, long jsonBytes, String sha) {
+    /** Plain numbered row list for the optional "See what was read" area. */
+    private String buildRowsText(OcrEngine.Page page) {
         StringBuilder sb = new StringBuilder();
-        sb.append("Scan ID: ").append(scanId).append('\n');
-        sb.append("Captured (UTC): ").append(capturedAt).append('\n');
-        sb.append("Image: ").append(page.width).append(" x ").append(page.height).append(" JPEG, ")
-                .append(Math.round(jpegBytes / 1024.0)).append(" KB, rotation ").append(rot).append(" deg, sha256 ")
-                .append(shortId(sha)).append("...\n");
-        sb.append("Package: ").append(Math.round(jsonBytes / 1024.0)).append(" KB (imageBase64 embedded)\n");
-        sb.append("OCR: ").append(page.textBlocks.size()).append(" ML Kit blocks / ").append(page.blocks.size())
-                .append(" lines / ").append(page.elementCount()).append(" elements / ").append(page.rows.size()).append(" row candidates\n\n");
-        sb.append("Row candidates (y-centre clustering, cells left-to-right). Review before posting:\n");
         int shown = Math.min(page.rows.size(), MAX_ROWS_SHOWN);
         for (int i = 0; i < shown; i++) {
             OcrEngine.Row r = page.rows.get(i);
             sb.append(String.format(Locale.US, "%2d. %s", r.index + 1, r.text)).append('\n');
         }
         if (page.rows.size() > shown) {
-            sb.append("... ").append(page.rows.size() - shown).append(" more rows are in the package JSON.\n");
+            sb.append("… ").append(page.rows.size() - shown).append(" more rows are in the invoice file.\n");
         }
-        sb.append("\nNo fields are auto-posted. The PC parses the positioned blocks and reviews rows before creating a purchase draft.");
+        sb.append("\nThese are the lines the phone read. Office staff check them on the store computer.");
         return sb.toString();
     }
 
     private static byte[] encodeJpeg(Bitmap bmp) {
         Bitmap current = bmp;
-        try {
-            for (int q : new int[]{84, 76, 68, 60}) {
-                ByteArrayOutputStream out = new ByteArrayOutputStream();
-                if (!current.compress(Bitmap.CompressFormat.JPEG, q, out)) {
-                    continue;
-                }
-                byte[] data = out.toByteArray();
-                if (data.length <= MAX_JPEG_BYTES) {
-                    return data;
-                }
-            }
-            // Last resort: downscale once and retry.
-            int w = Math.max(1, Math.round(current.getWidth() * 0.75f));
-            int h = Math.max(1, Math.round(current.getHeight() * 0.75f));
-            Bitmap smaller = Bitmap.createScaledBitmap(current, w, h, true);
+        for (int q : new int[]{84, 76, 68, 60}) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
-            if (smaller.compress(Bitmap.CompressFormat.JPEG, 70, out)) {
-                byte[] data = out.toByteArray();
-                if (data.length <= MAX_JPEG_BYTES) {
-                    return data;
-                }
+            if (!current.compress(Bitmap.CompressFormat.JPEG, q, out)) {
+                continue;
             }
-            return null;
-        } finally {
-            // current is owned by the activity; nothing to recycle here.
+            byte[] data = out.toByteArray();
+            if (data.length <= MAX_JPEG_BYTES) {
+                return data;
+            }
         }
+        // Last resort: downscale once and retry.
+        int w = Math.max(1, Math.round(current.getWidth() * 0.75f));
+        int h = Math.max(1, Math.round(current.getHeight() * 0.75f));
+        Bitmap smaller = Bitmap.createScaledBitmap(current, w, h, true);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        if (smaller.compress(Bitmap.CompressFormat.JPEG, 70, out)) {
+            byte[] data = out.toByteArray();
+            if (data.length <= MAX_JPEG_BYTES) {
+                return data;
+            }
+        }
+        return null;
     }
 
-    // ================================================================== export
+    // ================================================================== USB / local file fallback
 
-    private void savePendingExports() {
+    private void startUsbSave() {
         if (ocrBusy || uploadBusy) {
             return;
         }
-        setStatus("Writing export files to app storage...");
-        log("EXPORT_BEGIN");
+        usbQueue.clear();
+        for (ScanStore.PendingItem it : pendingItems) {
+            usbQueue.add(it.scanId);
+        }
+        if (usbQueue.isEmpty() && lastPackageJson != null && lastScanId != null) {
+            usbQueue.add(lastScanId);
+        }
+        if (usbQueue.isEmpty()) {
+            notice("Read an invoice first — then you can save a copy for USB.", WARN);
+            setUsbStatus("Read an invoice first — then you can save a copy for USB.", WARN);
+            return;
+        }
+        usbIndex = 0;
+        usbSavedCount = 0;
+        setUsbStatus("", ACCENT);
+        launchUsbPicker();
+    }
+
+    private void launchUsbPicker() {
+        if (usbIndex >= usbQueue.size()) {
+            notice(ScannerStates.savedForUsb(usbSavedCount), OK);
+            setUsbStatus(ScannerStates.savedForUsb(usbSavedCount), OK);
+            activity("Saved " + usbSavedCount + (usbSavedCount == 1 ? " invoice file" : " invoice files") + " for USB.");
+            log("USB_SAVE_DONE count=" + usbSavedCount);
+            usbQueue.clear();
+            usbSavedCount = 0;
+            return;
+        }
+        final String scanId = usbQueue.get(usbIndex);
+        String when = new SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(new Date());
+        String title = "invoice-" + when + "-" + shortId(scanId) + ".json";
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("application/json");
+        i.putExtra(Intent.EXTRA_TITLE, title);
+        try {
+            startActivityForResult(i, REQ_SAVE_USB);
+        } catch (ActivityNotFoundException e) {
+            notice("No file picker is available on this phone. Use “Save copies on this phone” instead.", WARN);
+            setUsbStatus("No file picker is available on this phone. Use “Save copies on this phone” instead.", WARN);
+            usbQueue.clear();
+        }
+    }
+
+    private void writeUsbFile(final Uri uri) {
+        final String scanId = usbQueue.get(usbIndex);
+        final String name = "invoice-" + new SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(new Date()) + "-" + shortId(scanId) + ".json";
+        log("USB_SAVE_BEGIN " + name);
         io.execute(() -> {
             try {
-                final ScanStore.ExportResult r = store.exportPending();
-                main.post(() -> {
-                    updateActionStates();
-                    if (r.count == 0) {
-                        setStatusColored("No pending scans to export. Run OCR first - every OCR result is saved to the pending queue.", WARN);
-                        log("EXPORT_EMPTY dir=" + r.directory);
-                    } else {
-                        setStatusColored("Saved " + r.count + " package(s) + JPEG(s) to:\n" + r.directory
-                                + "\nCopy the scan-*.json files to the PC and import them there (USB/file fallback).", OK);
-                        log("EXPORT_OK count=" + r.count + " dir=" + r.directory);
+                String json;
+                if (lastScanId != null && lastScanId.equals(scanId) && lastPackageJson != null && !pendingContains(scanId)) {
+                    json = lastPackageJson;
+                } else {
+                    json = store.readPendingPackage(scanId);
+                }
+                try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                    if (out == null) {
+                        throw new IOException("could not open the chosen location");
                     }
+                    out.write(json.getBytes(StandardCharsets.UTF_8));
+                    out.flush();
+                }
+                main.post(() -> {
+                    usbSavedCount++;
+                    log("USB_SAVE_OK " + name + " bytes=" + json.length());
+                    usbIndex++;
+                    launchUsbPicker();
                 });
             } catch (Exception e) {
                 final String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
                 main.post(() -> {
-                    setStatusColored("Export failed: " + msg, ERR);
-                    log("EXPORT_FAIL " + msg);
+                    notice("Couldn’t save the invoice file. Try again, or use “Save copies on this phone”.", ERR);
+                    setUsbStatus("Couldn’t save the invoice file. Try again, or use “Save copies on this phone”.", ERR);
+                    activity("Couldn’t save the invoice file for USB.");
+                    log("USB_SAVE_FAIL " + msg);
+                    usbQueue.clear();
+                    usbSavedCount = 0;
                 });
             }
         });
     }
 
-    private void exportLastViaPicker() {
-        if (lastPackageJson == null || lastScanId == null) {
-            setStatusColored("Run OCR first, then export the package.", WARN);
-            return;
+    private boolean pendingContains(String scanId) {
+        for (ScanStore.PendingItem it : pendingItems) {
+            if (it.scanId.equals(scanId)) {
+                return true;
+            }
         }
-        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-        i.addCategory(Intent.CATEGORY_OPENABLE);
-        i.setType("application/json");
-        i.putExtra(Intent.EXTRA_TITLE, "scan-" + lastScanId + ".json");
-        try {
-            startActivityForResult(i, REQ_EXPORT_PACKAGE);
-        } catch (ActivityNotFoundException e) {
-            setStatusColored("No system file picker available. Use 'Save export files (pending)' instead.", WARN);
-        }
+        return false;
     }
 
-    private void writeExportToUri(final Uri uri) {
-        final String json = lastPackageJson;
-        final String scanId = lastScanId;
-        if (json == null || scanId == null) {
+    /** Write copies of all unsent invoices into the app's exports folder (no picker needed). */
+    private void saveCopiesOnPhone() {
+        if (ocrBusy || uploadBusy) {
             return;
         }
-        final String name = "scan-" + scanId + ".json";
-        log("EXPORT_SAVE_BEGIN " + name);
+        notice("Saving copies on this phone…", ACCENT);
+        log("EXPORT_BEGIN");
         io.execute(() -> {
-            try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
-                if (out == null) {
-                    throw new IOException("could not open the chosen location");
-                }
-                out.write(json.getBytes(StandardCharsets.UTF_8));
-                out.flush();
+            try {
+                final ScanStore.ExportResult r = store.exportPending();
                 main.post(() -> {
-                    setStatusColored("Exported " + name + " to the chosen location. Import that JSON on the PC (USB/file fallback).", OK);
-                    log("EXPORT_SAVED " + name + " bytes=" + json.length());
+                    if (r.count == 0) {
+                        notice("Read an invoice first — there is nothing to save yet.", WARN);
+                        setUsbStatus("Read an invoice first — there is nothing to save yet.", WARN);
+                        log("EXPORT_EMPTY dir=" + r.directory);
+                    } else {
+                        notice(ScannerStates.savedOnPhone(r.count), OK);
+                        setUsbStatus(ScannerStates.savedOnPhone(r.count), OK);
+                        activity("Saved " + r.count + (r.count == 1 ? " copy" : " copies") + " on this phone.");
+                        log("EXPORT_OK count=" + r.count + " dir=" + r.directory);
+                    }
+                    updateUiState();
                 });
             } catch (Exception e) {
                 final String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
                 main.post(() -> {
-                    setStatusColored("Export failed: " + msg, ERR);
+                    notice("Couldn’t save copies on this phone. Try “Save invoice for USB” instead.", ERR);
+                    setUsbStatus("Couldn’t save copies on this phone. Try “Save invoice for USB” instead.", ERR);
                     log("EXPORT_FAIL " + msg);
                 });
             }
@@ -1144,17 +1691,6 @@ public class MainActivity extends Activity {
 
     // ================================================================== pairing
 
-    private void refreshPairUi() {
-        if (store.isPaired()) {
-            pairStatusView.setText("Paired with " + store.getHostUrl() + "\nDevice: " + store.getDeviceName()
-                    + " (id " + shortId(store.getDeviceId()) + "...). Pending scans can be uploaded.");
-            pairStatusView.setTextColor(OK);
-        } else {
-            pairStatusView.setText("Not paired. Enter the PC address and an 8-character pairing code, then tap Pair device.");
-            pairStatusView.setTextColor(MUTED);
-        }
-    }
-
     private void pairDevice() {
         if (pairBusy || uploadBusy || ocrBusy) {
             return;
@@ -1162,7 +1698,7 @@ public class MainActivity extends Activity {
         final String rawHost = hostInput.getText().toString();
         final String code = codeInput.getText().toString().trim().toUpperCase(Locale.ROOT);
         if (code.isEmpty()) {
-            setPairStatus("Enter the 8-character pairing code shown on the PC.", WARN);
+            setPairStatus("Type the 8-character code shown on the store computer.", WARN);
             return;
         }
         final String base;
@@ -1177,23 +1713,29 @@ public class MainActivity extends Activity {
         store.setHostUrl(base);
         final String deviceName = "Pharmacy Scanner (" + Build.MODEL + ")";
         pairBusy = true;
-        pairBtn.setText("Pairing...");
-        updateActionStates();
-        setPairStatus("Pairing with " + base + " ...", ACCENT);
+        setPairStatus("Pairing with the store computer…", ACCENT);
+        updateUiState();
         log("PAIR_BEGIN host=" + base + " device=" + deviceName);
         io.execute(() -> {
             try {
                 final HostClient.Pairing p = HostClient.pair(base, code, deviceName);
                 final String dname = p.deviceName == null || p.deviceName.isEmpty() ? deviceName : p.deviceName;
-                store.savePairing(base, p.deviceId, p.token, dname);
+                String shop = p.storeName == null ? "" : p.storeName;
+                if (shop.isEmpty()) {
+                    // The pair response does not guarantee a shop name; the public setup
+                    // status on the store computer carries it (best effort, no login).
+                    shop = HostClient.fetchStoreName(base);
+                }
+                store.savePairing(base, p.deviceId, p.token, dname, shop);
+                final String shopFinal = shop;
                 main.post(() -> {
                     pairBusy = false;
-                    pairBtn.setText("Pair device");
                     codeInput.setText("");
-                    refreshPairUi();
-                    updateActionStates();
-                    setPairStatus("Paired with " + base + " as \"" + dname + "\". The pairing code was single-use; the device token is stored app-privately.", OK);
-                    log("PAIR_OK deviceId=" + shortId(p.deviceId) + " host=" + base);
+                    setPairStatus("", ACCENT);
+                    updateUiState();
+                    notice("Connected to the store computer. This phone is paired as “" + dname + "”.", OK);
+                    activity("Connected to the store computer.");
+                    log("PAIR_OK deviceId=" + shortId(p.deviceId) + " host=" + base + " shop=" + (shopFinal.isEmpty() ? "?" : shopFinal));
                 });
             } catch (HostClient.HostException e) {
                 final String emsg = e.getMessage();
@@ -1201,38 +1743,44 @@ public class MainActivity extends Activity {
                 final int status = e.httpStatus;
                 main.post(() -> {
                     pairBusy = false;
-                    pairBtn.setText("Pair device");
-                    refreshPairUi();
-                    updateActionStates();
+                    updateUiState();
                     setPairStatus(emsg, ERR);
+                    activity("Couldn’t connect: " + emsg);
                     log("PAIR_FAIL code=" + ecode + " http=" + status);
                 });
             } catch (IOException e) {
                 final String emsg = HostClient.friendlyNetworkError(e);
                 main.post(() -> {
                     pairBusy = false;
-                    pairBtn.setText("Pair device");
-                    refreshPairUi();
-                    updateActionStates();
+                    updateUiState();
                     setPairStatus(emsg, ERR);
+                    activity("Couldn’t connect to the store computer — check the Wi-Fi or hotspot.");
                     log("PAIR_FAIL network");
                 });
             }
         });
     }
 
-    private void forgetPairing() {
+    private void confirmForgetPairing() {
         if (uploadBusy) {
             return;
         }
-        store.clearPairing();
-        refreshPairUi();
-        updateActionStates();
-        setPairStatus("Pairing forgotten. Pending scans are kept and can be uploaded after pairing again.", ACCENT);
-        log("PAIR_FORGOTTEN");
+        new AlertDialog.Builder(this)
+                .setTitle("Forget this computer?")
+                .setMessage("This phone will stop sending invoices to the store computer. Invoices already saved on this phone stay here, and you can pair again with a new code.")
+                .setPositiveButton("Forget pairing", (dialog, which) -> {
+                    store.clearPairing();
+                    setPairStatus("", ACCENT);
+                    updateUiState();
+                    notice("Pairing forgotten. Invoices on this phone are kept.", ACCENT);
+                    activity("Pairing forgotten — invoices on this phone are kept.");
+                    log("PAIR_FORGOTTEN");
+                })
+                .setNegativeButton("Keep pairing", null)
+                .show();
     }
 
-    // ================================================================== pending queue / upload
+    // ================================================================== pending queue / send
 
     private void refreshPending() {
         if (io == null || io.isShutdown()) {
@@ -1240,47 +1788,32 @@ public class MainActivity extends Activity {
         }
         io.execute(() -> {
             final List<ScanStore.PendingItem> items = store.listPending();
-            main.post(() -> renderPending(items));
+            final List<ScanStore.RecentAck> acks = store.listRecentAcknowledged(3);
+            main.post(() -> {
+                pendingItems.clear();
+                pendingItems.addAll(items);
+                recentAcks.clear();
+                recentAcks.addAll(acks);
+                updateUiState();
+            });
         });
-    }
-
-    private void renderPending(List<ScanStore.PendingItem> items) {
-        pendingItems.clear();
-        pendingItems.addAll(items);
-        if (items.isEmpty()) {
-            pendingView.setText("No pending scans. Every successful OCR is saved here automatically.");
-            pendingView.setTextColor(MUTED);
-        } else {
-            StringBuilder sb = new StringBuilder();
-            sb.append("Pending scans (").append(items.size()).append("):");
-            for (ScanStore.PendingItem it : items) {
-                sb.append("\n- ").append(shortId(it.scanId)).append("  ").append(shortTime(it.capturedAt))
-                        .append("  -  ").append(it.status).append(", attempts ").append(it.attempts)
-                        .append(", ").append(Math.max(1, it.sizeBytes / 1024)).append(" KB");
-                if (it.lastError != null && !it.lastError.isEmpty()) {
-                    sb.append("\n    last error: ").append(it.lastError);
-                }
-            }
-            pendingView.setText(sb.toString());
-            pendingView.setTextColor(INK);
-        }
-        updateActionStates();
     }
 
     private void confirmClearPending() {
         if (pendingItems.isEmpty()) {
-            setStatusColored("No pending scans to clear.", ACCENT);
+            notice("There are no unsent invoices to delete.", ACCENT);
             return;
         }
         new AlertDialog.Builder(this)
-                .setTitle("Clear pending scans?")
-                .setMessage("Delete all " + pendingItems.size() + " pending scan packages from this phone? Scans already acknowledged on the PC are not affected. Export first if you need a copy. This cannot be undone.")
-                .setPositiveButton("Delete pending", (dialog, which) -> {
+                .setTitle("Delete unsent invoices?")
+                .setMessage("Delete all " + pendingItems.size() + " unsent invoice(s) from this phone? Invoices already received by the store computer are not affected. Save a copy for USB first if you need one. This cannot be undone.")
+                .setPositiveButton("Delete unsent", (dialog, which) -> {
                     io.execute(() -> {
                         store.clearPending();
                         main.post(() -> {
                             refreshPending();
-                            setStatusColored("Pending queue cleared. Acknowledged scans on the PC were not affected.", ACCENT);
+                            notice("Unsent invoices deleted from this phone.", ACCENT);
+                            activity("Deleted unsent invoices from this phone.");
                             log("PENDING_CLEARED");
                         });
                     });
@@ -1294,7 +1827,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (!store.isPaired()) {
-            setStatusColored("Not paired. Enter the PC address + pairing code and tap Pair device first. Scans stay pending offline.", WARN);
+            notice("Pair the store computer before sending. Your invoice stays saved on this phone.", WARN);
             return;
         }
         final String base = store.getHostUrl();
@@ -1302,26 +1835,27 @@ public class MainActivity extends Activity {
         final String deviceId = store.getDeviceId();
         final String deviceName = store.getDeviceName();
         if (base.isEmpty() || token.isEmpty()) {
-            setStatusColored("Pairing is incomplete. Tap Forget pairing and pair again with a new code.", WARN);
+            notice("Pairing is incomplete. Tap “Forget this computer” and pair again with a new code.", WARN);
             return;
         }
         uploadBusy = true;
-        updateActionStates();
-        setStatusColored("Uploading pending scans to " + base + " ...", ACCENT);
+        updateUiState();
+        notice("Sending invoice to the store computer…", ACCENT);
         log("UPLOAD_BEGIN host=" + base);
         io.execute(() -> {
             final List<ScanStore.PendingItem> items = store.listPending();
             if (items.isEmpty()) {
                 main.post(() -> {
                     uploadBusy = false;
-                    updateActionStates();
-                    setStatusColored("No pending scans to upload.", ACCENT);
+                    updateUiState();
+                    notice("Nothing waiting to send.", ACCENT);
                 });
                 return;
             }
             int ok = 0;
             int failed = 0;
             boolean stopped = false;
+            boolean authCleared = false;
             String stopReason = null;
             for (final ScanStore.PendingItem item : items) {
                 final String sid = item.scanId;
@@ -1349,28 +1883,17 @@ public class MainActivity extends Activity {
                     ok++;
                     final String status = r.status;
                     final boolean dup = r.duplicate;
-                    main.post(() -> {
-                        log("UPLOAD_OK " + sid + " status=" + status + (dup ? " duplicate=true" : ""));
-                        refreshPending();
-                    });
+                    main.post(() -> log("UPLOAD_OK " + sid + " status=" + status + (dup ? " duplicate=true" : "")));
                 } catch (HostClient.HostException e) {
                     failed++;
                     final String emsg = e.getMessage();
                     final boolean unauth = e.unauthorized;
                     store.updatePendingState(sid, item.attempts + 1, emsg, unauth ? "auth" : "failed");
-                    main.post(() -> {
-                        log("UPLOAD_FAIL " + sid + " code=" + e.code + " http=" + e.httpStatus + " " + emsg);
-                        if (unauth) {
-                            log("PAIRING_CLEARED token_rejected pending_kept=true");
-                        }
-                    });
+                    main.post(() -> log("UPLOAD_FAIL " + sid + " code=" + e.code + " http=" + e.httpStatus + " " + emsg));
                     if (unauth) {
                         // Token rejected/revoked: clear pairing once, keep every scan pending.
                         store.clearPairing();
-                        main.post(() -> {
-                            refreshPairUi();
-                            updateActionStates();
-                        });
+                        authCleared = true;
                         stopped = true;
                         stopReason = emsg;
                         break;
@@ -1385,7 +1908,7 @@ public class MainActivity extends Activity {
                     break;
                 } catch (Exception e) {
                     failed++;
-                    final String emsg = "Could not read pending scan: " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+                    final String emsg = "Could not read the invoice saved on this phone: " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
                     store.updatePendingState(sid, item.attempts + 1, emsg, "failed");
                     main.post(() -> log("UPLOAD_FAIL " + sid + " " + emsg));
                 }
@@ -1393,22 +1916,32 @@ public class MainActivity extends Activity {
             final int okFinal = ok;
             final int failedFinal = failed;
             final boolean stoppedFinal = stopped;
+            final boolean authFinal = authCleared;
             final String reasonFinal = stopReason;
             main.post(() -> {
                 uploadBusy = false;
                 refreshPending();
-                refreshPairUi();
-                updateActionStates();
-                String msg = "Upload finished: " + okFinal + " acknowledged, " + failedFinal + " failed and kept pending.";
-                if (stoppedFinal && reasonFinal != null) {
-                    msg += " Stopped early: " + reasonFinal;
-                } else if (failedFinal > 0) {
-                    msg += " Retry when the PC/package issue is fixed.";
+                updateUiState();
+                String msg;
+                if (okFinal > 0 && failedFinal == 0) {
+                    notice("Sent — received for desktop review. Office staff will verify the rows before anything is posted.", OK);
+                    activity(okFinal == 1 ? "Invoice sent — received for desktop review." : okFinal + " invoices sent — received for desktop review.");
+                } else if (okFinal > 0) {
+                    notice("Sent " + okFinal + "; " + failedFinal + " still saved on this phone. Try again to send the rest.", WARN);
+                    activity("Sent " + okFinal + " invoice(s); " + failedFinal + " kept on this phone.");
+                } else if (authFinal) {
+                    notice(reasonFinal == null ? "The store computer didn’t accept this phone. Pair again with a new code — the invoice is still saved on this phone." : reasonFinal, WARN);
+                    if (authFinal) {
+                        activity("Pairing ended — pair again with a new code to send. Invoice kept on this phone.");
+                    }
+                } else if (stoppedFinal) {
+                    notice("Couldn’t send — the invoice is still saved on this phone. Check the Wi-Fi or hotspot and that Pharmacy POC is open, then try again.", WARN);
+                    activity("Couldn’t send — invoice kept on this phone.");
                 } else {
-                    msg += " Acknowledged scans were removed from the pending queue.";
+                    notice("Couldn’t send. The invoice is still saved on this phone — try again or save a copy for USB.", WARN);
+                    activity("Couldn’t send — invoice kept on this phone.");
                 }
-                setStatusColored(msg, failedFinal == 0 ? OK : WARN);
-                log("UPLOAD_DONE ok=" + okFinal + " failed=" + failedFinal + (stoppedFinal ? " stoppedEarly=true" : ""));
+                log("UPLOAD_DONE ok=" + okFinal + " failed=" + failedFinal + (stoppedFinal ? " stoppedEarly=true" : "") + (authFinal ? " authCleared=true" : ""));
             });
         });
     }
@@ -1423,20 +1956,25 @@ public class MainActivity extends Activity {
                 log("PICK_RESULT ok=true");
                 loadUri(data.getData(), "picked photo");
             } else {
-                setStatus("Photo selection cancelled.");
+                notice("Photo selection cancelled.", ACCENT);
             }
         } else if (requestCode == REQ_CAPTURE_IMAGE) {
             if (resultCode == RESULT_OK && cameraFile != null && cameraFile.length() > 0) {
                 log("CAMERA_RESULT ok=true bytes=" + cameraFile.length());
+                cameraDenied = false;
                 loadUri(Uri.fromFile(cameraFile), "camera photo");
             } else {
-                setStatus("Camera capture cancelled - no image loaded.");
+                notice("Camera cancelled — no photo was added.", ACCENT);
             }
-        } else if (requestCode == REQ_EXPORT_PACKAGE) {
+        } else if (requestCode == REQ_SAVE_USB) {
             if (resultCode == RESULT_OK && data != null && data.getData() != null) {
-                writeExportToUri(data.getData());
+                writeUsbFile(data.getData());
             } else {
-                setStatus("Export cancelled - nothing was saved to the chosen location.");
+                usbQueue.clear();
+                usbSavedCount = 0;
+                notice("Saving for USB cancelled. The invoice is still saved on this phone.", WARN);
+                setUsbStatus("Saving for USB cancelled. The invoice is still saved on this phone.", WARN);
+                log("USB_SAVE_CANCELLED");
             }
         }
     }
