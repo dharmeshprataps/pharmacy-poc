@@ -1115,9 +1115,108 @@ CREATE TRIGGER print_events_no_delete BEFORE DELETE ON print_events
 BEGIN SELECT RAISE(ABORT, 'print_events is append-only'); END;
 `
 
+const v5 = `
+-- v5: FIN-01 follow-up — owner acknowledgement of closed-shift cash variance and
+-- linked, authorized post-close corrections.
+--
+-- Closed shift rows stay immutable (v3 trigger shifts_closed_no_update). A
+-- variance acknowledgement is a separate append-only row: who acknowledged,
+-- when, and why. A post-close correction is also a separate append-only row
+-- linked to the closed original shift. A cash correction posts its cash
+-- movement to a CURRENT OPEN effect shift (the current drawer) and never edits
+-- the closed shift's expected/counted/variance snapshot; a ledger correction
+-- posts a signed ledger entry for a customer/supplier. Both carry a reason and
+-- a reference, an audit event, and an operator. Corrections are append-only:
+-- a mistake is reversed with another linked correction, never edited/deleted.
+
+CREATE TABLE shift_variance_acknowledgements (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  shift_id TEXT NOT NULL UNIQUE REFERENCES shifts(id) ON DELETE RESTRICT,
+  acknowledged_by TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+  acknowledged_at TEXT NOT NULL,
+  note TEXT NOT NULL CHECK (length(trim(note)) > 0),
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_shift_variance_ack_store ON shift_variance_acknowledgements(store_id, shift_id);
+
+-- An acknowledgement is only meaningful for a CLOSED shift whose persisted
+-- variance is non-zero (a balanced drawer needs no acknowledgement).
+CREATE TRIGGER shift_variance_ack_requires_variance
+BEFORE INSERT ON shift_variance_acknowledgements
+WHEN NOT EXISTS (
+  SELECT 1 FROM shifts
+  WHERE id = NEW.shift_id AND store_id = NEW.store_id AND status = 'closed' AND COALESCE(variance_paise, 0) <> 0
+)
+BEGIN
+  SELECT RAISE(ABORT, 'VARIANCE_ACK_NOT_REQUIRED: acknowledgement requires a closed shift with a non-zero variance');
+END;
+CREATE TRIGGER shift_variance_ack_no_update BEFORE UPDATE ON shift_variance_acknowledgements
+BEGIN SELECT RAISE(ABORT, 'shift_variance_acknowledgements is append-only'); END;
+CREATE TRIGGER shift_variance_ack_no_delete BEFORE DELETE ON shift_variance_acknowledgements
+BEGIN SELECT RAISE(ABORT, 'shift_variance_acknowledgements is append-only'); END;
+
+CREATE TABLE shift_corrections (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  correction_no TEXT NOT NULL,
+  original_shift_id TEXT NOT NULL REFERENCES shifts(id) ON DELETE RESTRICT,
+  kind TEXT NOT NULL CHECK (kind IN ('cash','ledger')),
+  amount_paise INTEGER NOT NULL CHECK (amount_paise <> 0),
+  reason TEXT NOT NULL CHECK (length(trim(reason)) > 0),
+  reference TEXT NOT NULL CHECK (length(trim(reference)) > 0),
+  effect_shift_id TEXT REFERENCES shifts(id) ON DELETE RESTRICT,
+  cash_movement_id TEXT REFERENCES cash_movements(id) ON DELETE RESTRICT,
+  ledger_entry_id TEXT REFERENCES ledger_entries(id) ON DELETE RESTRICT,
+  party_type TEXT CHECK (party_type IN ('customer','supplier')),
+  party_id TEXT,
+  created_by TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+  created_at TEXT NOT NULL,
+  UNIQUE (store_id, correction_no)
+);
+CREATE INDEX idx_shift_corrections_original ON shift_corrections(store_id, original_shift_id);
+CREATE INDEX idx_shift_corrections_effect ON shift_corrections(store_id, effect_shift_id);
+CREATE INDEX idx_shift_corrections_ledger ON shift_corrections(store_id, ledger_entry_id);
+
+-- A post-close correction must target a CLOSED original shift in the same store.
+CREATE TRIGGER shift_corrections_original_closed
+BEFORE INSERT ON shift_corrections
+WHEN NOT EXISTS (SELECT 1 FROM shifts WHERE id = NEW.original_shift_id AND store_id = NEW.store_id AND status = 'closed')
+BEGIN
+  SELECT RAISE(ABORT, 'ORIGINAL_SHIFT_NOT_CLOSED: post-close corrections require a closed original shift');
+END;
+
+-- A cash correction must post its cash movement to an OPEN effect shift (the current drawer).
+CREATE TRIGGER shift_corrections_cash_effect
+BEFORE INSERT ON shift_corrections
+WHEN NEW.kind = 'cash' AND (
+  NEW.effect_shift_id IS NULL OR NEW.cash_movement_id IS NULL OR NEW.ledger_entry_id IS NOT NULL OR NEW.party_type IS NOT NULL OR NEW.party_id IS NOT NULL
+  OR NOT EXISTS (SELECT 1 FROM shifts WHERE id = NEW.effect_shift_id AND store_id = NEW.store_id AND status = 'open')
+)
+BEGIN
+  SELECT RAISE(ABORT, 'NO_OPEN_SHIFT: a cash correction must post to an open effect shift and carry its cash movement');
+END;
+
+-- A ledger correction carries a party and its ledger entry, and no cash/shift effect.
+CREATE TRIGGER shift_corrections_ledger_party
+BEFORE INSERT ON shift_corrections
+WHEN NEW.kind = 'ledger' AND (
+  NEW.party_type IS NULL OR NEW.party_id IS NULL OR NEW.ledger_entry_id IS NULL OR NEW.effect_shift_id IS NOT NULL OR NEW.cash_movement_id IS NOT NULL
+)
+BEGIN
+  SELECT RAISE(ABORT, 'INVALID_CORRECTION: a ledger correction requires a party and its ledger entry and no cash effect');
+END;
+
+CREATE TRIGGER shift_corrections_no_update BEFORE UPDATE ON shift_corrections
+BEGIN SELECT RAISE(ABORT, 'shift_corrections is append-only'); END;
+CREATE TRIGGER shift_corrections_no_delete BEFORE DELETE ON shift_corrections
+BEGIN SELECT RAISE(ABORT, 'shift_corrections is append-only'); END;
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'initial_schema', sql: v1 },
   { version: 2, name: 'ledger_non_negative_and_single_open_shift', sql: v2 },
   { version: 3, name: 'closed_shift_and_open_shift_guards', sql: v3 },
   { version: 4, name: 'print_events_append_only', sql: v4 },
+  { version: 5, name: 'shift_variance_acknowledgement_and_corrections', sql: v5 },
 ]
