@@ -1,0 +1,245 @@
+/**
+ * OCR + device pairing routes (PUR-10..12 host side).
+ *
+ *   POST   /api/devices/pairing         auth + device.manage + CSRF  -> short-lived pairing code
+ *   POST   /api/devices/pair            public, CSRF-exempt           -> { deviceId, token } once
+ *   GET    /api/devices                 auth + device.manage
+ *   POST   /api/devices/:id/revoke      auth + device.manage + CSRF
+ *   POST   /api/ocr/scans               device Bearer token (CSRF-exempt) OR ocr.review session (CSRF required)
+ *   POST   /api/ocr/import              auth session + CSRF (USB/local file; same validator)
+ *   GET    /api/ocr/scans               auth + ocr.review/purchase.read
+ *   GET    /api/ocr/scans/:id           auth + ocr.review/purchase.read
+ *   POST   /api/ocr/scans/:id/create-draft  auth + purchase.manage + CSRF
+ */
+import { Router, type NextFunction, type Request, type Response } from 'express'
+import { z } from 'zod'
+import { ctxOf, param, parse, queryString, route, writeRoute } from './helpers'
+import { requireAuth } from '../auth'
+import { unauthorized } from '../../shared/errors'
+import type { Db } from '../db'
+import {
+  contextForDevice,
+  createDraftFromScan,
+  createPairingChallenge,
+  getScan,
+  intakeScan,
+  listDevices,
+  listScans,
+  pairDevice,
+  requireDeviceByToken,
+  revokeDevice,
+  type CreateDraftFromScanOverrides,
+  type IntakeScanOptions,
+  type OcrScanPayloadInput,
+  type ScanListQuery,
+} from '../services/ocr'
+
+export interface OcrRouterOptions {
+  db: Db
+  now: () => Date
+  dataDir: string
+}
+
+const BboxSchema = z.object({
+  x: z.number().finite(),
+  y: z.number().finite(),
+  w: z.number().finite().nonnegative(),
+  h: z.number().finite().nonnegative(),
+})
+
+const BlockSchema = z
+  .object({
+    text: z.string().min(1).max(2000),
+    bbox: BboxSchema,
+    confidence: z.number().finite().optional(),
+    angle: z.number().finite().optional(),
+  })
+  .passthrough()
+
+const PageSchema = z
+  .object({
+    pageNumber: z.number().finite().optional(),
+    width: z.number().finite().positive().optional(),
+    height: z.number().finite().positive().optional(),
+    blocks: z.array(BlockSchema).max(5000).optional(),
+  })
+  .passthrough()
+
+const LineSchema = z
+  .object({
+    text: z.string().min(1).max(2000),
+    bbox: BboxSchema.optional(),
+    confidence: z.number().finite().optional(),
+    x: z.number().finite().optional(),
+    y: z.number().finite().optional(),
+    w: z.number().finite().nonnegative().optional(),
+    h: z.number().finite().nonnegative().optional(),
+  })
+  .passthrough()
+
+/** Scan package schema shared by device/LAN intake and USB import. Extra
+ * Android fields (textBlocks, rows, quality, device, schemaVersion) pass
+ * through untouched and are ignored by the parser. */
+const ScanSchema = z
+  .object({
+    schemaVersion: z.number().int().optional(),
+    scanId: z.string().min(6).max(100),
+    capturedAt: z.string().max(40).nullable().optional(),
+    supplierGuess: z.string().max(200).nullable().optional(),
+    layoutId: z.string().max(60).nullable().optional(),
+    sourceChannel: z.string().max(20).nullable().optional(),
+    mime: z.string().max(40),
+    imageBase64: z.string().max(20 * 1024 * 1024),
+    imageHash: z.string().max(80).nullable().optional(),
+    imageSha256: z.string().max(80).nullable().optional(),
+    pages: z.array(PageSchema).max(10).optional(),
+    lines: z.array(LineSchema).max(5000).optional(),
+    imageWidth: z.number().finite().positive().optional(),
+    imageHeight: z.number().finite().positive().optional(),
+  })
+  .passthrough()
+  .refine((v) => (Array.isArray(v.pages) && v.pages.length > 0) || (Array.isArray(v.lines) && v.lines.length > 0), {
+    message: 'pages (or lines) with positioned OCR text blocks are required',
+    path: ['pages'],
+  })
+
+const PairSchema = z.object({
+  code: z.string().min(6).max(12),
+  name: z.string().min(1).max(80),
+})
+
+const CreateDraftSchema = z.object({
+  supplierId: z.string().max(80).nullable().optional(),
+  invoiceNo: z.string().max(80).nullable().optional(),
+  invoiceDate: z.string().max(20).nullable().optional(),
+  paymentMode: z.enum(['credit', 'cash']).optional(),
+  declaredTotalPaise: z.number().int().nullable().optional(),
+  shippingPaise: z.number().int().optional(),
+  roundoffPaise: z.number().int().optional(),
+  overrides: z
+    .object({
+      supplierId: z.string().max(80).nullable().optional(),
+      invoiceNo: z.string().max(80).nullable().optional(),
+      invoiceDate: z.string().max(20).nullable().optional(),
+      paymentMode: z.enum(['credit', 'cash']).optional(),
+      declaredTotalPaise: z.number().int().nullable().optional(),
+      shippingPaise: z.number().int().optional(),
+      roundoffPaise: z.number().int().optional(),
+    })
+    .optional(),
+})
+
+export function ocrRouter(options: OcrRouterOptions): Router {
+  const router = Router()
+  const { db, now, dataDir } = options
+
+  // ---- device pairing -----------------------------------------------------
+  router.post(
+    '/devices/pairing',
+    requireAuth,
+    writeRoute((req) => createPairingChallenge(ctxOf(req))),
+  )
+
+  router.post(
+    '/devices/pair',
+    route((req) => {
+      const input = parse(PairSchema, req.body ?? {})
+      return pairDevice(db, now(), { code: input.code, name: input.name })
+    }),
+  )
+
+  router.get(
+    '/devices',
+    requireAuth,
+    route((req) => listDevices(ctxOf(req))),
+  )
+
+  router.post(
+    '/devices/:id/revoke',
+    requireAuth,
+    writeRoute((req) => revokeDevice(ctxOf(req), param(req, 'id'))),
+  )
+
+  // ---- scan intake --------------------------------------------------------
+  /**
+   * Device Bearer token (CSRF-exempt, no ambient cookie authority) or an
+   * authenticated ocr.review session (normal CSRF header required).
+   */
+  router.post('/ocr/scans', (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const authHeader = req.header('authorization') ?? ''
+      let ctx
+      let deviceId: string | null = null
+      if (/^Bearer\s+/i.test(authHeader)) {
+        const token = authHeader.replace(/^Bearer\s+/i, '').trim()
+        const device = requireDeviceByToken(db, token)
+        ctx = contextForDevice(db, now, req.requestId ?? '', dataDir, device)
+        deviceId = device.id
+      } else if (req.ctx) {
+        ctx = req.ctx
+      } else {
+        throw unauthorized('Provide a device bearer token or sign in to upload a scan')
+      }
+      const input = parse(ScanSchema, req.body ?? {}) as unknown as OcrScanPayloadInput
+      const intakeOptions: IntakeScanOptions = deviceId ? { deviceId } : { sessionPermissions: ['ocr.review', 'purchase.import'] }
+      return res.json(intakeScan(ctx, input, intakeOptions))
+    } catch (error) {
+      next(error)
+    }
+  })
+
+  /** USB/local-file import: authenticated session + CSRF, same validator and
+   * dedupe as the LAN path, source channel forced to `usb`. The body may be a
+   * bare scan package or `{ package: <scan package> }`. */
+  router.post(
+    '/ocr/import',
+    requireAuth,
+    writeRoute((req) => {
+      const body = (req.body ?? {}) as Record<string, unknown>
+      const payload = body.package && typeof body.package === 'object' ? (body.package as Record<string, unknown>) : body
+      const input = parse(ScanSchema, payload) as unknown as OcrScanPayloadInput
+      return intakeScan(ctxOf(req), input, { forcedChannel: 'usb', sessionPermissions: ['purchase.import'] })
+    }),
+  )
+
+  router.get(
+    '/ocr/scans',
+    requireAuth,
+    route((req) => {
+      const q = req.query as Record<string, unknown>
+      const listQuery: ScanListQuery = {
+        status: queryString(q.status),
+        sourceChannel: queryString(q.sourceChannel),
+        limit: q.limit !== undefined && q.limit !== '' ? Number(Array.isArray(q.limit) ? q.limit[0] : q.limit) : undefined,
+        offset: q.offset !== undefined && q.offset !== '' ? Number(Array.isArray(q.offset) ? q.offset[0] : q.offset) : undefined,
+      }
+      return listScans(ctxOf(req), listQuery)
+    }),
+  )
+
+  router.get(
+    '/ocr/scans/:id',
+    requireAuth,
+    route((req) => getScan(ctxOf(req), param(req, 'id'))),
+  )
+
+  router.post(
+    '/ocr/scans/:id/create-draft',
+    requireAuth,
+    writeRoute((req) => {
+      const body = parse(CreateDraftSchema, req.body ?? {})
+      const overrides: CreateDraftFromScanOverrides = {
+        supplierId: body.overrides?.supplierId ?? body.supplierId ?? null,
+        invoiceNo: body.overrides?.invoiceNo ?? body.invoiceNo ?? null,
+        invoiceDate: body.overrides?.invoiceDate ?? body.invoiceDate ?? null,
+        paymentMode: body.overrides?.paymentMode ?? body.paymentMode,
+        declaredTotalPaise: body.overrides?.declaredTotalPaise !== undefined ? body.overrides.declaredTotalPaise : body.declaredTotalPaise,
+        shippingPaise: body.overrides?.shippingPaise ?? body.shippingPaise,
+        roundoffPaise: body.overrides?.roundoffPaise ?? body.roundoffPaise,
+      }
+      return createDraftFromScan(ctxOf(req), param(req, 'id'), overrides)
+    }),
+  )
+
+  return router
+}

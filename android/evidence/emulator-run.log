@@ -1,0 +1,50 @@
+[22:54:00] STEP reset app data, install (optional), launch
+[22:54:13] STEP enable airplane mode (offline proof) and check WAN unreachable
+[22:54:17] airplane_mode_on=1; ping exit=2; output='connect: Network is unreachable'
+[22:54:17] STEP load synthetic sample invoice and read quality hint
+[22:54:23] screenshot 01-sample-quality.png (246319 bytes)
+[22:54:23] STEP run bundled on-device OCR while offline (airplane mode)
+[22:54:34] screenshot 02-ocr-result.png (255398 bytes)
+[22:54:36] screenshot 03-ocr-rows.png (331454 bytes)
+[22:54:36] STEP verify pending queue contains the scan
+[22:54:44] screenshot 04-pending-queue.png (305563 bytes)
+[22:54:44] STEP save export files (USB/file fallback)
+[22:54:48] pulled /sdcard/Android/data/com.pharmacy.poc.scanner/files/exports -> android/evidence/exports
+[22:54:48] exported files: ['.nomedia', 'README-EXPORT.txt', 'scan-066b6f16-0719-45d1-8aee-481653028511.jpg', 'scan-066b6f16-0719-45d1-8aee-481653028511.json']
+[22:54:49] screenshot 05-export-saved.png (304666 bytes)
+[22:54:49] STEP enable LAN again for pairing/upload
+[22:54:52] STEP pairing error handling: expired, wrong, used codes
+[22:55:18] pairing expired-code: Pairing code has expired (codes are valid for 5 minutes). Generate a new code on the PC.
+[22:55:35] pairing wrong-code: Pairing code is not valid. Check the 8-character code shown on the PC.
+[22:55:50] pairing used-code: That pairing code was already used. Generate a new code on the PC.
+[22:55:50] screenshot 06-pairing-errors.png (291564 bytes)
+[22:55:50] STEP pair with valid single-use code
+[22:56:04] screenshot 07-paired.png (312284 bytes)
+[22:56:04] STEP capture app-private files/pending before upload
+[22:56:04] run-as files/pending: '066b6f16-0719-45d1-8aee-481653028511'
+[22:56:04] STEP upload attempt 1: mock returns 503 -> scan kept pending
+[22:56:11] screenshot 08-upload-failed-kept-pending.png (308095 bytes)
+[22:56:11] STEP retry upload -> host acknowledges, scan removed from pending
+[22:56:17] screenshot 09-upload-acknowledged.png (301772 bytes)
+[22:56:17] mock received scans: ['066b6f16-0719-45d1-8aee-481653028511']
+[22:56:17] STEP revoked-token flow: device auto-revoked after first upload; scan again, upload -> 401, pairing cleared, scan kept
+[22:56:41] second scanId: bae91198-d45c-460d-8ec3-2af320462956
+[22:57:33] pairing cleared: Not paired. Enter the PC address and an 8-character pairing code, then tap Pair device.
+[22:57:33] screenshot 10-revoked-token-kept-pending.png (310234 bytes)
+[22:57:33] STEP re-pair with fresh code from mock and retry scan2
+[22:57:33] new pairing code from mock: J837ZTAA
+[22:57:58] screenshot 11-repaired-upload-acknowledged.png (301902 bytes)
+[22:57:58] mock received scans final: ['066b6f16-0719-45d1-8aee-481653028511', 'bae91198-d45c-460d-8ec3-2af320462956']
+[22:57:58] final pending dir entries: ''
+[22:57:58] STEP cancel-OCR best effort: run OCR then tap Cancel OCR
+[22:58:29] cancel button not captured in time (OCR may have completed already)
+[22:58:29] STEP quality guidance: degraded synthetic test assets via debug-only intent extra
+[22:58:48] screenshot 13-quality-blur.png (239560 bytes)
+[22:58:48] quality guidance for invoice_blur.png: Quality warning - review before relying on OCR:
+[22:59:02] blur OCR status: OCR finished but very little text was found (2 lines). Possible glare/blur or the wrong image - retake and compare before uploading. Saved to the pending queue.
+[22:59:17] screenshot 14-quality-glare.png (268737 bytes)
+[22:59:17] quality guidance for invoice_glare.png: Quality warning - review before relying on OCR:
+[22:59:17] STEP collect logcat and finish
+[22:59:19] logcat saved: logcat-main.txt (11250 bytes)
+[22:59:19] SMOKE PASS
+[22:59:45] screenshot 12-ocr-cancelled.png (229808 bytes)

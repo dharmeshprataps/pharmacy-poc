@@ -1,0 +1,19 @@
+Scan ID: 066b6f16-0719-45d1-8aee-481653028511
+Captured (UTC): 2026-12-22T17:24:26.777Z
+Image: 1140 x 1350 JPEG, 79 KB, rotation 0 deg, sha256 06816aad...
+Package: 125 KB (imageBase64 embedded)
+OCR: 32 ML Kit blocks / 33 lines / 64 elements / 10 row candidates
+
+Row candidates (y-centre clustering, cells left-to-right). Review before posting:
+ 1. SUNRISE PHARMA DISTRIBUTORS
+ 2. GSTIN: 27ABCDE1234F125 Invoice No: INV-2026-0042 | Date: 22-12-2026
+ 3. Supplier: Sunrise Pharma Distributors, Mumbai
+ 4. Buyer: Shree Medical Store, Pune
+ 5. Medicine | Batch | Exp | Qty | Rate | Amount
+ 6. 1 | Paracetamol 500mg | PC-2401 | 08/2027 | 10 | 25.50 | 255.00
+ 7. 2 | Amoxicillin 250mg | AM-1187 | 03/2027 | 5 | 62.00 | 310.00
+ 8. 3 | Cetirizine 10mg | CT-5520 | 11/2026 | 8 | 18.75 | 150.00
+ 9. Total: Rs. 715.00
+10. GST @ 12%: Rs. 85.80 | Grand Total: Rs. 800.80
+
+No fields are auto-posted. The PC parses the positioned blocks and reviews rows before creating a purchase draft.

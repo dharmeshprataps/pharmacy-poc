@@ -1,0 +1,21 @@
+[mock 17:23:59] mock host listening on http://0.0.0.0:18787
+[mock 17:23:59] valid pairing code: PAIR2026 (TTL 300s, single use)
+[mock 17:23:59] expired codes: EXPIRED1
+[mock 17:23:59] used codes: USED0001
+[mock 17:23:59] writing received packages to /tmp/pharmacy-mock
+[mock 17:23:59] will reject the first 1 upload(s) with 503
+[mock 17:23:59] will revoke the device after the first successful upload
+[mock 17:25:15] pair EXPIRED1 -> 410 expired
+[mock 17:25:32] pair WRONG999 -> 400 invalid
+[mock 17:25:46] pair USED0001 -> 409 used
+[mock 17:26:01] pair PAIR2026 -> 200 device=dev_677b9e8855 name="Pharmacy Scanner (sdk_gphone64_arm64)"
+[mock 17:26:07] scan 066b6f16-0719-45d1-8aee-481653028511 -> 503 simulated outage (remaining 0)
+[mock 17:26:13] auto-revoked device dev_677b9e8855 after upload
+[mock 17:26:13] RECEIVED scanId=066b6f16-0719-45d1-8aee-481653028511 device=dev_677b9e8855 blocks=33 rows=10 image=80924B warnings=0
+[mock 17:26:13]   first rows: "SUNRISE PHARMA DISTRIBUTORS" / "GSTIN: 27ABCDE1234F125 Invoice No: INV-2026-0042 | Date: 22-12-2026" / "Supplier: Sunrise Pharma Distributors, Mumbai" / "Buyer: Shree Medical Store, Pune" / "Medicine | Batch | Exp | Qty | Rate | Amount" / "1 | Paracetamol 500mg | PC-2401 | 08/2027 | 10 | 25.50 | 255.00" / "2 | Amoxicillin 250mg | AM-1187 | 03/2027 | 5 | 62.00 | 310.00" / "3 | Cetirizine 10mg | CT-5520 | 11/2026 | 8 | 18.75 | 150.00"
+[mock 17:27:30] scan -> 401 revoked device=dev_677b9e8855
+[mock 17:27:33] new code J837ZTAA
+[mock 17:27:47] pair J837ZTAA -> 200 device=dev_de2f957dd0 name="Pharmacy Scanner (sdk_gphone64_arm64)"
+[mock 17:27:53] auto-revoked device dev_de2f957dd0 after upload
+[mock 17:27:53] RECEIVED scanId=bae91198-d45c-460d-8ec3-2af320462956 device=dev_de2f957dd0 blocks=33 rows=10 image=80924B warnings=0
+[mock 17:27:53]   first rows: "SUNRISE PHARMA DISTRIBUTORS" / "GSTIN: 27ABCDE1234F125 Invoice No: INV-2026-0042 | Date: 22-12-2026" / "Supplier: Sunrise Pharma Distributors, Mumbai" / "Buyer: Shree Medical Store, Pune" / "Medicine | Batch | Exp | Qty | Rate | Amount" / "1 | Paracetamol 500mg | PC-2401 | 08/2027 | 10 | 25.50 | 255.00" / "2 | Amoxicillin 250mg | AM-1187 | 03/2027 | 5 | 62.00 | 310.00" / "3 | Cetirizine 10mg | CT-5520 | 11/2026 | 8 | 18.75 | 150.00"

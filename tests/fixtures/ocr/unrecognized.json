@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "scanId": "ocr-unrecognized-0001",
+  "capturedAt": "2026-12-22T08:31:00.000Z",
+  "sourceChannel": "android",
+  "mime": "image/png",
+  "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "imageSha256": "c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77",
+  "supplierGuess": null,
+  "pages": [
+    {
+      "pageNumber": 1,
+      "width": 1000,
+      "height": 900,
+      "blocks": [
+        {
+          "text": "ACME STATIONERY",
+          "bbox": {
+            "x": 40,
+            "y": 36,
+            "w": 220,
+            "h": 24
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "Delivery challan (not a supplier invoice)",
+          "bbox": {
+            "x": 40,
+            "y": 80,
+            "w": 320,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "Total: 100.00",
+          "bbox": {
+            "x": 40,
+            "y": 120,
+            "w": 140,
+            "h": 18
+          },
+          "confidence": 0.96
+        }
+      ]
+    }
+  ],
+  "synthetic": true
+}

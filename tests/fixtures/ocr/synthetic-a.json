@@ -1,0 +1,376 @@
+{
+  "schemaVersion": 1,
+  "scanId": "ocr-demo-a-0001",
+  "capturedAt": "2026-12-22T08:30:00.000Z",
+  "sourceChannel": "android",
+  "mime": "image/png",
+  "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "imageSha256": "c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77",
+  "supplierGuess": "Demo Distributors",
+  "pages": [
+    {
+      "pageNumber": 1,
+      "width": 1000,
+      "height": 900,
+      "blocks": [
+        {
+          "text": "TAX INVOICE",
+          "bbox": {
+            "x": 40,
+            "y": 36,
+            "w": 220,
+            "h": 24
+          },
+          "confidence": 0.99
+        },
+        {
+          "text": "Supplier: Demo Distributors",
+          "bbox": {
+            "x": 40,
+            "y": 68,
+            "w": 189,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "Invoice No: DD/2026/0042",
+          "bbox": {
+            "x": 40,
+            "y": 94,
+            "w": 168,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "Invoice Date: 22/12/2026",
+          "bbox": {
+            "x": 40,
+            "y": 118,
+            "w": 170,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "GSTIN: 27AAACD1234E1Z5",
+          "bbox": {
+            "x": 40,
+            "y": 142,
+            "w": 180,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "Place of Supply: Maharashtra (27)",
+          "bbox": {
+            "x": 40,
+            "y": 166,
+            "w": 240,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "Product",
+          "bbox": {
+            "x": 40,
+            "y": 230,
+            "w": 160,
+            "h": 18
+          },
+          "confidence": 0.97
+        },
+        {
+          "text": "Batch",
+          "bbox": {
+            "x": 215,
+            "y": 230,
+            "w": 70,
+            "h": 18
+          },
+          "confidence": 0.97
+        },
+        {
+          "text": "Expiry",
+          "bbox": {
+            "x": 300,
+            "y": 230,
+            "w": 75,
+            "h": 18
+          },
+          "confidence": 0.97
+        },
+        {
+          "text": "Qty",
+          "bbox": {
+            "x": 385,
+            "y": 230,
+            "w": 45,
+            "h": 18
+          },
+          "confidence": 0.97
+        },
+        {
+          "text": "Free",
+          "bbox": {
+            "x": 440,
+            "y": 230,
+            "w": 45,
+            "h": 18
+          },
+          "confidence": 0.97
+        },
+        {
+          "text": "PTR",
+          "bbox": {
+            "x": 500,
+            "y": 230,
+            "w": 60,
+            "h": 18
+          },
+          "confidence": 0.97
+        },
+        {
+          "text": "MRP",
+          "bbox": {
+            "x": 575,
+            "y": 230,
+            "w": 60,
+            "h": 18
+          },
+          "confidence": 0.97
+        },
+        {
+          "text": "Tax%",
+          "bbox": {
+            "x": 650,
+            "y": 230,
+            "w": 55,
+            "h": 18
+          },
+          "confidence": 0.97
+        },
+        {
+          "text": "Total",
+          "bbox": {
+            "x": 715,
+            "y": 230,
+            "w": 85,
+            "h": 18
+          },
+          "confidence": 0.97
+        },
+        {
+          "text": "Demo Para 500",
+          "bbox": {
+            "x": 40,
+            "y": 266,
+            "w": 160,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "DP500-A",
+          "bbox": {
+            "x": 225,
+            "y": 266,
+            "w": 51,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "02/2027",
+          "bbox": {
+            "x": 312,
+            "y": 266,
+            "w": 51,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "10",
+          "bbox": {
+            "x": 388,
+            "y": 266,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "2",
+          "bbox": {
+            "x": 443,
+            "y": 266,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "60.00",
+          "bbox": {
+            "x": 510,
+            "y": 266,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "80.00",
+          "bbox": {
+            "x": 585,
+            "y": 266,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "12",
+          "bbox": {
+            "x": 658,
+            "y": 266,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "672.00",
+          "bbox": {
+            "x": 736,
+            "y": 266,
+            "w": 44,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "Demo Vitamin C",
+          "bbox": {
+            "x": 40,
+            "y": 296,
+            "w": 160,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "VC-A",
+          "bbox": {
+            "x": 230,
+            "y": 296,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "10/2027",
+          "bbox": {
+            "x": 312,
+            "y": 296,
+            "w": 51,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "5",
+          "bbox": {
+            "x": 388,
+            "y": 296,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "0",
+          "bbox": {
+            "x": 443,
+            "y": 296,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "35.00",
+          "bbox": {
+            "x": 510,
+            "y": 296,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "42.00",
+          "bbox": {
+            "x": 585,
+            "y": 296,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "12",
+          "bbox": {
+            "x": 658,
+            "y": 296,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "196.00",
+          "bbox": {
+            "x": 736,
+            "y": 296,
+            "w": 44,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "Grand Total",
+          "bbox": {
+            "x": 40,
+            "y": 340,
+            "w": 100,
+            "h": 18
+          },
+          "confidence": 0.98
+        },
+        {
+          "text": "868.00",
+          "bbox": {
+            "x": 731,
+            "y": 340,
+            "w": 54,
+            "h": 18
+          },
+          "confidence": 0.98
+        }
+      ]
+    }
+  ],
+  "quality": {
+    "blurScore": 0.12,
+    "glareFraction": 0,
+    "usable": true,
+    "warnings": []
+  },
+  "synthetic": true
+}

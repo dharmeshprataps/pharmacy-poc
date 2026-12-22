@@ -1,0 +1,4 @@
+Quality warning - review before relying on OCR:
+  - Image may be blurry - hold the phone steady and retake, or choose a sharper photo.
+  - Washed-out contrast - possible glare or overexposure. Retake away from direct light or shadow.
+Heuristics: blur score 27 (min 120), contrast 91 (min 120), dark p2 164, highlight share 86%
