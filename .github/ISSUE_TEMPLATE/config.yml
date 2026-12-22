@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Agent operating system (roles, loop, gate, screenshots, blockers)
+    url: https://github.com/dharmeshprataps/pharmacy-poc/blob/main/docs/agent-ops/README.md
+    about: Read the conductor loop, role briefs, evidence gate and BLOCK-001 before opening a process issue.
+  - name: Request an agent run / blocker escalation
+    url: https://github.com/dharmeshprataps/pharmacy-poc/blob/main/docs/agent-ops/LOOP.md
+    about: How work is picked, assigned, reviewed, gated and reported to the user.
