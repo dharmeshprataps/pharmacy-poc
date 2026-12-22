@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "pr": 112,
-  "head": "3ef5d6cefba2e35f7bbd36b67c87c690af824ec0",
-  "generatedAt": "2026-12-22T20:12:14.304Z",
+  "head": "070228bdd4f3305805ce151c03600dd1c3c4b258",
+  "generatedAt": "2026-12-22T20:17:35.746Z",
   "generator": "scripts/agent-screens.mjs manifest",
   "screens": [
     {
@@ -11,7 +11,7 @@
       "route": "/",
       "viewport": "1093x614",
       "image": "overview-owner-125pct-1093x614.png",
-      "capturedAt": "2026-12-22T20:11:55.448Z",
+      "capturedAt": "2026-12-22T20:17:18.595Z",
       "evidence": "node scripts/capture-ui-chemist-ux.mjs --base-url http://127.0.0.1:4391 --out docs/agent-ops/screens/pr-112 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server)",
       "notes": "Owner Overview after three real sales (₹388.00 incl. GST; ₹132.00 confirmed cash, ₹256.00 pending UPI) and a ₹100 Cleaning expense. All 8 live cards sit above the fold at 1024×768 and at the 125% equivalent (1093×614); the oversized readiness banner/cards are removed. At 1093 the topbar keeps the full store name “Demo Chemist & Wellness” (the decorative BUSINESS DAY eyebrow folds away up to 1120px, so the added nav/guide buttons and user chip no longer truncate it). Each card is a button that opens its filtered source (sales → /reports?tab=sales, expiry → /expiry?window=30, shift → /closing, shortages → /reorder). Quick actions come first: New bill, Medicine lookup, Receive stock, Shortage book, Expiry review, Daily close.",
       "sha256": "a19bb2e80e2abff4406576dbc8709ee43c59e0d029e82a4c1e2cd6f35e0bf5c5"
@@ -22,10 +22,10 @@
       "route": "/closing",
       "viewport": "1366x768",
       "image": "closing-closed-variance-1366.png",
-      "capturedAt": "2026-12-22T20:11:57.559Z",
+      "capturedAt": "2026-12-22T20:17:20.733Z",
       "evidence": "node scripts/capture-ui-chemist-ux.mjs --base-url http://127.0.0.1:4391 --out docs/agent-ops/screens/pr-112 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server)",
       "notes": "Closed shift summary after the stale-race close, reached via the notice’s “View closed-shift summary” jump: it scrolls the loaded summary into view and focuses the section (View summary in Recent shifts does the same). Server expected ₹1,932.00, counted ₹2,032.00, variance +₹100.00 with the reason; tender totals separate pending UPI; cash movements, expense rows, COGS and post-close reconciliation are shown from GET /shifts/:id/summary.",
-      "sha256": "47d26865432e407cec9848f03b26e7c7927166cb19e491523c6147da5dc0f6f9"
+      "sha256": "a0a5616ae5460f680b056bd55ae565375eb7cb99cae1a3e543d04ca27f8979ae"
     },
     {
       "id": "closing-no-open-shift-1366",
@@ -33,10 +33,10 @@
       "route": "/closing",
       "viewport": "1366x768",
       "image": "closing-no-open-shift-1366.png",
-      "capturedAt": "2026-12-22T20:11:58.122Z",
+      "capturedAt": "2026-12-22T20:17:21.320Z",
       "evidence": "node scripts/capture-ui-chemist-ux.mjs --base-url http://127.0.0.1:4391 --out docs/agent-ops/screens/pr-112 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server)",
       "notes": "After the close the page shows the honest “no cash shift open” state with the opening-cash form (autofocus on opening cash; Enter opens the next shift). The notice now states where the result really is (“Its closed summary is open below the Recent shifts list”), repeats the recorded variance reason inline, and offers a “View closed-shift summary” jump that scrolls/focuses the summary section; the notice no longer claims the summary is shown directly below.",
-      "sha256": "e2219368b4821e99761f4664c47a973e1d4dd3fb8deac3039289b4c6e7e87ebd"
+      "sha256": "005ff6371279be606e7d0756fec4ef8ef824f7f8e49e2053dfac61fa1c555907"
     },
     {
       "id": "billing-125pct-1093x614",
@@ -44,7 +44,7 @@
       "route": "/billing",
       "viewport": "1093x614",
       "image": "billing-125pct-1093x614.png",
-      "capturedAt": "2026-12-22T20:12:00.943Z",
+      "capturedAt": "2026-12-22T20:17:24.113Z",
       "evidence": "node scripts/capture-ui-chemist-ux.mjs --base-url http://127.0.0.1:4391 --out docs/agent-ops/screens/pr-112 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server)",
       "notes": "Counter billing at 1366×768, 1024×768 and the 125% equivalent (1093×614): no page-level horizontal overflow, search autofocused, dense cart/tender tables scroll inside their own regions and the primary Post action remains reachable. Measured by the E2E layout journey.",
       "sha256": "bd3046b08490cf280c21c37108c820c2a14502c65a66000b7be66e92a75f6b93"
@@ -55,10 +55,10 @@
       "route": "/catalogue",
       "viewport": "1366x768",
       "image": "catalogue-1366.png",
-      "capturedAt": "2026-12-22T20:12:02.641Z",
+      "capturedAt": "2026-12-22T20:17:25.804Z",
       "evidence": "node scripts/capture-ui-chemist-ux.mjs --base-url http://127.0.0.1:4391 --out docs/agent-ops/screens/pr-112 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server)",
       "notes": "Catalogue lookup at 1366, 1024 and 1093×614. Search is autofocused; `/` focuses it; Enter runs the search; ArrowDown moves from the search box into the first result row action (Arrow Up/Down/Home/End move between rows); Enter opens the record and Escape clears the search. At 1024/125% the table no longer scrolls sideways when ArrowDown focuses the far-right View button: the Classification and Pack columns fold into the sticky Medicine cell (pack · classification shown under the name), so Medicine and SKU stay on screen and the table fits the panel. The focused row carries a full-strength mint tint (#d9f0e8), a 2px accent rule top/bottom and a 3px accent edge on the first/last cell, with a high-contrast ring on the focused View button.",
-      "sha256": "6a18c2479e0a9ea5a957a3062eb62e84fc96969e5e7d8bc318c589d2dc5936b3"
+      "sha256": "2216a759c10b524c82bd9bc2c0e70b6f8fb39dffbdd1437bacd35ec9c0d6429f"
     },
     {
       "id": "catalogue-1024",
@@ -66,10 +66,10 @@
       "route": "/catalogue",
       "viewport": "1024x768",
       "image": "catalogue-1024.png",
-      "capturedAt": "2026-12-22T20:12:03.684Z",
+      "capturedAt": "2026-12-22T20:17:26.862Z",
       "evidence": "node scripts/capture-ui-chemist-ux.mjs --base-url http://127.0.0.1:4391 --out docs/agent-ops/screens/pr-112 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server)",
       "notes": "Catalogue lookup at 1366, 1024 and 1093×614. Search is autofocused; `/` focuses it; Enter runs the search; ArrowDown moves from the search box into the first result row action (Arrow Up/Down/Home/End move between rows); Enter opens the record and Escape clears the search. At 1024/125% the table no longer scrolls sideways when ArrowDown focuses the far-right View button: the Classification and Pack columns fold into the sticky Medicine cell (pack · classification shown under the name), so Medicine and SKU stay on screen and the table fits the panel. The focused row carries a full-strength mint tint (#d9f0e8), a 2px accent rule top/bottom and a 3px accent edge on the first/last cell, with a high-contrast ring on the focused View button.",
-      "sha256": "baf106bede1f663ebf6813f3aec0769ba6565b07f12347618f0c35617308cd55"
+      "sha256": "eaf5c4921b1c71f82f38f3cf12137d875acc26367d6d85c70a16916ef33c6b4d"
     },
     {
       "id": "catalogue-125pct-1093x614",
@@ -77,7 +77,7 @@
       "route": "/catalogue",
       "viewport": "1093x614",
       "image": "catalogue-125pct-1093x614.png",
-      "capturedAt": "2026-12-22T20:12:04.756Z",
+      "capturedAt": "2026-12-22T20:17:27.964Z",
       "evidence": "node scripts/capture-ui-chemist-ux.mjs --base-url http://127.0.0.1:4391 --out docs/agent-ops/screens/pr-112 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server)",
       "notes": "Catalogue lookup at 1366, 1024 and 1093×614. Search is autofocused; `/` focuses it; Enter runs the search; ArrowDown moves from the search box into the first result row action (Arrow Up/Down/Home/End move between rows); Enter opens the record and Escape clears the search. At 1024/125% the table no longer scrolls sideways when ArrowDown focuses the far-right View button: the Classification and Pack columns fold into the sticky Medicine cell (pack · classification shown under the name), so Medicine and SKU stay on screen and the table fits the panel. The focused row carries a full-strength mint tint (#d9f0e8), a 2px accent rule top/bottom and a 3px accent edge on the first/last cell, with a high-contrast ring on the focused View button.",
       "sha256": "dd24ce153669c4a6096e0e23d9dfe6847d09fead5130cb60a54108d3bb990813"
@@ -88,7 +88,7 @@
       "route": "/expiry?window=30",
       "viewport": "1093x614",
       "image": "expiry-window-30-125pct-1093x614.png",
-      "capturedAt": "2026-12-22T20:12:06.664Z",
+      "capturedAt": "2026-12-22T20:17:29.904Z",
       "evidence": "node scripts/capture-ui-chemist-ux.mjs --base-url http://127.0.0.1:4391 --out docs/agent-ops/screens/pr-112 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server)",
       "notes": "Expiry & supplier returns opened via the Overview card deep link ?window=30. The 30-day window chip is selected (aria-pressed) and the window chips are keyboard toggles; the expiry queue and supplier-returns tab keep the shared dense table styling; the layout fits 1366, 1024 and 1093×614 without page-level horizontal overflow.",
       "sha256": "e1f7a2b79ddf5ee3c81aec187bd35725c7917711b1937c58bf81185a5892159f"
@@ -99,7 +99,7 @@
       "route": "/reorder",
       "viewport": "1093x614",
       "image": "reorder-shortage-form-125pct-1093x614.png",
-      "capturedAt": "2026-12-22T20:12:08.523Z",
+      "capturedAt": "2026-12-22T20:17:31.796Z",
       "evidence": "node scripts/capture-ui-chemist-ux.mjs --base-url http://127.0.0.1:4391 --out docs/agent-ops/screens/pr-112 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server)",
       "notes": "The Add shortage form opened from the keyboard; the Medicine select is autofocused (autofocus after opening a workflow), Tab moves to quantity → reason → cancel → Add to shortage book, and native select type-ahead picks the medicine. The E2E completes this shortage entry without a pointer click.",
       "sha256": "c0aba3b879546098d7b2b41417dfc1e91af492e8fd66e915ff8b15879be76761"
@@ -110,10 +110,10 @@
       "route": "/receiving",
       "viewport": "1093x614",
       "image": "receiving-keyboard-entry-125pct-1093x614.png",
-      "capturedAt": "2026-12-22T20:12:10.529Z",
+      "capturedAt": "2026-12-22T20:17:33.857Z",
       "evidence": "node scripts/capture-ui-chemist-ux.mjs --base-url http://127.0.0.1:4391 --out docs/agent-ops/screens/pr-112 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server)",
-      "notes": "The New purchase draft form opened from the keyboard: the Supplier select is autofocused, native type-ahead selects the supplier, Tab moves to the supplier invoice number (that field is focused and accepts keyboard input — verified in E2E). The line lookup and existing draft validation/posting flows are unchanged; a complete keyboard-only purchase entry/post journey is not yet automated (see PR gaps).",
-      "sha256": "d5a6bf9a133a3b24e1a669ea3b113719fd40b44eeeb0ac1a585dfdaea0df3cb0"
+      "notes": "The purchase draft opened from the keyboard with New purchase draft (now PR111’s keyboard-first purchase grid): the Supplier select is autofocused, native type-ahead selects the supplier, Tab moves to the supplier invoice number (that field is focused and accepts keyboard input — verified in E2E). PR111 covers the full grid keyboard journey (Enter/Shift+Enter cell moves, inline medicine lookup, Ctrl+Enter save & validate, two-step post) in ui-supply E2E and docs/agent-ops/screens/pr-111; this capture records the shell/autofocus hand-off at 1366, 1024 and 125%.",
+      "sha256": "a9085f7787aa6b25e7147dbc522a3c7a7bbab2d8e12e6f71ae307d40674268b4"
     },
     {
       "id": "reports-dashboard-125pct-1093x614",
@@ -121,7 +121,7 @@
       "route": "/reports?tab=dashboard",
       "viewport": "1093x614",
       "image": "reports-dashboard-125pct-1093x614.png",
-      "capturedAt": "2026-12-22T20:12:12.387Z",
+      "capturedAt": "2026-12-22T20:17:35.693Z",
       "evidence": "node scripts/capture-ui-chemist-ux.mjs --base-url http://127.0.0.1:4391 --out docs/agent-ops/screens/pr-112 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server)",
       "notes": "Reports & exports owner dashboard at 1366, 1024 and the 125% equivalent (full store name in the topbar at 1093; no page-level horizontal overflow): “Sales billed (incl. GST)” replaces the ambiguous “Net sales” label (it is the sum of posted bill totals incl. GST, not net of returns); the seven permission-filtered report tabs, date presets and role/export note reflow without page-level horizontal overflow.",
       "sha256": "295205d0d82015b0449c600fb960765279c069ca5f1378027698096244443989"
