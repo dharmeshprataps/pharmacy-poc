@@ -1331,7 +1331,7 @@ CREATE TABLE update_jobs (
   token_hash TEXT,
   package_id TEXT NOT NULL,
   package_version TEXT NOT NULL,
-  package_kind TEXT NOT NULL CHECK (package_kind IN ('software','catalogue','configuration','combined')),
+  package_kind TEXT NOT NULL CHECK (package_kind IN ('software','catalogue','configuration','combined','unknown')),
   package_sha256 TEXT NOT NULL,
   package_path TEXT,
   key_id TEXT,

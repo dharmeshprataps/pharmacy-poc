@@ -41,6 +41,17 @@ async function shot(page, { id, title, route, notes, viewport = '1366x768' }) {
   log(`captured ${id}.png`)
 }
 
+async function scrollToTestId(page, testId, offset = 84) {
+  await page.evaluate(
+    ({ id, off }) => {
+      const el = document.querySelector(`[data-testid="${id}"]`)
+      if (el) window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - off)
+    },
+    { id: testId, off: offset },
+  )
+  await page.waitForTimeout(250)
+}
+
 function buildPackage(name, payload) {
   const spec = join(work, `${name}.spec.json`)
   const out = join(work, `${name}.phup`)
@@ -148,7 +159,7 @@ try {
   if (pass.status() !== 200) throw new Error(`passphrase setup failed: ${pass.status()} ${await pass.text()}`)
   const bsettings = await page.request.put(`${base}/api/backups/settings`, { headers, data: { destinationDir: dest, retainCount: 10, dailyEnabled: false, hourlyEnabled: false } })
   if (bsettings.status() !== 200) throw new Error(`backup settings failed: ${bsettings.status()} ${await bsettings.text()}`)
-  await page.getByRole('button', { name: 'Refresh' }).first().click()
+  await page.getByTestId('update-status').getByRole('button', { name: /Refresh/ }).click()
   await page.getByTestId('update-status').getByText('Ready for a signed offline update').waitFor()
   await shot(page, {
     id: 'updates-ready-1366',
@@ -187,8 +198,7 @@ try {
   await page.getByTestId('update-validate').click()
   const summary = page.getByTestId('update-preflight-summary')
   await summary.waitFor()
-  await summary.scrollIntoViewIfNeeded()
-  await page.waitForTimeout(150)
+  await scrollToTestId(page, 'update-preflight-summary', 84)
   await shot(page, {
     id: 'updates-preflight-summary-1366',
     title: 'Signed package validated — signature, compatibility, declared changes and snapshot dry-run checks shown before any change',
@@ -213,8 +223,7 @@ try {
   await page.getByTestId('update-apply').click()
   const applied = page.getByTestId('update-applied')
   await applied.waitFor()
-  await applied.scrollIntoViewIfNeeded()
-  await page.waitForTimeout(200)
+  await scrollToTestId(page, 'update-applied', 84)
   await shot(page, {
     id: 'updates-applied-1366',
     title: 'Update applied — schema v9 → v10, pre-update encrypted backup path, verification checks and rollback guidance',
@@ -224,8 +233,7 @@ try {
       ' The update applied successfully: schema v9 → v10, migration + new product + future rule + settings committed in one transaction; pre-update encrypted backup written to the external “One Touch” volume; post-commit reconciliation checks (historic records, expected changes) shown; rollback guidance points to restoring the pre-update backup via Settings → Backup & restore. The old installation stays usable offline throughout; no restart is required for data-only/schema-compatible packages.',
   })
 
-  await page.getByTestId('update-history').scrollIntoViewIfNeeded()
-  await page.waitForTimeout(150)
+  await scrollToTestId(page, 'update-history', 120)
   await shot(page, {
     id: 'updates-history-1366',
     title: 'Update history — applied combined update with backup path, plus rejected tampered attempt and the validated preflight job',

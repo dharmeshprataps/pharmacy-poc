@@ -885,10 +885,6 @@ export interface ApplyUpdateInput {
   confirmation: string
 }
 
-function selectRelevantTokens(ctx: ServiceContext): void {
-  /* placeholder to keep helper ordering readable */
-}
-
 function markJobTerminal(db: Db, jobId: string, patch: { status: 'failed' | 'rolled_back' | 'applied'; errorCode?: string | null; errorMessage?: string | null; now: Date; finishedAt?: string | null }): void {
   db.prepare('UPDATE update_jobs SET status = ?, error_code = ?, error_message = ?, updated_at = ?, finished_at = ? WHERE id = ?').run(
     patch.status,
@@ -1483,4 +1479,3 @@ export function validatePackageOnly(ctx: ServiceContext, packagePath: string, op
   return { parsed, plan }
 }
 
-void selectRelevantTokens

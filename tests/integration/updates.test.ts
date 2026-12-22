@@ -422,8 +422,10 @@ describe('SYS-15 untrusted / incompatible / already-applied packages are rejecte
     // Rejected attempts were recorded for audit/status (untrusted version recorded as unknown; trusted-but-incompatible keeps its package version).
     const rejected = count(h.db, "SELECT COUNT(*) FROM update_jobs WHERE status='rejected'")
     expect(rejected).toBeGreaterThanOrEqual(12)
-    expect(count(h.db, "SELECT COUNT(*) FROM update_log WHERE status='rejected'")).toBeGreaterThanOrEqual(12)
-    expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE action='update.rejected'")).toBeGreaterThanOrEqual(12)
+    expect(count(h.db, "SELECT COUNT(*) FROM update_log WHERE status='rejected'")).toBe(rejected)
+    expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE action='update.rejected'")).toBe(rejected)
+    // Even a corrupt/empty file (no readable payload metadata) leaves a rejection record.
+    expect(count(h.db, "SELECT COUNT(*) FROM update_jobs WHERE status='rejected' AND package_id='untrusted-package'")).toBeGreaterThanOrEqual(2)
     const status = (await request(h.app).get('/api/updates/status').set(authHeaders(owner))).body
     expect(status.lastRejected).toBeTruthy()
     expect(status.lastApplied).toBeNull()
