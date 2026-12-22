@@ -1,0 +1,68 @@
+name: Auto-merge (evidence gate)
+
+# Triggered when the conductor labels a PR `merge:approved` (or on pushes /
+# reopen / ready_for_review). It checks out the TRUSTED gate code + config from
+# main (never the PR branch), re-evaluates every head-bound approval marker,
+# label, CI check and screenshot approval, and merges with
+# `--match-head-commit <sha>` only if everything passes at that exact SHA.
+#
+# - On `synchronize` / `reopened`: never merges; clears head-bound approval
+#   labels and comments that fresh approvals are required.
+# - On a failed `merge:approved` attempt: removes the label and comments the
+#   blocking reasons (no infinite loop: GITHUB_TOKEN events do not re-trigger
+#   workflows, and we never listen to issue_comment events).
+# - The workflow only exists on main after this process PR is merged
+#   (bootstrap); before that the conductor uses `agent-gate.mjs merge` locally.
+#
+# Uses only the built-in GITHUB_TOKEN; no repository secrets are required.
+
+on:
+  pull_request_target:
+    types: [labeled, synchronize, reopened, ready_for_review]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: PR number to evaluate
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  checks: read
+  statuses: read
+
+concurrency:
+  group: agent-auto-merge-${{ github.event.pull_request.number || inputs.pr }}
+  cancel-in-progress: false
+
+jobs:
+  auto-merge:
+    name: auto-merge
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.action != 'labeled' ||
+      github.event.label.name == 'merge:approved'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout trusted gate code from main (not the PR branch)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Evaluate evidence gate and merge only if eligible
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
+          EVENT_ACTION: ${{ github.event_name == 'workflow_dispatch' && 'workflow_dispatch' || github.event.action }}
+          REPO: ${{ github.repository }}
+        run: node scripts/agent-gate.mjs auto-merge --repo "$REPO" --pr "$PR_NUMBER" --event "$EVENT_ACTION"

@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/dharmeshprataps/pharmacy-poc/docs/agent-ops/screens/schema/registry.schema.json",
+  "title": "pharmacy-poc screenshot approval registry",
+  "description": "docs/agent-ops/screens/registry.json — durable export written by `agent-screens.mjs register --pr <N>` after a UI PR merges.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "updatedAt", "entries"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "updatedAt": { "type": ["string", "null"], "format": "date-time" },
+    "note": { "type": "string" },
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["pr", "prUrl", "head", "manifestPath", "manifestSha256", "recordedAt", "screens"],
+        "properties": {
+          "pr": { "type": "integer", "minimum": 1 },
+          "title": { "type": "string" },
+          "prUrl": { "type": "string" },
+          "head": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+          "mergeCommit": { "type": ["string", "null"] },
+          "mergedAt": { "type": ["string", "null"] },
+          "manifestPath": { "type": "string" },
+          "manifestSha256": { "type": ["string", "null"] },
+          "approvedAt": { "type": ["string", "null"] },
+          "recordedAt": { "type": "string", "format": "date-time" },
+          "screens": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "route", "viewport", "sha256", "decision", "approvedAt", "approvedBy"],
+              "properties": {
+                "id": { "type": "string" },
+                "title": { "type": "string" },
+                "route": { "type": "string" },
+                "viewport": { "type": "string" },
+                "image": { "type": "string" },
+                "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+                "decision": { "const": "approved" },
+                "approvedAt": { "type": "string", "format": "date-time" },
+                "approvedBy": { "type": "string" },
+                "commentUrl": { "type": ["string", "null"] }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
