@@ -1,0 +1,204 @@
+{
+  "screens": [
+    {
+      "id": "overview-owner-live",
+      "title": "Overview — real owner metrics from the reports dashboard",
+      "route": "/",
+      "viewport": "1366x768",
+      "image": "overview-owner-live.png",
+      "capturedAt": "2026-12-22T19:10:26.036Z",
+      "evidence": "node scripts/capture-finance-ui.mjs --base-url http://127.0.0.1:4387 --out docs/agent-ops/screens/pr-105 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server)",
+      "notes": "Owner Overview after three real sales (two cash, one pending UPI) and a ₹100 expense. \"Today at the counter\" replaces the old placeholder with Net sales, Collections, Pending digital and Customer dues from GET /reports/dashboard. Workspace-readiness cards are unchanged."
+    },
+    {
+      "id": "closing-current",
+      "title": "Daily close — open shift with real cash sales and an expense",
+      "route": "/closing",
+      "viewport": "1366x768",
+      "image": "closing-current.png",
+      "capturedAt": "2026-12-22T19:10:26.440Z",
+      "evidence": "node scripts/capture-finance-ui.mjs --base-url http://127.0.0.1:4387 --out docs/agent-ops/screens/pr-105 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server)",
+      "notes": "Seeded open shift (opening ₹2,000) after two real cash sales (₹102.00 + ₹30.00) and a ₹100 Cleaning expense. Expected drawer ₹2,032.00; a ₹256.00 pending UPI sale is shown separately and excluded from expected cash."
+    },
+    {
+      "id": "closing-forms",
+      "title": "Daily close — record-expense and counted-cash close forms",
+      "route": "/closing",
+      "viewport": "1366x768",
+      "image": "closing-forms.png",
+      "capturedAt": "2026-12-22T19:10:26.796Z",
+      "evidence": "node scripts/capture-finance-ui.mjs --base-url http://127.0.0.1:4387 --out docs/agent-ops/screens/pr-105 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server)",
+      "notes": "Owner view scrolled to the two action forms: Record an expense and Count the drawer and close (counted cash, live variance preview, closing note; variance reason appears when the counted amount differs). Expense list and cash movements sit just above."
+    },
+    {
+      "id": "closing-closed-variance",
+      "title": "Daily close — closed shift summary with variance and reason",
+      "route": "/closing",
+      "viewport": "1366x768",
+      "image": "closing-closed-variance.png",
+      "capturedAt": "2026-12-22T19:10:27.231Z",
+      "evidence": "node scripts/capture-finance-ui.mjs --base-url http://127.0.0.1:4387 --out docs/agent-ops/screens/pr-105 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server)",
+      "notes": "Closed shift report after counting ₹2,022.00 against expected ₹2,032.00: variance -₹10.00 with the required reason \"Short change given without a bill\". Tender totals separate pending UPI; cash movements, expense rows, COGS and post-close reconciliation are shown from GET /shifts/:id/summary."
+    },
+    {
+      "id": "closing-no-open-shift",
+      "title": "Daily close — no open shift with the opening-cash form",
+      "route": "/closing",
+      "viewport": "1366x768",
+      "image": "closing-no-open-shift.png",
+      "capturedAt": "2026-12-22T19:10:27.561Z",
+      "evidence": "node scripts/capture-finance-ui.mjs --base-url http://127.0.0.1:4387 --out docs/agent-ops/screens/pr-105 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server)",
+      "notes": "After closing, the live drawer is gone: the page shows the honest \"no cash shift open\" state and the opening-cash form (owner/cashier/pharmacist). No drawer totals are shown until a shift opens."
+    },
+    {
+      "id": "closing-cashier",
+      "title": "Daily close — cashier view (no expense form, COGS redacted)",
+      "route": "/closing",
+      "viewport": "1366x768",
+      "image": "closing-cashier.png",
+      "capturedAt": "2026-12-22T19:10:28.264Z",
+      "evidence": "node scripts/capture-finance-ui.mjs --base-url http://127.0.0.1:4387 --out docs/agent-ops/screens/pr-105 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server)",
+      "notes": "Cashier holds shift.open/shift.close but not expense.manage or report.financial: the close form is available, no Record-expense form is rendered, and the shift summary marks \"COGS hidden for your role\" (COGS is omitted, not zero). Open-shift ₹1,000 with a ₹50 transport expense → expected ₹950.00."
+    },
+    {
+      "id": "overview-cashier-redacted",
+      "title": "Overview — cashier sees the redacted live panel",
+      "route": "/",
+      "viewport": "1366x768",
+      "image": "overview-cashier-redacted.png",
+      "capturedAt": "2026-12-22T19:10:28.665Z",
+      "evidence": "node scripts/capture-finance-ui.mjs --base-url http://127.0.0.1:4387 --out docs/agent-ops/screens/pr-105 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server)",
+      "notes": "Cashier Overview: the same live panel shows only Collections, Pending digital, open shortages and open claims with an explicit redaction notice; sales, dues, COGS and cost valuations are omitted by the API (never shown as zero)."
+    },
+    {
+      "id": "reports-cashier-redacted",
+      "title": "Reports — cashier safe dashboard subset with redaction notice",
+      "route": "/reports",
+      "viewport": "1366x768",
+      "image": "reports-cashier-redacted.png",
+      "capturedAt": "2026-12-22T19:10:29.415Z",
+      "evidence": "node scripts/capture-finance-ui.mjs --base-url http://127.0.0.1:4387 --out docs/agent-ops/screens/pr-105 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server)",
+      "notes": "Cashier has report.dashboard only: one tab (Owner dashboard), an explicit \"Financial figures are hidden for your role\" notice, no sales/dues/COGS cards and no CSV export controls. Collections, pending digital, tender status, expiry quantities, claims and permission-filtered drill-downs remain."
+    },
+    {
+      "id": "closing-1024",
+      "title": "Daily close — open shift at 1024×768",
+      "route": "/closing",
+      "viewport": "1024x768",
+      "image": "closing-1024.png",
+      "capturedAt": "2026-12-22T19:10:30.019Z",
+      "evidence": "node scripts/capture-finance-ui.mjs --base-url http://127.0.0.1:4387 --out docs/agent-ops/screens/pr-105 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server)",
+      "notes": "Low-resolution baseline (1024×768): the current shift summary, KPI cards and drawer reconciliation reflow without horizontal overflow. The open shift has ₹1,000 opening cash and a ₹50 transport expense → expected ₹950.00."
+    },
+    {
+      "id": "reports-owner-dashboard",
+      "title": "Reports — owner dashboard with real sales, collections, dues and shift data",
+      "route": "/reports",
+      "viewport": "1366x768",
+      "image": "reports-owner-dashboard.png",
+      "capturedAt": "2026-12-22T19:10:30.683Z",
+      "evidence": "node scripts/capture-finance-ui.mjs --base-url http://127.0.0.1:4387 --out docs/agent-ops/screens/pr-105 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server)",
+      "notes": "Owner dashboard for business date 22 Dec 2026 after three real sales (₹388.00 incl. GST), a ₹256.00 pending UPI tender and a ₹100 expense. Full financial view: Net sales ₹388.00, Taxable ₹346.43, GST ₹41.57, Collections ₹132.00; seven permission-filtered report tabs and all seven export/report sections available."
+    },
+    {
+      "id": "reports-owner-dashboard-queues",
+      "title": "Reports — owner dashboard tender mix, open shift, expiry exposure and drill-downs",
+      "route": "/reports",
+      "viewport": "1366x768",
+      "image": "reports-owner-dashboard-queues.png",
+      "capturedAt": "2026-12-22T19:10:31.046Z",
+      "evidence": "node scripts/capture-finance-ui.mjs --base-url http://127.0.0.1:4387 --out docs/agent-ops/screens/pr-105 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server)",
+      "notes": "Dashboard body: tender mix by mode/status (cash confirmed, UPI pending separately), open-shift identity and expected cash, action queues, expiry exposure buckets and the permission-filtered drill-down links to source records returned by the server."
+    },
+    {
+      "id": "reports-inventory",
+      "title": "Reports — inventory valuation and availability (RPT-02)",
+      "route": "/reports",
+      "viewport": "1366x768",
+      "image": "reports-inventory.png",
+      "capturedAt": "2026-12-22T19:10:31.761Z",
+      "evidence": "node scripts/capture-finance-ui.mjs --base-url http://127.0.0.1:4387 --out docs/agent-ops/screens/pr-105 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server)",
+      "notes": "RPT-02 as of 22 Dec 2026: stock value at landed cost, saleable and quarantined value, SKU fast/slow activity, stock/expiry filters and the inventory CSV export. Movement reconciliation and lot valuation follow below."
+    },
+    {
+      "id": "reports-inventory-lots",
+      "title": "Reports — inventory movement reconciliation and lot valuation",
+      "route": "/reports",
+      "viewport": "1366x768",
+      "image": "reports-inventory-lots.png",
+      "capturedAt": "2026-12-22T19:10:32.370Z",
+      "evidence": "node scripts/capture-finance-ui.mjs --base-url http://127.0.0.1:4387 --out docs/agent-ops/screens/pr-105 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server)",
+      "notes": "RPT-02 scrolled to the opening + inbound + outbound = closing on-hand reconciliation with the lot-level valuation table below (saleable, quarantined, total qty, cost value and saleable value per batch/expiry/rack). DEMO-PARA-500 shows 90 + 100 saleable after the real sales; the ledger reconciles."
+    },
+    {
+      "id": "reports-gst-register",
+      "title": "Reports — GST / tax register with sales lines and reconciliation (FIN-04)",
+      "route": "/reports",
+      "viewport": "1366x768",
+      "image": "reports-gst-register.png",
+      "capturedAt": "2026-12-22T19:10:33.035Z",
+      "evidence": "node scripts/capture-finance-ui.mjs --base-url http://127.0.0.1:4387 --out docs/agent-ops/screens/pr-105 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server)",
+      "notes": "FIN-04 sales register for 22 Dec 2026: five sale lines from the three real bills with HSN, rate, taxable, CGST/SGST split and totals; sales/purchases/credit-note reconciliation badges and the same-origin CSV export button. Local bookkeeping register only — no online return is filed."
+    },
+    {
+      "id": "reports-cogs-profit",
+      "title": "Reports — COGS and gross profit with product breakdown (FIN-05)",
+      "route": "/reports",
+      "viewport": "1366x768",
+      "image": "reports-cogs-profit.png",
+      "capturedAt": "2026-12-22T19:10:33.450Z",
+      "evidence": "node scripts/capture-finance-ui.mjs --base-url http://127.0.0.1:4387 --out docs/agent-ops/screens/pr-105 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server)",
+      "notes": "FIN-05 accrual view: revenue ex-tax ₹346.43, COGS from lot-cost snapshots, gross profit ₹345.34 and margin 99.7% (synthetic seed costs); per-product revenue/COGS/margin with the By product / By invoice / By supplier / By lot switcher and the profit CSV export. COGS is complete (no zero-cost lines flagged)."
+    },
+    {
+      "id": "reports-abc-dead-stock",
+      "title": "Reports — ABC ranking, dead stock and demand trend (RPT-04)",
+      "route": "/reports",
+      "viewport": "1366x768",
+      "image": "reports-abc-dead-stock.png",
+      "capturedAt": "2026-12-22T19:10:33.895Z",
+      "evidence": "node scripts/capture-finance-ui.mjs --base-url http://127.0.0.1:4387 --out docs/agent-ops/screens/pr-105 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server)",
+      "notes": "RPT-04 ranked by sales value: class A/B/C thresholds, share, cumulative share and per-product sales/COGS/profit for the four sold SKUs; dead-stock lots (saleable, not expired, no sale in window) and the daily demand trend are in the panels below. Returns are not netted in this P1 view."
+    },
+    {
+      "id": "reports-sales-summary",
+      "title": "Reports — sales summary with tender mix (supporting FIN-05)",
+      "route": "/reports",
+      "viewport": "1366x768",
+      "image": "reports-sales-summary.png",
+      "capturedAt": "2026-12-22T19:10:34.597Z",
+      "evidence": "node scripts/capture-finance-ui.mjs --base-url http://127.0.0.1:4387 --out docs/agent-ops/screens/pr-105 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server)",
+      "notes": "Supporting sales summary: three posted bills, net sales value ₹388.00, net revenue ex-tax ₹346.43, gross profit ₹345.34, tender mix by mode/status (cash vs pending UPI) and per-day totals; no CSV endpoint exists for this report."
+    },
+    {
+      "id": "reports-operator-audit",
+      "title": "Reports — operator audit register with action/operator filters (RPT-03)",
+      "route": "/reports",
+      "viewport": "1366x768",
+      "image": "reports-operator-audit.png",
+      "capturedAt": "2026-12-22T19:10:35.014Z",
+      "evidence": "node scripts/capture-finance-ui.mjs --base-url http://127.0.0.1:4387 --out docs/agent-ops/screens/pr-105 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server)",
+      "notes": "RPT-03 combined read-only operator feed from the real run: shift.opened, sales posted, expense.created, shift.closed (with variance reason) and report.exported events for 22 Dec 2026, with source/action/actor filters and the audit CSV export."
+    },
+    {
+      "id": "reports-dashboard-1024",
+      "title": "Reports — owner dashboard at 1024×768",
+      "route": "/reports",
+      "viewport": "1024x768",
+      "image": "reports-dashboard-1024.png",
+      "capturedAt": "2026-12-22T19:10:35.769Z",
+      "evidence": "node scripts/capture-finance-ui.mjs --base-url http://127.0.0.1:4387 --out docs/agent-ops/screens/pr-105 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server)",
+      "notes": "Low-resolution baseline: the dashboard tab bar wraps, metric cards reflow to two columns and no horizontal overflow occurs; the date bar and role/export note remain readable."
+    },
+    {
+      "id": "reports-inventory-1024",
+      "title": "Reports — inventory valuation at 1024×768",
+      "route": "/reports",
+      "viewport": "1024x768",
+      "image": "reports-inventory-1024.png",
+      "capturedAt": "2026-12-22T19:10:36.517Z",
+      "evidence": "node scripts/capture-finance-ui.mjs --base-url http://127.0.0.1:4387 --out docs/agent-ops/screens/pr-105 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server)",
+      "notes": "Low-resolution baseline for the inventory report: tabs, valuation-as-of date, filters and metric cards reflow without horizontal page overflow (wide tables scroll inside their own table wrapper)."
+    }
+  ]
+}

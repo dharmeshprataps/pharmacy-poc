@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { SessionInfo } from '../api'
 import { api, formatBusinessDate, roleLabel } from '../api'
 import { Icon } from '../components/Icons'
-import { PageHeader } from '../components/Ui'
+import { Alert, PageHeader, Spinner, StatusPill } from '../components/Ui'
+import { formatCount, formatPaise, formatQty } from '../format'
 import { MODULES, canAccess } from '../routes'
 
 interface DashboardPageProps {
@@ -22,6 +23,19 @@ interface StoreApiResponse {
   invoiceSeries: Array<{ id: string; code: string; prefix: string; fiscal_year: string; next_number: number; is_default: number; active: number }>
 }
 
+interface OverviewDashboard {
+  date: string
+  financialsRedacted: boolean
+  sales?: { count: number; totalPaise: number; taxablePaise: number; cogsPaise: number }
+  collections: { totalPaise: number }
+  pendingDigital: { count: number; amountPaise: number }
+  dues?: { customer: { totalPaise: number; partiesWithDues: number }; supplier: { totalPaise: number; partiesWithDues: number } }
+  openShortages: { count: number; qtyBase: number }
+  openClaims: { count: number }
+  openShift: { id: string } | null
+  redaction: { requiredPermission: string }
+}
+
 function greeting(): string {
   const hour = new Date().getHours()
   if (hour < 12) return 'Good morning'
@@ -34,6 +48,40 @@ export default function DashboardPage({ session, navigate }: DashboardPageProps)
   const [storeData, setStoreData] = useState<StoreApiResponse | null>(null)
   const [storeError, setStoreError] = useState('')
   const [loading, setLoading] = useState(true)
+  const canSeeDashboard = user.permissions.includes('report.dashboard')
+  const [overview, setOverview] = useState<OverviewDashboard | null>(null)
+  const [overviewLoading, setOverviewLoading] = useState(false)
+  const [overviewError, setOverviewError] = useState('')
+  const [overviewReload, setOverviewReload] = useState(0)
+
+  const loadOverview = useCallback(() => setOverviewReload((value) => value + 1), [])
+
+  useEffect(() => {
+    if (!canSeeDashboard) {
+      setOverview(null)
+      setOverviewLoading(false)
+      return
+    }
+    let cancelled = false
+    setOverviewLoading(true)
+    setOverviewError('')
+    api<OverviewDashboard>(`/reports/dashboard?date=${encodeURIComponent(store.businessDate)}`)
+      .then((data) => {
+        if (!cancelled) setOverview(data)
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setOverview(null)
+          setOverviewError(error instanceof Error ? error.message : 'Today’s figures could not be loaded from the local server.')
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setOverviewLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [canSeeDashboard, store.businessDate, overviewReload])
 
   useEffect(() => {
     let cancelled = false
@@ -186,23 +234,113 @@ export default function DashboardPage({ session, navigate }: DashboardPageProps)
               <span className="eyebrow">Operational picture</span>
               <h3>Today at the counter</h3>
             </div>
-            <span className="status-pill status-warn">Metrics module in delivery</span>
+            {canSeeDashboard && overview ? (
+              <StatusPill tone={overview.financialsRedacted ? 'info' : 'good'}>{overview.financialsRedacted ? 'Redacted view for your role' : 'Live from the local ledger'}</StatusPill>
+            ) : (
+              <span className="status-pill status-warn">{canSeeDashboard ? 'Reading ledger…' : 'Role-restricted'}</span>
+            )}
           </div>
-          <div className="coming-panel">
-            <div className="coming-icon">
-              <Icon name="reports" size={24} />
+          {!canSeeDashboard ? (
+            <div className="coming-panel">
+              <div className="coming-icon">
+                <Icon name="lock" size={22} />
+              </div>
+              <div>
+                <strong>Your role does not include the owner dashboard.</strong>
+                <p>
+                  Today’s sales, collections and action queues are available to roles with the <code>report.dashboard</code> permission. No figures are shown here because the server would refuse
+                  them for this account.
+                </p>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => navigate('/reports')}>
+                  See what your role can report <Icon name="arrowRight" size={15} />
+                </button>
+              </div>
             </div>
-            <div>
-              <strong>Live sales, collections and action queues are not connected yet.</strong>
-              <p>
-                The reporting slice is being built on top of the same local ledger. Until it lands, this panel deliberately shows no sales or cash figures — you won’t see placeholder numbers in a
-                pharmacy workspace.
-              </p>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => navigate('/reports')}>
-                Preview reporting scope <Icon name="arrowRight" size={15} />
-              </button>
+          ) : overviewLoading ? (
+            <div className="ov-live-loading" role="status" aria-live="polite">
+              <Spinner size={20} /> <span>Reading today’s committed records from the local ledger…</span>
             </div>
-          </div>
+          ) : overviewError ? (
+            <Alert tone="error" title="Today’s figures could not be loaded">
+              {overviewError} No placeholder totals are shown in their place.
+              <div className="ov-live-actions">
+                <button type="button" className="btn btn-secondary btn-sm" onClick={loadOverview}>
+                  <Icon name="refresh" size={15} /> Try again
+                </button>
+              </div>
+            </Alert>
+          ) : overview ? (
+            <>
+              {overview.financialsRedacted && (
+                <Alert tone="info" title="Financial figures are hidden for your role">
+                  Your role sees the safe operational dashboard only. Sales, dues, COGS, cost valuations and shift cash details are omitted by the API — not shown as zero. Full figures need the{' '}
+                  <code>{overview.redaction.requiredPermission}</code> permission.
+                </Alert>
+              )}
+              <div className="ov-metrics" aria-label={`Live figures for ${formatBusinessDate(overview.date)}`}>
+                {overview.sales ? (
+                  <>
+                    <div className="ov-metric">
+                      <span className="ov-metric-label">Net sales</span>
+                      <strong className="ov-metric-value">{formatPaise(overview.sales.totalPaise)}</strong>
+                      <span className="ov-metric-detail">{formatCount(overview.sales.count)} posted bill(s) · includes GST</span>
+                    </div>
+                    <div className="ov-metric">
+                      <span className="ov-metric-label">Collections</span>
+                      <strong className="ov-metric-value">{formatPaise(overview.collections.totalPaise)}</strong>
+                      <span className="ov-metric-detail">Confirmed cash/UPI/card + customer receipts</span>
+                    </div>
+                    <div className="ov-metric">
+                      <span className="ov-metric-label">Pending digital</span>
+                      <strong className="ov-metric-value">{formatPaise(overview.pendingDigital.amountPaise)}</strong>
+                      <span className="ov-metric-detail">{formatCount(overview.pendingDigital.count)} UPI/card tender(s) · not settled money</span>
+                    </div>
+                    <div className="ov-metric">
+                      <span className="ov-metric-label">Customer dues</span>
+                      <strong className="ov-metric-value">{formatPaise(overview.dues?.customer.totalPaise)}</strong>
+                      <span className="ov-metric-detail">{formatCount(overview.dues?.customer.partiesWithDues)} customer(s) · as-of snapshot</span>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="ov-metric">
+                      <span className="ov-metric-label">Collections</span>
+                      <strong className="ov-metric-value">{formatPaise(overview.collections.totalPaise)}</strong>
+                      <span className="ov-metric-detail">Confirmed cash/UPI/card + customer receipts</span>
+                    </div>
+                    <div className="ov-metric">
+                      <span className="ov-metric-label">Pending digital</span>
+                      <strong className="ov-metric-value">{formatPaise(overview.pendingDigital.amountPaise)}</strong>
+                      <span className="ov-metric-detail">{formatCount(overview.pendingDigital.count)} UPI/card tender(s) · not settled money</span>
+                    </div>
+                    <div className="ov-metric">
+                      <span className="ov-metric-label">Open shortages</span>
+                      <strong className="ov-metric-value">{formatCount(overview.openShortages.count)}</strong>
+                      <span className="ov-metric-detail">{formatQty(overview.openShortages.qtyBase)} base unit(s) short · current queue</span>
+                    </div>
+                    <div className="ov-metric">
+                      <span className="ov-metric-label">Open supplier claims</span>
+                      <strong className="ov-metric-value">{formatCount(overview.openClaims.count)}</strong>
+                      <span className="ov-metric-detail">Current draft, dispatched or partially settled claims</span>
+                    </div>
+                  </>
+                )}
+              </div>
+              <div className="ov-live-foot">
+                <span className="ov-live-note">
+                  <Icon name="clock" size={14} /> Figures for business date {formatBusinessDate(overview.date)}. {overview.openShift ? 'A cash shift is open now.' : 'No cash shift is open right now.'}
+                </span>
+                <span className="ov-live-actions">
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => navigate('/reports')}>
+                    <Icon name="reports" size={15} /> Open reports
+                  </button>
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => navigate('/closing')}>
+                    <Icon name="closing" size={15} /> Daily close
+                  </button>
+                </span>
+              </div>
+            </>
+          ) : null}
           <div className="flow-strip" aria-label="Core local flow">
             <span>
               <Icon name="receiving" size={16} /> Receive
