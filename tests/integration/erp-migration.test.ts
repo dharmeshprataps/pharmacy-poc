@@ -1132,6 +1132,25 @@ describe('ON-03 ON-02 columnMap validation and provenance', () => {
     expect(count(h, 'import_batches')).toBe(0)
     expect(count(h, 'import_rows')).toBe(0)
     expect(count(h, 'products')).toBe(10)
+
+    // Inspect reports an absent explicit mapping as not stageable / unmatched (instead of silently dropping it)...
+    const inspectAbsent = await request(h.app).post('/api/migrations/inspect').set(authHeaders(stock)).send({ files: [{ ...file(), columnMap: { ...base, brand: 'No Such Brand Column' } }] })
+    expect(inspectAbsent.status).toBe(200)
+    expect(inspectAbsent.body.files[0].unmatchedExplicitFields).toEqual([{ field: 'brand', label: 'No Such Brand Column' }])
+    expect(inspectAbsent.body.files[0].canStage).toBe(false)
+    expect(inspectAbsent.body.canStage).toBe(false)
+    // ...and duplicate normalized source headers are rejected by inspect too.
+    const inspectDuplicate = await request(h.app).post('/api/migrations/inspect').set(authHeaders(stock)).send({ files: [{ ...file(), columnMap: { ...base, brand: 'name ' } }] })
+    expect(inspectDuplicate.status).toBe(400)
+    expect(inspectDuplicate.body.error.code).toBe('INVALID_COLUMN_MAPPING')
+    expect(inspectDuplicate.body.error.details).toMatchObject({ reason: 'DUPLICATE_SOURCE_HEADER' })
+    // Creating a migration with an absent mapped optional header is INVALID_COLUMN_MAPPING (400), not a silently ignored field, and stages nothing.
+    const migrationInvalid = await createMigration(h, stock, { files: [{ ...file(), columnMap: { ...base, brand: 'No Such Brand Column' } }], asOfDate: '2026-12-22' })
+    expect(migrationInvalid.status).toBe(400)
+    expect(migrationInvalid.body.error.code).toBe('INVALID_COLUMN_MAPPING')
+    expect(migrationInvalid.body.error.details).toMatchObject({ reason: 'MAPPED_HEADER_NOT_FOUND', field: 'brand' })
+    expect(count(h, 'migration_runs')).toBe(0)
+    expect(count(h, 'import_batches')).toBe(0)
   })
 })
 

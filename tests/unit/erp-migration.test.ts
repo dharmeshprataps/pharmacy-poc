@@ -6,6 +6,7 @@ import {
   MIGRATION_PRESETS,
   MIGRATION_REQUIRED_EXPECTED_KEYS,
   emptyExpected,
+  isFingerprintUniqueError,
   parseExpectedInput,
   parseResolutionsInput,
   renderMigrationReportCsv,
@@ -291,5 +292,19 @@ describe('ON-03 report CSV formula-injection guard and ON-02 inspect limits', ()
       expect((error as { code: string }).code).toBe('INVALID_COLUMN_MAPPING')
       expect((error as { details: { reason: string } }).details.reason).toBe('UNKNOWN_FIELD')
     }
+  })
+})
+
+
+describe('ON-03 fingerprint-unique error mapping', () => {
+  it('maps only migration_runs approved-fingerprint unique constraints to DUPLICATE_SOURCE_DOCUMENT (not unrelated constraints)', () => {
+    expect(isFingerprintUniqueError(new Error('UNIQUE constraint failed: migration_runs.store_id, migration_runs.source_fingerprint'))).toBe(true)
+    expect(isFingerprintUniqueError(new Error("UNIQUE constraint failed: index 'uq_migration_runs_approved_fingerprint'"))).toBe(true)
+    const wrapped = Object.assign(new Error('constraint failed'), { code: 'SQLITE_CONSTRAINT_UNIQUE', message: 'UNIQUE constraint failed: migration_runs.store_id, migration_runs.source_fingerprint' })
+    expect(isFingerprintUniqueError(wrapped)).toBe(true)
+    expect(isFingerprintUniqueError(new Error('UNIQUE constraint failed: migration_runs.store_id, migration_runs.import_batch_id'))).toBe(false)
+    expect(isFingerprintUniqueError(new Error('UNIQUE constraint failed: import_batches.store_id, import_batches.content_hash'))).toBe(false)
+    expect(isFingerprintUniqueError(new Error('simulated interruption during migration cutover'))).toBe(false)
+    expect(isFingerprintUniqueError(null)).toBe(false)
   })
 })
