@@ -438,6 +438,40 @@ test.describe('Chemist UX follow-up — keyboard journeys', () => {
     await page.keyboard.press('Enter')
     await expect(page.getByText(/added to the book\./)).toBeVisible()
   })
+
+  test('a late SearchForm autofocus timer cannot steal focus from a keyboard-selected catalogue row (SYS-02 regression)', async ({ page }) => {
+    // Deterministic late-timer race: delay only the catalogue's 40 ms SearchForm
+    // autofocus (the other 40 ms timers, if any, are untouched and non-catalogue
+    // pages are not delayed). The old unconditional focus()+select() fired here —
+    // after ArrowDown had moved focus to the first result button — stole focus
+    // back to the search box (screenshot showed "Demo Para" selected) and made
+    // the following Enter reopen the search instead of the Medicine record.
+    await page.addInitScript(() => {
+      const nativeSetTimeout = window.setTimeout.bind(window)
+      window.setTimeout = ((handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
+        const next = timeout === 40 && window.location.pathname === '/catalogue' ? 900 : timeout
+        return nativeSetTimeout(handler, next, ...args)
+      }) as typeof window.setTimeout
+    })
+    await signIn(page, 'owner', 'Owner#2026')
+    await page.goto('/catalogue')
+    const catalogueSearch = page.getByRole('searchbox', { name: 'Search medicines' })
+    await expect(catalogueSearch).toBeFocused()
+    await page.keyboard.type('Demo Para')
+    await page.keyboard.press('Enter')
+    const firstView = page.getByRole('button', { name: /View .* record/ }).first()
+    await expect(firstView).toBeVisible()
+    await expect(page.getByText(/Showing 2 of 2 medicines/)).toBeVisible()
+    await page.keyboard.press('ArrowDown')
+    await expect(firstView).toBeFocused()
+    // Wait past the delayed autofocus timer: it must leave the result button focused
+    // and must not select the search query text.
+    await page.waitForTimeout(1150)
+    await expect(firstView).toBeFocused()
+    expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.tagName ?? '')).toBe('BUTTON')
+    await page.keyboard.press('Enter')
+    await expect(page.locator('[aria-label="Medicine record"]')).toBeVisible()
+  })
 })
 
 test.describe('Chemist UX follow-up — purchase entry start by keyboard', () => {
