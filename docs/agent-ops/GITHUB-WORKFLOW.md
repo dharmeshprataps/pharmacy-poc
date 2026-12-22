@@ -361,11 +361,14 @@ durable audit trail.
   `blockers`, `projectSync`; validated by `agent-board.mjs sync --check` and the
   test suite. State transitions update labels + issue comments first, then the
   file. `status:*` label semantics are in [LABELS.md](LABELS.md).
-- **BLOCK-001 / GitHub Project:** the `gh` token lacks `read:project`, so the
-  private user Project cannot be read or updated. Issue labels + `board.json`
-  are canonical until the user grants the scope (`gh auth refresh -s read:project,project`);
-  `board.json.projectSync.status = "blocked"`, `updated: false`.
-  **Never claim the GitHub Project was updated.** See [BLOCKERS.md](BLOCKERS.md).
+- **BLOCK-001 / GitHub Project (resolved 22 Dec 2026):** the token originally
+  lacked `read:project`/`project`; the user granted the `project` scope
+  (`gh auth refresh -s read:project,project` was the resolution step) and the
+  Project is now readable/writable. `board.json.projectSync.status = "active"`,
+  `updated: true`; the post-merge audit read all 88 items and wrote Project
+  Status via `gh project item-edit`. Issue labels + `board.json` remain the
+  durable mirror. **Never claim the GitHub Project was updated without an actual
+  verified write.** See [BLOCKERS.md](BLOCKERS.md).
 
 ## Commands
 

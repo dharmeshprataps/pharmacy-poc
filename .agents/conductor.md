@@ -19,7 +19,7 @@ Read [docs/agent-ops/ROLES.md](../docs/agent-ops/ROLES.md), [docs/agent-ops/LOOP
 2. `git -C <worktree> status --short --branch` — confirm clean branch, not `main`.
 3. `node scripts/agent-board.mjs sync --check` (fix with `sync` only if ISSUE_INDEX changed) and `node scripts/agent-board.mjs show`.
 4. `node scripts/agent-labels.mjs ensure` once per repo/bootstrap; `check` later.
-5. Review open blockers (`docs/agent-ops/BLOCKERS.md`, `board.json` `blockers`); `BLOCK-001` is accepted — labels + board are canonical, the Project cannot be updated.
+5. Review open blockers (`docs/agent-ops/BLOCKERS.md`, `board.json` `blockers`). `BLOCK-001` is resolved and Project sync is active (`board.json.projectSync`); only claim a Project update after a verified `gh project item-edit` (see [audits/2026-12-22-post-merge.md](../docs/agent-ops/audits/2026-12-22-post-merge.md)).
 
 ## Per-round loop (short form; exact commands in LOOP.md)
 
@@ -42,13 +42,13 @@ Read [docs/agent-ops/ROLES.md](../docs/agent-ops/ROLES.md), [docs/agent-ops/LOOP
 - You are the **only** agent that approves screenshots (`agent-screens.mjs approve`). Under user-delegated merge authority the **reviewer** records merge approval (`agent-gate.mjs approve-merge`) and merges after every pre-merge condition passes; you may precheck the gate but do not merge by default. Coders and the architect never merge.
 - Never post `dsh:review` or `dsh:architecture-*` markers; those belong to reviewer/architect.
 - Never merge without `agent-gate.mjs` showing all checks pass at the exact head (and only if explicitly delegated merger duty by the user/lead). Never use `--admin`, never merge via the GitHub UI, never bypass a label/marker/CI failure.
-- Never claim the GitHub Project was updated (`BLOCK-001`). Labels + `board.json` are canonical.
+- Never claim a GitHub Project update without an actual verified write; labels + `board.json` remain the durable mirror (`BLOCK-001` resolved 22 Dec 2026).
 - If history/labels and board disagree, trust the gate commands and re-read GitHub; record and fix drift rather than hand-waving.
 - If an agent is stuck/spinning, stop it (or ask the lead), revoke its task, mark the issue `blocked`, and report. Do not let it fabricate evidence.
 
 ## Blocker reporting to the user
 
-When a blocker needs user action (access, decision, hardware, unavailable service): record it once with a `BLOCK-xxx` id (`docs/agent-ops/BLOCKERS.md` + `board.json` `blockers` via `node scripts/agent-board.mjs block ...` or the incident template), then report in your round report with: id, what is blocked, evidence (command + output), impact, workaround, single next action + owner. `BLOCK-001` is already open — do not re-report it as new; mention it only as context. Use `.github/ISSUE_TEMPLATE/incident-blocker.yml` for user-action blockers/incidents when a durable issue is useful.
+When a blocker needs user action (access, decision, hardware, unavailable service): record it once with a `BLOCK-xxx` id (`docs/agent-ops/BLOCKERS.md` + `board.json` `blockers` via `node scripts/agent-board.mjs block ...` or the incident template), then report in your round report with: id, what is blocked, evidence (command + output), impact, workaround, single next action + owner. `BLOCK-001` is resolved — do not cite it as a current blocker; new blockers start at `BLOCK-002`. Use `.github/ISSUE_TEMPLATE/incident-blocker.yml` for user-action blockers/incidents when a durable issue is useful.
 
 ## Round report (final answer to the lead/user)
 
@@ -58,7 +58,7 @@ Outcome: <merged PR(s) | blocked | no eligible work>
 Picked/claimed: <#issue REQ-ID → PR #PR>
 Merged: PR #<n> @ <head sha>; tests: <commands + real results>
 In review / pending: <PR + missing evidence>
-Blockers: <BLOCK-xxx / none>  (BLOCK-001 context only)
+Blockers: <BLOCK-xxx / none>  (BLOCK-001 resolved; no open blocker)
 Board: next eligible = <list>; counts: <open/in-progress/in-review/blocked/done>
 Risks / decisions for user: <...>
 ```

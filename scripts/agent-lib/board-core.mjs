@@ -11,37 +11,38 @@ export const BLOCKER_ID_RE = /^BLOCK-\d{3}$/;
 
 export const PROJECT_SYNC = Object.freeze({
   target: 'https://github.com/users/dharmeshprataps/projects/1',
-  status: 'blocked',
-  blocker: 'BLOCK-001',
-  mode: 'labels+board.json',
-  updated: false,
-  note: 'GitHub Project v2 cannot be read or updated with the current gh token (no read:project scope). Issue labels + this board are canonical. Never claim the Project was updated.',
+  status: 'active',
+  blocker: null,
+  previousBlocker: 'BLOCK-001',
+  mode: 'github-project+labels+board.json',
+  updated: true,
+  note: 'GitHub Project V2 sync is active (gh token has project scope; BLOCK-001 resolved 2026-12-22). Issue labels + this board mirror the Project. Never claim a Project change without an actual verified write.',
 });
 
 export const DEFAULT_BLOCKERS = Object.freeze([
   {
     id: 'BLOCK-001',
-    title: 'GitHub Project v2 inaccessible: gh token lacks read:project scope',
-    status: 'open',
+    title: 'GitHub Project v2 inaccessible: gh token lacked read:project scope (RESOLVED)',
+    status: 'resolved',
     scope: 'project',
     area: 'github-project-sync',
     detectedAt: '2026-12-22',
     detectedBy: 'conductor',
+    resolvedAt: '2026-12-22',
     description:
-      'The authenticated gh account dharmeshprataps has repo + workflow scopes but no read:project scope, so https://github.com/users/dharmeshprataps/projects/1 cannot be read or updated by the agent. Issue labels + docs/agent-ops/board.json are the canonical work board until the user grants the scope.',
+      'The authenticated gh account dharmeshprataps originally had repo + workflow scopes but no read:project/project scope, so https://github.com/users/dharmeshprataps/projects/1 could not be read or updated. The user granted the project scope on 2026-12-22; the post-merge acceptance audit then read all 88 Project items and wrote Project Status via gh project item-edit.',
     evidence: [
-      "gh auth status: token scopes are 'gist', 'read:org', 'repo', 'workflow' (no read:project)",
-      'gh project view 1 --owner dharmeshprataps -> error: your authentication token is missing required scopes [read:project]',
-      'gh project list --owner dharmeshprataps -> error: your authentication token is missing required scopes [read:project]',
+      "Original: gh auth status scopes were 'gist', 'read:org', 'repo', 'workflow' (no read:project); gh project view/list 1 failed with missing scopes",
+      'Resolved: gh auth status now includes the project scope; gh project view 1 --owner dharmeshprataps succeeds',
+      'Audit write: gh project item-edit set INV-05 (#14) to Done; counts after audit: 1 Done / 61 In Progress / 26 Todo',
     ],
-    impact: 'The private GitHub Project board cannot be used as the live work board or kept in sync automatically; it may drift from labels + board.json.',
-    workaround: 'Use GitHub issue status labels, DSH shared Team task board and docs/agent-ops/board.json as canonical. Do not claim the GitHub Project was updated.',
-    resolution: 'User runs `gh auth refresh -s read:project,project`; then implement/re-run the project sync in agent-board.mjs and reconcile the Project with board.json.',
+    impact: 'Resolved — the Project is readable and writable and is kept in step with the repo board after the post-merge audit.',
+    workaround: 'No longer needed. Issue labels + docs/agent-ops/board.json remain the durable mirror.',
+    resolution: 'User granted the project scope; Project sync restored and the post-merge acceptance audit updated Project Statuses (docs/agent-ops/audits/2026-12-22-post-merge.md).',
     owner: 'user',
-    nextAction: 'Grant read:project (and project write) when convenient. No issue work is blocked by BLOCK-001.',
+    nextAction: 'None — Project sync is active; update Project statuses in each audit.',
     affects: [],
     affectedPrs: [],
-    resolvedAt: null,
   },
 ]);
 
@@ -277,6 +278,7 @@ export function buildBoard(rows, { now = isoNow(), existingBoard = null } = {}) 
       done: 'status:done — PR merged, issue closed, evidence recorded.',
     },
     projectSync: existingBoard?.projectSync ? deepClone(existingBoard.projectSync) : deepClone(PROJECT_SYNC),
+    mergeState: existingBoard?.mergeState ? deepClone(existingBoard.mergeState) : null,
     next: [],
     blockers: existingBoard?.blockers ? deepClone(existingBoard.blockers) : deepClone(DEFAULT_BLOCKERS),
     issues,

@@ -73,7 +73,8 @@ issue, assign it, make sure the evidence gate is satisfied, report to the user.
     by default; only if the user/lead explicitly asks the conductor to act as
     merger may it run `approve-merge`/`merge` after a green gate. Never merges
     without a green gate or uses admin/UI bypasses.
-  - Does not claim the GitHub Project was updated (`BLOCK-001`).
+  - Never claims a GitHub Project update without an actual verified write
+    (`BLOCK-001` was resolved 22 Dec 2026; Project sync is active).
 - **Inputs:** round instruction/budget, board + blockers, issue index, shared
   task messages, PR/CI state, coder/reviewer/architect reports.
 - **Outputs:** assigned shared tasks, board/label updates, issue comments,
@@ -242,4 +243,4 @@ user/lead ──▶ conductor ──▶ coder ──▶ PR (ready) ──▶ rev
 | Gate cannot pass / evidence missing | Conductor / Reviewer | Report the failing check ids; do not merge. Fix evidence and re-review at the new head |
 | PR accepted and all pre-merge conditions pass | Reviewer | `evaluate --pre-merge` → `approve-merge` → `merge` under user-delegated merge authority; verify merged state and report merge commit |
 | Security/data incident | Any role → Conductor → User | Stop; do not merge; record `incident:security` + `BLOCK-xxx`; preserve evidence |
-| GitHub Project out of date | — | Accepted: `BLOCK-001`; labels + board are canonical; **never claim the Project was updated** |
+| GitHub Project out of date | Conductor | Reconcile with `board.json` via `gh project item-edit`, record the audit; **never claim a write that was not verified** (`BLOCK-001` resolved 22 Dec 2026) |

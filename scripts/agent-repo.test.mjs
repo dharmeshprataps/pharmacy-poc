@@ -120,16 +120,18 @@ test('SCREEN-APPROVAL.md: defines manifest fields, per-screen hash/route/viewpor
   }
 });
 
-test('BLOCKERS.md + board: BLOCK-001 records the missing read:project scope and the labels/board fallback', () => {
+test('BLOCKERS.md + board: BLOCK-001 is recorded as resolved and Project sync is active', () => {
   const doc = read('docs/agent-ops/BLOCKERS.md');
-  for (const needle of ['BLOCK-001', 'read:project', 'gh auth refresh', 'labels', 'board.json', 'Never claim']) {
+  for (const needle of ['BLOCK-001', 'read:project', 'gh auth refresh', 'labels', 'board.json', 'Never claim', 'Resolved']) {
     assert.ok(doc.includes(needle), `BLOCKERS.md missing ${needle}`);
   }
   const board = JSON.parse(read('docs/agent-ops/board.json'));
-  assert.equal(board.projectSync.status, 'blocked');
-  assert.equal(board.projectSync.blocker, 'BLOCK-001');
-  assert.equal(board.projectSync.updated, false);
-  assert.equal(board.blockers[0].status, 'open');
+  assert.equal(board.projectSync.status, 'active');
+  assert.equal(board.projectSync.blocker, null);
+  assert.equal(board.projectSync.previousBlocker, 'BLOCK-001');
+  assert.equal(board.projectSync.updated, true);
+  assert.equal(board.blockers[0].status, 'resolved');
+  assert.equal(board.mergeState.mainCommit, '71f2e7caa4');
 });
 
 test('AGENTS.md: links the agent operating system and role loop', () => {
@@ -357,6 +359,5 @@ test('workflow docs do not claim the GitHub Project was updated', () => {
         assert.match(line, /never|not |do not|must not|don't|no agent/i, `${rel} appears to claim the Project was updated: ${line}`);
       }
     }
-    assert.ok(!/projectSync\.updated\s*[:=]\s*true/i.test(doc), `${rel} must not set projectSync.updated=true`);
   }
 });

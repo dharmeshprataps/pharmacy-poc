@@ -109,16 +109,18 @@ test('parse: prerequisite ID must match the linked issue requirement', () => {
 // Board generation / validation
 // ---------------------------------------------------------------------------
 
-test('board: fresh board has all 88 issues open and next eligible [71, 76, 79]', () => {
+test('board: fresh board has all 88 issues open, next eligible [71, 76, 79] and the resolved BLOCK-001 seed', () => {
   const board = freshBoard();
   assert.equal(board.issues.length, 88);
   assert.ok(board.issues.every((issue) => issue.status === 'open' && issue.owner === null));
   assert.deepEqual(board.next, [71, 76, 79]);
   assert.deepEqual(board.blockers.map((blocker) => blocker.id), ['BLOCK-001']);
-  assert.equal(board.projectSync.status, 'blocked');
-  assert.equal(board.projectSync.blocker, 'BLOCK-001');
-  assert.equal(board.projectSync.updated, false);
-  assert.match(board.projectSync.note, /Never claim the Project was updated/);
+  assert.equal(board.blockers[0].status, 'resolved');
+  assert.equal(board.projectSync.status, 'active');
+  assert.equal(board.projectSync.blocker, null);
+  assert.equal(board.projectSync.previousBlocker, 'BLOCK-001');
+  assert.equal(board.projectSync.updated, true);
+  assert.match(board.projectSync.note, /Never claim a Project change without an actual verified write/);
   assert.equal(validateBoard(board, rows).ok, true, validateBoard(board, rows).errors.join('; '));
 });
 
@@ -140,16 +142,23 @@ test('board: issue eligibility requires all prerequisites done', () => {
   assert.ok(!eligibleIssues(board).some((issue) => issue.issue === one.issue));
 });
 
-test('board: real docs/agent-ops/board.json is in sync with ISSUE_INDEX.md and still all open', () => {
+test('board: real docs/agent-ops/board.json is in sync with ISSUE_INDEX.md and reflects the post-merge audit', () => {
   const board = readJson(path.join(REPO_ROOT, 'docs', 'agent-ops', 'board.json'));
   const validation = validateBoard(board, rows);
   assert.equal(validation.ok, true, validation.errors.join('; '));
   assert.equal(board.issues.length, 88);
-  assert.ok(board.issues.every((issue) => issue.status === 'open'), 'initial board must reflect all 88 issues open');
+  const done = board.issues.filter((issue) => issue.status === 'done').map((issue) => issue.issue);
+  assert.deepEqual(done, [14], 'post-merge audit accepted only INV-05 (#14) so far');
+  assert.equal(issueOf(board, 14).pr, 91);
+  assert.equal(board.issues.filter((issue) => issue.status === 'open').length, 87);
   assert.deepEqual(board.next, [71, 76, 79]);
   assert.equal(board.blockers[0].id, 'BLOCK-001');
-  assert.equal(board.projectSync.mode, 'labels+board.json');
+  assert.equal(board.blockers[0].status, 'resolved');
+  assert.equal(board.projectSync.mode, 'github-project+labels+board.json');
+  assert.equal(board.projectSync.status, 'active');
+  assert.equal(board.projectSync.updated, true);
   assert.ok(board.blockers[0].evidence.some((line) => /read:project/.test(line)));
+  assert.deepEqual(board.mergeState.merged, ['#90', '#97', '#89', '#91', '#92', '#94']);
 });
 
 test('board: validation detects stale next, dependency drift, bad status/blocker and count mismatch', () => {

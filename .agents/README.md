@@ -109,8 +109,9 @@ FINISH WITH: <the role's completion report format (see the brief)>
   reviewer is explicitly authorised to invoke it. The conductor approves
   screenshots and may precheck the gate but does not merge by default; coders
   and the architect never merge.
-- `BLOCK-001` (missing `read:project`) is open: labels + `board.json` are
-  canonical. Never claim the GitHub Project was updated.
+- `BLOCK-001` (missing `read:project`) is **resolved** (project scope granted;
+  Project sync active). Labels + `board.json` remain the durable mirror. Never
+  claim a GitHub Project update without an actual verified write.
 - Report blockers to the conductor (and conductor to the user) with a
   `BLOCK-xxx` id, evidence and the single next action. See
   [docs/agent-ops/BLOCKERS.md](../docs/agent-ops/BLOCKERS.md).

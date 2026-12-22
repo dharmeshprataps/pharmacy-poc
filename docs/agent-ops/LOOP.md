@@ -25,14 +25,17 @@ node scripts/agent-board.mjs sync --check
 node scripts/agent-board.mjs show
 ```
 
-- **Initial board state after this process PR merges:** all 88 issues open,
-  `next = [71, 76, 79]` (SYS-01, SYS-06, SYS-09 — the three Foundation issues
-  with no prerequisites). Everything else becomes eligible as its prerequisites
-  become `done`; the order comes from `ISSUE_INDEX.md`.
-- **BLOCK-001** is open: the `gh` token has no `read:project`, so the GitHub
-  Project cannot be read or updated. Issue labels + `docs/agent-ops/board.json`
-  are canonical. New commits are **not** excused from the gate; project sync is
-  simply unavailable. Never claim the Project was updated.
+- **Board state after the 22 Dec post-merge audit:** 1 Done (INV-05 #14),
+  61 In Progress, 26 Todo; `next = [71, 76, 79]` (SYS-01, SYS-06, SYS-09 — the
+  three Foundation issues with no prerequisites). Everything else becomes
+  eligible as its prerequisites become `done`; the order comes from
+  `ISSUE_INDEX.md`. See [audits/2026-12-22-post-merge.md](audits/2026-12-22-post-merge.md).
+- **BLOCK-001 is resolved** (22 Dec 2026): the user granted the `project` scope
+  and the GitHub Project is readable/writable (`board.json.projectSync` is
+  `active`/`updated: true`). The post-merge audit updated Project Statuses via
+  `gh project item-edit`. Issue labels + `docs/agent-ops/board.json` remain the
+  durable mirror; never claim a Project change without an actual verified write.
+  New blockers start at `BLOCK-002`.
 - **Bootstrap exception:** the PR that introduces this workflow cannot be
   auto-merged by its own workflow (the workflow only runs from `main` after
   merge). The lead reviews and merges that PR with the normal tests + reviewer
@@ -283,8 +286,8 @@ Also:
   restores the prior status/owner and resolves an issue-scoped blocker.
 - **Report to the user** in the round report with: blocker id, concrete
   condition, evidence (command + actual output), impact, workaround, single next
-  action + owner. `BLOCK-001` is already open and accepted — cite it as context,
-  do not re-report it as new, and never claim the Project was updated.
+  action + owner. `BLOCK-001` is resolved — do not cite it as a current blocker,
+  and never claim a Project update unless the write was verified.
 - **Stop the round** when: no eligible issue remains; the only remaining work is
   blocked on user action; the round budget is hit; or a security/data incident
   needs the user. Do not spin, do not let an agent loop, do not weaken the gate.
@@ -300,7 +303,7 @@ Outcome: <merged PR(s) | in review | blocked | no eligible work>
 Picked: <#issue REQ-ID>
 Merged: PR #<PR> @ <head sha> (merge commit <sha>) — tests: <commands + real results>
 In review / awaiting evidence: PR #<PR> — <missing evidence / next actor>
-Blockers: <BLOCK-xxx (new) | none>; BLOCK-001 remains accepted (read:project missing; labels + board canonical)
+Blockers: <BLOCK-xxx (new) | none>  (BLOCK-001 resolved; Project sync active)
 Board: next eligible = <...>; counts open/in-progress/in-review/blocked/done = <...>
 Board PR: <# / URL or "pending at round end">
 Screenshot registry: <updated / n/a>
