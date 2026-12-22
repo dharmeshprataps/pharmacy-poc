@@ -15,29 +15,38 @@ This is process tooling — no application code or app architecture lives here
 | [GITHUB-WORKFLOW.md](GITHUB-WORKFLOW.md) | Single-account evidence gate, markers, labels, PR policy, CI, auto-merge workflow, failure handling, BLOCK-001 |
 | [SCREEN-APPROVAL.md](SCREEN-APPROVAL.md) | Screenshot manifest + per-screen conductor approval: hashes, routes, viewports, exact head, decisions, timestamps |
 | [LABELS.md](LABELS.md) | Issue `status:*` and PR evidence label taxonomy + lifecycle |
-| [BLOCKERS.md](BLOCKERS.md) | `BLOCK-001` (GitHub Project scope) and the blocker/incident protocol |
+| [BLOCKERS.md](BLOCKERS.md) | `BLOCK-001` (resolved) and the blocker/incident protocol |
 | [`.agents/README.md`](../../.agents/README.md) | Spawnable role briefs + task-packet template + exact `subagent(...)` invocation |
 | [board.json](board.json) | Durable work board: all 88 issues from `ISSUE_INDEX.md` + workflow state + `next` + blockers |
 | [config.json](config.json) | Gate policy: repo, base branch, required checks, label names, manifest path |
 | [labels.json](labels.json) | Machine-readable label taxonomy (`agent-labels.mjs ensure`) |
 | [screens/](screens/README.md) | Manifest/approval/registry schemas, illustrative example (not evidence), durable registry |
 
-## Current state at bootstrap
+## Current state (post-merge acceptance audit, 22 Dec 2026)
 
-- **88 issues open**, generated from [ISSUE_INDEX.md](../../ISSUE_INDEX.md) with
-  dependency IDs; `board.next = [71, 76, 79]` (SYS-01, SYS-06, SYS-09).
-  `board.json.projectSync.status = "blocked"`, `updated: false`.
-- **BLOCK-001 open:** `gh` has `repo` + `workflow` scopes but no `read:project`,
-  so the private GitHub Project cannot be read or updated. Issue labels +
-  `board.json` are canonical; **never claim the GitHub Project was updated**.
+- **88 issues** from [ISSUE_INDEX.md](../../ISSUE_INDEX.md) with dependency IDs;
+  `board.next = [71, 76, 79]` (SYS-01, SYS-06, SYS-09). After the post-merge
+  audit: **1 Done (INV-05 #14) · 61 In Progress · 26 Todo**; the other audited
+  issues remain In Progress/Todo with per-issue reasons — see
+  [audits/2026-12-22-post-merge.md](audits/2026-12-22-post-merge.md).
+- **GitHub Project sync active (BLOCK-001 resolved):** the user granted the
+  `project` scope; the Project is readable/writable. `board.json.projectSync`
+  is `active`/`updated: true`; the post-merge audit read all 88 items and wrote
+  Project Statuses. Issue labels + `board.json` remain the durable mirror;
+  **never claim a GitHub Project update without an actual verified write**.
   See [BLOCKERS.md](BLOCKERS.md).
-- The auto-merge workflow becomes active when this process is merged to `main`.
-  Bootstrap exception: the introducing PR was merged by the lead on its own
-  evidence; PRs after that use the gate. Under user-delegated merge authority
-  the **reviewer** owns merge after acceptance; the conductor approves
-  screenshots and may precheck the gate but does not merge by default.
-- UI PRs get a screenshot manifest + per-screen conductor approval. This
-  process PR is **not** a UI PR (no manifest, no screenshots).
+- Merged at the audit snapshot `71f2e7c`: agent-ops #90/#97, foundation #89,
+  catalog/inventory #91, ops #92, UI phase 1 #94. After that snapshot #98
+  (Android scanner + Windows packaging) and #95 (purchasing/OCR) merged
+  (18:02:55Z / 18:04:57Z) → current main `35015ae`; both are **not covered by
+  this audit** (queued for the next audit pass). In review: #93 finance,
+  #96 sales/Rx. Operational UI screens are the next phase (UI phase 1 uses
+  honest placeholders).
+- Under user-delegated merge authority the **reviewer** owns merge after
+  acceptance; the conductor approves screenshots and may precheck the gate but
+  does not merge by default.
+- UI PRs get a screenshot manifest + per-screen conductor approval. The
+  agent-ops PRs are **not** UI PRs (no manifest, no screenshots).
 
 ## Quick start
 
@@ -129,9 +138,9 @@ them.
   numbers, requirement IDs, dependencies and workflow state — never the 88 issue
   bodies (GitHub issues remain the specification).
 - **Not included:** application source, app architecture (`docs/architecture`
-  is owned by the lead), CI for a not-yet-existing app package beyond the
-  skeleton, GitHub Project sync (BLOCK-001), and any secret-dependent
-  automation (only the built-in `GITHUB_TOKEN` is used).
+  is owned by the lead), GitHub Project automation beyond the audited
+  `gh project item-edit` status sync, and any secret-dependent automation (only
+  the built-in `GITHUB_TOKEN` is used).
 - **Board PR:** the conductor's `board.json` + registry updates travel in a
   small `chore(board)` housekeeping PR at round end; issue labels/comments are
   the immediate mirror. See [LOOP.md](LOOP.md) §0.

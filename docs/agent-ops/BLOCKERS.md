@@ -13,36 +13,34 @@ for the CLI); human summary below. Issue-level blocks are set with
 
 ## Open blockers
 
-| Id | Scope | Status | Summary | Owner / next action |
-| --- | --- | --- | --- | --- |
-| `BLOCK-001` | project | **open — accepted workaround** | GitHub Project v2 cannot be read or updated by the agent token (missing `read:project` scope) | User: grant `read:project` + `project` write when convenient; no issue work blocked |
+**None.** No `BLOCK-*` is currently open.
 
 Next free id: **`BLOCK-002`** (`agent-board.mjs block` allocates it
 automatically when `--blocker` is omitted).
 
+## Resolved blockers
+
+| Id | Scope | Status | Summary | Resolution |
+| --- | --- | --- | --- | --- |
+| `BLOCK-001` | project | **resolved 2026-12-22** | GitHub Project v2 was unreadable/unwritable (token lacked `read:project`/`project` scope) | User granted the `project` scope; `gh project view/list` works; post-merge audit read all 88 items and wrote Project Status via `gh project item-edit` (`INV-05` #14 → Done; counts after audit: 1 Done / 61 In Progress / 26 Todo) |
+
 ---
 
-## BLOCK-001 — GitHub Project v2 inaccessible (missing `read:project` scope)
+## BLOCK-001 — GitHub Project v2 inaccessible (RESOLVED)
 
 - **Id:** `BLOCK-001`
-- **Scope:** project-wide (`board.json.projectSync`), not a single issue — it does
-  **not** prevent issue work, code, review or merge.
-- **Status:** open; accepted workaround in force.
+- **Scope:** project-wide (`board.json.projectSync`), not a single issue.
 - **Detected:** 2026-12-22, by the conductor (task-1).
+- **Resolved:** 2026-12-22, after the user granted the `project` scope.
 - **Target:** https://github.com/users/dharmeshprataps/projects/1 (private user
   Project, milestone-grouped delivery backlog linked from `README.md` /
   `ISSUE_INDEX.md`).
 
-### Evidence (actual, 2026-12-22)
+### Original evidence (before resolution)
 
 ```text
 $ gh auth status
-github.com
-  ✓ Logged in to github.com account dharmeshprataps (keyring)
-  - Active account: true
-  - Git operations protocol: https
-  - Token: gho_************************************
-  - Token scopes: 'gist', 'read:org', 'repo', 'workflow'
+  - Token scopes: 'gist', 'read:org', 'repo', 'workflow'      # no read:project/project
 
 $ gh project view 1 --owner dharmeshprataps
 error: your authentication token is missing required scopes [read:project]
@@ -50,50 +48,41 @@ To request it, run:  gh auth refresh -s read:project
 
 $ gh project list --owner dharmeshprataps
 error: your authentication token is missing required scopes [read:project]
-To request it, run:  gh auth refresh -s read:project
 ```
 
-The token has `repo` and `workflow` (enough for issues, PRs, labels, comments,
-checks, merges and Actions) but no `read:project` (and no `project` write)
-scope. `gh project view/list` fail before any Project data is read. Retrying
-does not help until the user changes the token.
+### Resolution evidence (2026-12-22, post-merge acceptance audit)
 
-### Impact
+```text
+$ gh auth status
+  - Token scopes: 'gist', 'project', 'read:org', 'repo', 'workflow'
 
-- The GitHub Project cannot be used as the live work board and cannot be kept in
-  sync automatically; it can drift from the real state.
-- Project views/custom fields/iterations are unavailable to the conductor.
-- **Not affected:** issue reading, claims, PRs, review/architecture/screenshot
-  evidence, CI, auto-merge, labels, board.json, issue comments.
+$ gh project view 1 --owner dharmeshprataps      # succeeds; project id PVT_kwHOArxWJc4Bwyud
+$ gh project field-list 1 --owner dharmeshprataps  # Status: Todo / In Progress / Done
+$ gh project item-list 1 --owner dharmeshprataps --limit 200 --format json
+  88 items read (61 In Progress, 26 Todo, 1 Done after the audit)
+$ gh project item-edit --id PVTI_lAHOArxWJc4BwyudzhT8sg4 \
+    --project-id PVT_kwHOArxWJc4Bwyud \
+    --field-id PVTSSF_lAHOArxWJc4BwyudzhutmJs \
+    --single-select-option-id 98236657          # INV-05 (#14): In Progress → Done
+```
 
-### Workaround (canonical until resolved)
+The user action was `gh auth refresh -s read:project,project` (the granted token
+now carries the `project` scope). No Project write is claimed without a verified
+mutation; the audit verified the item status change by re-reading the Project.
 
-- **Issue `status:*` labels + comments** are the immediate durable mirror.
-- **[board.json](board.json)** is the durable work board (`status`, `owner`,
-  `blockedBy`, `pr`, `next`, `blockers`, `projectSync`); the DSH shared Team
-  task board is the live channel.
-- `board.json.projectSync`: `{ "status": "blocked", "blocker": "BLOCK-001",
-  "mode": "labels+board.json", "updated": false }`.
-- **Never claim the GitHub Project was updated.** No agent may report Project
-  changes, add Project items, or mark it synced. Reports must state BLOCK-001
-  as context when describing the board.
+### Outcome
 
-### Resolution (user action)
-
-1. User runs `gh auth refresh -s read:project,project` (the token needs
-   `read:project` to read and `project` to write; `gh` re-authenticates via the
-   browser — approve the requested scopes).
-2. Verify: `gh project view 1 --owner dharmeshprataps` and
-   `gh project list --owner dharmeshprataps` succeed.
-3. Conductor implements/executes the Project sync (not in the current tooling —
-   `agent-board.mjs` has no Project calls), reconciles the Project with
-   `board.json` + issue labels, then records the result here and sets
-   `projectSync.updated` only after an actual successful write.
-4. Close BLOCK-001 in `board.json` `blockers` and this table when verified.
-
-- **Owner:** user (access grant); conductor (follow-up sync).
-- **Next action:** grant the scope when convenient. No issue work is blocked by
-  BLOCK-001; do not wait on it to start `#71`, `#76`, `#79`.
+- `board.json.projectSync`: `status: "active"`, `blocker: null`,
+  `previousBlocker: "BLOCK-001"`, `updated: true`, `lastSyncedAt`,
+  `lastAudit` (main commit, done/in-progress lists, report link); `mode` is now
+  `github-project+labels+board.json`.
+- `board.json.blockers[0]`: `status: "resolved"`, with `resolvedAt`, resolution
+  and evidence; `BLOCK-001` is kept for history and never reused.
+- The post-merge acceptance audit and exact status changes are recorded in
+  [audits/2026-12-22-post-merge.md](audits/2026-12-22-post-merge.md).
+- Issue labels + `board.json` remain the durable mirror; keep the Project Status
+  in step at each audit. **Never claim the GitHub Project was updated without an
+  actual verified write.**
 
 ---
 
@@ -114,8 +103,9 @@ does not help until the user changes the token.
    report "blocked" without a next action.
 5. **Resolve:** `node scripts/agent-board.mjs unblock --issue <N> --blocker BLOCK-xxx --note "<resolution>"`
    restores the previous state (or `open`); update the blocker record status and
-   this page. For a project blocker like BLOCK-001, resolution requires the
-   access grant + sync verification first.
+   this page. A project-wide blocker is only resolved after the access grant /
+   external condition is verified by an actual successful operation (as for
+   BLOCK-001 above).
 6. **Incidents:** a gate bypass attempt, leaked secret/real patient data,
    corrupted stock/financial state or evidence fabrication is an incident:
    stop, do not merge, preserve evidence, mark `incident:security` + a
@@ -134,3 +124,5 @@ does not help until the user changes the token.
 - Unblocking an issue removes it from `affects`; an issue-scoped blocker with no
   remaining `affects` becomes `resolved`, while a `project`-scoped blocker (like
   BLOCK-001) stays open until explicitly resolved.
+- **Current state (22 Dec 2026):** no open blockers; BLOCK-001 resolved; Project
+  sync active. New blockers start at `BLOCK-002`.

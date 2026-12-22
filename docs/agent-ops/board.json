@@ -13,11 +13,58 @@
   },
   "projectSync": {
     "target": "https://github.com/users/dharmeshprataps/projects/1",
-    "status": "blocked",
-    "blocker": "BLOCK-001",
-    "mode": "labels+board.json",
-    "updated": false,
-    "note": "GitHub Project v2 cannot be read or updated with the current gh token (no read:project scope). Issue labels + this board are canonical. Never claim the Project was updated."
+    "status": "active",
+    "blocker": null,
+    "previousBlocker": "BLOCK-001",
+    "mode": "github-project+labels+board.json",
+    "updated": true,
+    "lastSyncedAt": "2026-12-22T18:04:44.383Z",
+    "note": "GitHub Project V2 sync restored (gh token has project scope). BLOCK-001 resolved 2026-12-22. Post-merge acceptance audit updated Project Statuses; see docs/agent-ops/audits/2026-12-22-post-merge.md. Never claim a Project change without an actual verified write.",
+    "lastAudit": {
+      "at": "2026-12-22T18:04:44.383Z",
+      "mainCommit": "71f2e7caa4",
+      "report": "docs/agent-ops/audits/2026-12-22-post-merge.md",
+      "done": [
+        14
+      ],
+      "inProgress": [
+        4,
+        5,
+        6,
+        7,
+        10,
+        11,
+        13,
+        15,
+        34,
+        81,
+        46,
+        47,
+        48,
+        49,
+        51,
+        52,
+        53,
+        54,
+        56,
+        57,
+        71,
+        74,
+        76,
+        87,
+        1,
+        72
+      ],
+      "todo": [
+        73
+      ],
+      "statusCounts": {
+        "done": 1,
+        "in-progress": 61,
+        "todo": 26
+      },
+      "note": "Only INV-05 (#14) meets all acceptance criteria and functional-scope items on merged main evidence; all other audited issues remain In Progress/Todo with per-issue audit comments and reasons."
+    }
   },
   "next": [
     71,
@@ -27,26 +74,26 @@
   "blockers": [
     {
       "id": "BLOCK-001",
-      "title": "GitHub Project v2 inaccessible: gh token lacks read:project scope",
-      "status": "open",
+      "title": "GitHub Project v2 inaccessible: gh token lacked read:project scope (RESOLVED)",
+      "status": "resolved",
       "scope": "project",
       "area": "github-project-sync",
       "detectedAt": "2026-12-22",
       "detectedBy": "conductor",
-      "description": "The authenticated gh account dharmeshprataps has repo + workflow scopes but no read:project scope, so https://github.com/users/dharmeshprataps/projects/1 cannot be read or updated by the agent. Issue labels + docs/agent-ops/board.json are the canonical work board until the user grants the scope.",
+      "resolvedAt": "2026-12-22",
+      "description": "The authenticated gh account dharmeshprataps originally had repo + workflow scopes but no read:project/project scope, so https://github.com/users/dharmeshprataps/projects/1 could not be read or updated. The user granted the project scope on 2026-12-22; the post-merge acceptance audit then read all 88 Project items and wrote Project Status via gh project item-edit.",
       "evidence": [
-        "gh auth status: token scopes are 'gist', 'read:org', 'repo', 'workflow' (no read:project)",
-        "gh project view 1 --owner dharmeshprataps -> error: your authentication token is missing required scopes [read:project]",
-        "gh project list --owner dharmeshprataps -> error: your authentication token is missing required scopes [read:project]"
+        "Original: gh auth status scopes were 'gist', 'read:org', 'repo', 'workflow' (no read:project); gh project view/list 1 failed with missing scopes",
+        "Resolved: gh auth status now includes the project scope; gh project view 1 --owner dharmeshprataps succeeds",
+        "Audit write: gh project item-edit set INV-05 (#14) to Done; counts after audit: 1 Done / 61 In Progress / 26 Todo"
       ],
-      "impact": "The private GitHub Project board cannot be used as the live work board or kept in sync automatically; it may drift from labels + board.json.",
-      "workaround": "Use GitHub issue status labels, DSH shared Team task board and docs/agent-ops/board.json as canonical. Do not claim the GitHub Project was updated.",
-      "resolution": "User runs `gh auth refresh -s read:project,project`; then implement/re-run the project sync in agent-board.mjs and reconcile the Project with board.json.",
+      "impact": "Resolved — the Project is readable and writable and is kept in step with the repo board after the post-merge audit.",
+      "workaround": "No longer needed. Issue labels + docs/agent-ops/board.json remain the durable mirror.",
+      "resolution": "User granted the project scope; Project sync restored and the post-merge acceptance audit updated Project Statuses (docs/agent-ops/audits/2026-12-22-post-merge.md).",
       "owner": "user",
-      "nextAction": "Grant read:project (and project write) when convenient. No issue work is blocked by BLOCK-001.",
+      "nextAction": "None — Project sync is active; update Project statuses in each audit.",
       "affects": [],
-      "affectedPrs": [],
-      "resolvedAt": null
+      "affectedPrs": []
     }
   ],
   "issues": [
@@ -1170,17 +1217,17 @@
         "SYS-01"
       ],
       "prerequisiteNote": null,
-      "status": "open",
-      "owner": null,
-      "taskId": null,
-      "pr": null,
+      "status": "done",
+      "owner": "coder-catalog",
+      "taskId": "task-3",
+      "pr": 91,
       "blockedBy": [],
       "blockedFrom": null,
       "blockedNote": null,
       "startedAt": null,
       "inReviewAt": null,
-      "completedAt": null,
-      "updatedAt": null
+      "completedAt": "2026-12-22T17:51:12.000Z",
+      "updatedAt": "2026-12-22T18:04:44.383Z"
     },
     {
       "issue": 46,
@@ -2620,5 +2667,37 @@
       "completedAt": null,
       "updatedAt": null
     }
-  ]
+  ],
+  "mergeState": {
+    "recordedAt": "2026-12-22T18:11:03.223Z",
+    "mainCommit": "35015ae2fe8114d4e5c4a8ac9fe54a182e996668",
+    "auditSnapshot": {
+      "mainCommit": "71f2e7caa4",
+      "recordedAt": "2026-12-22T18:04:44.383Z"
+    },
+    "merged": [
+      "#90",
+      "#97",
+      "#89",
+      "#91",
+      "#92",
+      "#94",
+      "#98",
+      "#95"
+    ],
+    "inReview": [
+      "#93 finance",
+      "#96 sales/Rx"
+    ],
+    "mergedAfterAuditSnapshot": [
+      "#98",
+      "#95"
+    ],
+    "notCoveredByAudit": [
+      "#98",
+      "#95"
+    ],
+    "note": "Audit evidence is a snapshot of main 71f2e7c (recorded 18:04:44Z). After the snapshot #98 merged 18:02:55Z and #95 merged 18:04:57Z, so current main is 35015ae. Both are merged but NOT covered by the 22 Dec audit — queued for the next audit pass. #93 finance and #96 sales/Rx remain in review at this update.",
+    "updatedAt": "2026-12-22T18:11:03.223Z"
+  }
 }
