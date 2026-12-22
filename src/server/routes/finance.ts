@@ -22,6 +22,7 @@ const ExpenseInput = z.object({
   note: z.string().max(1000).optional().nullable(),
   paidTo: z.string().max(160).optional().nullable(),
   shiftId: z.string().min(1).optional().nullable(),
+  idempotencyKey: z.string().min(1).max(200).optional(),
 })
 
 function optionalInt(value: unknown): number | undefined {
@@ -93,7 +94,14 @@ export function financeRouter(): Router {
   router.post(
     '/expenses',
     requireAuth,
-    writeRoute((req) => createExpense(ctxOf(req), parse(ExpenseInput, req.body))),
+    writeRoute((req) => {
+      const body = { ...(req.body ?? {}) } as Record<string, unknown>
+      if (body.idempotencyKey === undefined) {
+        const headerKey = req.header('idempotency-key')
+        if (headerKey) body.idempotencyKey = headerKey
+      }
+      return createExpense(ctxOf(req), parse(ExpenseInput, body))
+    }),
   )
 
   return router

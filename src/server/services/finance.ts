@@ -16,7 +16,7 @@
  *    and rejects any movement against a closed shift.
  */
 import type { Db } from '../db'
-import { newId, withImmediate } from '../db'
+import { newId, withIdempotentOperation, withImmediate } from '../db'
 import type { ServiceContext } from '../context'
 import { assertPermission, businessDate } from '../context'
 import { badRequest, conflict, forbidden, notFound } from '../../shared/errors'
@@ -255,6 +255,8 @@ export function appendCashMovement(db: Db, input: CashMovementInput): string {
 export interface OpenShiftInput {
   openingCashPaise: number
   notes?: string | null
+  /** Optional retry key (body or Idempotency-Key header): when supplied, an identical retry replays the original response. */
+  idempotencyKey?: string
 }
 
 export function openShift(ctx: ServiceContext, input: OpenShiftInput): Record<string, unknown> {
@@ -263,7 +265,9 @@ export function openShift(ctx: ServiceContext, input: OpenShiftInput): Record<st
     throw badRequest('INVALID_AMOUNT', 'Opening cash must be a non-negative integer paise amount')
   }
   const notes = input.notes?.trim() || null
-  return withImmediate(ctx.db, () => {
+  const key = input.idempotencyKey?.trim()
+  if (key && key.length > 200) throw badRequest('VALIDATION_ERROR', 'idempotencyKey must be at most 200 characters')
+  const work = (): Record<string, unknown> => {
     const existing = getOpenShiftRow(ctx.db, ctx.actor.storeId)
     if (existing) {
       throw conflict('SHIFT_ALREADY_OPEN', 'A shift is already open for this store; close it before opening another', { shiftId: existing.id })
@@ -304,13 +308,21 @@ export function openShift(ctx: ServiceContext, input: OpenShiftInput): Record<st
     })
     const shift = getShiftRow(ctx.db, ctx.actor.storeId, id)
     return { shift: shiftView(ctx.db, shift), expectedCashPaise: input.openingCashPaise }
-  })
+  }
+  if (!key) return withImmediate(ctx.db, work)
+  return withIdempotentOperation(
+    ctx.db,
+    { storeId: ctx.actor.storeId, key, operationType: 'shift.open', payload: { openingCashPaise: input.openingCashPaise, notes }, now: ctx.now() },
+    work,
+  )
 }
 
 export interface CloseShiftInput {
   countedCashPaise: number
   varianceReason?: string | null
   notes?: string | null
+  /** Required for the money close (body or Idempotency-Key header): a retry replays; a different payload conflicts. */
+  idempotencyKey?: string
 }
 
 export function closeShift(ctx: ServiceContext, shiftId: string, input: CloseShiftInput): Record<string, unknown> {
@@ -319,7 +331,11 @@ export function closeShift(ctx: ServiceContext, shiftId: string, input: CloseShi
     throw badRequest('INVALID_AMOUNT', 'Counted cash must be a non-negative integer paise amount')
   }
   const reason = input.varianceReason?.trim() || null
-  return withImmediate(ctx.db, () => {
+  const key = input.idempotencyKey?.trim()
+  if (!key) throw badRequest('VALIDATION_ERROR', 'idempotencyKey is required for shift close')
+  if (key.length > 200) throw badRequest('VALIDATION_ERROR', 'idempotencyKey must be at most 200 characters')
+
+  const work = (): Record<string, unknown> => {
     const shift = getShiftRow(ctx.db, ctx.actor.storeId, shiftId)
     if (shift.status !== 'open') {
       throw conflict('SHIFT_ALREADY_CLOSED', 'This shift is already closed and cannot be closed again', { shiftId })
@@ -367,11 +383,26 @@ export function closeShift(ctx: ServiceContext, shiftId: string, input: CloseShi
       now,
     })
     const closed = getShiftRow(ctx.db, ctx.actor.storeId, shift.id)
-    return shiftSummary(ctx.db, ctx.actor.storeId, closed)
-  })
+    return shiftSummary(ctx.db, ctx.actor.storeId, closed, { includeCogs: actorCanSeeCogs(ctx) })
+  }
+
+  return withIdempotentOperation(
+    ctx.db,
+    {
+      storeId: ctx.actor.storeId,
+      key,
+      operationType: 'shift.close',
+      payload: { shiftId, countedCashPaise: input.countedCashPaise, varianceReason: reason, notes: input.notes ?? null },
+      now: ctx.now(),
+    },
+    work,
+  )
 }
 
 export function getCurrentShift(ctx: ServiceContext): Record<string, unknown> {
+  // Cash in the drawer (opening/expected) is shift/financial data: only shift or financial-report
+  // holders may read the current shift. Stock clerks and other roles without these permissions are denied.
+  assertAnyPermission(ctx, ['shift.open', 'shift.close', 'report.financial'], 'Viewing the current shift requires shift.open, shift.close or report.financial')
   const row = getOpenShiftRow(ctx.db, ctx.actor.storeId)
   if (!row) return { shift: null, expectedCashPaise: null }
   const view = shiftView(ctx.db, row, displayNames(ctx.db, [row.opened_by]))
@@ -384,7 +415,8 @@ export function getCurrentShift(ctx: ServiceContext): Record<string, unknown> {
  * as cash/settled. Also flags any cash rows inserted after a closed shift's
  * `closed_at` (post-close drift written outside the service boundary).
  */
-export function shiftSummary(db: Db, storeId: string, shift: ShiftRow): Record<string, unknown> {
+export function shiftSummary(db: Db, storeId: string, shift: ShiftRow, options: { includeCogs?: boolean } = {}): Record<string, unknown> {
+  const includeCogs = options.includeCogs === true
   const names = displayNames(db, [shift.opened_by, shift.closed_by])
   const cashRows = all<CashMovementRow>(db, 'SELECT * FROM cash_movements WHERE store_id = ? AND shift_id = ? ORDER BY created_at ASC, rowid ASC', storeId, shift.id)
   const openingRows = cashRows.filter((r) => r.type === 'opening')
@@ -506,8 +538,10 @@ export function shiftSummary(db: Db, storeId: string, shift: ShiftRow): Record<s
       igstPaise: Number(sales?.igst ?? 0),
       roundoffPaise: Number(sales?.roundoff ?? 0),
       totalPaise: Number(sales?.total ?? 0),
-      cogsPaise: Number(sales?.cogs ?? 0),
+      ...(includeCogs ? { cogsPaise: Number(sales?.cogs ?? 0) } : {}),
     },
+    // COGS/margin is owner/accountant/profit-report data: omitted (not zero) for e.g. a cashier closing the till.
+    ...(includeCogs ? {} : { cogsRedacted: true }),
     totalSalesPaise: Number(sales?.total ?? 0),
     salesCount: Number(sales?.c ?? 0),
     tenderTotals,
@@ -531,10 +565,15 @@ export function shiftSummary(db: Db, storeId: string, shift: ShiftRow): Record<s
   }
 }
 
+/** COGS on the shift closing report is visible to financial/profit report holders only (not plain shift.close). */
+function actorCanSeeCogs(ctx: ServiceContext): boolean {
+  return ctx.actor.permissions.has('report.financial') || ctx.actor.permissions.has('report.profit')
+}
+
 export function getShiftSummary(ctx: ServiceContext, shiftId: string): Record<string, unknown> {
   assertAnyPermission(ctx, ['shift.close', 'report.financial'], 'Viewing a shift summary requires shift.close or report.financial')
   const shift = getShiftRow(ctx.db, ctx.actor.storeId, shiftId)
-  return shiftSummary(ctx.db, ctx.actor.storeId, shift)
+  return shiftSummary(ctx.db, ctx.actor.storeId, shift, { includeCogs: actorCanSeeCogs(ctx) })
 }
 
 export interface ListShiftsInput {
@@ -580,6 +619,10 @@ export function listShifts(ctx: ServiceContext, input: ListShiftsInput = {}): Re
     limit,
     offset,
     currentShiftId: getOpenShiftRow(ctx.db, ctx.actor.storeId)?.id ?? null,
+    definitions: {
+      dateFilter:
+        'from/to filter on the UTC date of shifts.opened_at (not a business_date column; shifts have no business date). Reports and the dashboard filter by business_date.',
+    },
   }
 }
 
@@ -593,6 +636,8 @@ export interface CreateExpenseInput {
   note?: string | null
   paidTo?: string | null
   shiftId?: string | null
+  /** Required for money postings: a retry with the same key returns the original response and posts nothing new. */
+  idempotencyKey?: string
 }
 
 export function createExpense(ctx: ServiceContext, input: CreateExpenseInput): Record<string, unknown> {
@@ -605,7 +650,14 @@ export function createExpense(ctx: ServiceContext, input: CreateExpenseInput): R
   }
   const note = input.note?.trim() || null
   const paidTo = input.paidTo?.trim() || null
-  return withImmediate(ctx.db, () => {
+  const key = input.idempotencyKey?.trim()
+  if (!key) throw badRequest('VALIDATION_ERROR', 'idempotencyKey is required for expense postings')
+  if (key.length > 200) throw badRequest('VALIDATION_ERROR', 'idempotencyKey must be at most 200 characters')
+  const payload = { category, amountPaise: input.amountPaise, note, paidTo, shiftId: input.shiftId ?? null }
+  return withIdempotentOperation(
+    ctx.db,
+    { storeId: ctx.actor.storeId, key, operationType: 'expense.create', payload, now: ctx.now() },
+    () => {
     const shift = resolveOpenShift(ctx.db, ctx.actor.storeId, input.shiftId)
     const now = ctx.now()
     const id = newId()
@@ -645,7 +697,8 @@ export function createExpense(ctx: ServiceContext, input: CreateExpenseInput): R
     })
     const row = one<ExpenseRow>(ctx.db, 'SELECT * FROM expenses WHERE id = ?', id) as ExpenseRow
     return { expense: expenseView(row), shiftId: shift.id, expectedCashPaise: expectedCashForShift(ctx.db, getShiftRow(ctx.db, ctx.actor.storeId, shift.id)) }
-  })
+  },
+  )
 }
 
 export interface ListExpensesInput {
@@ -683,7 +736,16 @@ export function listExpenses(ctx: ServiceContext, input: ListExpensesInput = {})
   const whereSql = where.join(' AND ')
   const total = Number(one<{ c: number }>(ctx.db, `SELECT COUNT(*) AS c FROM expenses WHERE ${whereSql}`, ...params)?.c ?? 0)
   const rows = all<ExpenseRow>(ctx.db, `SELECT * FROM expenses WHERE ${whereSql} ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?`, ...params, limit, offset)
-  return { items: rows.map(expenseView), total, limit, offset }
+  return {
+    items: rows.map(expenseView),
+    total,
+    limit,
+    offset,
+    definitions: {
+      dateFilter:
+        'from/to filter on the UTC date of expenses.created_at (expenses have no business_date column; the linked shift carries the business day). Reports and the dashboard filter by business_date.',
+    },
+  }
 }
 
 /** Exported for tests and other services that need the store's declared date. */

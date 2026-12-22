@@ -262,6 +262,64 @@ describe('FIN-02 supplier ledger, payments and bill-wise allocations', () => {
     expect(invalidMode.status).toBe(400)
     expect(count(h.db, 'SELECT COUNT(*) AS c FROM payments')).toBe(0)
   })
+
+  it('restricts public mode=adjustment postings to owner/accountant and requires a reference/reason', async () => {
+    const h = makeHarness()
+    cleanups.push(h.close)
+    const ids = seedLookup(h.db)
+    const owner = await login(h.app, ...DEMO.owner)
+    const accountant = await login(h.app, ...DEMO.accountant)
+    const cashier = await login(h.app, ...DEMO.cashier)
+
+    // A supplier bill of 1000 that an adjustment write-off would reduce.
+    insertLedgerEntry(h.db, { storeId: ids.storeId, partyType: 'supplier', partyId: ids.supplier1Id, entryType: 'purchase', docType: 'purchase', docNo: 'ADJ-PUR-1', docDate: '2026-12-01', amountPaise: 10000 })
+
+    // Cashier holds payment.manage but adjustment mode writes off dues without cash: restricted to owner/accountant.
+    const cashierAdj = await request(h.app)
+      .post('/api/payments')
+      .set(authHeaders(cashier))
+      .send({ partyType: 'supplier', partyId: ids.supplier1Id, amountPaise: 5000, mode: 'adjustment', reference: 'Write-off request', idempotencyKey: 'adj-cashier-1' })
+    expect(cashierAdj.status).toBe(403)
+    expect(cashierAdj.body.error.code).toBe('FORBIDDEN')
+    expect(cashierAdj.body.error.details).toMatchObject({ mode: 'adjustment', requiredPermission: 'report.financial' })
+    expect(count(h.db, 'SELECT COUNT(*) AS c FROM payments')).toBe(0)
+
+    // Owner/accountant still need a non-empty reference/reason.
+    const noReason = await request(h.app)
+      .post('/api/payments')
+      .set(authHeaders(owner))
+      .send({ partyType: 'supplier', partyId: ids.supplier1Id, amountPaise: 5000, mode: 'adjustment', idempotencyKey: 'adj-owner-noref-1' })
+    expect(noReason.status).toBe(400)
+    expect(noReason.body.error.code).toBe('ADJUSTMENT_REASON_REQUIRED')
+    expect(count(h.db, 'SELECT COUNT(*) AS c FROM payments')).toBe(0)
+
+    // Owner adjustment with a reason: no cash movement, writes the bill down, ledger reconciles.
+    const ownerAdj = await request(h.app)
+      .post('/api/payments')
+      .set(authHeaders(owner))
+      .send({ partyType: 'supplier', partyId: ids.supplier1Id, amountPaise: 5000, mode: 'adjustment', reference: 'Damaged stock write-off approved by owner', idempotencyKey: 'adj-owner-1' })
+    expect(ownerAdj.status).toBe(200)
+    expect(ownerAdj.body.payment).toMatchObject({ mode: 'adjustment', amountPaise: 5000, shiftId: null, allocatedPaise: 5000, unappliedPaise: 0 })
+    expect(ownerAdj.body.ledgerBalancePaise).toBe(5000)
+    expect(count(h.db, 'SELECT COUNT(*) AS c FROM cash_movements')).toBe(0)
+    expect(count(h.db, 'SELECT COUNT(*) AS c FROM payments')).toBe(1)
+
+    // Accountant (report.financial + payment.manage) may also post an adjustment with a reason.
+    const accountantAdj = await request(h.app)
+      .post('/api/payments')
+      .set(authHeaders(accountant))
+      .send({ partyType: 'supplier', partyId: ids.supplier1Id, amountPaise: 1000, mode: 'adjustment', reference: 'Rounding write-off', idempotencyKey: 'adj-accountant-1' })
+    expect(accountantAdj.status).toBe(200)
+    expect(accountantAdj.body.ledgerBalancePaise).toBe(4000)
+
+    // The bill is written down via allocations, and the ledger snapshot still reconciles.
+    const ledger = await request(h.app).get(`/api/ledger/supplier/${ids.supplier1Id}`).set(authHeaders(accountant))
+    expect(ledger.body.totalBalancePaise).toBe(4000)
+    expect(ledger.body.totalOutstandingPaise).toBe(4000)
+    expect(ledger.body.totalUnappliedPaise).toBe(0)
+    expect(ledger.body.reconciles).toBe(true)
+    expect(count(h.db, "SELECT COUNT(*) AS c FROM cash_movements")).toBe(0)
+  })
 })
 
 describe('FIN-02 customer receipts and multi-bill allocation', () => {
@@ -565,5 +623,121 @@ describe('FIN-02 aging and cash-shift requirements for payments', () => {
     const supplierPayments = await request(h.app).get('/api/payments?partyType=supplier&mode=cash').set(authHeaders(owner))
     expect(supplierPayments.body.total).toBe(1)
     expect(supplierPayments.body.items[0].partyId).toBe(ids.supplier1Id)
+  })
+})
+
+describe('FIN-02 as-of snapshot contract (B3): entries by doc_date, payments/allocations by business_date', () => {
+  it('excludes a future-dated payment from an earlier ledger snapshot and keeps it reconciling (Repro A)', async () => {
+    const h = makeHarness()
+    cleanups.push(h.close)
+    const ids = seedLookup(h.db)
+    const owner = await login(h.app, ...DEMO.owner)
+    const accountant = await login(h.app, ...DEMO.accountant)
+
+    const bill = insertLedgerEntry(h.db, { storeId: ids.storeId, partyType: 'customer', partyId: ids.customer1Id, entryType: 'sale', docType: 'sale', docNo: 'B3-INV-1', docDate: '2026-12-22', amountPaise: 100000 })
+
+    // Payment is dated 2026-12-23 (after the store business date) and auto-allocates the 12-22 bill.
+    const pay = await request(h.app)
+      .post('/api/payments')
+      .set(authHeaders(owner))
+      .send({ partyType: 'customer', partyId: ids.customer1Id, amountPaise: 100000, mode: 'bank', businessDate: '2026-12-23', idempotencyKey: 'b3-future-pay-1' })
+    expect(pay.status).toBe(200)
+    expect(pay.body.allocations).toEqual([{ entryId: bill, amountPaise: 100000 }])
+    expect(pay.body.ledgerBalancePaise).toBe(0)
+
+    // asOf 2026-12-22: the payment and its allocation are dated after asOf, so the bill is still outstanding.
+    const asOf22 = await request(h.app).get(`/api/ledger/customer/${ids.customer1Id}?asOf=2026-12-22`).set(authHeaders(accountant))
+    expect(asOf22.status).toBe(200)
+    expect(asOf22.body.asOf).toBe('2026-12-22')
+    expect(asOf22.body.totalBalancePaise).toBe(100000)
+    expect(asOf22.body.totalOutstandingPaise).toBe(100000)
+    expect(asOf22.body.totalUnappliedPaise).toBe(0)
+    expect(asOf22.body.reconciles).toBe(true)
+    expect(asOf22.body.totalEntries).toBe(1)
+    expect((asOf22.body.entries as Array<Record<string, any>>)[0]).toMatchObject({ id: bill, amountPaise: 100000, allocatedPaise: 0, outstandingPaise: 100000 })
+    expect(asOf22.body.unappliedPayments).toHaveLength(0)
+    expect(typeof asOf22.body.definitions.asOf).toBe('string')
+
+    // asOf 2026-12-23: the payment is now in the snapshot and settles the bill.
+    const asOf23 = await request(h.app).get(`/api/ledger/customer/${ids.customer1Id}?asOf=2026-12-23`).set(authHeaders(accountant))
+    expect(asOf23.status).toBe(200)
+    expect(asOf23.body.totalBalancePaise).toBe(0)
+    expect(asOf23.body.totalOutstandingPaise).toBe(0)
+    expect(asOf23.body.totalUnappliedPaise).toBe(0)
+    expect(asOf23.body.reconciles).toBe(true)
+    expect(asOf23.body.totalEntries).toBe(2)
+    const entries23 = asOf23.body.entries as Array<Record<string, any>>
+    expect(entries23.find((e) => e.id === bill)).toMatchObject({ allocatedPaise: 100000, outstandingPaise: 0 })
+    expect(entries23.find((e) => e.id === pay.body.entryId)).toMatchObject({ amountPaise: -100000, unappliedPaise: 0 })
+
+    // Current (no asOf) matches the latest snapshot.
+    const current = await request(h.app).get(`/api/ledger/customer/${ids.customer1Id}`).set(authHeaders(accountant))
+    expect(current.body.totalBalancePaise).toBe(0)
+    expect(current.body.totalOutstandingPaise).toBe(0)
+    expect(current.body.reconciles).toBe(true)
+
+    // Aging follows the same contract: 12-22 still has the 100000 bill; 12-23 has nothing outstanding.
+    const aging22 = await request(h.app).get('/api/ledger/aging?partyType=customer&asOf=2026-12-22').set(authHeaders(accountant))
+    expect(aging22.body.totals).toEqual({ '0-30': 100000, '31-60': 0, '61-90': 0, '90+': 0 })
+    expect(aging22.body.totalOutstandingPaise).toBe(100000)
+    expect(aging22.body.parties).toHaveLength(1)
+    const aging23 = await request(h.app).get('/api/ledger/aging?partyType=customer&asOf=2026-12-23').set(authHeaders(accountant))
+    expect(aging23.body.totalOutstandingPaise).toBe(0)
+    expect(aging23.body.parties).toHaveLength(0)
+    expect(typeof aging22.body.definitions.asOf).toBe('string')
+  })
+
+  it('aging asOf before the payment date shows the bill outstanding (Repro B); same-day payment counts', async () => {
+    const h = makeHarness()
+    cleanups.push(h.close)
+    const ids = seedLookup(h.db)
+    const owner = await login(h.app, ...DEMO.owner)
+    const accountant = await login(h.app, ...DEMO.accountant)
+
+    const bill = insertLedgerEntry(h.db, { storeId: ids.storeId, partyType: 'customer', partyId: ids.customer1Id, entryType: 'sale', docType: 'sale', docNo: 'B3-INV-2', docDate: '2026-12-01', amountPaise: 100000 })
+    const pay = await request(h.app)
+      .post('/api/payments')
+      .set(authHeaders(owner))
+      .send({ partyType: 'customer', partyId: ids.customer1Id, amountPaise: 100000, mode: 'bank', businessDate: '2026-12-20', idempotencyKey: 'b3-pay-1220' })
+    expect(pay.status).toBe(200)
+    expect(pay.body.ledgerBalancePaise).toBe(0)
+
+    // Aging as of 2026-12-10: the 12-20 payment has not happened yet -> the 12-01 bill is 9 days old and outstanding.
+    const aging10 = await request(h.app).get('/api/ledger/aging?partyType=customer&asOf=2026-12-10').set(authHeaders(accountant))
+    expect(aging10.status).toBe(200)
+    expect(aging10.body.totals).toEqual({ '0-30': 100000, '31-60': 0, '61-90': 0, '90+': 0 })
+    expect(aging10.body.totalOutstandingPaise).toBe(100000)
+    expect(aging10.body.parties).toHaveLength(1)
+    expect(aging10.body.parties[0]).toMatchObject({ partyId: ids.customer1Id, totalOutstandingPaise: 100000, entryCount: 1, maxDaysOverdue: 9 })
+
+    // Day before the payment: still outstanding, aged 18 days.
+    const aging19 = await request(h.app).get('/api/ledger/aging?partyType=customer&asOf=2026-12-19').set(authHeaders(accountant))
+    expect(aging19.body.totals).toEqual({ '0-30': 100000, '31-60': 0, '61-90': 0, '90+': 0 })
+    expect(aging19.body.parties[0]).toMatchObject({ maxDaysOverdue: 18 })
+
+    // On the payment's business_date (12-20) the allocation counts and nothing is outstanding.
+    const aging20 = await request(h.app).get('/api/ledger/aging?partyType=customer&asOf=2026-12-20').set(authHeaders(accountant))
+    expect(aging20.body.totalOutstandingPaise).toBe(0)
+    expect(aging20.body.parties).toHaveLength(0)
+
+    // Ledger asOf 12-19: only the bill exists in the snapshot (payment dated later is excluded).
+    const ledger19 = await request(h.app).get(`/api/ledger/customer/${ids.customer1Id}?asOf=2026-12-19`).set(authHeaders(accountant))
+    expect(ledger19.body.totalBalancePaise).toBe(100000)
+    expect(ledger19.body.totalOutstandingPaise).toBe(100000)
+    expect(ledger19.body.totalUnappliedPaise).toBe(0)
+    expect(ledger19.body.reconciles).toBe(true)
+    expect(ledger19.body.totalEntries).toBe(1)
+    expect((ledger19.body.entries as Array<Record<string, any>>)[0]).toMatchObject({ id: bill, outstandingPaise: 100000, allocatedPaise: 0 })
+
+    // Ledger asOf 12-20: payment + its allocation are both in the snapshot; bill settled, nothing unapplied.
+    const ledger20 = await request(h.app).get(`/api/ledger/customer/${ids.customer1Id}?asOf=2026-12-20`).set(authHeaders(accountant))
+    expect(ledger20.body.totalBalancePaise).toBe(0)
+    expect(ledger20.body.totalOutstandingPaise).toBe(0)
+    expect(ledger20.body.totalUnappliedPaise).toBe(0)
+    expect(ledger20.body.reconciles).toBe(true)
+    expect(ledger20.body.totalEntries).toBe(2)
+    const e20 = ledger20.body.entries as Array<Record<string, any>>
+    expect(e20.find((e) => e.id === bill)).toMatchObject({ outstandingPaise: 0, allocatedPaise: 100000 })
+    expect(e20.find((e) => e.id === bill)!.allocations).toHaveLength(1)
   })
 })

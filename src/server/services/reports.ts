@@ -10,7 +10,7 @@
  *    report figure can always be traced to its source rows.
  *  - Date filters are real ISO dates, inclusive, and capped at 366 days.
  */
-import type { Db } from '../db'
+import { withImmediate, type Db } from '../db'
 import type { ServiceContext } from '../context'
 import { assertPermission, businessDate } from '../context'
 import { badRequest } from '../../shared/errors'
@@ -18,6 +18,7 @@ import { addDays, daysBetween, isIsoDate } from '../../shared/dates'
 import { allocateByWeights, roundHalfUp } from '../../shared/money'
 import { writeAudit } from '../audit'
 import { assertAnyPermission, expectedCashForShift, getOpenShiftRow } from './finance'
+import { partyDuesSnapshot } from './ledger'
 import { getStoreRow } from './platform'
 
 /* ------------------------------------------------------------------ */
@@ -53,7 +54,16 @@ export interface CsvExportResult {
 
 function csvEscape(value: unknown): string {
   if (value === null || value === undefined) return ''
-  const text = String(value)
+  let text: string
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    text = String(value)
+  } else {
+    text = String(value)
+    // CSV formula injection: user-controlled text cells beginning with = + - @ (optionally after
+    // whitespace, or a tab/CR) are prefixed with an apostrophe so spreadsheet apps treat them as text.
+    // Numeric cells are never prefixed, so negative money values stay numeric.
+    if (/^\s*[=+\-@]/.test(text) || /^[\t\r]/.test(text)) text = `'${text}`
+  }
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
 }
 
@@ -110,14 +120,18 @@ function pickString(obj: Record<string, unknown>, keys: string[]): string | null
 }
 
 function auditCsvExport(ctx: ServiceContext, report: string, rowCount: number, metadata: Record<string, unknown>): void {
-  writeAudit(ctx.db, {
-    storeId: ctx.actor.storeId,
-    actorUserId: ctx.actor.userId,
-    action: 'report.exported',
-    entityType: 'report',
-    entityId: report,
-    metadata: { report, format: 'csv', rowCount, ...metadata },
-    now: ctx.now(),
+  // The export audit event is written inside its own BEGIN IMMEDIATE transaction (Q7); it is append-only via the
+  // existing audit_events triggers and is committed before the CSV response is sent.
+  withImmediate(ctx.db, () => {
+    writeAudit(ctx.db, {
+      storeId: ctx.actor.storeId,
+      actorUserId: ctx.actor.userId,
+      action: 'report.exported',
+      entityType: 'report',
+      entityId: report,
+      metadata: { report, format: 'csv', rowCount, ...metadata },
+      now: ctx.now(),
+    })
   })
 }
 
@@ -136,6 +150,10 @@ export function dashboardReport(ctx: ServiceContext, input: DashboardInput = {})
   const date = input.date ?? businessDate(ctx)
   if (!isIsoDate(date)) throw badRequest('INVALID_DATE', 'date must be a real ISO date (YYYY-MM-DD)')
   const store = storeInfo(db, storeId)
+  // RPT-01 field-level protection: cashier/pharmacist hold report.dashboard but not report.financial.
+  // Cost/margin, dues, claim values and shift cash details are owner/accountant (report.financial) only.
+  const canSeeFinancials = ctx.actor.permissions.has('report.financial')
+  const canViewAudit = ctx.actor.permissions.has('report.audit') || ctx.actor.permissions.has('audit.read')
 
   /* ---- today's sales (posted, non-voided) ---- */
   const salesRow = one<{
@@ -234,61 +252,9 @@ export function dashboardReport(ctx: ServiceContext, input: DashboardInput = {})
   const collectionsPaise = tenderConfirmedCollectionsPaise + customerPaymentsPaise
 
   /* ---- party dues (all-time, net of allocations and credits) ---- */
-  function dues(partyType: 'customer' | 'supplier') {
-    const gross = one<{ v: number }>(
-      db,
-      `SELECT COALESCE(SUM(e.amount_paise - COALESCE((SELECT SUM(a.amount_paise) FROM allocations a WHERE a.entry_id = e.id), 0)), 0) AS v
-       FROM ledger_entries e WHERE e.store_id = ? AND e.party_type = ? AND e.amount_paise > 0`,
-      storeId,
-      partyType,
-    )
-    // Unapplied money lives on negative ledger entries: -amount minus allocations made by any payment whose
-    // entry_id is that credit/payment entry. Credit notes (and claims' `adjustment` payments that only carry
-    // the allocated slice of a credit note) leave an unapplied balance classified as a credit, not a payment.
-    const negativeRows = all<{ entry_type: string; amount_paise: number; applied: number; payment_mode: string | null }>(
-      db,
-      `SELECT e.entry_type AS entry_type, e.amount_paise AS amount_paise,
-              COALESCE((SELECT SUM(a.amount_paise) FROM allocations a JOIN payments p2 ON p2.id = a.payment_id WHERE p2.entry_id = e.id), 0) AS applied,
-              (SELECT p2.mode FROM payments p2 WHERE p2.entry_id = e.id ORDER BY p2.created_at ASC LIMIT 1) AS payment_mode
-       FROM ledger_entries e WHERE e.store_id = ? AND e.party_type = ? AND e.amount_paise < 0`,
-      storeId,
-      partyType,
-    )
-    let unappliedPay = 0
-    let credits = 0
-    for (const r of negativeRows) {
-      const left = Math.max(0, -num(r.amount_paise) - num(r.applied))
-      if (left === 0) continue
-      if (r.payment_mode && r.payment_mode !== 'adjustment' && r.entry_type !== 'credit_note') unappliedPay += left
-      else credits += left
-    }
-    const ledgerBalance = one<{ v: number }>(
-      db,
-      'SELECT COALESCE(SUM(amount_paise), 0) AS v FROM ledger_entries WHERE store_id = ? AND party_type = ?',
-      storeId,
-      partyType,
-    )
-    const partiesWithDues = one<{ c: number }>(
-      db,
-      `SELECT COUNT(*) AS c FROM (SELECT party_id, SUM(amount_paise) AS balance FROM ledger_entries WHERE store_id = ? AND party_type = ? GROUP BY party_id HAVING balance > 0)`,
-      storeId,
-      partyType,
-    )
-    const grossOutstanding = num(gross?.v)
-    const net = grossOutstanding - unappliedPay - credits
-    const ledger = num(ledgerBalance?.v)
-    return {
-      totalPaise: net,
-      grossOutstandingPaise: grossOutstanding,
-      unappliedPaymentsPaise: unappliedPay,
-      unappliedCreditsPaise: credits,
-      ledgerBalancePaise: ledger,
-      partiesWithDues: num(partiesWithDues?.c),
-      reconciles: net === ledger,
-    }
-  }
-  const supplierDues = dues('supplier')
-  const customerDues = dues('customer')
+  // Q1: dues use the SAME historical as-of helper as listLedger/ledgerAging, at asOf = the dashboard date.
+  const supplierDues = partyDuesSnapshot(db, storeId, 'supplier', date)
+  const customerDues = partyDuesSnapshot(db, storeId, 'customer', date)
 
   /* ---- open shortages ---- */
   const shortageRows = all<{ qty_base: number; cost_micros: number | null }>(
@@ -399,12 +365,12 @@ export function dashboardReport(ctx: ServiceContext, input: DashboardInput = {})
      GROUP BY status`,
     storeId,
   )
-  const openClaimsByStatus = claimRows.map((r) => ({ status: r.status, count: num(r.c), expectedValuePaise: num(r.value) }))
-  const openClaims = {
-    count: openClaimsByStatus.reduce((s, r) => s + r.count, 0),
-    expectedValuePaise: openClaimsByStatus.reduce((s, r) => s + r.expectedValuePaise, 0),
-    byStatus: openClaimsByStatus,
-  }
+  const openClaimsByStatusFull = claimRows.map((r) => ({ status: r.status, count: num(r.c), expectedValuePaise: num(r.value) }))
+  const openClaimsCount = openClaimsByStatusFull.reduce((s, r) => s + r.count, 0)
+  const openClaimsExpectedValuePaise = openClaimsByStatusFull.reduce((s, r) => s + r.expectedValuePaise, 0)
+  const openClaims = canSeeFinancials
+    ? { count: openClaimsCount, expectedValuePaise: openClaimsExpectedValuePaise, byStatus: openClaimsByStatusFull }
+    : { count: openClaimsCount, byStatus: openClaimsByStatusFull.map((r) => ({ status: r.status, count: r.count })), valueRedacted: true }
 
   /* ---- open shift ---- */
   const shiftRow = getOpenShiftRow(db, storeId)
@@ -415,36 +381,105 @@ export function dashboardReport(ctx: ServiceContext, input: DashboardInput = {})
       id: shiftRow.id,
       openedBy: shiftRow.opened_by,
       openedAt: shiftRow.opened_at,
-      openingCashPaise: num(shiftRow.opening_cash_paise),
-      expectedCashPaise: expectedCashForShift(db, shiftRow),
-      cashMovementsCount: num(cashRows?.c),
+      ...(canSeeFinancials
+        ? {
+            openingCashPaise: num(shiftRow.opening_cash_paise),
+            expectedCashPaise: expectedCashForShift(db, shiftRow),
+            cashMovementsCount: num(cashRows?.c),
+          }
+        : { cashDetailsRedacted: true }),
     }
   }
 
+  // Permission-aware drill-downs (Q4/Q6): every link exists at this head and is callable by the current role
+  // (integration tests GET each listed link with the same session and check counts/amounts). Financial links
+  // (sales report, tax register, dues aging, audit) are owner/accountant only; report.dashboard-only roles get
+  // the operational links (collections, pending-digital tenders, shortages, expiry, claims, open shift).
   const drillDowns: Record<string, string> = {
-    sales: `/api/reports/sales?from=${date}&to=${date}`,
-    salesRegister: `/api/reports/tax?from=${date}&to=${date}`,
     collections: `/api/payments?from=${date}&to=${date}`,
-    pendingDigital: '/api/shifts/current',
-    supplierDues: `/api/ledger/aging?partyType=supplier&asOf=${date}`,
-    customerDues: `/api/ledger/aging?partyType=customer&asOf=${date}`,
-    openShortages: '/api/shortages?status=open',
-    expiry: '/api/expiry/queue',
-    openClaims: '/api/supplier-returns?status=open',
+    pendingDigital: `/api/reports/tenders?date=${date}&status=pending&modes=upi,card`,
+    openShortages: '/api/reports/shortages?status=open',
+    expiry: `/api/reports/expiry-actions?asOf=${date}`,
+    openClaims: '/api/reports/claims?status=open',
     openShift: shiftRow ? `/api/shifts/${shiftRow.id}/summary` : '/api/shifts/current',
-    audit: `/api/reports/audit?from=${date}&to=${date}`,
+    ...(canSeeFinancials
+      ? {
+          sales: `/api/reports/sales?from=${date}&to=${date}`,
+          salesRegister: `/api/reports/tax?from=${date}&to=${date}`,
+          supplierDues: `/api/ledger/aging?partyType=supplier&asOf=${date}`,
+          customerDues: `/api/ledger/aging?partyType=customer&asOf=${date}`,
+        }
+      : {}),
+    ...(canViewAudit ? { audit: `/api/reports/audit?from=${date}&to=${date}` } : {}),
+  }
+
+  const expiryBucketView = (bucket: { lots: number; qtyBase: number; valuePaise: number }) =>
+    canSeeFinancials ? bucket : { lots: bucket.lots, qtyBase: bucket.qtyBase }
+  const expiryActionsView = {
+    asOf: expiryActions.asOf,
+    scope: 'date' as const,
+    expired: expiryBucketView(expiryActions.expired),
+    expiringWithin30: expiryBucketView(expiryActions.expiringWithin30),
+    expiringWithin60: expiryBucketView(expiryActions.expiringWithin60),
+    expiringWithin90: expiryBucketView(expiryActions.expiringWithin90),
+    returnable: expiryBucketView(expiryActions.returnable),
+    returnWindowClosed: expiryBucketView(expiryActions.returnWindowClosed),
+    termsUnverified: expiryBucketView(expiryActions.termsUnverified),
+    saleableLots: expiryBucketView(expiryActions.saleableLots),
+    definitions: expiryActions.definitions,
+  }
+  const openShortagesView = canSeeFinancials
+    ? { ...openShortages, scope: 'current' as const }
+    : { count: openShortages.count, qtyBase: openShortages.qtyBase, valueRedacted: true, scope: 'current' as const }
+  const openClaimsView = { ...openClaims, scope: 'current' as const }
+  const openShiftView = openShift ? { ...openShift, scope: 'current' as const } : null
+
+  // Q4 field policy: owner/accountant only (report.financial) for the sales block + top-level aliases, dues,
+  // COGS, claim/expiry/shortage valuations and the financial drill-downs. Non-financial dashboard holders get an
+  // explicit redacted safe subset: omitted fields are absent, never zero.
+  const redactedFields = [
+    'sales (entire block) and salesCount/grossSalesPaise/taxableSalesPaise/salesTaxPaise/salesTotalPaise/salesCogsPaise',
+    'dues',
+    'supplierDues',
+    'customerDues',
+    'supplierDuesPaise',
+    'customerDuesPaise',
+    'openShortages.valuePaise',
+    'openShortageValuePaise',
+    'expiryActions.*.valuePaise',
+    'openClaims.expectedValuePaise',
+    'openClaims.byStatus[].expectedValuePaise',
+    'openClaimValuePaise',
+    'openShift.openingCashPaise',
+    'openShift.expectedCashPaise',
+    'openShift.cashMovementsCount',
+    'financial drill-down links (sales, salesRegister, supplierDues, customerDues, audit)',
+  ]
+  const redaction = {
+    financialFieldsRedacted: !canSeeFinancials,
+    financialsRedacted: !canSeeFinancials,
+    requiredPermission: 'report.financial',
+    omitted: canSeeFinancials ? [] : redactedFields,
+    note: canSeeFinancials
+      ? 'Full dashboard; caller holds report.financial.'
+      : 'Redacted for roles without report.financial (cashier/pharmacist). Omitted fields are absent, not zero. The safe subset keeps operational collections/tenders/pending digital, shortage/expiry quantities and counts, claim counts, open-shift identity (cash details redacted) and the drill-downs this role can call.',
   }
 
   return {
     date,
     store,
     generatedAt: ctx.now().toISOString(),
-    sales,
-    salesCount: sales.count,
-    grossSalesPaise: sales.grossPaise,
-    taxableSalesPaise: sales.taxablePaise,
-    salesTaxPaise: sales.taxPaise,
-    salesTotalPaise: sales.totalPaise,
+    ...(canSeeFinancials
+      ? {
+          sales,
+          salesCount: sales.count,
+          grossSalesPaise: sales.grossPaise,
+          taxableSalesPaise: sales.taxablePaise,
+          salesTaxPaise: sales.taxPaise,
+          salesTotalPaise: sales.totalPaise,
+          salesCogsPaise: sales.cogsPaise,
+        }
+      : {}),
     collections: {
       totalPaise: collectionsPaise,
       confirmedTenderCollectionsPaise: tenderConfirmedCollectionsPaise,
@@ -452,6 +487,7 @@ export function dashboardReport(ctx: ServiceContext, input: DashboardInput = {})
       customerPaymentCount: num(customerPaymentRow?.c),
       confirmedCreditTendersPaise,
       creditIsNotCollection: true,
+      scope: 'date' as const,
     },
     collectionsPaise,
     tenders: {
@@ -464,36 +500,61 @@ export function dashboardReport(ctx: ServiceContext, input: DashboardInput = {})
       byMode: Object.entries(pendingDigitalByMode).map(([mode, v]) => ({ mode, ...v })),
       excludedFromCollections: true,
       failedDigitalPaise,
+      scope: 'date' as const,
     },
     pendingDigitalPaise,
-    dues: { supplier: supplierDues, customer: customerDues },
-    supplierDues,
-    customerDues,
-    supplierDuesPaise: supplierDues.totalPaise,
-    customerDuesPaise: customerDues.totalPaise,
-    openShortages,
+    ...(canSeeFinancials
+      ? {
+          dues: { supplier: supplierDues, customer: customerDues },
+          supplierDues,
+          customerDues,
+          supplierDuesPaise: supplierDues.totalPaise,
+          customerDuesPaise: customerDues.totalPaise,
+        }
+      : {}),
+    openShortages: openShortagesView,
     openShortageCount: openShortages.count,
-    openShortageValuePaise: openShortages.valuePaise,
-    expiryActions,
-    openClaims,
+    ...(canSeeFinancials ? { openShortageValuePaise: openShortages.valuePaise } : {}),
+    expiryActions: expiryActionsView,
+    openClaims: openClaimsView,
     openClaimCount: openClaims.count,
-    openClaimValuePaise: openClaims.expectedValuePaise,
-    openShift,
+    ...(canSeeFinancials ? { openClaimValuePaise: openClaimsExpectedValuePaise } : {}),
+    openShift: openShiftView,
     drillDowns,
+    financialsRedacted: !canSeeFinancials,
+    redactedFields: canSeeFinancials ? [] : redactedFields,
+    redaction,
+    scopes: {
+      sales: 'date (sales block and aliases; owner/accountant only)',
+      collections: 'date',
+      pendingDigital: 'date',
+      supplierDues: 'as-of-date (asOf = dashboard date; same helper as listLedger/ledgerAging)',
+      customerDues: 'as-of-date (asOf = dashboard date; same helper as listLedger/ledgerAging)',
+      openShortages: 'current (actionable queue, not date-scoped)',
+      expiryActions: 'date',
+      openClaims: 'current (actionable queue, not date-scoped)',
+      openShift: 'current (the store\'s open shift now, not date-scoped)',
+    },
     definitions: {
-      sales: "Today's posted, non-voided sales for the business date (gross, discount, taxable, GST split, round-off, total, COGS).",
+      sales: "Owner/accountant only: today's posted, non-voided sales for the business date (gross, discount, taxable, GST split, round-off, total, COGS). Omitted for roles without report.financial.",
       collections:
         'Confirmed cash/UPI/card tenders on posted sales dated the business date PLUS confirmed customer receipts (cash/UPI/card/bank) recorded with business_date = date. Credit tenders and supplier payments are excluded; pending digital is excluded.',
       pendingDigital: 'Pending UPI/card tenders on posted sales dated the business date. Never treated as settled cash or collections.',
       supplierDues:
-        'All-time supplier net payable = outstanding positive supplier ledger entries (amount - allocations) minus unapplied confirmed supplier payments and unapplied supplier credit notes. Reconciles to SUM(supplier ledger entries).',
+        'Historical supplier net payable AS OF the dashboard date (asOf = date, same snapshot helper as listLedger?asOf and ledgerAging?asOf): positive supplier entries with doc_date <= date, less allocations whose parent payment business_date <= date and whose bill doc_date <= date, minus unapplied payments and unapplied credit notes; reconciles to SUM(supplier ledger entries in snapshot). Omitted for roles without report.financial.',
       customerDues:
-        'All-time customer net receivable = outstanding positive customer ledger entries (amount - allocations) minus unapplied confirmed customer receipts and unapplied customer credit notes. Reconciles to SUM(customer ledger entries).',
-      openShortages: 'Open shortage rows (status = open); value = qty_base * latest lot landed cost per product.',
+        'Historical customer net receivable AS OF the dashboard date (asOf = date, same snapshot helper as listLedger?asOf and ledgerAging?asOf). Omitted for roles without report.financial.',
+      openShortages: 'Current open shortage rows (status = open, not date-scoped); value is qty_base * latest lot landed cost per product and is shown only to report.financial holders.',
       expiryActions:
-        'Saleable lot balances as of date (business_date <= date) bucketed by expiry; returnable/return-window-closed applies verified supplier return windows; unverified terms are reported separately with no assumed recovery.',
-      openClaims: 'supplier_returns rows in draft, dispatched or partially_settled; value is expected_value_paise.',
-      openShift: 'The store\'s current open shift with expected drawer cash (opening + non-opening cash movements).',
+        'Saleable lot balances as of date (stock_movements.business_date <= date) bucketed by expiry; returnable/return-window-closed applies verified supplier return windows; unverified terms are reported separately with no assumed recovery. Cost values are shown only to report.financial holders; lots/quantities remain visible.',
+      openClaims: 'Current supplier_returns rows in draft, dispatched or partially_settled (not date-scoped); expected value is shown only to report.financial holders.',
+      openShift: "The store's current open shift (not date-scoped). Opening/expected drawer cash and cash-movement count are shown only to report.financial holders on the dashboard; the same data is available to shift.open/shift.close holders via /api/shifts/current and /api/shifts/:id/summary.",
+      fieldProtection:
+        'report.dashboard holders without report.financial (cashier, pharmacist) receive a redacted safe subset: the sales block and its aliases, dues, COGS, cost/claim/expiry valuations and shift cash details are omitted (financialsRedacted = true plus redactedFields), never replaced with zeros. Operational collections, tenders, pending digital, shortage/expiry counts+quantities, claim counts, open-shift identity and accessible drill-downs stay.',
+      scopes:
+        'date = scoped to the dashboard date (sales, collections, pendingDigital, expiryActions); as-of-date = historical snapshot at the dashboard date (dues); current = current actionable queue not date-scoped (openShortages, openClaims, openShift).',
+      drillDowns:
+        'Permission-aware source links: only routes existing at this head and callable by the current role are listed. Financial links (sales report, tax register, dues aging, audit) are present only for report.financial / audit roles. Integration tests GET every listed link with the same session and check the source rows/counts.',
     },
   }
 }
@@ -1421,6 +1482,8 @@ export function taxReport(ctx: ServiceContext, input: TaxReportInput = {}): Reco
       returns: 'sale_returns / sale_return_lines (credit notes) dated by sale_returns.business_date in range, linked to the original invoice; tax amounts are the persisted reversed snapshots.',
       reconciliation: 'Line totals must equal persisted document header totals (sales: line total + round_off = header total; purchases: line total + shipping + round_off = header total; returns: line total = refund total).',
       csvColumns: 'UTF-8 CSV with header row: register,documentType,documentNo,documentDate,originalInvoiceNo,storeGstin,partyName,partyGstin,partyStateCode,placeOfSupply,hsn,description,taxRateBp,taxablePaise,cgstPaise,sgstPaise,igstPaise,taxPaise,totalPaise',
+      csvSafety:
+        'Text cells beginning with = + - @ (optionally after whitespace, or a tab/CR) are prefixed with an apostrophe to neutralize spreadsheet formula injection; numeric cells (including negative values) stay numeric.',
       registrationMode:
         'The store\'s configured GST registration mode (regular, composition or unregistered) is reported alongside the register. Composition/unregistered stores must not treat this as a regular GST return; the export is a local bookkeeping register only and is not filed online.',
     },
@@ -1795,6 +1858,7 @@ export function profitReport(ctx: ServiceContext, input: ProfitReportInput = {})
     missingCost: { flag: missingCostLines.length > 0, lineCount: missingCostLines.length, lines: missingCostLines.slice(0, 100) },
     missingCostFlag: missingCostLines.length > 0,
     missingCostLineCount: missingCostLines.length,
+    missingCostTreatment: 'included_at_zero_cost_flagged',
     byProduct,
     byLot,
     byInvoice,
@@ -1805,10 +1869,530 @@ export function profitReport(ctx: ServiceContext, input: ProfitReportInput = {})
       cogsPaise: 'SUM(sale_lines.cogs_paise) - SUM(sale_return_lines.cogs_reversed_paise); COGS is the persisted lot-cost snapshot, not a cash payment.',
       grossProfitPaise: 'revenueExTaxPaise - cogsPaise.',
       grossMarginBp: 'round_half_up(grossProfit * 10000 / revenueExTax) when revenue > 0, else null.',
-      missingCost: 'Sale lines in range with cogs_paise = 0 on a positive quantity; flagged for review (could be a zero-cost item or missing cost capture).',
+      missingCost:
+        'Sale lines in range with cogs_paise = 0 on a positive quantity; flagged for review (could be a zero-cost item or missing cost capture). These lines are still INCLUDED in revenue, COGS and gross profit at zero cost (so their margin appears as 100%); the flag is the warning and the figures are not silently adjusted. missingCostTreatment = included_at_zero_cost_flagged.',
       byLot: 'Lot-level COGS from sale_line_lots / sale_return_lots; line revenue is allocated across a line\'s lots in proportion to base quantity using allocateByWeights (remainder paise stable by lot order).',
       bySupplier: 'Derived from byLot: supplier from lots.supplier_id; revenue uses the lot-level proportional allocation.',
       basis: 'Accrual accounting view. Cash/tender collections are reported separately and are not revenue or profit.',
+    },
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* RPT-01 drill-down targets                                           */
+/* ------------------------------------------------------------------ */
+
+const TENDER_MODES = ['cash', 'upi', 'card', 'credit']
+const TENDER_STATUSES = ['pending', 'confirmed', 'failed', 'refunded']
+
+export interface TenderDrillDownInput {
+  date?: string
+  status?: string
+  modes?: string
+  limit?: number
+  offset?: number
+}
+
+/**
+ * RPT-01 pending-digital / collections drill-down: the actual tender rows for a business date (posted
+ * sales only), optionally filtered by status and mode. Exists at this head so the dashboard's
+ * `pendingDigital` (and non-financial `sales`) links are callable without waiting for POS/ops routes.
+ */
+export function tenderDrillDown(ctx: ServiceContext, input: TenderDrillDownInput = {}): Record<string, unknown> {
+  assertPermission(ctx, 'report.dashboard')
+  const db = ctx.db
+  const storeId = ctx.actor.storeId
+  const date = input.date ?? businessDate(ctx)
+  if (!isIsoDate(date)) throw badRequest('INVALID_DATE', 'date must be a real ISO date (YYYY-MM-DD)')
+
+  let statuses: string[] = []
+  if (input.status && input.status !== 'all') {
+    statuses = input.status.split(',').map((s) => s.trim()).filter(Boolean)
+    for (const s of statuses) if (!TENDER_STATUSES.includes(s)) throw badRequest('VALIDATION_ERROR', `status must be one of ${TENDER_STATUSES.join(', ')} or all`)
+  }
+  let modes: string[] = []
+  if (input.modes && input.modes !== 'all') {
+    modes = input.modes.split(',').map((s) => s.trim()).filter(Boolean)
+    for (const m of modes) if (!TENDER_MODES.includes(m)) throw badRequest('VALIDATION_ERROR', `modes must be a comma list of ${TENDER_MODES.join(', ')} or all`)
+  }
+
+  const where: string[] = ["s.store_id = ?", "s.business_date = ?", "s.status = 'posted'"]
+  const params: unknown[] = [storeId, date]
+  if (statuses.length > 0) {
+    where.push(`t.status IN (${statuses.map(() => '?').join(',')})`)
+    params.push(...statuses)
+  }
+  if (modes.length > 0) {
+    where.push(`t.mode IN (${modes.map(() => '?').join(',')})`)
+    params.push(...modes)
+  }
+  const whereSql = where.join(' AND ')
+  const { limit, offset } = page(input, 100, 500)
+  const total = Number(one<{ c: number }>(db, `SELECT COUNT(*) AS c FROM tenders t JOIN sales s ON s.id = t.sale_id WHERE ${whereSql}`, ...params)?.c ?? 0)
+
+  const rows = all<{
+    tender_id: string
+    sale_id: string
+    invoice_no: string
+    business_date: string
+    mode: string
+    amount_paise: number
+    tendered_paise: number
+    change_paise: number
+    reference: string | null
+    status: string
+    provider_status: string | null
+    manually_confirmed_by: string | null
+    confirmed_at: string | null
+    created_at: string
+  }>(
+    db,
+    `SELECT t.id AS tender_id, t.sale_id AS sale_id, s.invoice_no AS invoice_no, s.business_date AS business_date, t.mode AS mode,
+            t.amount_paise AS amount_paise, t.tendered_paise AS tendered_paise, t.change_paise AS change_paise, t.reference AS reference,
+            t.status AS status, t.provider_status AS provider_status, t.manually_confirmed_by AS manually_confirmed_by,
+            t.confirmed_at AS confirmed_at, t.created_at AS created_at
+     FROM tenders t JOIN sales s ON s.id = t.sale_id
+     WHERE ${whereSql} ORDER BY t.created_at ASC, t.rowid ASC LIMIT ? OFFSET ?`,
+    ...params,
+    limit,
+    offset,
+  )
+
+  const aggRows = all<{ mode: string; status: string; c: number; amount: number }>(
+    db,
+    `SELECT t.mode AS mode, t.status AS status, COUNT(*) AS c, COALESCE(SUM(t.amount_paise), 0) AS amount
+     FROM tenders t JOIN sales s ON s.id = t.sale_id WHERE ${whereSql} GROUP BY t.mode, t.status ORDER BY t.mode, t.status`,
+    ...params,
+  )
+  let pendingDigitalPaise = 0
+  let pendingDigitalCount = 0
+  for (const r of aggRows) {
+    if (r.status === 'pending' && (r.mode === 'upi' || r.mode === 'card')) {
+      pendingDigitalPaise += num(r.amount)
+      pendingDigitalCount += num(r.c)
+    }
+  }
+
+  return {
+    date,
+    filters: { status: statuses.length > 0 ? statuses : 'all', modes: modes.length > 0 ? modes : 'all' },
+    items: rows.map((r) => ({
+      tenderId: r.tender_id,
+      saleId: r.sale_id,
+      invoiceNo: r.invoice_no,
+      businessDate: r.business_date,
+      mode: r.mode,
+      amountPaise: num(r.amount_paise),
+      tenderedPaise: num(r.tendered_paise),
+      changePaise: num(r.change_paise),
+      reference: r.reference,
+      status: r.status,
+      providerStatus: r.provider_status,
+      manuallyConfirmedBy: r.manually_confirmed_by,
+      confirmedAt: r.confirmed_at,
+      createdAt: r.created_at,
+    })),
+    total,
+    limit,
+    offset,
+    truncated: total > offset + limit,
+    summary: {
+      count: aggRows.reduce((s, r) => s + num(r.c), 0),
+      byMode: [...new Set(aggRows.map((r) => r.mode))].sort().map((mode) => ({
+        mode,
+        count: aggRows.filter((r) => r.mode === mode).reduce((s, r) => s + num(r.c), 0),
+        byStatus: aggRows.filter((r) => r.mode === mode).map((r) => ({ status: r.status, count: num(r.c), amountPaise: num(r.amount) })),
+      })),
+      byStatus: [...new Set(aggRows.map((r) => r.status))].sort().map((status) => ({
+        status,
+        count: aggRows.filter((r) => r.status === status).reduce((s, r) => s + num(r.c), 0),
+        amountPaise: aggRows.filter((r) => r.status === status).reduce((s, r) => s + num(r.amount), 0),
+      })),
+      pendingDigital: { count: pendingDigitalCount, amountPaise: pendingDigitalPaise },
+    },
+    definitions: {
+      scope: "Tender rows for posted, non-voided sales dated `date`. Pending digital tenders are listed for reconciliation but never counted as settled cash or collections.",
+      status: 'pending/confirmed/failed/refunded as recorded by POS; confirmed digital requires manual/provider confirmation in the POS workflow.',
+    },
+  }
+}
+
+const SHORTAGE_STATUSES = ['open', 'ordered', 'fulfilled', 'cancelled', 'all']
+
+export interface ShortagesDrillDownInput {
+  status?: string
+  limit?: number
+  offset?: number
+}
+
+/** RPT-01 open-shortages drill-down: the actual shortage rows behind the dashboard count/value. */
+export function shortagesDrillDown(ctx: ServiceContext, input: ShortagesDrillDownInput = {}): Record<string, unknown> {
+  assertPermission(ctx, 'report.dashboard')
+  const db = ctx.db
+  const storeId = ctx.actor.storeId
+  const status = input.status ?? 'open'
+  if (!SHORTAGE_STATUSES.includes(status)) throw badRequest('VALIDATION_ERROR', `status must be one of ${SHORTAGE_STATUSES.join(', ')}`)
+  const canFin = ctx.actor.permissions.has('report.financial')
+  const where: string[] = ['s.store_id = ?']
+  const params: unknown[] = [storeId]
+  if (status !== 'all') {
+    where.push('s.status = ?')
+    params.push(status)
+  }
+  const whereSql = where.join(' AND ')
+  const { limit, offset } = page(input, 100, 500)
+  const total = Number(one<{ c: number }>(db, `SELECT COUNT(*) AS c FROM shortages s WHERE ${whereSql}`, ...params)?.c ?? 0)
+  const rows = all<{
+    id: string
+    product_id: string
+    qty_base: number
+    reason: string | null
+    source: string
+    status: string
+    customer_request_id: string | null
+    notes: string | null
+    created_by: string
+    created_at: string
+    updated_at: string
+    sku_code: string | null
+    product_name: string | null
+    cost_micros: number | null
+  }>(
+    db,
+    `SELECT s.id AS id, s.product_id AS product_id, s.qty_base AS qty_base, s.reason AS reason, s.source AS source, s.status AS status,
+            s.customer_request_id AS customer_request_id, s.notes AS notes, s.created_by AS created_by, s.created_at AS created_at,
+            s.updated_at AS updated_at, p.sku_code AS sku_code, p.name AS product_name,
+            (SELECT l.landed_cost_micros FROM lots l WHERE l.store_id = s.store_id AND l.product_id = s.product_id ORDER BY l.created_at DESC, l.id DESC LIMIT 1) AS cost_micros
+     FROM shortages s LEFT JOIN products p ON p.id = s.product_id
+     WHERE ${whereSql} ORDER BY s.created_at ASC, s.id ASC LIMIT ? OFFSET ?`,
+    ...params,
+    limit,
+    offset,
+  )
+  const items = rows.map((r) => {
+    const qty = num(r.qty_base)
+    const base: Record<string, unknown> = {
+      shortageId: r.id,
+      productId: r.product_id,
+      skuCode: r.sku_code,
+      productName: r.product_name,
+      qtyBase: qty,
+      reason: r.reason,
+      source: r.source,
+      status: r.status,
+      customerRequestId: r.customer_request_id,
+      notes: r.notes,
+      createdBy: r.created_by,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    }
+    if (canFin) base.valuePaise = roundHalfUp(BigInt(Math.max(0, num(r.cost_micros))) * BigInt(qty), 1_000_000n)
+    return base
+  })
+  const qtyBase = rows.reduce((s, r) => s + num(r.qty_base), 0)
+  const valuePaise = rows.reduce((s, r) => s + roundHalfUp(BigInt(Math.max(0, num(r.cost_micros))) * BigInt(num(r.qty_base)), 1_000_000n), 0)
+  return {
+    status,
+    items,
+    total,
+    limit,
+    offset,
+    truncated: total > offset + limit,
+    valuesRedacted: !canFin,
+    totals: {
+      count: total,
+      pageQtyBase: qtyBase,
+      ...(canFin ? { pageValuePaise: valuePaise } : {}),
+    },
+    definitions: {
+      scope: 'Shortage rows (status filter, default open) behind the dashboard openShortages count and value.',
+      value: 'valuePaise = qty_base * latest lot landed cost per product (shown only to report.financial holders).',
+    },
+  }
+}
+
+const EXPIRY_BUCKETS = ['all', 'expired', 'within30', 'within60', 'within90', 'returnable', 'returnWindowClosed', 'termsUnverified']
+
+export interface ExpiryActionsDrillDownInput {
+  asOf?: string
+  bucket?: string
+  limit?: number
+  offset?: number
+}
+
+/**
+ * RPT-01 expiry drill-down: saleable lots as of the date, with expiry and supplier return-window
+ * classification identical to the dashboard expiryActions buckets (and optionally filtered to one bucket).
+ */
+export function expiryActionsDrillDown(ctx: ServiceContext, input: ExpiryActionsDrillDownInput = {}): Record<string, unknown> {
+  assertAnyPermission(ctx, ['report.dashboard', 'report.inventory', 'expiry.read'], 'Viewing expiry actions requires report.dashboard, report.inventory or expiry.read')
+  const db = ctx.db
+  const storeId = ctx.actor.storeId
+  const asOf = input.asOf ?? businessDate(ctx)
+  if (!isIsoDate(asOf)) throw badRequest('INVALID_DATE', 'asOf must be a real ISO date (YYYY-MM-DD)')
+  const bucket = input.bucket ?? 'all'
+  if (!EXPIRY_BUCKETS.includes(bucket)) throw badRequest('VALIDATION_ERROR', `bucket must be one of ${EXPIRY_BUCKETS.join(', ')}`)
+  const canFin = ctx.actor.permissions.has('report.financial')
+
+  const rows = all<{
+    id: string
+    product_id: string
+    batch_no: string
+    expiry_date: string
+    landed_cost_micros: number
+    supplier_id: string | null
+    sku_code: string | null
+    product_name: string | null
+    supplier_name: string | null
+    return_window_days: number
+    return_terms_verified: number
+    saleable: number
+  }>(
+    db,
+    `SELECT l.id AS id, l.product_id AS product_id, l.batch_no AS batch_no, l.expiry_date AS expiry_date, l.landed_cost_micros AS landed_cost_micros,
+            l.supplier_id AS supplier_id, p.sku_code AS sku_code, p.name AS product_name, sup.name AS supplier_name,
+            COALESCE(sup.return_window_days, 0) AS return_window_days, COALESCE(sup.return_terms_verified, 0) AS return_terms_verified,
+            COALESCE(SUM(m.qty_delta), 0) AS saleable
+     FROM lots l
+     LEFT JOIN suppliers sup ON sup.id = l.supplier_id AND sup.store_id = l.store_id
+     LEFT JOIN products p ON p.id = l.product_id
+     LEFT JOIN stock_movements m ON m.lot_id = l.id AND m.state = 'saleable' AND m.business_date <= ?
+     WHERE l.store_id = ?
+     GROUP BY l.id HAVING saleable > 0
+     ORDER BY l.expiry_date ASC, l.id ASC`,
+    asOf,
+    storeId,
+  )
+
+  const bucketNames = ['expired', 'expiringWithin30', 'expiringWithin60', 'expiringWithin90', 'returnable', 'returnWindowClosed', 'termsUnverified'] as const
+  type BucketKey = (typeof bucketNames)[number]
+  const emptyBuckets = (): Record<BucketKey, { lots: number; qtyBase: number; valuePaise: number }> => ({
+    expired: { lots: 0, qtyBase: 0, valuePaise: 0 },
+    expiringWithin30: { lots: 0, qtyBase: 0, valuePaise: 0 },
+    expiringWithin60: { lots: 0, qtyBase: 0, valuePaise: 0 },
+    expiringWithin90: { lots: 0, qtyBase: 0, valuePaise: 0 },
+    returnable: { lots: 0, qtyBase: 0, valuePaise: 0 },
+    returnWindowClosed: { lots: 0, qtyBase: 0, valuePaise: 0 },
+    termsUnverified: { lots: 0, qtyBase: 0, valuePaise: 0 },
+  })
+  const bucketCounts = emptyBuckets()
+  const addToBucket = (key: BucketKey, qty: number, value: number) => {
+    bucketCounts[key].lots += 1
+    bucketCounts[key].qtyBase += qty
+    bucketCounts[key].valuePaise += value
+  }
+
+  interface ExpiryRow {
+    lotId: string
+    productId: string
+    skuCode: string | null
+    productName: string | null
+    batchNo: string
+    expiryDate: string
+    supplierId: string | null
+    supplierName: string | null
+    qtyBase: number
+    daysToExpiry: number | null
+    expired: boolean
+    returnBy: string | null
+    returnTermsVerified: boolean
+    returnWindow: 'expired' | 'returnable' | 'returnWindowClosed' | 'termsUnverified'
+    bucketKeys: string[]
+    costValuePaise?: number
+  }
+
+  const allItems: ExpiryRow[] = rows.map((r) => {
+    const qty = num(r.saleable)
+    const value = roundHalfUp(BigInt(Math.max(0, num(r.landed_cost_micros))) * BigInt(qty), 1_000_000n)
+    const expired = r.expiry_date < asOf
+    const days = expired ? 0 : daysBetween(asOf, r.expiry_date)
+    const bucketKeys: string[] = []
+    if (expired) {
+      addToBucket('expired', qty, value)
+      bucketKeys.push('expired')
+    } else {
+      if (days <= 30) {
+        addToBucket('expiringWithin30', qty, value)
+        bucketKeys.push('expiringWithin30')
+      }
+      if (days <= 60) {
+        addToBucket('expiringWithin60', qty, value)
+        bucketKeys.push('expiringWithin60')
+      }
+      if (days <= 90) {
+        addToBucket('expiringWithin90', qty, value)
+        bucketKeys.push('expiringWithin90')
+      }
+    }
+    let returnWindow: ExpiryRow['returnWindow']
+    let returnBy: string | null = null
+    if (expired) {
+      returnWindow = 'expired'
+    } else if (num(r.return_terms_verified) === 1) {
+      returnBy = addDays(r.expiry_date, -num(r.return_window_days))
+      if (returnBy >= asOf) {
+        returnWindow = 'returnable'
+        addToBucket('returnable', qty, value)
+        bucketKeys.push('returnable')
+      } else {
+        returnWindow = 'returnWindowClosed'
+        addToBucket('returnWindowClosed', qty, value)
+        bucketKeys.push('returnWindowClosed')
+      }
+    } else {
+      returnWindow = 'termsUnverified'
+      addToBucket('termsUnverified', qty, value)
+      bucketKeys.push('termsUnverified')
+    }
+    const item: ExpiryRow = {
+      lotId: r.id,
+      productId: r.product_id,
+      skuCode: r.sku_code,
+      productName: r.product_name,
+      batchNo: r.batch_no,
+      expiryDate: r.expiry_date,
+      supplierId: r.supplier_id,
+      supplierName: r.supplier_name,
+      qtyBase: qty,
+      daysToExpiry: expired ? 0 : days,
+      expired,
+      returnBy,
+      returnTermsVerified: num(r.return_terms_verified) === 1,
+      returnWindow,
+      bucketKeys,
+    }
+    if (canFin) item.costValuePaise = value
+    return item
+  })
+
+  const bucketFilterMap: Record<string, string> = {
+    expired: 'expired',
+    within30: 'expiringWithin30',
+    within60: 'expiringWithin60',
+    within90: 'expiringWithin90',
+    returnable: 'returnable',
+    returnWindowClosed: 'returnWindowClosed',
+    termsUnverified: 'termsUnverified',
+  }
+  const filterKey = bucket === 'all' ? null : bucketFilterMap[bucket]
+  const filtered = filterKey ? allItems.filter((i) => i.bucketKeys.includes(filterKey)) : allItems
+  const { limit, offset } = page(input, 100, 500)
+  const paged = filtered.slice(offset, offset + limit)
+  const bucketView = (b: { lots: number; qtyBase: number; valuePaise: number }) => (canFin ? b : { lots: b.lots, qtyBase: b.qtyBase })
+
+  return {
+    asOf,
+    bucket,
+    items: paged,
+    total: filtered.length,
+    returned: paged.length,
+    limit,
+    offset,
+    truncated: filtered.length > offset + limit,
+    valuesRedacted: !canFin,
+    bucketCounts: Object.fromEntries(bucketNames.map((k) => [k, bucketView(bucketCounts[k])])),
+    definitions: {
+      scope: 'Saleable lot balances as of asOf (stock_movements.business_date <= asOf), the same rows and buckets as the dashboard expiryActions.',
+      buckets:
+        'expired = expiry < asOf; expiringWithin30/60/90 are cumulative (expiry on/after asOf and <= 30/60/90 days); returnable/returnWindowClosed use verified supplier return terms (return-by = expiry - return_window_days); termsUnverified = supplier terms not verified (no assumed recoverable value). An item may be in several cumulative buckets (bucketKeys).',
+      values: 'costValuePaise = round_half_up(landed_cost_micros * qty / 1e6), shown only to report.financial holders; lots/quantities remain visible.',
+    },
+  }
+}
+
+const OPEN_CLAIM_STATUSES = ['draft', 'dispatched', 'partially_settled']
+const CLAIM_STATUSES = ['open', 'all', ...OPEN_CLAIM_STATUSES, 'settled', 'rejected', 'cancelled']
+
+export interface ClaimsDrillDownInput {
+  status?: string
+  limit?: number
+  offset?: number
+}
+
+/** RPT-01 open-claims drill-down: the supplier_returns rows behind the dashboard openClaims metric. */
+export function claimsDrillDown(ctx: ServiceContext, input: ClaimsDrillDownInput = {}): Record<string, unknown> {
+  assertPermission(ctx, 'report.dashboard')
+  const db = ctx.db
+  const storeId = ctx.actor.storeId
+  const status = input.status ?? 'open'
+  if (!CLAIM_STATUSES.includes(status)) throw badRequest('VALIDATION_ERROR', `status must be one of ${CLAIM_STATUSES.join(', ')}`)
+  const canFin = ctx.actor.permissions.has('report.financial')
+  const where: string[] = ['r.store_id = ?']
+  const params: unknown[] = [storeId]
+  if (status === 'open') {
+    where.push(`r.status IN (${OPEN_CLAIM_STATUSES.map(() => '?').join(',')})`)
+    params.push(...OPEN_CLAIM_STATUSES)
+  } else if (status !== 'all') {
+    where.push('r.status = ?')
+    params.push(status)
+  }
+  const whereSql = where.join(' AND ')
+  const { limit, offset } = page(input, 100, 500)
+  const total = Number(one<{ c: number }>(db, `SELECT COUNT(*) AS c FROM supplier_returns r WHERE ${whereSql}`, ...params)?.c ?? 0)
+  const rows = all<{
+    id: string
+    return_no: string
+    supplier_id: string
+    supplier_name: string | null
+    purchase_id: string
+    lot_id: string
+    product_id: string
+    sku_code: string | null
+    product_name: string | null
+    qty_base: number
+    expected_value_paise: number
+    reason: string
+    status: string
+    created_by: string
+    created_at: string
+    dispatched_at: string | null
+  }>(
+    db,
+    `SELECT r.id AS id, r.return_no AS return_no, r.supplier_id AS supplier_id, sup.name AS supplier_name, r.purchase_id AS purchase_id,
+            r.lot_id AS lot_id, r.product_id AS product_id, p.sku_code AS sku_code, p.name AS product_name, r.qty_base AS qty_base,
+            r.expected_value_paise AS expected_value_paise, r.reason AS reason, r.status AS status, r.created_by AS created_by,
+            r.created_at AS created_at, r.dispatched_at AS dispatched_at
+     FROM supplier_returns r LEFT JOIN suppliers sup ON sup.id = r.supplier_id AND sup.store_id = r.store_id
+     LEFT JOIN products p ON p.id = r.product_id
+     WHERE ${whereSql} ORDER BY r.created_at ASC, r.id ASC LIMIT ? OFFSET ?`,
+    ...params,
+    limit,
+    offset,
+  )
+  const items = rows.map((r) => {
+    const base: Record<string, unknown> = {
+      returnId: r.id,
+      returnNo: r.return_no,
+      supplierId: r.supplier_id,
+      supplierName: r.supplier_name,
+      purchaseId: r.purchase_id,
+      lotId: r.lot_id,
+      productId: r.product_id,
+      skuCode: r.sku_code,
+      productName: r.product_name,
+      qtyBase: num(r.qty_base),
+      reason: r.reason,
+      status: r.status,
+      createdBy: r.created_by,
+      createdAt: r.created_at,
+      dispatchedAt: r.dispatched_at,
+    }
+    if (canFin) base.expectedValuePaise = num(r.expected_value_paise)
+    return base
+  })
+  const expectedValuePaise = rows.reduce((s, r) => s + num(r.expected_value_paise), 0)
+  return {
+    status,
+    items,
+    total,
+    limit,
+    offset,
+    truncated: total > offset + limit,
+    valuesRedacted: !canFin,
+    totals: { count: total, ...(canFin ? { pageExpectedValuePaise: expectedValuePaise } : {}) },
+    definitions: {
+      scope: 'supplier_returns rows in draft, dispatched or partially_settled (status=open), the same rows behind the dashboard openClaims metric.',
+      value: 'expectedValuePaise is expected_value_paise and is shown only to report.financial holders.',
     },
   }
 }
@@ -1986,7 +2570,9 @@ export function auditReport(ctx: ServiceContext, input: AuditReportInput = {}): 
     for (const s of shiftRows) {
       const openedInRange = s.opened_at >= fromIso && s.opened_at < toExclusiveIso
       const closedInRange = s.closed_at !== null && s.closed_at >= fromIso && s.closed_at < toExclusiveIso
-      if (openedInRange && (!action || action === 'shift.opened') && !auditActionEntity.has(`shift.opened:${s.id}`)) {
+      // When filtering by actor, emit only the event actually performed by that actor: a shift may have been
+      // opened by A and closed by B, so the fallback must not leak A's opening to a B-only filter (or vice versa).
+      if (openedInRange && (!actorUserId || s.opened_by === actorUserId) && (!action || action === 'shift.opened') && !auditActionEntity.has(`shift.opened:${s.id}`)) {
         items.push({
           id: `shift-opened:${s.id}`,
           source: 'shift',
@@ -2000,7 +2586,7 @@ export function auditReport(ctx: ServiceContext, input: AuditReportInput = {}): 
           details: { shiftId: s.id, openingCashPaise: num(s.opening_cash_paise), notes: s.notes, closingReport: false },
         })
       }
-      if (closedInRange && (!action || action === 'shift.closed') && !auditActionEntity.has(`shift.closed:${s.id}`)) {
+      if (closedInRange && (!actorUserId || s.closed_by === actorUserId) && (!action || action === 'shift.closed') && !auditActionEntity.has(`shift.closed:${s.id}`)) {
         items.push({
           id: `shift-closed:${s.id}`,
           source: 'shift',
@@ -2274,6 +2860,8 @@ export function auditReport(ctx: ServiceContext, input: AuditReportInput = {}): 
       discount_alert: 'Posted sales created in range with discount_paise > 0, mapped to sale.discount_alert with the discount amount and bill totals.',
       dates: 'Date range is inclusive over created_at UTC dates; from = fromT00:00:00.000Z, to is exclusive at the next day 00:00:00.000Z.',
       export: 'CSV export appends one report.exported audit event after selecting rows; the CSV row count equals X-Report-Row-Count.',
+      csvSafety:
+        'Text cells beginning with = + - @ (optionally after whitespace, or a tab/CR) are prefixed with an apostrophe to neutralize spreadsheet formula injection; numeric cells (including negative values) stay numeric.',
     },
   }
 }
@@ -2307,20 +2895,32 @@ export function abcReport(ctx: ServiceContext, input: AbcReportInput = {}): Reco
             COALESCE(SUM(sl.qty_base), 0) AS qty_base, COALESCE(SUM(sl.taxable_paise), 0) AS taxable_paise, COALESCE(SUM(sl.cogs_paise), 0) AS cogs_paise
      FROM sale_lines sl JOIN sales s ON s.id = sl.sale_id LEFT JOIN products p ON p.id = sl.product_id
      WHERE s.store_id = ? AND s.status = 'posted' AND s.business_date BETWEEN ? AND ?
-     GROUP BY sl.product_id ORDER BY taxable_paise DESC, sl.product_id ASC`,
+     GROUP BY sl.product_id`,
     storeId,
     from,
     to,
   )
   const metric = (r: { qty_base: number; taxable_paise: number; cogs_paise: number }) => (by === 'qty' ? num(r.qty_base) : by === 'cogs' ? num(r.cogs_paise) : num(r.taxable_paise))
   const totalMetric = rows.reduce((s, r) => s + metric(r), 0)
-  let cumulative = 0
-  const items = rows.map((r) => {
+  // Rank by the SELECTED metric (value|qty|cogs) descending; ties fall back to sales value then product id.
+  const sortedRows = [...rows].sort((a, b) => metric(b) - metric(a) || num(b.taxable_paise) - num(a.taxable_paise) || a.product_id.localeCompare(b.product_id))
+  let cumulativeBefore = 0
+  const items = sortedRows.map((r) => {
     const value = metric(r)
-    cumulative += value
     const shareBp = totalMetric > 0 ? roundHalfUp(BigInt(value) * 10000n, BigInt(totalMetric)) : 0
-    const cumulativeShareBp = totalMetric > 0 ? roundHalfUp(BigInt(cumulative) * 10000n, BigInt(totalMetric)) : 0
-    const cls = cumulativeShareBp <= aBp ? 'A' : cumulativeShareBp <= bBp ? 'B' : 'C'
+    const cumulativeShareBeforeBp = totalMetric > 0 ? roundHalfUp(BigInt(cumulativeBefore) * 10000n, BigInt(totalMetric)) : 0
+    // Class boundary: decided from the cumulative share BEFORE this item. The item that crosses a threshold
+    // stays in the lower class, so the largest item is always A and a single product is A (100% included).
+    const cls =
+      totalMetric <= 0
+        ? 'C'
+        : BigInt(cumulativeBefore) * 10000n < BigInt(aBp) * BigInt(totalMetric)
+          ? 'A'
+          : BigInt(cumulativeBefore) * 10000n < BigInt(bBp) * BigInt(totalMetric)
+            ? 'B'
+            : 'C'
+    cumulativeBefore += value
+    const cumulativeShareBp = totalMetric > 0 ? roundHalfUp(BigInt(cumulativeBefore) * 10000n, BigInt(totalMetric)) : 0
     return {
       productId: r.product_id,
       skuCode: r.sku_code,
@@ -2331,6 +2931,7 @@ export function abcReport(ctx: ServiceContext, input: AbcReportInput = {}): Reco
       grossProfitPaise: num(r.taxable_paise) - num(r.cogs_paise),
       metricValue: value,
       shareBp,
+      cumulativeShareBeforeBp,
       cumulativeShareBp,
       class: cls,
     }
@@ -2393,15 +2994,19 @@ export function abcReport(ctx: ServiceContext, input: AbcReportInput = {}): Reco
     store: storeInfo(db, storeId),
     generatedAt: ctx.now().toISOString(),
     by,
+    ordering: 'metric_desc',
     thresholds: { aBp, bBp },
+    classRule:
+      'Class is assigned from the cumulative metric share BEFORE the item: A while cumulative-before < aThresholdBp, B while < bThresholdBp, otherwise C. The crossing item stays in the lower class; the largest item is always A and a single product is A.',
     totals: { products: items.length, metricValue: totalMetric, salesValuePaise: items.reduce((s, i) => s + i.salesValuePaise, 0) },
     classes: classTotals,
     items,
     deadStock: { count: deadStock.length, costValuePaise: deadStock.reduce((s, d) => s + d.costValuePaise, 0), lots: deadStock.slice(0, 500) },
     demandTrend,
     definitions: {
-      by: 'Metric used to rank products: value = SUM(sale_lines.taxable_paise) excl. tax; qty = SUM(qty_base); cogs = SUM(cogs_paise). Returns are not netted in this P1 view.',
-      class: 'Products are sorted by metric desc; cumulative share <= aThresholdBp = A, <= bThresholdBp = B, otherwise C.',
+      by: 'Metric used to rank products: value = SUM(sale_lines.taxable_paise) excl. tax; qty = SUM(qty_base); cogs = SUM(cogs_paise). Products are ordered by the selected metric descending (ties: sales value desc, then product id). Returns are not netted in this P1 view.',
+      class:
+        'Class (A/B/C) is assigned from the cumulative share BEFORE the item: cumulative-before < aThresholdBp => A; else < bThresholdBp => B; else C. The item that crosses a threshold stays in the lower class (largest item always A; a single product is A). cumulativeShareBeforeBp and cumulativeShareBp (after including the item) are both reported.',
       deadStock: 'Saleable lots (as of to date) whose product has no posted sale lines in [from, to]; excludes already-expired lots.',
       demandTrend: 'Posted non-voided sale line quantity/value grouped by business_date in range.',
     },

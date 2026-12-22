@@ -20,8 +20,8 @@ import type { Db } from '../db'
 import { newId, withIdempotentOperation, withImmediate } from '../db'
 import type { ServiceContext } from '../context'
 import { assertPermission, businessDate } from '../context'
-import { badRequest, conflict, notFound } from '../../shared/errors'
-import { addDays, daysBetween, isIsoDate } from '../../shared/dates'
+import { badRequest, conflict, forbidden, notFound } from '../../shared/errors'
+import { daysBetween, isIsoDate } from '../../shared/dates'
 import { roundHalfUp } from '../../shared/money'
 import { writeAudit } from '../audit'
 import { assertAnyPermission, getShiftRow, resolveOpenShift } from './finance'
@@ -44,6 +44,10 @@ function one<T>(db: Db, sql: string, ...params: unknown[]): T | undefined {
 
 function run(db: Db, sql: string, ...params: unknown[]): number {
   return Number(db.prepare(sql).run(...(params as never[])).changes ?? 0)
+}
+
+function num(value: unknown): number {
+  return Number(value ?? 0)
 }
 
 function page(input: { limit?: number; offset?: number }, defaultLimit = 50, max = 200): { limit: number; offset: number } {
@@ -196,18 +200,16 @@ interface OutstandingEntry {
   outstandingPaise: number
 }
 
-/** Positive ledger entries for a party with their current outstanding, oldest first. */
-function outstandingEntries(db: Db, storeId: string, partyType: PartyType, partyId: string): OutstandingEntry[] {
+/** Positive ledger entries for a party with their current outstanding, oldest first. Optionally only bills dated on/before `billDateMax`. */
+function outstandingEntries(db: Db, storeId: string, partyType: PartyType, partyId: string, billDateMax?: string): OutstandingEntry[] {
   const rows = all<{ id: string; doc_date: string; created_at: string; amount_paise: number; allocated: number }>(
     db,
     `SELECT e.id AS id, e.doc_date AS doc_date, e.created_at AS created_at, e.amount_paise AS amount_paise,
             COALESCE((SELECT SUM(a.amount_paise) FROM allocations a WHERE a.entry_id = e.id), 0) AS allocated
      FROM ledger_entries e
-     WHERE e.store_id = ? AND e.party_type = ? AND e.party_id = ? AND e.amount_paise > 0
+     WHERE e.store_id = ? AND e.party_type = ? AND e.party_id = ? AND e.amount_paise > 0${billDateMax ? ' AND e.doc_date <= ?' : ''}
      ORDER BY e.doc_date ASC, e.created_at ASC, e.id ASC`,
-    storeId,
-    partyType,
-    partyId,
+    ...(billDateMax ? [storeId, partyType, partyId, billDateMax] : [storeId, partyType, partyId]),
   )
   return rows.map((r) => {
     const amount = Number(r.amount_paise)
@@ -234,6 +236,115 @@ function balanceFor(db: Db, storeId: string, partyType: PartyType, partyId: stri
   return Number(row?.balance ?? 0)
 }
 
+/**
+ * Shared negative-entry classification (FIN-02). Every negative ledger entry is fully explained by
+ * `unapplied = -amount - SUM(allocations)`. It is an unapplied CREDIT when it is a credit note, has no linked
+ * payment, or is linked only to `adjustment` payments; otherwise its unapplied remainder is an unapplied
+ * PAYMENT. The claims convention where `payment.amount` is only the allocated slice of a credit note
+ * (`payment.amount != -entry.amount`) is the one sanctioned exception. Used by listLedger and dashboard dues.
+ */
+export function classifyNegativeEntry(entryType: string, linkedPaymentModes: string[]): 'credit' | 'payment' {
+  if (linkedPaymentModes.length === 0) return 'credit'
+  if (entryType === 'credit_note') return 'credit'
+  if (linkedPaymentModes.every((mode) => mode === 'adjustment')) return 'credit'
+  return 'payment'
+}
+
+export interface PartyDuesSnapshot {
+  asOf: string
+  scope: 'as-of-date'
+  totalPaise: number
+  grossOutstandingPaise: number
+  unappliedPaymentsPaise: number
+  unappliedCreditsPaise: number
+  ledgerBalancePaise: number
+  partiesWithDues: number
+  reconciles: boolean
+}
+
+/**
+ * Historical party-dues snapshot at `asOf` (FIN-02 / RPT-01) — the single helper behind the dashboard dues.
+ *
+ * Contract (same as listLedger?asOf and ledgerAging?asOf): entries with `doc_date <= asOf`; an allocation
+ * counts only when its parent payment's `business_date <= asOf` AND the allocated bill entry's
+ * `doc_date <= asOf`; `applied` for a negative entry is the sum of those in-snapshot allocations;
+ * `unapplied = -amount - applied`, classified by classifyNegativeEntry. Identity:
+ * `totalPaise = grossOutstanding - unappliedPayments - unappliedCredits = SUM(entries in snapshot)`.
+ */
+export function partyDuesSnapshot(db: Db, storeId: string, partyType: PartyType, asOf: string): PartyDuesSnapshot {
+  if (!isIsoDate(asOf)) throw badRequest('INVALID_DATE', 'asOf must be a real ISO date (YYYY-MM-DD)')
+  const positiveRows = all<{ outstanding: number }>(
+    db,
+    `SELECT COALESCE(SUM(e.amount_paise - COALESCE((SELECT SUM(a.amount_paise) FROM allocations a JOIN payments p ON p.id = a.payment_id
+              WHERE a.entry_id = e.id AND p.business_date <= ?), 0)), 0) AS outstanding
+     FROM ledger_entries e
+     WHERE e.store_id = ? AND e.party_type = ? AND e.amount_paise > 0 AND e.doc_date <= ?`,
+    asOf,
+    storeId,
+    partyType,
+    asOf,
+  )
+  const negativeRows = all<{ id: string; entry_type: string; amount_paise: number; applied: number }>(
+    db,
+    `SELECT e.id AS id, e.entry_type AS entry_type, e.amount_paise AS amount_paise,
+            COALESCE((SELECT SUM(a.amount_paise) FROM allocations a JOIN payments p ON p.id = a.payment_id JOIN ledger_entries be ON be.id = a.entry_id
+              WHERE p.entry_id = e.id AND p.business_date <= ? AND be.doc_date <= ?), 0) AS applied
+     FROM ledger_entries e
+     WHERE e.store_id = ? AND e.party_type = ? AND e.amount_paise < 0 AND e.doc_date <= ?`,
+    asOf,
+    asOf,
+    storeId,
+    partyType,
+    asOf,
+  )
+  const linkedModes = all<{ entry_id: string; mode: string }>(
+    db,
+    'SELECT p.entry_id AS entry_id, p.mode AS mode FROM payments p WHERE p.store_id = ? AND p.party_type = ? AND p.business_date <= ?',
+    storeId,
+    partyType,
+    asOf,
+  )
+  const modesByEntry = new Map<string, string[]>()
+  for (const row of linkedModes) {
+    const list = modesByEntry.get(row.entry_id) ?? []
+    list.push(row.mode)
+    modesByEntry.set(row.entry_id, list)
+  }
+  const grossOutstandingPaise = Math.max(0, num(positiveRows[0]?.outstanding))
+  let unappliedPaymentsPaise = 0
+  let unappliedCreditsPaise = 0
+  for (const row of negativeRows) {
+    const left = Math.max(0, -num(row.amount_paise) - num(row.applied))
+    if (left <= 0) continue
+    if (classifyNegativeEntry(row.entry_type, modesByEntry.get(row.id) ?? []) === 'credit') unappliedCreditsPaise += left
+    else unappliedPaymentsPaise += left
+  }
+  const ledgerBalancePaise = num(
+    one<{ v: number }>(db, 'SELECT COALESCE(SUM(amount_paise), 0) AS v FROM ledger_entries WHERE store_id = ? AND party_type = ? AND doc_date <= ?', storeId, partyType, asOf)?.v,
+  )
+  const partiesWithDues = num(
+    one<{ c: number }>(
+      db,
+      `SELECT COUNT(*) AS c FROM (SELECT party_id, SUM(amount_paise) AS balance FROM ledger_entries WHERE store_id = ? AND party_type = ? AND doc_date <= ? GROUP BY party_id HAVING balance > 0)`,
+      storeId,
+      partyType,
+      asOf,
+    )?.c,
+  )
+  const totalPaise = grossOutstandingPaise - unappliedPaymentsPaise - unappliedCreditsPaise
+  return {
+    asOf,
+    scope: 'as-of-date',
+    totalPaise,
+    grossOutstandingPaise,
+    unappliedPaymentsPaise,
+    unappliedCreditsPaise,
+    ledgerBalancePaise,
+    partiesWithDues,
+    reconciles: totalPaise === ledgerBalancePaise,
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /* ledger read                                                         */
 /* ------------------------------------------------------------------ */
@@ -252,7 +363,6 @@ export function listLedger(ctx: ServiceContext, partyType: PartyType, partyId: s
   const storeId = ctx.actor.storeId
   const party = getParty(ctx.db, storeId, partyType, partyId)
   const asOf = input.asOf ?? null
-  const nextDay = asOf ? addDays(asOf, 1) : null
 
   const entries = asOf
     ? all<LedgerEntryRow>(
@@ -291,11 +401,11 @@ export function listLedger(ctx: ServiceContext, partyType: PartyType, partyId: s
   const allocationSql = `SELECT a.id AS id, a.payment_id AS payment_id, a.entry_id AS entry_id, a.amount_paise AS amount_paise, a.created_at AS created_at,
        p.mode AS mode, p.reference AS reference, p.business_date AS payment_business_date, p.entry_id AS payment_entry_id,
        p.status AS payment_status, p.shift_id AS shift_id
-    FROM allocations a JOIN payments p ON p.id = a.payment_id
-    WHERE p.store_id = ? AND p.party_type = ? AND p.party_id = ?${nextDay ? ' AND a.created_at < ?' : ''}
+    FROM allocations a JOIN payments p ON p.id = a.payment_id JOIN ledger_entries be ON be.id = a.entry_id
+    WHERE p.store_id = ? AND p.party_type = ? AND p.party_id = ?${asOf ? ' AND p.business_date <= ? AND be.doc_date <= ?' : ''}
     ORDER BY a.created_at ASC, a.rowid ASC`
   const allocationJoins = asOf
-    ? all<AllocationJoinRow>(ctx.db, allocationSql, storeId, partyType, partyId, `${nextDay}T00:00:00.000Z`)
+    ? all<AllocationJoinRow>(ctx.db, allocationSql, storeId, partyType, partyId, asOf, asOf)
     : all<AllocationJoinRow>(ctx.db, allocationSql, storeId, partyType, partyId)
 
   const allocationsByEntry = new Map<string, AllocationJoinRow[]>()
@@ -374,7 +484,7 @@ export function listLedger(ctx: ServiceContext, partyType: PartyType, partyId: s
   for (const v of views) {
     if (v.amountPaise >= 0 || v.unappliedPaise <= 0) continue
     const linked = paymentsByEntry.get(v.id) ?? []
-    if (linked.length === 0 || entryTypeById.get(v.id) === 'credit_note' || linked.every((p) => p.mode === 'adjustment')) creditEntryIds.add(v.id)
+    if (classifyNegativeEntry(entryTypeById.get(v.id) ?? '', linked.map((p) => p.mode)) === 'credit') creditEntryIds.add(v.id)
   }
 
   const unappliedPayments = payments
@@ -436,6 +546,8 @@ export function listLedger(ctx: ServiceContext, partyType: PartyType, partyId: s
     totalUnappliedCreditsPaise,
     reconciles: totalBalancePaise === totalOutstandingPaise - totalUnappliedPaise,
     definitions: {
+      asOf:
+        'Snapshot contract: entries are included when doc_date <= asOf; payments and their allocations are included when payments.business_date <= asOf. A payment dated after asOf does not reduce an earlier snapshot (its bill stays outstanding and the balance still reconciles). Without asOf the response is the current all-time ledger.',
       totalBalancePaise: 'SUM(all ledger entries) = outstanding bills - unapplied payments/credits',
       totalOutstandingPaise: 'SUM(positive entry amount - allocations)',
       totalUnappliedPaise: 'SUM(unapplied payments) + SUM(unapplied credits)',
@@ -465,8 +577,11 @@ function bucketForDays(days: number): AgingBucket {
 
 /**
  * Overdue buckets derived from positive outstanding entries by `doc_date`.
- * Only entries with `doc_date <= asOf` are included. Buckets are inclusive:
- * 0-30, 31-60, 61-90, and >90 days old on the as-of date.
+ * Historical-snapshot contract (same as listLedger?asOf): entries are included
+ * when `doc_date <= asOf`, and an allocation reduces a bill only when its
+ * payment's `business_date <= asOf`. A bill paid after asOf is still
+ * outstanding in an earlier as-of view. Buckets are inclusive: 0-30, 31-60,
+ * 61-90 and >90 days old on the as-of date.
  */
 export function ledgerAging(ctx: ServiceContext, input: LedgerAgingInput = {}): Record<string, unknown> {
   assertPermission(ctx, 'ledger.read')
@@ -477,7 +592,8 @@ export function ledgerAging(ctx: ServiceContext, input: LedgerAgingInput = {}): 
   if (input.partyId && !input.partyType) throw badRequest('VALIDATION_ERROR', 'partyId requires partyType')
 
   const where: string[] = ['e.store_id = ?', 'e.amount_paise > 0', 'e.doc_date <= ?']
-  const params: unknown[] = [storeId, asOf]
+  // First placeholder is the as-of bound inside the allocated subquery.
+  const params: unknown[] = [asOf, storeId, asOf]
   if (input.partyType) {
     where.push('e.party_type = ?')
     params.push(input.partyType)
@@ -500,7 +616,8 @@ export function ledgerAging(ctx: ServiceContext, input: LedgerAgingInput = {}): 
     ctx.db,
     `SELECT e.id AS id, e.party_type AS party_type, e.party_id AS party_id, e.doc_date AS doc_date, e.doc_no AS doc_no,
             e.entry_type AS entry_type, e.amount_paise AS amount_paise,
-            COALESCE((SELECT SUM(a.amount_paise) FROM allocations a WHERE a.entry_id = e.id), 0) AS allocated,
+            COALESCE((SELECT SUM(a.amount_paise) FROM allocations a JOIN payments p ON p.id = a.payment_id
+                      WHERE a.entry_id = e.id AND p.business_date <= ?), 0) AS allocated,
             COALESCE(c.name, s.name) AS party_name
      FROM ledger_entries e
      LEFT JOIN customers c ON e.party_type = 'customer' AND c.id = e.party_id AND c.store_id = e.store_id
@@ -569,6 +686,11 @@ export function ledgerAging(ctx: ServiceContext, input: LedgerAgingInput = {}): 
     },
     totals,
     totalOutstandingPaise,
+    definitions: {
+      asOf:
+        'Historical snapshot: positive bills with doc_date <= asOf, less allocations whose payment.business_date <= asOf. A payment dated after asOf does not reduce the as-of outstanding.',
+      buckets: 'Aging by whole days from doc_date to asOf: 0-30, 31-60, 61-90, 90+ (more than 90 days).',
+    },
     parties: [...parties.values()].sort((a, b) => b.totalOutstandingPaise - a.totalOutstandingPaise || a.partyName.localeCompare(b.partyName)),
   }
 }
@@ -704,9 +826,27 @@ export function createPayment(ctx: ServiceContext, input: CreatePaymentInput): R
   if (input.shiftId !== undefined && input.shiftId !== null && typeof input.shiftId !== 'string') {
     throw badRequest('VALIDATION_ERROR', 'shiftId must be a string')
   }
-  const bd = input.businessDate ?? businessDate(ctx)
+  const storeDate = businessDate(ctx)
+  const bd = input.businessDate ?? storeDate
   if (!isIsoDate(bd)) throw badRequest('INVALID_BUSINESS_DATE', 'businessDate must be a real ISO date (YYYY-MM-DD)')
+  // Q1 ruling: payments/credits are included in snapshots by their business_date, and a payment may not be dated
+  // after the store's current business date (otherwise a future payment could silently rewrite today's close).
+  if (bd > storeDate) {
+    throw badRequest('FUTURE_BUSINESS_DATE', 'A payment business date cannot be after the store business date', { businessDate: bd, storeBusinessDate: storeDate })
+  }
   const reference = input.reference?.trim() || null
+  // `adjustment` writes off dues without cash and is an internal/accountant convention (claims auto-allocate
+  // supplier credit notes with adjustment payments). A public adjustment posting must be owner/accountant
+  // (report.financial) and carry a reference/reason; cashiers and other payment.manage holders cannot use it.
+  if (input.mode === 'adjustment') {
+    if (!ctx.actor.permissions.has('report.financial') && !ctx.actor.permissions.has('claim.settle')) {
+      throw forbidden('mode=adjustment postings are restricted to owner/accountant or claim.settle holders; use a cash/UPI/card/bank payment or a supplier credit note', {
+        mode: 'adjustment',
+        requiredPermissions: ['claim.settle', 'report.financial'],
+      })
+    }
+    if (!reference) throw badRequest('ADJUSTMENT_REASON_REQUIRED', 'mode=adjustment requires a non-empty reference/reason')
+  }
   const key = input.idempotencyKey?.trim()
   if (!key) throw badRequest('VALIDATION_ERROR', 'idempotencyKey is required for payment postings')
   if (key.length > 200) throw badRequest('VALIDATION_ERROR', 'idempotencyKey must be at most 200 characters')
@@ -728,8 +868,12 @@ export function createPayment(ctx: ServiceContext, input: CreatePaymentInput): R
     { storeId, key, operationType: 'payment.create', payload, now: ctx.now() },
     () => {
       const party = getParty(ctx.db, storeId, input.partyType, input.partyId)
-      const outstanding = outstandingEntries(ctx.db, storeId, input.partyType, input.partyId)
+      // Q1: a payment may only settle bills dated on or before its own business date. Bills dated later stay
+      // outstanding for an earlier payment (the payment's remainder stays unapplied).
+      const allOutstanding = outstandingEntries(ctx.db, storeId, input.partyType, input.partyId)
+      const outstanding = allOutstanding.filter((e) => e.docDate <= bd)
       const outMap = new Map(outstanding.map((e) => [e.id, e]))
+      const laterBills = new Map(allOutstanding.filter((e) => e.docDate > bd).map((e) => [e.id, e]))
 
       let requested: PaymentAllocationInput[]
       if (requestedInput.length === 0) {
@@ -754,7 +898,17 @@ export function createPayment(ctx: ServiceContext, input: CreatePaymentInput): R
           if (seen.has(a.entryId)) throw conflict('DUPLICATE_ALLOCATION', 'Each bill may appear only once in a payment allocation', { entryId: a.entryId })
           seen.add(a.entryId)
           const entry = outMap.get(a.entryId)
-          if (!entry) throw badRequest('INVALID_ALLOCATION', 'The allocation entry is not an outstanding bill for this party', { entryId: a.entryId })
+          if (!entry) {
+            const later = laterBills.get(a.entryId)
+            if (later) {
+              throw badRequest('BILL_AFTER_PAYMENT_DATE', 'A payment can only be allocated to bills dated on or before its business date', {
+                entryId: a.entryId,
+                billDocDate: later.docDate,
+                paymentBusinessDate: bd,
+              })
+            }
+            throw badRequest('INVALID_ALLOCATION', 'The allocation entry is not an outstanding bill for this party', { entryId: a.entryId })
+          }
           if (a.amountPaise > entry.outstandingPaise) {
             throw conflict('OVER_ALLOCATION', 'Allocation exceeds the outstanding amount of the bill', {
               entryId: a.entryId,
@@ -883,19 +1037,27 @@ export function createPayment(ctx: ServiceContext, input: CreatePaymentInput): R
 
 export interface ApplyAllocationsInput {
   allocations: PaymentAllocationInput[]
+  /**
+   * Optional retry key (body or Idempotency-Key header). When supplied, an identical retry replays the original
+   * response instead of 409 DUPLICATE_ALLOCATION; a different payload under the same key is 409 IDEMPOTENCY_CONFLICT.
+   */
+  idempotencyKey?: string
 }
 
 /** Allocate a further slice of an already-posted payment's unapplied amount. */
 export function applyPaymentAllocations(ctx: ServiceContext, paymentId: string, input: ApplyAllocationsInput): Record<string, unknown> {
   assertPermission(ctx, 'payment.manage')
+  const storeId = ctx.actor.storeId
   const allocationsInf = input.allocations
   if (!Array.isArray(allocationsInf) || allocationsInf.length === 0) throw badRequest('VALIDATION_ERROR', 'At least one allocation is required')
   for (const a of allocationsInf) {
     if (!a.entryId || typeof a.entryId !== 'string') throw badRequest('VALIDATION_ERROR', 'Each allocation requires entryId')
     if (!Number.isInteger(a.amountPaise) || a.amountPaise <= 0) throw badRequest('VALIDATION_ERROR', 'Each allocation amount must be a positive integer paise value', { entryId: a.entryId })
   }
-  return withImmediate(ctx.db, () => {
-    const storeId = ctx.actor.storeId
+  const key = input.idempotencyKey?.trim()
+  if (key && key.length > 200) throw badRequest('VALIDATION_ERROR', 'idempotencyKey must be at most 200 characters')
+
+  const work = (): Record<string, unknown> => {
     const payment = one<PaymentRow>(ctx.db, 'SELECT * FROM payments WHERE id = ? AND store_id = ?', paymentId, storeId)
     if (!payment) throw notFound('Payment')
     if (payment.status !== 'confirmed') throw conflict('PAYMENT_NOT_CONFIRMED', 'Only confirmed payments can be allocated', { paymentId, status: payment.status })
@@ -906,8 +1068,11 @@ export function applyPaymentAllocations(ctx: ServiceContext, paymentId: string, 
     const remaining = Number(payment.amount_paise) - allocatedSoFar
     if (remaining <= 0) throw conflict('PAYMENT_FULLY_ALLOCATED', 'This payment has no unapplied amount remaining', { paymentId })
 
-    const outstanding = outstandingEntries(ctx.db, storeId, payment.party_type, payment.party_id)
+    // Q1: only bills dated on/before the parent payment's business date can receive this payment's allocation.
+    const allOutstanding = outstandingEntries(ctx.db, storeId, payment.party_type, payment.party_id)
+    const outstanding = allOutstanding.filter((e) => e.docDate <= payment.business_date)
     const outMap = new Map(outstanding.map((e) => [e.id, e]))
+    const laterBills = new Map(allOutstanding.filter((e) => e.docDate > payment.business_date).map((e) => [e.id, e]))
     const seen = new Set<string>()
     let total = 0
     for (const a of allocationsInf) {
@@ -916,7 +1081,17 @@ export function applyPaymentAllocations(ctx: ServiceContext, paymentId: string, 
       }
       seen.add(a.entryId)
       const entry = outMap.get(a.entryId)
-      if (!entry) throw badRequest('INVALID_ALLOCATION', 'The allocation entry is not an outstanding bill for this payment party', { entryId: a.entryId })
+      if (!entry) {
+        const later = laterBills.get(a.entryId)
+        if (later) {
+          throw badRequest('BILL_AFTER_PAYMENT_DATE', 'A payment can only be allocated to bills dated on or before its business date', {
+            entryId: a.entryId,
+            billDocDate: later.docDate,
+            paymentBusinessDate: payment.business_date,
+          })
+        }
+        throw badRequest('INVALID_ALLOCATION', 'The allocation entry is not an outstanding bill for this payment party', { entryId: a.entryId })
+      }
       if (a.amountPaise > entry.outstandingPaise) {
         throw conflict('OVER_ALLOCATION', 'Allocation exceeds the outstanding amount of the bill', {
           entryId: a.entryId,
@@ -959,7 +1134,11 @@ export function applyPaymentAllocations(ctx: ServiceContext, paymentId: string, 
       unappliedPaise: unappliedAfter,
       ledgerBalancePaise: balanceFor(ctx.db, storeId, payment.party_type, payment.party_id),
     }
-  })
+  }
+
+  if (!key) return withImmediate(ctx.db, work)
+  const payload = { paymentId, allocations: [...allocationsInf].sort((a, b) => a.entryId.localeCompare(b.entryId)) }
+  return withIdempotentOperation(ctx.db, { storeId, key, operationType: 'payment.allocate', payload, now: ctx.now() }, work)
 }
 
 /** Round helper re-exported so finance helpers stay the single money import path. */

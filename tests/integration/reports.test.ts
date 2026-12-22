@@ -180,27 +180,120 @@ describe('RPT-01 owner dashboard', () => {
     // Open shift: seeded opening 2000 + cash receipt 150 = 2150; pending UPI excluded.
     expect(b.openShift).toMatchObject({ id: shiftId, openedBy: ids.cashierId, openingCashPaise: 200000, expectedCashPaise: 215000, cashMovementsCount: 1 })
 
-    // Every metric has a drill-down.
-    expect(b.drillDowns).toMatchObject({
+    // Permission-aware drill-downs: every link must be a callable route at this head, not just a string.
+    expect(b.drillDowns).toEqual({
       sales: '/api/reports/sales?from=2026-12-22&to=2026-12-22',
       salesRegister: '/api/reports/tax?from=2026-12-22&to=2026-12-22',
+      collections: '/api/payments?from=2026-12-22&to=2026-12-22',
+      pendingDigital: '/api/reports/tenders?date=2026-12-22&status=pending&modes=upi,card',
       supplierDues: '/api/ledger/aging?partyType=supplier&asOf=2026-12-22',
       customerDues: '/api/ledger/aging?partyType=customer&asOf=2026-12-22',
-      openShortages: '/api/shortages?status=open',
-      expiry: '/api/expiry/queue',
-      openClaims: '/api/supplier-returns?status=open',
+      openShortages: '/api/reports/shortages?status=open',
+      expiry: '/api/reports/expiry-actions?asOf=2026-12-22',
+      openClaims: '/api/reports/claims?status=open',
       openShift: `/api/shifts/${shiftId}/summary`,
       audit: '/api/reports/audit?from=2026-12-22&to=2026-12-22',
     })
+    // Every advertised drill-down actually resolves (200) for the role that was given the link.
+    for (const [metric, url] of Object.entries(b.drillDowns as Record<string, string>)) {
+      expect(url.startsWith('/api/'), `${metric} link ${url}`).toBe(true)
+      const drill = await request(h.app).get(url).set(authHeaders(accountant))
+      expect(drill.status, `${metric} -> ${url}`).toBe(200)
+    }
+    // Drill-down payloads carry the source rows behind the dashboard numbers.
+    const pendingTenders = await request(h.app).get((b.drillDowns as Record<string, string>).pendingDigital).set(authHeaders(accountant))
+    expect(pendingTenders.body.total).toBe(1)
+    expect(pendingTenders.body.summary.pendingDigital).toEqual({ count: 1, amountPaise: 10000 })
+    expect(pendingTenders.body.items[0]).toMatchObject({ invoiceNo: 'FIX-2001', mode: 'upi', status: 'pending', amountPaise: 10000, reference: 'UPI-PENDING-DASH' })
+
+    const openShortagesDrill = await request(h.app).get((b.drillDowns as Record<string, string>).openShortages).set(authHeaders(accountant))
+    expect(openShortagesDrill.body.total).toBe(1)
+    expect(openShortagesDrill.body.items[0]).toMatchObject({ productId: shortProduct, skuCode: 'DASH-SHORT', qtyBase: 4, valuePaise: 2000, status: 'open' })
+
+    const expiring30 = await request(h.app).get('/api/reports/expiry-actions?asOf=2026-12-22&bucket=within30').set(authHeaders(accountant))
+    expect(expiring30.body.total).toBe(1)
+    expect(expiring30.body.items[0]).toMatchObject({ batchNo: 'EXP-30', expiryDate: '2027-01-21', qtyBase: 25, costValuePaise: 38, returnWindow: 'returnWindowClosed' })
+    const expiryAll = await request(h.app).get((b.drillDowns as Record<string, string>).expiry).set(authHeaders(accountant))
+    expect(expiryAll.body.total).toBe(12)
+    expect(expiryAll.body.bucketCounts.expiringWithin30).toEqual({ lots: 1, qtyBase: 25, valuePaise: 38 })
+    expect(expiryAll.body.bucketCounts.returnable).toEqual({ lots: 10, qtyBase: 674, valuePaise: 1954 })
+    expect(expiryAll.body.bucketCounts.termsUnverified).toEqual({ lots: 1, qtyBase: 10, valuePaise: 5000 })
+
+    const openClaimsDrill = await request(h.app).get((b.drillDowns as Record<string, string>).openClaims).set(authHeaders(accountant))
+    expect(openClaimsDrill.body.total).toBe(1)
+    expect(openClaimsDrill.body.items[0]).toMatchObject({ returnNo: 'SR-DASH-1', supplierName: 'Demo Distributors', status: 'dispatched', expectedValuePaise: 5000, qtyBase: 5 })
+
     for (const key of ['sales', 'collections', 'pendingDigital', 'supplierDues', 'customerDues', 'openShortages', 'expiryActions', 'openClaims', 'openShift']) {
       expect(typeof b.definitions[key]).toBe('string')
     }
+    expect(typeof b.definitions.fieldProtection).toBe('string')
+    expect(typeof b.definitions.drillDowns).toBe('string')
+    expect(b.redaction).toEqual({ financialFieldsRedacted: false })
 
     // Permissions: cashier/accountant have report.dashboard; stock clerk does not.
     expect((await request(h.app).get('/api/reports/dashboard').set(authHeaders(cashier))).status).toBe(200)
     expect((await request(h.app).get('/api/reports/dashboard').set(authHeaders(owner))).status).toBe(200)
     expect((await request(h.app).get('/api/reports/dashboard').set(authHeaders(stock))).status).toBe(403)
     expect((await request(h.app).get('/api/reports/dashboard')).status).toBe(401)
+
+    // ---- B1 RPT-01 field-level protection: cashier/pharmacist get a redacted safe subset (not zeros) ----
+    const pharmacist = await login(h.app, ...DEMO.pharmacist)
+    for (const session of [cashier, pharmacist]) {
+      const safe = await request(h.app).get('/api/reports/dashboard').set(authHeaders(session))
+      expect(safe.status).toBe(200)
+      expect(safe.body.redaction).toMatchObject({ financialFieldsRedacted: true, requiredPermission: 'report.financial' })
+      expect(safe.body.sales.cogsPaise).toBeUndefined()
+      expect(safe.body.salesCogsPaise).toBeUndefined()
+      expect(safe.body.supplierDues).toBeUndefined()
+      expect(safe.body.customerDues).toBeUndefined()
+      expect(safe.body.dues).toBeUndefined()
+      expect('supplierDuesPaise' in safe.body).toBe(false)
+      expect('customerDuesPaise' in safe.body).toBe(false)
+      expect(safe.body.openClaims.expectedValuePaise).toBeUndefined()
+      expect(safe.body.openClaims.byStatus[0].expectedValuePaise).toBeUndefined()
+      expect(safe.body.openClaimValuePaise).toBeUndefined()
+      expect(safe.body.openShortages).toMatchObject({ count: 1, qtyBase: 4, valueRedacted: true })
+      expect(safe.body.openShortages.valuePaise).toBeUndefined()
+      expect(safe.body.openShortageValuePaise).toBeUndefined()
+      expect(safe.body.expiryActions.expiringWithin30).toEqual({ lots: 1, qtyBase: 25 })
+      expect(safe.body.expiryActions.returnable.valuePaise).toBeUndefined()
+      expect(safe.body.openShift).toMatchObject({ id: shiftId, cashDetailsRedacted: true })
+      expect(safe.body.openShift.expectedCashPaise).toBeUndefined()
+      expect(safe.body.openShift.openingCashPaise).toBeUndefined()
+      // Safe operational subset still present (not fake zeros).
+      expect(safe.body.sales).toMatchObject({ count: 2, totalPaise: 80000, taxPaise: 8571, taxablePaise: 71429 })
+      expect(safe.body.collectionsPaise).toBe(75000)
+      expect(safe.body.pendingDigitalPaise).toBe(10000)
+      // Redacted financial links are absent; every remaining link is callable by this role.
+      expect(safe.body.drillDowns.supplierDues).toBeUndefined()
+      expect(safe.body.drillDowns.customerDues).toBeUndefined()
+      expect(safe.body.drillDowns.salesRegister).toBeUndefined()
+      expect(safe.body.drillDowns.audit).toBeUndefined()
+      expect(safe.body.drillDowns.sales).toBe('/api/reports/tenders?date=2026-12-22')
+      for (const [metric, url] of Object.entries(safe.body.drillDowns as Record<string, string>)) {
+        const drill = await request(h.app).get(url).set(authHeaders(session))
+        expect(drill.status, `${metric} -> ${url}`).toBe(200)
+      }
+    }
+    // Drill-down endpoints redact cost/value fields for cashier/pharmacist, keeping rows/quantities.
+    const cashierShortages = await request(h.app).get('/api/reports/shortages?status=open').set(authHeaders(cashier))
+    expect(cashierShortages.status).toBe(200)
+    expect(cashierShortages.body.items[0].valuePaise).toBeUndefined()
+    const cashierExpiry = await request(h.app).get('/api/reports/expiry-actions?asOf=2026-12-22&bucket=within30').set(authHeaders(cashier))
+    expect(cashierExpiry.body.items[0].costValuePaise).toBeUndefined()
+    expect(cashierExpiry.body.items[0]).toMatchObject({ batchNo: 'EXP-30', qtyBase: 25 })
+    const cashierClaims = await request(h.app).get('/api/reports/claims?status=open').set(authHeaders(cashier))
+    expect(cashierClaims.body.items[0].expectedValuePaise).toBeUndefined()
+    // Stock clerk has no report.dashboard -> dashboard drill-down targets are denied; the expiry-actions
+    // drill-down is also an inventory/expiry read model, so stock_clerk (report.inventory + expiry.read) may call it.
+    for (const url of ['/api/reports/tenders', '/api/reports/shortages', '/api/reports/claims']) {
+      expect((await request(h.app).get(url).set(authHeaders(stock))).status, url).toBe(403)
+    }
+    const stockExpiry = await request(h.app).get('/api/reports/expiry-actions?asOf=2026-12-22&bucket=within30').set(authHeaders(stock))
+    expect(stockExpiry.status).toBe(200)
+    // stock_clerk has report.inventory but not report.financial -> cost values are redacted.
+    expect(stockExpiry.body.items[0].costValuePaise).toBeUndefined()
+    expect(stockExpiry.body.valuesRedacted).toBe(true)
 
     // A different date only looks at that day's posted sales.
     const yesterday = await request(h.app).get('/api/reports/dashboard?date=2026-12-21').set(authHeaders(accountant))
@@ -718,6 +811,8 @@ describe('FIN-05 COGS and gross profit', () => {
     expect(res.body.missingCostFlag).toBe(true)
     expect(res.body.missingCostLineCount).toBe(1)
     expect(res.body.missingCost).toMatchObject({ flag: true, lineCount: 1 })
+    expect(res.body.missingCostTreatment).toBe('included_at_zero_cost_flagged')
+    expect(typeof res.body.definitions.missingCost).toBe('string')
     expect(res.body.missingCost.lines[0]).toMatchObject({ invoiceNo: 'FIX-5101', productId: ids.productIds['DEMO-PARA-500'], qtyBase: 2, taxablePaise: 1000 })
     expect(res.body.byProduct[0]).toMatchObject({ qtyNetBase: 2, cogsPaise: 0, missingCost: true })
     // Non-zero COGS invoices are not flagged.
@@ -977,7 +1072,7 @@ describe('RPT-03 operator audit, reprints, voids and closing report', () => {
     expect((await request(h.app).post(`/api/shifts/${seedShiftId}/close`).set(authHeaders(cashier)).send({ countedCashPaise: 200000 })).status).toBe(200)
     const opened = await request(h.app).post('/api/shifts/open').set(authHeaders(owner)).send({ openingCashPaise: 100000 })
     expect(opened.status).toBe(200)
-    const expense = await request(h.app).post('/api/expenses').set(authHeaders(owner)).send({ category: 'Cleaning', amountPaise: 5000, note: 'Evening cleaning' })
+    const expense = await request(h.app).post('/api/expenses').set(authHeaders(owner)).send({ category: 'Cleaning', amountPaise: 5000, note: 'Evening cleaning', idempotencyKey: 'audit-exp-cleaning-1' })
     expect(expense.status).toBe(200)
     expect((await request(h.app).put('/api/store').set(authHeaders(owner)).send({ phone: '020-9999-0000' })).status).toBe(200)
 
@@ -1249,6 +1344,74 @@ describe('RPT-03 operator audit, reprints, voids and closing report', () => {
     expect(csv.some((l) => l.startsWith('margin_alert,sale.margin_alert,'))).toBe(true)
     expect(csv.some((l) => l.startsWith('discount_alert,sale.discount_alert,'))).toBe(true)
   })
+
+  it('neutralizes CSV formula injection in text cells while keeping numeric cells numeric, and scopes fallback shift events to the filtered actor', async () => {
+    const h = makeHarness()
+    cleanups.push(h.close)
+    const ids = seedLookup(h.db)
+    const owner = await login(h.app, ...DEMO.owner)
+
+    // A closed shift inserted directly (no audit rows) opened by the cashier and closed by the owner, with a
+    // negative variance. Only the shift fallback feed can surface it.
+    h.db
+      .prepare(
+        `INSERT INTO shifts(id, store_id, status, opened_by, opened_at, opening_cash_paise, closed_by, closed_at, counted_cash_paise, expected_cash_paise, variance_paise, variance_reason, notes)
+         VALUES ('leak-shift-1', ?, 'closed', ?, '2026-12-22T08:00:00.000Z', 1000, ?, '2026-12-22T18:00:00.000Z', 0, 1000, -1000, 'Fallback variance', NULL)`,
+      )
+      .run(ids.storeId, ids.cashierId, ids.ownerId)
+
+    // User-controlled text that starts like a spreadsheet formula: void reason and reprint note.
+    const voidSale = insertSale(h.db, {
+      storeId: ids.storeId,
+      invoiceNo: 'FIX-6201',
+      businessDate: '2026-12-22',
+      status: 'voided',
+      createdBy: ids.cashierId,
+      customerSnapshot: {},
+      lines: [{ productId: ids.productIds['DEMO-PARA-500'], taxRateBp: 1200, qtyBase: 1, taxablePaise: 4464, cgstPaise: 268, sgstPaise: 268, lineTotalPaise: 5000, cogsPaise: 2000 }],
+    })
+    insertSaleVoid(h.db, { storeId: ids.storeId, saleId: voidSale.saleId, voidNo: 'VOID-6201', reason: '=SUM(A1:A2)', refundTotalPaise: 5000, createdBy: ids.cashierId, createdAt: '2026-12-22T11:00:00.000Z' })
+    insertPrintEvent(h.db, { storeId: ids.storeId, saleId: voidSale.saleId, kind: 'receipt', format: '80mm', action: 'reprint', actorUserId: ids.cashierId, note: '+1+1', createdAt: '2026-12-22T11:05:00.000Z' })
+
+    // Actor filter = owner: the fallback emits only shift.closed (owner), not shift.opened (cashier).
+    const ownerFeed = await request(h.app).get(`/api/reports/audit?from=2026-12-22&to=2026-12-22&actorUserId=${ids.ownerId}`).set(authHeaders(owner))
+    expect(ownerFeed.status).toBe(200)
+    for (const item of ownerFeed.body.items as Array<Record<string, any>>) expect(item.actorUserId).toBe(ids.ownerId)
+    const ownerShiftEvents = (ownerFeed.body.items as Array<Record<string, any>>).filter((i) => i.entityId === 'leak-shift-1')
+    expect(ownerShiftEvents).toHaveLength(1)
+    expect(ownerShiftEvents[0]).toMatchObject({ action: 'shift.closed', source: 'shift', actorUserId: ids.ownerId, amountPaise: -1000, reason: 'Fallback variance' })
+
+    // Actor filter = cashier: only shift.opened (cashier), not shift.closed (owner). No cross-actor leak.
+    const cashierFeed = await request(h.app).get(`/api/reports/audit?from=2026-12-22&to=2026-12-22&actorUserId=${ids.cashierId}`).set(authHeaders(owner))
+    for (const item of cashierFeed.body.items as Array<Record<string, any>>) expect(item.actorUserId).toBe(ids.cashierId)
+    const cashierShiftEvents = (cashierFeed.body.items as Array<Record<string, any>>).filter((i) => i.entityId === 'leak-shift-1')
+    expect(cashierShiftEvents).toHaveLength(1)
+    expect(cashierShiftEvents[0]).toMatchObject({ action: 'shift.opened', source: 'shift', actorUserId: ids.cashierId, amountPaise: null })
+
+    // CSV (no actor filter): both fallback shift events are present.
+    const jsonAll = await request(h.app).get('/api/reports/audit?from=2026-12-22&to=2026-12-22').set(authHeaders(owner))
+    expect((jsonAll.body.definitions as Record<string, string>).csvSafety).toMatch(/formula injection/i)
+    const csvRes = await request(h.app).get('/api/reports/audit?from=2026-12-22&to=2026-12-22&format=csv').set(authHeaders(owner))
+    expect(csvRes.status).toBe(200)
+    expect(csvRes.headers['x-report-row-count']).toBe(String(jsonAll.body.total))
+    const csv = csvLines(csvRes.text)
+    expect(csv).toHaveLength((jsonAll.body.total as number) + 1)
+
+    // Formula-like text cells are prefixed with an apostrophe; the raw formula pattern never starts a cell.
+    expect(csv.some((l) => l.includes("'=SUM(A1:A2)"))).toBe(true)
+    expect(csv.some((l) => /,=SUM\(A1:A2\)/.test(l))).toBe(false)
+    expect(csv.some((l) => l.includes("'+1+1"))).toBe(true)
+    expect(csv.some((l) => /,=SUM\(A1:A2\)/.test(l) && l.includes("'=SUM(A1:A2)"))).toBe(false)
+
+    // Numeric cells (including the negative variance amount) are NOT prefixed, so money stays numeric.
+    const closedRow = csv.find((l) => l.startsWith('shift,shift.closed,'))!
+    expect(closedRow).toBeTruthy()
+    expect(closedRow).toContain('Fallback variance,-1000,"')
+    expect(closedRow).not.toContain("'-1000")
+    expect(csv.some((l) => l.startsWith('shift,shift.opened,'))).toBe(true)
+    expect(csv.some((l) => l.startsWith('sale_void,sale.voided,'))).toBe(true)
+    expect(csv.some((l) => l.startsWith('print,print.reprint,'))).toBe(true)
+  })
 })
 
 /* ------------------------------------------------------------------ */
@@ -1286,13 +1449,17 @@ describe('RPT-04 ABC analysis, dead stock and demand trend', () => {
     expect(b.totals).toEqual({ products: 4, metricValue: 10000, salesValuePaise: 10000 })
     const items = b.items as Array<Record<string, any>>
     expect(items.map((i) => i.skuCode)).toEqual(['DEMO-PARA-500', 'DEMO-PARA-650', 'DEMO-VITC-500', 'DEMO-SYRUP-100'])
+    expect(b.ordering).toBe('metric_desc')
+    expect(b.classRule).toMatch(/BEFORE the item/)
     expect(items.map((i) => i.shareBp)).toEqual([6000, 2000, 1500, 500])
+    // Class comes from the cumulative share BEFORE the item: 60% -> A (crossing 70%), 80% -> B, 95% -> C.
+    expect(items.map((i) => i.cumulativeShareBeforeBp)).toEqual([0, 6000, 8000, 9500])
     expect(items.map((i) => i.cumulativeShareBp)).toEqual([6000, 8000, 9500, 10000])
-    expect(items.map((i) => i.class)).toEqual(['A', 'B', 'C', 'C'])
+    expect(items.map((i) => i.class)).toEqual(['A', 'A', 'B', 'C'])
     expect(b.classes).toEqual({
-      A: { products: 1, metricValue: 6000, salesValuePaise: 6000 },
-      B: { products: 1, metricValue: 2000, salesValuePaise: 2000 },
-      C: { products: 2, metricValue: 2000, salesValuePaise: 2000 },
+      A: { products: 2, metricValue: 8000, salesValuePaise: 8000 },
+      B: { products: 1, metricValue: 1500, salesValuePaise: 1500 },
+      C: { products: 1, metricValue: 500, salesValuePaise: 500 },
     })
 
     // Dead stock: the 6 unsold seed products' saleable lots (cost value 947 paise); expired lots excluded.
@@ -1300,16 +1467,103 @@ describe('RPT-04 ABC analysis, dead stock and demand trend', () => {
     expect((b.deadStock.lots as Array<Record<string, any>>).map((l) => l.skuCode).sort()).toEqual(['DEMO-AZITH-250', 'DEMO-AZITH-500', 'DEMO-COLD-H1', 'DEMO-CTRL-X', 'DEMO-EXPIRING-30', 'DEMO-UNVERIFIED'])
     expect(b.demandTrend).toEqual([{ date: '2026-12-22', qtyBase: 40, taxablePaise: 10000, invoices: 4 }])
 
-    // Ranking by quantity puts all four at equal 25% shares -> A, A, B, C.
+    // Ranking by quantity: all four have qty 10 (ties broken by sales value desc), each share is 25%.
+    // Cumulative BEFORE: 0 -> A, 25% -> A, 50% -> A, 75% -> B, so the classes are A, A, A, B.
     const byQty = await request(h.app).get('/api/reports/abc?from=2026-12-22&to=2026-12-22&by=qty').set(authHeaders(accountant))
     expect(byQty.status).toBe(200)
     expect(byQty.body.by).toBe('qty')
-    expect((byQty.body.items as Array<Record<string, any>>).map((i) => i.class)).toEqual(['A', 'A', 'B', 'C'])
+    expect((byQty.body.items as Array<Record<string, any>>).map((i) => i.skuCode)).toEqual(['DEMO-PARA-500', 'DEMO-PARA-650', 'DEMO-VITC-500', 'DEMO-SYRUP-100'])
+    expect((byQty.body.items as Array<Record<string, any>>).map((i) => i.cumulativeShareBeforeBp)).toEqual([0, 2500, 5000, 7500])
+    expect((byQty.body.items as Array<Record<string, any>>).map((i) => i.class)).toEqual(['A', 'A', 'A', 'B'])
 
     // Permissions and validation.
     expect((await request(h.app).get('/api/reports/abc?from=2026-12-22&to=2026-12-22').set(authHeaders(cashier))).status).toBe(403)
     expect((await request(h.app).get('/api/reports/abc?from=2026-12-22&to=2026-12-22').set(authHeaders(pharmacist))).status).toBe(200)
     expect((await request(h.app).get('/api/reports/abc?from=2026-12-22&to=2026-12-22&by=bogus').set(authHeaders(accountant))).status).toBe(400)
     expect((await request(h.app).get('/api/reports/abc?from=2026-12-23&to=2026-12-22').set(authHeaders(accountant))).status).toBe(400)
+  })
+
+  it('sorts by the selected metric (value/qty/cogs) and assigns class boundaries before adding each item', async () => {
+    const h = makeHarness()
+    cleanups.push(h.close)
+    const ids = seedLookup(h.db)
+    const accountant = await login(h.app, ...DEMO.accountant)
+
+    // Three distinct products: different qty, value and cogs so each `by` ordering differs.
+    // P1: qty 100, value 1500, cogs 3000 | P2: qty 10, value 9000, cogs 1000 | P3: qty 10, value 500, cogs 500.
+    const saleFor = (invoiceNo: string, sku: string, qtyBase: number, taxablePaise: number, cogsPaise: number) =>
+      insertSale(h.db, {
+        storeId: ids.storeId,
+        invoiceNo,
+        businessDate: '2026-12-22',
+        createdBy: ids.cashierId,
+        customerSnapshot: {},
+        lines: [{ productId: ids.productIds[sku], productSnapshot: { name: sku }, hsn: '30049099', taxRateBp: 0, qtyBase, qtyUnits: qtyBase, unitPricePaise: Math.round(taxablePaise / qtyBase), grossPaise: taxablePaise, taxablePaise, cgstPaise: 0, sgstPaise: 0, lineTotalPaise: taxablePaise, cogsPaise }],
+      })
+    saleFor('FIX-7101', 'DEMO-PARA-500', 100, 1500, 3000)
+    saleFor('FIX-7102', 'DEMO-PARA-650', 10, 9000, 1000)
+    saleFor('FIX-7103', 'DEMO-VITC-500', 10, 500, 500)
+
+    // by=value: P2 9000 (81.8%, A), P1 1500 (before 81.8% -> B), P3 500 (before 95.5% -> C).
+    const byValue = await request(h.app).get('/api/reports/abc?from=2026-12-22&to=2026-12-22&by=value').set(authHeaders(accountant))
+    expect(byValue.status).toBe(200)
+    const vItems = byValue.body.items as Array<Record<string, any>>
+    expect(vItems.map((i) => i.skuCode)).toEqual(['DEMO-PARA-650', 'DEMO-PARA-500', 'DEMO-VITC-500'])
+    expect(vItems.map((i) => i.metricValue)).toEqual([9000, 1500, 500])
+    expect(vItems.map((i) => i.cumulativeShareBeforeBp)).toEqual([0, 8182, 9545])
+    expect(vItems.map((i) => i.class)).toEqual(['A', 'B', 'C'])
+
+    // by=qty: P1 100 (83.3%, A), P2 10 (before 83.3% -> B), P3 10 (before 91.7% -> C); P2/P3 tie broken by value desc.
+    const byQty = await request(h.app).get('/api/reports/abc?from=2026-12-22&to=2026-12-22&by=qty').set(authHeaders(accountant))
+    expect(byQty.status).toBe(200)
+    const qItems = byQty.body.items as Array<Record<string, any>>
+    expect(qItems.map((i) => i.skuCode)).toEqual(['DEMO-PARA-500', 'DEMO-PARA-650', 'DEMO-VITC-500'])
+    expect(qItems.map((i) => i.metricValue)).toEqual([100, 10, 10])
+    expect(qItems.map((i) => i.shareBp)).toEqual([8333, 833, 833]) // each share rounded independently; cumulative uses exact sums
+    expect(qItems.map((i) => i.cumulativeShareBeforeBp)).toEqual([0, 8333, 9167])
+    expect(qItems.map((i) => i.class)).toEqual(['A', 'B', 'C'])
+
+    // by=cogs: P1 3000 (66.7%, A), P2 1000 (before 66.7% < 70% -> A), P3 500 (before 88.9% -> B).
+    const byCogs = await request(h.app).get('/api/reports/abc?from=2026-12-22&to=2026-12-22&by=cogs').set(authHeaders(accountant))
+    expect(byCogs.status).toBe(200)
+    expect(byCogs.body.by).toBe('cogs')
+    const cItems = byCogs.body.items as Array<Record<string, any>>
+    expect(cItems.map((i) => i.skuCode)).toEqual(['DEMO-PARA-500', 'DEMO-PARA-650', 'DEMO-VITC-500'])
+    expect(cItems.map((i) => i.metricValue)).toEqual([3000, 1000, 500])
+    expect(cItems.map((i) => i.cumulativeShareBeforeBp)).toEqual([0, 6667, 8889])
+    expect(cItems.map((i) => i.class)).toEqual(['A', 'A', 'B'])
+    expect(byCogs.body.totals).toEqual({ products: 3, metricValue: 4500, salesValuePaise: 11000 })
+
+    // 9000/1000: the first item is A; the second starts at 90% cumulative-before (not < 90%) -> C.
+    // A single product is A (not C as the old after-inclusion rule produced).
+    const h2 = makeHarness()
+    cleanups.push(h2.close)
+    const ids2 = seedLookup(h2.db)
+    const accountant2 = await login(h2.app, ...DEMO.accountant)
+    const sale2 = (invoiceNo: string, sku: string, taxablePaise: number, businessDate: string) =>
+      insertSale(h2.db, {
+        storeId: ids2.storeId,
+        invoiceNo,
+        businessDate,
+        createdBy: ids2.cashierId,
+        customerSnapshot: {},
+        lines: [{ productId: ids2.productIds[sku], productSnapshot: { name: sku }, taxRateBp: 0, qtyBase: 1, qtyUnits: 1, unitPricePaise: taxablePaise, grossPaise: taxablePaise, taxablePaise, cgstPaise: 0, sgstPaise: 0, lineTotalPaise: taxablePaise, cogsPaise: 0 }],
+      })
+    sale2('FIX-7201', 'DEMO-PARA-500', 9000, '2026-12-22')
+    sale2('FIX-7202', 'DEMO-PARA-650', 1000, '2026-12-23')
+
+    const single = await request(h2.app).get('/api/reports/abc?from=2026-12-22&to=2026-12-22').set(authHeaders(accountant2))
+    expect(single.status).toBe(200)
+    expect((single.body.items as Array<Record<string, any>>)).toHaveLength(1)
+    expect(single.body.items[0]).toMatchObject({ skuCode: 'DEMO-PARA-500', shareBp: 10000, cumulativeShareBeforeBp: 0, cumulativeShareBp: 10000, class: 'A' })
+    expect(single.body.classes.A).toMatchObject({ products: 1, metricValue: 9000 })
+
+    const skewed = await request(h2.app).get('/api/reports/abc?from=2026-12-22&to=2026-12-23').set(authHeaders(accountant2))
+    expect(skewed.status).toBe(200)
+    const sItems = skewed.body.items as Array<Record<string, any>>
+    expect(sItems.map((i) => i.skuCode)).toEqual(['DEMO-PARA-500', 'DEMO-PARA-650'])
+    // 9000/1000 = 9000 bp then 10000 bp; item 2 starts exactly at the 9000 bp B threshold -> C.
+    expect(sItems.map((i) => i.cumulativeShareBeforeBp)).toEqual([0, 9000])
+    expect(sItems.map((i) => i.class)).toEqual(['A', 'C'])
   })
 })

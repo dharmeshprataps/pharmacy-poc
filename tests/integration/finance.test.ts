@@ -113,7 +113,7 @@ describe('FIN-01 / FIN-03 shift open, expenses and daily close', () => {
     insertCashMovement(h.db, { storeId: ids.storeId, shiftId, type: 'refund', amountPaise: -5000, referenceType: 'sale_return', referenceId: 'FIX-RET-1', note: 'Cash refund', createdBy: ids.cashierId, createdAt: '2026-12-22T09:20:00.000Z' })
 
     // Expense ₹100 via API (owner has expense.manage).
-    const expense = await request(h.app).post('/api/expenses').set(authHeaders(owner)).send({ category: 'Cleaning', amountPaise: 10000, note: 'Shop cleaning', paidTo: 'Demo Vendor' })
+    const expense = await request(h.app).post('/api/expenses').set(authHeaders(owner)).send({ category: 'Cleaning', amountPaise: 10000, note: 'Shop cleaning', paidTo: 'Demo Vendor', idempotencyKey: 'exp-cleaning-1' })
     expect(expense.status).toBe(200)
     expect(expense.body.expense).toMatchObject({ category: 'Cleaning', amountPaise: 10000, shiftId, paidTo: 'Demo Vendor' })
     expect(expense.body.expectedCashPaise).toBe(115000)
@@ -188,7 +188,7 @@ describe('FIN-01 / FIN-03 shift open, expenses and daily close', () => {
     expect(secondClose.body.error.code).toBe('SHIFT_ALREADY_CLOSED')
 
     // Post-close changes through the API are rejected.
-    const postCloseExpense = await request(h.app).post('/api/expenses').set(authHeaders(owner)).send({ category: 'Late expense', amountPaise: 500, shiftId })
+    const postCloseExpense = await request(h.app).post('/api/expenses').set(authHeaders(owner)).send({ category: 'Late expense', amountPaise: 500, shiftId, idempotencyKey: 'exp-late-1' })
     expect(postCloseExpense.status).toBe(409)
     expect(postCloseExpense.body.error.code).toBe('SHIFT_CLOSED')
     const postClosePayment = await request(h.app)
@@ -233,7 +233,7 @@ describe('FIN-01 / FIN-03 shift open, expenses and daily close', () => {
     closeOpenShifts(h.db)
 
     // No open shift -> expense rejected.
-    const noShift = await request(h.app).post('/api/expenses').set(authHeaders(owner)).send({ category: 'Rent', amountPaise: 5000 })
+    const noShift = await request(h.app).post('/api/expenses').set(authHeaders(owner)).send({ category: 'Rent', amountPaise: 5000, idempotencyKey: 'exp-rent-noshift-1' })
     expect(noShift.status).toBe(409)
     expect(noShift.body.error.code).toBe('NO_OPEN_SHIFT')
 
@@ -243,12 +243,24 @@ describe('FIN-01 / FIN-03 shift open, expenses and daily close', () => {
     const shiftId = opened.body.shift.id as string
     expect((await request(h.app).post('/api/shifts/open').set(authHeaders(stock)).send({ openingCashPaise: 1000 })).status).toBe(403)
 
+    // B2: GET /shifts/current is gated by shift/report permission, not merely authentication.
+    // stock_clerk has no shift.*, report.* or expense.* permission and must not see opening/expected cash.
+    const stockCurrent = await request(h.app).get('/api/shifts/current').set(authHeaders(stock))
+    expect(stockCurrent.status).toBe(403)
+    expect(stockCurrent.body.error.code).toBe('FORBIDDEN')
+    for (const session of [owner, cashier, accountant, pharmacist]) {
+      const cur = await request(h.app).get('/api/shifts/current').set(authHeaders(session))
+      expect(cur.status).toBe(200)
+      expect(cur.body.shift.id).toBe(shiftId)
+      expect(typeof cur.body.expectedCashPaise).toBe('number')
+    }
+
     // Cashier cannot record an expense without expense.manage.
-    const cashierExpense = await request(h.app).post('/api/expenses').set(authHeaders(cashier)).send({ category: 'Tea', amountPaise: 500 })
+    const cashierExpense = await request(h.app).post('/api/expenses').set(authHeaders(cashier)).send({ category: 'Tea', amountPaise: 500, idempotencyKey: 'exp-tea-1' })
     expect(cashierExpense.status).toBe(403)
 
     // Accountant has expense.manage.
-    const expense = await request(h.app).post('/api/expenses').set(authHeaders(accountant)).send({ category: 'Rent', amountPaise: 12345, paidTo: 'Synthetic Landlord' })
+    const expense = await request(h.app).post('/api/expenses').set(authHeaders(accountant)).send({ category: 'Rent', amountPaise: 12345, paidTo: 'Synthetic Landlord', idempotencyKey: 'exp-rent-1' })
     expect(expense.status).toBe(200)
     expect(expense.body.expense).toMatchObject({ category: 'Rent', amountPaise: 12345, shiftId, paidTo: 'Synthetic Landlord', createdBy: ids.accountantId })
 
@@ -263,11 +275,11 @@ describe('FIN-01 / FIN-03 shift open, expenses and daily close', () => {
     expect((await request(h.app).get('/api/expenses?category=Utilities').set(authHeaders(accountant))).body.total).toBe(0)
 
     // Expense validation.
-    expect((await request(h.app).post('/api/expenses').set(authHeaders(owner)).send({ category: 'Bad', amountPaise: 0 })).status).toBe(400)
-    expect((await request(h.app).post('/api/expenses').set(authHeaders(owner)).send({ category: 'Bad', amountPaise: -100 })).status).toBe(400)
-    expect((await request(h.app).post('/api/expenses').set(authHeaders(owner)).send({ category: '   ', amountPaise: 100 })).status).toBe(400)
+    expect((await request(h.app).post('/api/expenses').set(authHeaders(owner)).send({ category: 'Bad', amountPaise: 0, idempotencyKey: 'exp-bad-0' })).status).toBe(400)
+    expect((await request(h.app).post('/api/expenses').set(authHeaders(owner)).send({ category: 'Bad', amountPaise: -100, idempotencyKey: 'exp-bad-neg' })).status).toBe(400)
+    expect((await request(h.app).post('/api/expenses').set(authHeaders(owner)).send({ category: '   ', amountPaise: 100, idempotencyKey: 'exp-bad-cat' })).status).toBe(400)
     // Explicitly pointing at the already-closed seeded shift is rejected.
-    const closedShiftExpense = await request(h.app).post('/api/expenses').set(authHeaders(owner)).send({ category: 'Late', amountPaise: 100, shiftId: seedShiftId })
+    const closedShiftExpense = await request(h.app).post('/api/expenses').set(authHeaders(owner)).send({ category: 'Late', amountPaise: 100, shiftId: seedShiftId, idempotencyKey: 'exp-late-closed-1' })
     expect(closedShiftExpense.status).toBe(409)
     expect(closedShiftExpense.body.error.code).toBe('SHIFT_CLOSED')
 
@@ -338,5 +350,65 @@ describe('FIN-01 / FIN-03 shift open, expenses and daily close', () => {
     const closedByOwner = await request(h.app).get(`/api/shifts?openedBy=${ids.ownerId}`).set(authHeaders(owner))
     expect(closedByOwner.body.total).toBe(2)
     expect(closedByOwner.body.currentShiftId).toBeNull()
+  })
+
+  it('B5: expense postings are idempotent — a retry returns the original response and creates no duplicate expense or cash movement', async () => {
+    const h = makeHarness()
+    cleanups.push(h.close)
+    const ids = seedLookup(h.db)
+    const owner = await login(h.app, ...DEMO.owner)
+    const seedShiftId = ids.openShiftId as string
+    const count = (sql: string, ...params: unknown[]) => Number((h.db.prepare(sql).get(...(params as never[])) as { c: number }).c)
+
+    const first = await request(h.app).post('/api/expenses').set(authHeaders(owner)).send({ category: 'Cleaning', amountPaise: 1200, note: 'Retry-safe expense', paidTo: 'Demo Vendor', idempotencyKey: 'exp-retry-1' })
+    expect(first.status).toBe(200)
+    const expenseId = first.body.expense.id as string
+    expect(first.body.expense).toMatchObject({ category: 'Cleaning', amountPaise: 1200, shiftId: seedShiftId, note: 'Retry-safe expense', paidTo: 'Demo Vendor' })
+    expect(first.body.expectedCashPaise).toBe(200000 - 1200)
+    expect(count('SELECT COUNT(*) AS c FROM expenses')).toBe(1)
+    expect(count('SELECT COUNT(*) AS c FROM cash_movements WHERE reference_id = ?', expenseId)).toBe(1)
+
+    // Identical retry: same response, no new expense row, no second negative cash movement.
+    const retry = await request(h.app).post('/api/expenses').set(authHeaders(owner)).send({ category: 'Cleaning', amountPaise: 1200, note: 'Retry-safe expense', paidTo: 'Demo Vendor', idempotencyKey: 'exp-retry-1' })
+    expect(retry.status).toBe(200)
+    expect(retry.body.expense.id).toBe(expenseId)
+    expect(retry.body.expectedCashPaise).toBe(200000 - 1200)
+    expect(count('SELECT COUNT(*) AS c FROM expenses')).toBe(1)
+    expect(count('SELECT COUNT(*) AS c FROM cash_movements WHERE shift_id = ?', seedShiftId)).toBe(1)
+    expect(count('SELECT COUNT(*) AS c FROM audit_events WHERE action = ? AND entity_id = ?', 'expense.created', expenseId)).toBe(1)
+
+    // Same key with a different payload is an idempotency conflict and posts nothing.
+    const conflict = await request(h.app).post('/api/expenses').set(authHeaders(owner)).send({ category: 'Cleaning', amountPaise: 1300, note: 'Retry-safe expense', paidTo: 'Demo Vendor', idempotencyKey: 'exp-retry-1' })
+    expect(conflict.status).toBe(409)
+    expect(conflict.body.error.code).toBe('IDEMPOTENCY_CONFLICT')
+    expect(count('SELECT COUNT(*) AS c FROM expenses')).toBe(1)
+
+    // The key is required for money postings (body or Idempotency-Key header).
+    const noKey = await request(h.app).post('/api/expenses').set(authHeaders(owner)).send({ category: 'No key', amountPaise: 500 })
+    expect(noKey.status).toBe(400)
+    expect(noKey.body.error.code).toBe('VALIDATION_ERROR')
+    expect(count('SELECT COUNT(*) AS c FROM expenses')).toBe(1)
+
+    const viaHeader = await request(h.app)
+      .post('/api/expenses')
+      .set({ ...authHeaders(owner), 'Idempotency-Key': 'exp-header-1' })
+      .send({ category: 'Tea', amountPaise: 500 })
+    expect(viaHeader.status).toBe(200)
+    const headerExpenseId = viaHeader.body.expense.id as string
+    const viaHeaderRetry = await request(h.app)
+      .post('/api/expenses')
+      .set({ ...authHeaders(owner), 'Idempotency-Key': 'exp-header-1' })
+      .send({ category: 'Tea', amountPaise: 500 })
+    expect(viaHeaderRetry.status).toBe(200)
+    expect(viaHeaderRetry.body.expense.id).toBe(headerExpenseId)
+    expect(count('SELECT COUNT(*) AS c FROM expenses')).toBe(2)
+    expect(count('SELECT COUNT(*) AS c FROM cash_movements WHERE shift_id = ?', seedShiftId)).toBe(2)
+
+    // Cash drawer reflects each expense exactly once: 2000 - 12 - 5 = 1983.
+    const current = await request(h.app).get('/api/shifts/current').set(authHeaders(owner))
+    expect(current.body.expectedCashPaise).toBe(200000 - 1200 - 500)
+    expect(count('SELECT COUNT(*) AS c FROM cash_movements WHERE shift_id = ? AND type = ?', seedShiftId, 'expense')).toBe(2)
+    const listed = await request(h.app).get('/api/expenses').set(authHeaders(owner))
+    expect(listed.body.total).toBe(2)
   })
 })
