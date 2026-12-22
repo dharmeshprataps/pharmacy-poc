@@ -7,6 +7,8 @@ An offline-first pharmacy operating system for independent Indian retail chemist
 - [Full requirements and research](pharmacy-poc-requirements.md) — scope, workflows, source links, data invariants, acceptance scenarios and proposed benchmarks.
 - [Feature backlog](pharmacy-poc-feature-backlog.csv) — 88 stable requirement IDs and priorities.
 - [Agent guidance](AGENTS.md) — implementation and verification expectations for any coding harness.
+- [GitHub Project](https://github.com/users/dharmeshprataps/projects/1) — private, milestone-grouped delivery backlog.
+- [Implementation issue index](ISSUE_INDEX.md) — direct links and dependency-respecting sequence for any coding harness.
 - [GitHub issues](https://github.com/dharmeshprataps/pharmacy-poc/issues) — one issue per requirement with workflow, functional scope, prerequisite IDs, acceptance scenarios and definition of done.
 
 ## Delivery direction
