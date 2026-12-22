@@ -23,48 +23,49 @@ This is process tooling — no application code or app architecture lives here
 | [labels.json](labels.json) | Machine-readable label taxonomy (`agent-labels.mjs ensure`) |
 | [screens/](screens/README.md) | Manifest/approval/registry schemas, illustrative example (not evidence), durable registry |
 
-## Current state (post-UX follow-up audit, 22 Dec 2026)
+## Current state (final post-wave audit, 22 Dec 2026)
 
 - **88 issues** from [ISSUE_INDEX.md](../../ISSUE_INDEX.md) with dependency IDs;
   `board.next = [71, 79]` (SYS-01, SYS-09; SYS-06 #76 is Done). Counts after
-  the post-UX follow-up audit at main `f6ee2df`: **7 Done (INV-05 #14,
-  SYS-06 #76, PUR-02 #35, PUR-04 #37, PUR-07 #40, RX-02 #30, RX-04 #32) ·
-  55 In Progress · 26 Todo**. **#35 PUR-02 became Done** after the merged
-  owner-UX follow-up batch (#108–#113); **#45 PUR-12, #43/#44, #72/#67/#60**
-  and the other updated requirements remain In Progress with recorded gaps. See
+  the final post-wave audit at main `23a052f`: **8 Done (ON-02 #2,
+  INV-05 #14, SYS-06 #76, PUR-02 #35, PUR-04 #37, PUR-07 #40, RX-02 #30,
+  RX-04 #32) · 59 In Progress · 21 Todo**. **#2 ON-02 became Done** from the
+  opening-import wave (#116); **#84 SYS-14, #83 SYS-13, #73 SYS-03 and #80
+  SYS-10 moved Todo → In Progress** (merged/partial work, gaps recorded);
+  **#57 CRM-02, #60 FIN-01, #72 SYS-02** and the other updated requirements
+  stay In Progress. See
+  [audits/2026-12-22-final-wave-audit.md](audits/2026-12-22-final-wave-audit.md),
   [audits/2026-12-22-post-ux-followup-audit.md](audits/2026-12-22-post-ux-followup-audit.md),
   [audits/2026-12-22-owner-ux-acceptance-update.md](audits/2026-12-22-owner-ux-acceptance-update.md)
   and [audits/2026-12-22-post-merge-refresh.md](audits/2026-12-22-post-merge-refresh.md).
 - **GitHub Project sync active (BLOCK-001 resolved):** the user granted the
   `project` scope; the Project is readable/writable. `board.json.projectSync`
   is `active`/`updated: true`; the audits read all 88 items and wrote Project
-  Statuses (#35 → Done, verified 7 / 55 / 26). Issue labels + `board.json`
-  remain the durable mirror;
+  Statuses (#2 → Done; #84/#83/#73/#80 → In Progress; verified 8 / 59 / 21).
+  Issue labels + `board.json` remain the durable mirror;
   **never claim a GitHub Project update without an actual verified write**.
   See [BLOCKERS.md](BLOCKERS.md).
-- **All code and UI slices are merged** on main `f6ee2df`: agent-ops
-  #90/#97/#99/#107, foundation #89, catalog/inventory #91, ops #92, finance #93,
-  UI phase 1 #94, purchasing/OCR #95, sales/Rx #96, platform #98, demo #100,
-  audit refresh #101, integration tests #102, UI phase 2a #103, UI phase 2b
-  #104, UI phase 2c #106, UI phase 2d #105, and the owner-UX follow-ups #108
-  (Android), #109 (shell/shortcut/overview + closing findings), #110 (POS
-  keyboard/holds/recovery), #111 (purchase grid + OCR review), #112
-  (catalogue/closing/topbar polish) and #113 (host `/scanner` USB import, LAN
-  address display + OCR follow-ups, task-60). **No open PRs** at this record.
+- **All code and UI slices are merged** on main `23a052f`: agent-ops
+  #90/#97/#99/#107/#114, foundation #89, catalog/inventory #91, ops #92,
+  finance #93, UI phase 1 #94, purchasing/OCR #95, sales/Rx #96, platform #98,
+  demo #100, audit refresh #101, integration tests #102, UI phase 2a #103,
+  UI phase 2b #104, UI phase 2c #106, UI phase 2d #105, owner-UX follow-ups
+  #108–#113, ON-02 opening import #116, SYS-14 backup/restore #117, SYS-03
+  seven-day exercise #118, CRM-02 reservation lifecycle #115, FIN-01
+  owner-ack/corrections #119 and the SearchForm autofocus-race fix #120.
+  **No open PRs from that batch** at this record; next-wave PRs #121 (SYS-15
+  offline updates) and #122 (INV-08 cold storage) opened around the snapshot
+  and are not covered by this audit.
 - **Owner-directed chemist UX acceptance update (19:00Z 22 Dec 2026):**
   mandatory criteria were added to **17 requirements** (#7, #13, #18, #19, #23,
   #24, #35, #43, #44, #45, #46, #48, #51, #60, #67, #72, #80; #72 is the
   cross-module contract). Follow-up tasks **50–53**, the PR109 polish
   (task-61) and the host scanner follow-up (task-60) are merged as **PRs
-  #108–#113**: Android state UX + USB fallback,
-  collapsible shell / shortcut guide / keyboard journeys / actionable
-  overview, POS keyboard checkout + held bills + payment/receipt recovery,
-  compact keyboard purchase grid + OCR review workspace, host USB import +
-  LAN pairing address, and the catalogue/closing/topbar polish. **#35 PUR-02
-  is Done**; **#45, #43/#44 (real phone + real USB/NIC), #72/#67/#60 and
-  #7/#18/#19/#23/#24, #80 remain In Progress** with exact gaps in the audit. Hardware/benchmark
-  gaps remain (real Windows/phone, physical printer/scanner, 25k P95,
-  low-end 4 GB/HDD).
+  #108–#113**. Final post-wave audit: **#2 ON-02 and #35 PUR-02 are Done**;
+  **#45, #43/#44 (real phone + real USB/NIC), #72/#67/#60 and
+  #7/#18/#19/#23/#24, #80 remain In Progress** with exact gaps in the audit.
+  Hardware/benchmark gaps remain (real Windows/phone, physical
+  printer/scanner, 25k P95, low-end 4 GB/HDD).
 - Under user-delegated merge authority the **reviewer** owns merge after
   acceptance; the conductor approves screenshots and may precheck the gate but
   does not merge by default.

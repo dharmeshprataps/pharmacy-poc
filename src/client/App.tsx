@@ -7,6 +7,7 @@ import { MODULES, canAccess } from './routes'
 import BillingPage from './pages/BillingPage'
 import CataloguePage from './pages/CataloguePage'
 import ClosingPage from './pages/ClosingPage'
+import ColdChainPage from './pages/ColdChainPage'
 import CustomersPage from './pages/CustomersPage'
 import DashboardPage from './pages/DashboardPage'
 import ExpiryPage from './pages/ExpiryPage'
@@ -260,6 +261,8 @@ export default function App() {
       page = <CataloguePage user={auth.user} />
     } else if (path === '/inventory') {
       page = <InventoryPage user={auth.user} />
+    } else if (path === '/cold-chain') {
+      page = <ColdChainPage user={auth.user} />
     } else if (path === '/customers') {
       page = <CustomersPage user={auth.user} />
     } else if (path === '/reorder') {

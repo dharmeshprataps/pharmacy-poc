@@ -7,8 +7,10 @@ import { requireCsrf } from './auth'
 import { authRouter } from './routes/auth'
 import { platformRouter } from './routes/platform'
 import { backupRouter } from './routes/backup'
+import { updateRouter } from './routes/updates'
 import { inventoryRouter } from './routes/inventory'
 import { catalogRouter } from './routes/catalog'
+import { coldchainRouter } from './routes/coldchain'
 import { reorderRouter } from './routes/reorder'
 import { expiryRouter } from './routes/expiry'
 import { claimsRouter } from './routes/claims'
@@ -35,6 +37,8 @@ export interface AppOptions {
   networkInterfaces?: () => NodeJS.Dict<import('node:os').NetworkInterfaceInfo[]>
   /** Injectable free-space probe for deterministic backup/restore disk-precheck tests. */
   backupFreeBytes?: (dir: string) => number | null
+  /** Override the compiled-in SYS-15 update signing trust anchors (tests/vendor key rotation). */
+  updateTrustAnchors?: readonly import('./services/update-trust').UpdateTrustAnchor[]
 }
 
 const CSRF_EXEMPT_PREFIXES = ['/api/health', '/api/setup', '/api/auth/login', '/api/auth/unlock', '/api/devices/pair']
@@ -78,6 +82,7 @@ export function createApp(options: AppOptions): express.Express {
   })
   app.use('/api', platformRouter())
   app.use('/api', backupRouter({ db, dataDir, now, freeBytes: options.backupFreeBytes }))
+  app.use('/api', updateRouter({ db, dataDir, now, trustAnchors: options.updateTrustAnchors, freeBytes: options.backupFreeBytes }))
   // purchasing + OCR are mounted before inventory/catalog/reorder/...: those
   // routers apply a blanket `router.use(requireAuth)`, while /api/devices/pair
   // is public and /api/ocr/scans authenticates a device Bearer token (no
@@ -97,6 +102,7 @@ export function createApp(options: AppOptions): express.Express {
   )
   app.use('/api', inventoryRouter())
   app.use('/api', catalogRouter())
+  app.use('/api', coldchainRouter())
   app.use('/api', reorderRouter())
   app.use('/api', expiryRouter())
   app.use('/api', claimsRouter())

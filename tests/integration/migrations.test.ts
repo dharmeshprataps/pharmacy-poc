@@ -114,7 +114,7 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
     }
   })
 
-  it('upgrades an existing previous-version database to the FIN-01 migration without re-applying earlier migrations or losing schema', () => {
+  it('upgrades an existing previous-version database (v7) through FIN-01, INV-08, SYS-15 and FIN-06 without re-applying earlier migrations or losing schema', () => {
     const fin01 = MIGRATIONS.find((migration) => migration.name === 'shift_variance_acknowledgement_and_corrections')
     expect(fin01).toBeDefined()
     const previousVersion = (fin01 as { version: number }).version - 1
@@ -161,6 +161,108 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
             .run(),
         ).toThrow(/VARIANCE_ACK_NOT_REQUIRED/)
         expect((db.prepare('PRAGMA integrity_check').get() as Record<string, unknown>) ?? {}).toMatchObject({ integrity_check: 'ok' })
+      } finally {
+        db.close()
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('upgrades a v8 database to v9 in place: adds the cold-chain tables/triggers and supplier-return hold link, keeping v8 rows/triggers', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pharmacy-v8-to-v9-'))
+    const dbPath = join(dir, 'upgrade-v9.sqlite')
+    try {
+      const db = openDatabase(dbPath)
+      try {
+        applyMigrationsThrough(db, 8)
+        const beforeRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
+        expect(beforeRows.map((r) => r.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
+        const tablesBefore = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((r) => r.name)
+        expect(tablesBefore).not.toContain('temperature_logs')
+        expect(tablesBefore).not.toContain('storage_locations')
+        // The new supplier-return link column must not exist before v9.
+        expect((db.prepare('PRAGMA table_info(supplier_returns)').all() as Array<{ name: string }>).map((c) => c.name)).not.toContain('excursion_hold_qty')
+
+        expect(runMigrations(db)).toBe(MIGRATIONS.length)
+        const afterRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
+        expect(afterRows).toHaveLength(MIGRATIONS.length)
+        // Earlier rows (v1..v8) keep their name and applied_at; only v9 is new.
+        for (const before of beforeRows) {
+          expect(afterRows.find((r) => r.version === before.version)).toMatchObject({ name: before.name, applied_at: before.applied_at })
+        }
+        expect(afterRows.find((r) => r.version === 9)).toMatchObject({ name: 'cold_storage_temperature_logs_and_excursions' })
+
+        const tablesAfter = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((r) => r.name)
+        expect(tablesAfter).toEqual(expect.arrayContaining(['storage_locations', 'temperature_logs', 'temperature_excursions', 'temperature_excursion_lots', 'temperature_excursion_events']))
+        expect((db.prepare('PRAGMA table_info(supplier_returns)').all() as Array<{ name: string }>).map((c) => c.name)).toContain('excursion_hold_qty')
+        const triggersAfter = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all() as Array<{ name: string }>).map((r) => r.name)
+        expect(triggersAfter).toEqual(expect.arrayContaining([
+          'temperature_excursion_events_no_update', 'temperature_excursion_events_no_delete',
+          'temperature_logs_no_delete', 'temperature_logs_no_measured_update',
+          // v8 triggers remain live after the v9 upgrade.
+          'shift_variance_ack_requires_variance', 'shift_corrections_no_update',
+        ]))
+        // A read-only check that v8 data survives: no rows are lost by additive v9 DDL.
+        expect((db.prepare('PRAGMA integrity_check').get() as Record<string, unknown>) ?? {}).toMatchObject({ integrity_check: 'ok' })
+        // Running again is a no-op and keeps the v9 row/timestamp.
+        expect(runMigrations(db)).toBe(MIGRATIONS.length)
+        expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 9').get()).toMatchObject({ applied_at: afterRows.find((r) => r.version === 9)!.applied_at })
+        expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(MIGRATIONS.length)
+      } finally {
+        db.close()
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('upgrades a v10 database (INV-08 + SYS-15) to FIN-06 accounting v11 in place, adding the journal tables, append-only triggers and business-date columns', () => {
+    const fin06 = MIGRATIONS.find((migration) => migration.name === 'accounting_journals_and_trial_balance')
+    expect(fin06).toBeDefined()
+    expect(fin06!.version).toBe(11)
+    expect(MIGRATIONS[10]).toBe(fin06)
+    const dir = mkdtempSync(join(tmpdir(), 'pharmacy-upgrade-v10-'))
+    const dbPath = join(dir, 'upgrade-v10.sqlite')
+    try {
+      const db = openDatabase(dbPath)
+      try {
+        // Real database at the previous schema version: v1..v10 applied (no FIN-06 yet).
+        applyMigrationsThrough(db, 10)
+        const beforeRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
+        expect(beforeRows.map((row) => row.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+        const tablesBefore = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name)
+        expect(tablesBefore).not.toContain('journal_entries')
+        expect(tablesBefore).not.toContain('expense_category_mappings')
+        expect(tablesBefore).not.toContain('accounting_periods')
+        expect(tablesBefore).toEqual(expect.arrayContaining(['update_jobs', 'temperature_logs'])) // v9/v10 intact
+        const colsBefore = (db.prepare('PRAGMA table_info(sale_voids)').all() as Array<{ name: string }>).map((c) => c.name)
+        expect(colsBefore).not.toContain('business_date')
+        expect((db.prepare('PRAGMA table_info(expenses)').all() as Array<{ name: string }>).map((c) => c.name)).not.toContain('business_date')
+
+        // Startup applies exactly v11; earlier rows/timestamps are untouched.
+        expect(runMigrations(db)).toBe(MIGRATIONS.length)
+        const afterRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
+        expect(afterRows).toHaveLength(MIGRATIONS.length)
+        for (const before of beforeRows) expect(afterRows.find((row) => row.version === before.version)).toMatchObject({ name: before.name, applied_at: before.applied_at })
+        expect(afterRows.find((row) => row.version === 11)).toMatchObject({ name: 'accounting_journals_and_trial_balance' })
+
+        const tablesAfter = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name)
+        expect(tablesAfter).toEqual(expect.arrayContaining(['journal_entries', 'journal_lines', 'expense_category_mappings', 'accounting_periods', 'update_jobs', 'temperature_logs']))
+        const triggersAfter = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all() as Array<{ name: string }>).map((row) => row.name)
+        expect(triggersAfter).toEqual(expect.arrayContaining(['journal_entries_no_update', 'journal_entries_no_delete', 'journal_lines_no_update', 'journal_lines_no_delete', 'shift_corrections_no_update', 'temperature_logs_no_delete']))
+        const colsAfter = (table: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name)
+        expect(colsAfter('sale_voids')).toContain('business_date')
+        expect(colsAfter('shifts')).toEqual(expect.arrayContaining(['business_date', 'closed_business_date']))
+        expect(colsAfter('expenses')).toContain('business_date')
+        expect(colsAfter('shift_corrections')).toContain('business_date')
+        expect(colsAfter('stock_counts')).toContain('approved_business_date')
+        expect(colsAfter('supplier_return_events')).toContain('business_date')
+        expect(colsAfter('cash_movements')).toContain('business_date')
+        expect((db.prepare('PRAGMA integrity_check').get() as Record<string, unknown>) ?? {}).toMatchObject({ integrity_check: 'ok' })
+        // Running again is a no-op; the v11 row/timestamp is stable.
+        expect(runMigrations(db)).toBe(MIGRATIONS.length)
+        expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 11').get()).toMatchObject({ applied_at: afterRows.find((row) => row.version === 11)!.applied_at })
       } finally {
         db.close()
       }

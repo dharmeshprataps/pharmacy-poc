@@ -102,6 +102,7 @@ import {
   type LinkedCustomerRequestInfo,
 } from './inventory'
 import { reconcileCustomerRequestAfterSale } from './customers'
+import { getQuarantineHoldSummary, holdDetails, lotHasPendingExcursion, pendingExcursionIds } from './quarantine-holds'
 import {
   priceBill,
   computeReturnReversal,
@@ -1701,6 +1702,15 @@ function postVoid(ctx: ServiceContext, saleId: string, reason: string): SaleView
   const voidId = newId()
   const voidNo = `VOID-${sale.invoice_no}`
   const saleLots = db.prepare('SELECT * FROM sale_line_lots WHERE sale_id = ? ORDER BY rowid').all(saleId) as unknown as SaleLineLotRow[]
+  // INV-08: voiding adds stock directly back to saleable; a lot under an open cold-storage
+  // excursion must not be restocked into saleable until the review dispositions that lot.
+  const coldBlockedLotIds = [...new Set(saleLots.map((lot) => lot.lot_id))].filter((lotId) => lotHasPendingExcursion(db, lotId))
+  if (coldBlockedLotIds.length > 0) {
+    throw conflict('LOT_UNDER_EXCURSION_REVIEW', 'This sale cannot be voided while a lot it contains is under an open cold-storage excursion; disposition the review before voiding', {
+      saleId,
+      lots: coldBlockedLotIds.map((lotId) => ({ lotId, excursionIds: pendingExcursionIds(db, lotId) })),
+    })
+  }
   let restoredQtyBase = 0
   for (const lot of saleLots) {
     appendStockMovement(db, {
@@ -2831,6 +2841,19 @@ export function disposeReturnLot(
       })
     }
     const bizDate = businessDate(ctx)
+    // INV-08 pooled quarantine: `saleable`/`disposed` move stock out of the shared quarantined
+    // bucket. Only FREE quarantine may be consumed. Pending-excursion qty and supplier-return
+    // disposition qty are held for the review / supplier-return flow; supplier-return draft
+    // holds are also protected. (A `supplier_return` marker moves no stock and stays allowed.)
+    const hold = getQuarantineHoldSummary(db, storeId, lot.lot_id)
+    if (input.decision !== 'supplier_return') {
+      if (hold.hasPendingExcursion || hold.hasSupplierReturnDispositionHold) {
+        throw conflict('QUARANTINE_HELD_BY_EXCURSION', 'This returned stock is in a quarantine bucket that also holds stock reserved for an open cold-storage excursion or supplier-return disposition; it cannot be released or disposed until the review/supplier-return flow consumes its hold', holdDetails(hold))
+      }
+      if (hold.hasAnyHold && lot.qty_base > hold.freeQtyBase) {
+        throw conflict('QUARANTINE_HELD_BY_EXCURSION', `Only ${hold.freeQtyBase} free quarantined base unit(s) can be dispositioned; the rest is held by supplier-return/excursion holds`, holdDetails(hold))
+      }
+    }
     const moveInput = {
       storeId,
       lotId: lot.lot_id,
@@ -2865,7 +2888,14 @@ export function disposeReturnLot(
       entityId: returnId,
       reason: input.reason.trim(),
       before: { returnLotId: lot.id, disposition: 'quarantined' },
-      after: { returnLotId: lot.id, disposition: input.decision, lotId: lot.lot_id, productId: lot.product_id, qtyBase: lot.qty_base },
+      after: {
+        returnLotId: lot.id,
+        disposition: input.decision,
+        lotId: lot.lot_id,
+        productId: lot.product_id,
+        qtyBase: lot.qty_base,
+        holdsAtDisposition: holdDetails(hold),
+      },
       metadata: { returnLotId: lot.id, decision: input.decision, financialUnchanged: true },
       now,
     })
