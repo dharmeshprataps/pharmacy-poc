@@ -1,0 +1,3 @@
+Quality warning - review before relying on OCR:
+  - Washed-out contrast - possible glare or overexposure. Retake away from direct light or shadow.
+Heuristics: blur score 2713 (min 120), contrast 97 (min 120), dark p2 158, highlight share 95%

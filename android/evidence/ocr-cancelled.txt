@@ -1,0 +1,4 @@
+12-22 22:59:44.069 10154 10154 I PharmacyScanner: OCR_CANCELLED
+OCR cancelled. No package was created; pending scans are unchanged.
+pending before: '3ed2d20b-d5b3-4983-b72a-20c36026fc0f  45444c6a-42bc-4802-949b-7a7f286bbb31'
+pending after: '3ed2d20b-d5b3-4983-b72a-20c36026fc0f  45444c6a-42bc-4802-949b-7a7f286bbb31'

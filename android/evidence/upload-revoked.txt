@@ -1,0 +1,1 @@
+12-22 22:57:30.657  7825  7825 I PharmacyScanner: UPLOAD_DONE ok=0 failed=1 stoppedEarly=true
