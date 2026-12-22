@@ -6,6 +6,8 @@ import { AppError } from '../shared/errors'
 import { requireCsrf } from './auth'
 import { authRouter } from './routes/auth'
 import { platformRouter } from './routes/platform'
+import { purchasingRouter } from './routes/purchasing'
+import { ocrRouter } from './routes/ocr'
 
 export interface AppOptions {
   db: Db
@@ -17,7 +19,12 @@ export interface AppOptions {
 const CSRF_EXEMPT_PREFIXES = ['/api/health', '/api/setup', '/api/auth/login', '/api/auth/unlock', '/api/devices/pair', '/api/ocr/scans']
 
 function isCsrfExempt(path: string): boolean {
-  return CSRF_EXEMPT_PREFIXES.some((p) => path === p || path.startsWith(p + '/'))
+  // This check runs in middleware mounted at `/api`, where Express strips the
+  // mount prefix from `req.path` (e.g. `/ocr/scans`). Normalise both forms so
+  // the documented `/api/...` exemptions apply, while `/api/ocr/import` and
+  // `/api/devices/pairing` remain CSRF-protected.
+  const normalized = path === '/api' || path.startsWith('/api/') ? path : `/api${path.startsWith('/') ? '' : '/'}${path}`
+  return CSRF_EXEMPT_PREFIXES.some((p) => normalized === p || normalized.startsWith(p + '/'))
 }
 
 export function createApp(options: AppOptions): express.Express {
@@ -43,6 +50,8 @@ export function createApp(options: AppOptions): express.Express {
     requireCsrf(req, res, next)
   })
   app.use('/api', platformRouter())
+  app.use('/api', purchasingRouter())
+  app.use('/api', ocrRouter({ db, now, dataDir }))
   app.use('/api', (req: Request, res: Response) => {
     res.status(404).json({ error: { code: 'NOT_FOUND', message: `No API route for ${req.method} ${req.originalUrl}` }, requestId: req.requestId })
   })

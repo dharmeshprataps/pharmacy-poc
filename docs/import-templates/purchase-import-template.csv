@@ -1,0 +1,4 @@
+Product,SupplierCode,Batch,Expiry,Qty,Free,PTR,MRP,Tax%,HSN,Discount,Total,Unit
+Demo Para 500,DP500,DP500-NEW,02/2027,10,2,60.00,80.00,12,30049099,0,672.00,pack
+Demo Vitamin C,DPVC,VC-NEW,10/2027,5,0,35.00,42.00,12,30045090,0,196.00,pack
+Grand Total,,,,,,,,,,,868.00,

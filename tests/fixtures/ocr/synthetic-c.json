@@ -1,0 +1,376 @@
+{
+  "schemaVersion": 1,
+  "scanId": "ocr-demo-c-0001",
+  "capturedAt": "2026-12-22T08:30:00.000Z",
+  "sourceChannel": "android",
+  "mime": "image/png",
+  "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "imageSha256": "c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77",
+  "supplierGuess": "Unverified Terms Trader",
+  "pages": [
+    {
+      "pageNumber": 1,
+      "width": 1000,
+      "height": 900,
+      "blocks": [
+        {
+          "text": "TAX INVOICE",
+          "bbox": {
+            "x": 40,
+            "y": 36,
+            "w": 220,
+            "h": 24
+          },
+          "confidence": 0.99
+        },
+        {
+          "text": "Supplier: Unverified Terms Trader",
+          "bbox": {
+            "x": 40,
+            "y": 68,
+            "w": 231,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "Invoice No: UT-2026-118",
+          "bbox": {
+            "x": 40,
+            "y": 94,
+            "w": 161,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "Invoice Date: 2026-12-21",
+          "bbox": {
+            "x": 40,
+            "y": 118,
+            "w": 170,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "GSTIN: 27AAACD1234E1Z5",
+          "bbox": {
+            "x": 40,
+            "y": 142,
+            "w": 180,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "Place of Supply: Maharashtra (27)",
+          "bbox": {
+            "x": 40,
+            "y": 166,
+            "w": 240,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "Medicine",
+          "bbox": {
+            "x": 40,
+            "y": 230,
+            "w": 160,
+            "h": 18
+          },
+          "confidence": 0.97
+        },
+        {
+          "text": "Exp.",
+          "bbox": {
+            "x": 210,
+            "y": 230,
+            "w": 60,
+            "h": 18
+          },
+          "confidence": 0.97
+        },
+        {
+          "text": "Batch",
+          "bbox": {
+            "x": 280,
+            "y": 230,
+            "w": 70,
+            "h": 18
+          },
+          "confidence": 0.97
+        },
+        {
+          "text": "Billed",
+          "bbox": {
+            "x": 360,
+            "y": 230,
+            "w": 55,
+            "h": 18
+          },
+          "confidence": 0.97
+        },
+        {
+          "text": "FOC",
+          "bbox": {
+            "x": 425,
+            "y": 230,
+            "w": 45,
+            "h": 18
+          },
+          "confidence": 0.97
+        },
+        {
+          "text": "P.T.R",
+          "bbox": {
+            "x": 480,
+            "y": 230,
+            "w": 60,
+            "h": 18
+          },
+          "confidence": 0.97
+        },
+        {
+          "text": "MRP",
+          "bbox": {
+            "x": 550,
+            "y": 230,
+            "w": 60,
+            "h": 18
+          },
+          "confidence": 0.97
+        },
+        {
+          "text": "GST %",
+          "bbox": {
+            "x": 620,
+            "y": 230,
+            "w": 55,
+            "h": 18
+          },
+          "confidence": 0.97
+        },
+        {
+          "text": "Amount",
+          "bbox": {
+            "x": 695,
+            "y": 230,
+            "w": 80,
+            "h": 18
+          },
+          "confidence": 0.97
+        },
+        {
+          "text": "Demo Cough Syrup",
+          "bbox": {
+            "x": 40,
+            "y": 266,
+            "w": 160,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "03/2028",
+          "bbox": {
+            "x": 215,
+            "y": 266,
+            "w": 51,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "SY-C",
+          "bbox": {
+            "x": 295,
+            "y": 266,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "2",
+          "bbox": {
+            "x": 368,
+            "y": 266,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "0",
+          "bbox": {
+            "x": 428,
+            "y": 266,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "600.00",
+          "bbox": {
+            "x": 488,
+            "y": 266,
+            "w": 44,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "1100.00",
+          "bbox": {
+            "x": 555,
+            "y": 266,
+            "w": 51,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "12",
+          "bbox": {
+            "x": 628,
+            "y": 266,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "1344.00",
+          "bbox": {
+            "x": 710,
+            "y": 266,
+            "w": 51,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "Demo Short Expiry 30",
+          "bbox": {
+            "x": 40,
+            "y": 296,
+            "w": 160,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "2027-01-15",
+          "bbox": {
+            "x": 204,
+            "y": 296,
+            "w": 72,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "EXP-30",
+          "bbox": {
+            "x": 293,
+            "y": 296,
+            "w": 44,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "3",
+          "bbox": {
+            "x": 368,
+            "y": 296,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "0",
+          "bbox": {
+            "x": 428,
+            "y": 296,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "12.00",
+          "bbox": {
+            "x": 490,
+            "y": 296,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "25.00",
+          "bbox": {
+            "x": 560,
+            "y": 296,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "12",
+          "bbox": {
+            "x": 628,
+            "y": 296,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "40.32",
+          "bbox": {
+            "x": 715,
+            "y": 296,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "Grand Total",
+          "bbox": {
+            "x": 40,
+            "y": 340,
+            "w": 100,
+            "h": 18
+          },
+          "confidence": 0.98
+        },
+        {
+          "text": "1384.32",
+          "bbox": {
+            "x": 708,
+            "y": 340,
+            "w": 54,
+            "h": 18
+          },
+          "confidence": 0.98
+        }
+      ]
+    }
+  ],
+  "quality": {
+    "blurScore": 0.12,
+    "glareFraction": 0,
+    "usable": true,
+    "warnings": []
+  },
+  "synthetic": true
+}

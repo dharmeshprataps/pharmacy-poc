@@ -1,0 +1,466 @@
+{
+  "schemaVersion": 1,
+  "scanId": "ocr-demo-b-0001",
+  "capturedAt": "2026-12-22T08:30:00.000Z",
+  "sourceChannel": "android",
+  "mime": "image/png",
+  "imageBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "imageSha256": "c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77",
+  "supplierGuess": "Sample Pharma Agencies",
+  "pages": [
+    {
+      "pageNumber": 1,
+      "width": 1000,
+      "height": 900,
+      "blocks": [
+        {
+          "text": "TAX INVOICE",
+          "bbox": {
+            "x": 40,
+            "y": 36,
+            "w": 220,
+            "h": 24
+          },
+          "confidence": 0.99
+        },
+        {
+          "text": "Supplier: Sample Pharma Agencies",
+          "bbox": {
+            "x": 40,
+            "y": 68,
+            "w": 224,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "Invoice No: SP-7781",
+          "bbox": {
+            "x": 40,
+            "y": 94,
+            "w": 160,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "Invoice Date: 20-12-2026",
+          "bbox": {
+            "x": 40,
+            "y": 118,
+            "w": 170,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "GSTIN: 27AAACD1234E1Z5",
+          "bbox": {
+            "x": 40,
+            "y": 142,
+            "w": 180,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "Place of Supply: Maharashtra (27)",
+          "bbox": {
+            "x": 40,
+            "y": 166,
+            "w": 240,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "Item",
+          "bbox": {
+            "x": 40,
+            "y": 230,
+            "w": 150,
+            "h": 18
+          },
+          "confidence": 0.97
+        },
+        {
+          "text": "Batch No",
+          "bbox": {
+            "x": 205,
+            "y": 230,
+            "w": 75,
+            "h": 18
+          },
+          "confidence": 0.97
+        },
+        {
+          "text": "Exp",
+          "bbox": {
+            "x": 292,
+            "y": 230,
+            "w": 55,
+            "h": 18
+          },
+          "confidence": 0.97
+        },
+        {
+          "text": "Billed",
+          "bbox": {
+            "x": 358,
+            "y": 230,
+            "w": 55,
+            "h": 18
+          },
+          "confidence": 0.97
+        },
+        {
+          "text": "FOC",
+          "bbox": {
+            "x": 424,
+            "y": 230,
+            "w": 45,
+            "h": 18
+          },
+          "confidence": 0.97
+        },
+        {
+          "text": "Rate",
+          "bbox": {
+            "x": 480,
+            "y": 230,
+            "w": 60,
+            "h": 18
+          },
+          "confidence": 0.97
+        },
+        {
+          "text": "MRP",
+          "bbox": {
+            "x": 550,
+            "y": 230,
+            "w": 60,
+            "h": 18
+          },
+          "confidence": 0.97
+        },
+        {
+          "text": "GST%",
+          "bbox": {
+            "x": 620,
+            "y": 230,
+            "w": 55,
+            "h": 18
+          },
+          "confidence": 0.97
+        },
+        {
+          "text": "Amount",
+          "bbox": {
+            "x": 690,
+            "y": 230,
+            "w": 80,
+            "h": 18
+          },
+          "confidence": 0.97
+        },
+        {
+          "text": "AZ250",
+          "bbox": {
+            "x": 40,
+            "y": 266,
+            "w": 150,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "AZ250-B",
+          "bbox": {
+            "x": 217,
+            "y": 266,
+            "w": 51,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "05/2027",
+          "bbox": {
+            "x": 294,
+            "y": 266,
+            "w": 51,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "4",
+          "bbox": {
+            "x": 366,
+            "y": 266,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "1",
+          "bbox": {
+            "x": 427,
+            "y": 266,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "120.00",
+          "bbox": {
+            "x": 488,
+            "y": 266,
+            "w": 44,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "180.00",
+          "bbox": {
+            "x": 558,
+            "y": 266,
+            "w": 44,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "12",
+          "bbox": {
+            "x": 628,
+            "y": 266,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "537.60",
+          "bbox": {
+            "x": 708,
+            "y": 266,
+            "w": 44,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "Demo Para 650",
+          "bbox": {
+            "x": 40,
+            "y": 296,
+            "w": 150,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "DP650-B",
+          "bbox": {
+            "x": 217,
+            "y": 296,
+            "w": 51,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "18/06/2027",
+          "bbox": {
+            "x": 284,
+            "y": 296,
+            "w": 72,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "6",
+          "bbox": {
+            "x": 366,
+            "y": 296,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "0",
+          "bbox": {
+            "x": 427,
+            "y": 296,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "30.00",
+          "bbox": {
+            "x": 490,
+            "y": 296,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "36.00",
+          "bbox": {
+            "x": 560,
+            "y": 296,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "12",
+          "bbox": {
+            "x": 628,
+            "y": 296,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "201.60",
+          "bbox": {
+            "x": 708,
+            "y": 296,
+            "w": 44,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "Mystery Tonic 100ml",
+          "bbox": {
+            "x": 40,
+            "y": 326,
+            "w": 150,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "MT-01",
+          "bbox": {
+            "x": 223,
+            "y": 326,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "12/2027",
+          "bbox": {
+            "x": 294,
+            "y": 326,
+            "w": 51,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "2",
+          "bbox": {
+            "x": 366,
+            "y": 326,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "0",
+          "bbox": {
+            "x": 427,
+            "y": 326,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "50.00",
+          "bbox": {
+            "x": 490,
+            "y": 326,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "75.00",
+          "bbox": {
+            "x": 560,
+            "y": 326,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "12",
+          "bbox": {
+            "x": 628,
+            "y": 326,
+            "w": 40,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "112.00",
+          "bbox": {
+            "x": 708,
+            "y": 326,
+            "w": 44,
+            "h": 18
+          },
+          "confidence": 0.96
+        },
+        {
+          "text": "Net Total",
+          "bbox": {
+            "x": 40,
+            "y": 370,
+            "w": 100,
+            "h": 18
+          },
+          "confidence": 0.98
+        },
+        {
+          "text": "851.20",
+          "bbox": {
+            "x": 703,
+            "y": 370,
+            "w": 54,
+            "h": 18
+          },
+          "confidence": 0.98
+        }
+      ]
+    }
+  ],
+  "quality": {
+    "blurScore": 0.12,
+    "glareFraction": 0,
+    "usable": true,
+    "warnings": []
+  },
+  "synthetic": true
+}
