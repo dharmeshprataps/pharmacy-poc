@@ -35,10 +35,13 @@ This is process tooling — no application code or app architecture lives here
   Project Statuses. Issue labels + `board.json` remain the durable mirror;
   **never claim a GitHub Project update without an actual verified write**.
   See [BLOCKERS.md](BLOCKERS.md).
-- Merged on `main` `71f2e7c`: agent-ops #90/#97, foundation #89,
-  catalog/inventory #91, ops #92, UI phase 1 #94. In review: #93 finance,
-  #95 purchasing/OCR, #96 sales/Rx, #98 Android scanner + Windows packaging.
-  Operational UI screens are the next phase (UI phase 1 uses honest placeholders).
+- Merged at the audit snapshot `71f2e7c`: agent-ops #90/#97, foundation #89,
+  catalog/inventory #91, ops #92, UI phase 1 #94. After that snapshot #98
+  (Android scanner + Windows packaging) and #95 (purchasing/OCR) merged
+  (18:02:55Z / 18:04:57Z) → current main `35015ae`; both are **not covered by
+  this audit** (queued for the next audit pass). In review: #93 finance,
+  #96 sales/Rx. Operational UI screens are the next phase (UI phase 1 uses
+  honest placeholders).
 - Under user-delegated merge authority the **reviewer** owns merge after
   acceptance; the conductor approves screenshots and may precheck the gate but
   does not merge by default.

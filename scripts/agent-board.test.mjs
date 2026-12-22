@@ -158,7 +158,13 @@ test('board: real docs/agent-ops/board.json is in sync with ISSUE_INDEX.md and r
   assert.equal(board.projectSync.status, 'active');
   assert.equal(board.projectSync.updated, true);
   assert.ok(board.blockers[0].evidence.some((line) => /read:project/.test(line)));
-  assert.deepEqual(board.mergeState.merged, ['#90', '#97', '#89', '#91', '#92', '#94']);
+  assert.deepEqual(board.mergeState.merged, ['#90', '#97', '#89', '#91', '#92', '#94', '#98', '#95']);
+  assert.equal(board.mergeState.mainCommit, '35015ae2fe8114d4e5c4a8ac9fe54a182e996668');
+  assert.equal(board.mergeState.auditSnapshot.mainCommit, '71f2e7caa4');
+  assert.deepEqual(board.mergeState.inReview, ['#93 finance', '#96 sales/Rx']);
+  assert.deepEqual(board.mergeState.notCoveredByAudit, ['#98', '#95']);
+  assert.match(board.mergeState.note, /not covered|NOT covered/i);
+  assert.match(board.blockers[0].title, /RESOLVED/);
 });
 
 test('board: validation detects stale next, dependency drift, bad status/blocker and count mismatch', () => {

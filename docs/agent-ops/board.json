@@ -74,27 +74,26 @@
   "blockers": [
     {
       "id": "BLOCK-001",
-      "title": "GitHub Project v2 inaccessible: gh token lacks read:project scope",
+      "title": "GitHub Project v2 inaccessible: gh token lacked read:project scope (RESOLVED)",
       "status": "resolved",
       "scope": "project",
       "area": "github-project-sync",
       "detectedAt": "2026-12-22",
       "detectedBy": "conductor",
-      "description": "The authenticated gh account dharmeshprataps has repo + workflow scopes but no read:project scope, so https://github.com/users/dharmeshprataps/projects/1 cannot be read or updated by the agent. Issue labels + docs/agent-ops/board.json are the canonical work board until the user grants the scope.",
+      "resolvedAt": "2026-12-22",
+      "description": "The authenticated gh account dharmeshprataps originally had repo + workflow scopes but no read:project/project scope, so https://github.com/users/dharmeshprataps/projects/1 could not be read or updated. The user granted the project scope on 2026-12-22; the post-merge acceptance audit then read all 88 Project items and wrote Project Status via gh project item-edit.",
       "evidence": [
-        "gh auth status: token scopes are 'gist', 'read:org', 'repo', 'workflow' (no read:project)",
-        "gh project view 1 --owner dharmeshprataps -> error: your authentication token is missing required scopes [read:project]",
-        "gh project list --owner dharmeshprataps -> error: your authentication token is missing required scopes [read:project]",
-        "2026-12-22: gh auth status → Token scopes include project; gh project view 1 --owner dharmeshprataps succeeds; gh project item-edit set item PVTI_lAHOArxWJc4BwyudzhT8sg4 (INV-05) to Done."
+        "Original: gh auth status scopes were 'gist', 'read:org', 'repo', 'workflow' (no read:project); gh project view/list 1 failed with missing scopes",
+        "Resolved: gh auth status now includes the project scope; gh project view 1 --owner dharmeshprataps succeeds",
+        "Audit write: gh project item-edit set INV-05 (#14) to Done; counts after audit: 1 Done / 61 In Progress / 26 Todo"
       ],
-      "impact": "The private GitHub Project board cannot be used as the live work board or kept in sync automatically; it may drift from labels + board.json.",
-      "workaround": "Use GitHub issue status labels, DSH shared Team task board and docs/agent-ops/board.json as canonical. Do not claim the GitHub Project was updated.",
-      "resolution": "User granted the project scope; gh auth now lists project; gh project view/list 1 --owner dharmeshprataps succeed; the post-merge acceptance audit read all 88 Project items and wrote Project Status via gh project item-edit (INV-05 #14 In Progress → Done; counts after audit: 1 Done / 61 In Progress / 26 Todo).",
+      "impact": "Resolved — the Project is readable and writable and is kept in step with the repo board after the post-merge audit.",
+      "workaround": "No longer needed. Issue labels + docs/agent-ops/board.json remain the durable mirror.",
+      "resolution": "User granted the project scope; Project sync restored and the post-merge acceptance audit updated Project Statuses (docs/agent-ops/audits/2026-12-22-post-merge.md).",
       "owner": "user",
-      "nextAction": "None — Project sync is active again; keep the Project updated after each audit.",
+      "nextAction": "None — Project sync is active; update Project statuses in each audit.",
       "affects": [],
-      "affectedPrs": [],
-      "resolvedAt": "2026-12-22T18:04:44.383Z"
+      "affectedPrs": []
     }
   ],
   "issues": [
@@ -2670,22 +2669,35 @@
     }
   ],
   "mergeState": {
-    "recordedAt": "2026-12-22T18:04:44.383Z",
-    "mainCommit": "71f2e7caa4",
+    "recordedAt": "2026-12-22T18:11:03.223Z",
+    "mainCommit": "35015ae2fe8114d4e5c4a8ac9fe54a182e996668",
+    "auditSnapshot": {
+      "mainCommit": "71f2e7caa4",
+      "recordedAt": "2026-12-22T18:04:44.383Z"
+    },
     "merged": [
       "#90",
       "#97",
       "#89",
       "#91",
       "#92",
-      "#94"
+      "#94",
+      "#98",
+      "#95"
     ],
     "inReview": [
       "#93 finance",
-      "#95 purchasing/OCR",
-      "#96 sales/Rx",
-      "#98 Android scanner + Windows packaging"
+      "#96 sales/Rx"
     ],
-    "note": "Main at audit = 71f2e7c. Merged: agent-ops #90/#97, foundation #89, catalog/inventory #91, ops #92, UI phase 1 #94. In review: #93, #95, #96, #98. Operational UI screens remain the next phase."
+    "mergedAfterAuditSnapshot": [
+      "#98",
+      "#95"
+    ],
+    "notCoveredByAudit": [
+      "#98",
+      "#95"
+    ],
+    "note": "Audit evidence is a snapshot of main 71f2e7c (recorded 18:04:44Z). After the snapshot #98 merged 18:02:55Z and #95 merged 18:04:57Z, so current main is 35015ae. Both are merged but NOT covered by the 22 Dec audit — queued for the next audit pass. #93 finance and #96 sales/Rx remain in review at this update.",
+    "updatedAt": "2026-12-22T18:11:03.223Z"
   }
 }

@@ -5,6 +5,14 @@ ops #92, UI phase 1 #94, agent-ops #90/#97. The audit compares every audited
 issue's functional scope and acceptance scenarios with the merged evidence on
 `main` and updates the GitHub Project Status field + per-issue comments.
 
+> **Post-audit update — 22 Dec 2026, 18:20 UTC.** This audit evidence is a
+> **snapshot of main `71f2e7c`** (recorded 18:04:44Z). After that snapshot,
+> **#98 merged at 18:02:55Z** and **#95 merged at 18:04:57Z**, so current main is
+> **`35015ae`**. Both are merged but are **not covered by this audit** — they are
+> queued for the next audit pass. The "in review" rows and status counts below
+> describe the `71f2e7c` snapshot only; the Project README carries the current
+> live status.
+
 **Rule applied:** Project Status is **Done** only when every acceptance scenario
 and functional-scope item for the issue is demonstrated by merged, reviewed
 evidence on `main` (tests, E2E, APIs, screens) and no known merged-PR gap remains.
@@ -27,16 +35,18 @@ $ node scripts/agent-board.mjs sync --check   # 88 issues match ISSUE_INDEX.md
 
 Main CI note: the merges were performed by the auto-merge workflow with
 `GITHUB_TOKEN`, so no new `push` workflow runs were created for the merge
-commits; the commands above are the conductor's own verification on `main`.
+commits; the commands above are the conductor's own verification on `main`
+at the `71f2e7c` snapshot (later #98/#95 merges are not covered here).
 The `verify` + Windows checks passed on each PR head before merge. GitHub-hosted
 runner/Windows evidence is not real-hardware evidence (see Project README).
 
-## Merged vs in review at audit
+## Merged vs in review at the audit snapshot (`71f2e7c`)
 
 | State | PRs |
 | --- | --- |
 | Merged on `main` `71f2e7c` | agent-ops #90, #97 · foundation #89 · catalog/inventory #91 · ops #92 · UI phase 1 #94 |
-| In review (not on main) | #93 finance, #95 purchasing/OCR, #96 sales/Rx, #98 Android scanner + Windows packaging |
+| Merged after this audit snapshot (not covered — next audit pass) | #98 Android scanner + Windows packaging (18:02:55Z), #95 purchasing/OCR (18:04:57Z) → current main `35015ae` |
+| In review (not on main at the snapshot; still in review) | #93 finance, #96 sales/Rx |
 
 Merged PRs explicitly stated that requirement issues were not being closed:
 #89 "issues remain open until module PRs and UI evidence complete them"; #91
@@ -95,7 +105,10 @@ specific remaining items (28 comments posted 2026-12-22).
 
 - `docs/agent-ops/board.json`: `projectSync` → active/updated with `lastSyncedAt`
   + `lastAudit`; `BLOCK-001` → resolved; INV-05 (#14) → `done` (PR #91); new
-  `mergeState` (main commit, merged + in-review PRs); `next` still `[71, 76, 79]`.
+  `mergeState` records the audit snapshot (`71f2e7c`) and current main
+  (`35015ae`): merged #90/#97/#89/#91/#92/#94/#98/#95, in review #93/#96, with
+  `#98`/`#95` marked `notCoveredByAudit` (next audit pass); `next` still
+  `[71, 76, 79]`.
 - `docs/agent-ops/BLOCKERS.md`: BLOCK-001 moved to resolved with resolution
   evidence; no open blockers; Project sync active.
 - `docs/agent-ops/README.md`, `LOOP.md`, `GITHUB-WORKFLOW.md`, `ROLES.md`,
@@ -109,9 +122,11 @@ specific remaining items (28 comments posted 2026-12-22).
 
 - **No other issue meets the full acceptance bar yet.** The merged slices are
   backend/API enablement + UI phase 1 shell; operational UI screens are phase 2,
-  and sales/purchasing/finance/Android are still in review. Marking more issues
-  Done would overstate the delivered product and contradict the merged PRs' own
-  "not Closes / remaining gaps" statements.
+  and #93 finance and #96 sales/Rx remain in review. #95 purchasing and #98
+  Android/Windows merged after this audit snapshot and are **not covered** by it
+  (next audit pass). Marking more issues Done would overstate the delivered
+  product and contradict the merged PRs' own "not Closes / remaining gaps"
+  statements.
 - **INV-05 (#14) is Done at the service/API boundary.** Its functional scope and
   acceptance scenarios contain no user-visible screen requirement; the
   `/inventory` screen remains an honest phase-2 placeholder. If the team decides
