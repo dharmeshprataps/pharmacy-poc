@@ -1,0 +1,54 @@
+{
+  "screens": [
+    {
+      "id": "cold-chain-overview-1366",
+      "title": "Cold chain — overview stats and record-reading form (pharmacist, one excursion pending)",
+      "route": "/cold-chain",
+      "viewport": "1366x768",
+      "image": "cold-chain-overview-1366.png",
+      "capturedAt": "2026-12-22T23:05:38.247Z",
+      "evidence": "node scripts/capture-ui-cold-chain.mjs --base-url http://127.0.0.1:4325 --out /tmp/coldchain-screens-v3 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_DATA_DIR=.data-coldchain-screens server at capture head; synthetic demo data, setup via real local API, review through the browser UI)",
+      "notes": "Pharmacist view after the stock clerk recorded a 5.2°C reading (corrected to 6.1°C) and a 12.4°C out-of-range reading at COLD-01 (approved 2.0–8.0°C). One excursion is pending pharmacist review; the assigned demo lot is quarantined (60 base units). The record-reading form shows location/limits, observed time, temperature, required sensor ID and source."
+    },
+    {
+      "id": "cold-chain-locations-assign-1366",
+      "title": "Cold chain — configured storage locations, approved limits and lot assignment",
+      "route": "/cold-chain",
+      "viewport": "1366x768",
+      "image": "cold-chain-locations-assign-1366.png",
+      "capturedAt": "2026-12-22T23:05:39.420Z",
+      "evidence": "node scripts/capture-ui-cold-chain.mjs --base-url http://127.0.0.1:4325 --out /tmp/coldchain-screens-v3 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_DATA_DIR=.data-coldchain-screens server at capture head; synthetic demo data, setup via real local API, review through the browser UI)",
+      "notes": "Two configured locations (COLD-01 cold 2.0–8.0°C; ROOM-01 room 15.0–25.0°C) with their affected saleable lots. At capture time COLD-01 previews 0 affected saleable lots because the only assigned lot is quarantined under the pending review; the assign-lot form has that demo lot selected as the assign target. The form links a lot explicitly to a location without changing stock; lots without an explicit assignment fall back to the product storage-class rule."
+    },
+    {
+      "id": "cold-chain-excursion-pending-1366",
+      "title": "Cold chain — pending excursion: quarantined lot, action owner, review reason and disposition actions",
+      "route": "/cold-chain",
+      "viewport": "1366x768",
+      "image": "cold-chain-excursion-pending-1366.png",
+      "capturedAt": "2026-12-22T23:05:40.897Z",
+      "evidence": "node scripts/capture-ui-cold-chain.mjs --base-url http://127.0.0.1:4325 --out /tmp/coldchain-screens-v3 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_DATA_DIR=.data-coldchain-screens server at capture head; synthetic demo data, setup via real local API, review through the browser UI)",
+      "notes": "Pharmacist review of the 12.4°C reading at COLD-01: the assigned lot is quarantined (saleable 0, quarantined 60) and pending disposition. The pharmacist claimed the action owner, added a dated note and entered the review reason. Release to saleable / Dispose / Supplier return are visible; the append-only history lists detection, quarantine, assignment and note. The cashier/stock-clerk roles cannot see these actions."
+    },
+    {
+      "id": "cold-chain-excursion-resolved-1366",
+      "title": "Cold chain — resolved excursion with released lot and dated disposition/reason history",
+      "route": "/cold-chain",
+      "viewport": "1366x768",
+      "image": "cold-chain-excursion-resolved-1366.png",
+      "capturedAt": "2026-12-22T23:05:42.636Z",
+      "evidence": "node scripts/capture-ui-cold-chain.mjs --base-url http://127.0.0.1:4325 --out /tmp/coldchain-screens-v3 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_DATA_DIR=.data-coldchain-screens server at capture head; synthetic demo data, setup via real local API, review through the browser UI)",
+      "notes": "After pharmacist assessment the lot was released back to saleable through the INV-02 state transition (quarantined 0, saleable restored) and the review was closed with a reason. The card shows the resolution disposition/reason, reviewing pharmacist and timestamp; the full history records detection, quarantine, action-owner assignment, note, lot disposition and resolution. The action controls are replaced by the resolved state; an identical retry is idempotent."
+    },
+    {
+      "id": "cold-chain-log-corrections-1366",
+      "title": "Cold chain — dated temperature log with in-range, excursion and correction history",
+      "route": "/cold-chain",
+      "viewport": "1366x768",
+      "image": "cold-chain-log-corrections-1366.png",
+      "capturedAt": "2026-12-22T23:05:43.785Z",
+      "evidence": "node scripts/capture-ui-cold-chain.mjs --base-url http://127.0.0.1:4325 --out /tmp/coldchain-screens-v3 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_DATA_DIR=.data-coldchain-screens server at capture head; synthetic demo data, setup via real local API, review through the browser UI)",
+      "notes": "The dated log shows all three readings for COLD-01: 5.2°C superseded by a 6.1°C correction (both rows retained; correction reason shown), and the 12.4°C excursion that opened the now-resolved review. Every row keeps location, approved-range snapshot, sensor ID, source, operator and recorded time; correcting a reading never auto-releases quarantine."
+    }
+  ]
+}

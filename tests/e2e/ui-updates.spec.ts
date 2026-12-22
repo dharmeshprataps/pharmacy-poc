@@ -52,7 +52,7 @@ function configPayload(overrides: Partial<UpdatePackagePayload> = {}): UpdatePac
     vendor: 'Pharmacy POC Synthetic Vendor',
     createdAt: '2026-12-22T08:00:00.000Z',
     releaseNotes: 'Synthetic UI E2E configuration update: prescription attachment retention 42 months.',
-    compatibility: { minAppVersion: '0.1.0', minSchemaVersion: 9, targetSchemaVersion: 9 },
+    compatibility: { minAppVersion: '0.1.0', minSchemaVersion: 10, targetSchemaVersion: 10 },
     migrations: [],
     catalogue: { products: [], rules: [] },
     configuration: { settings: [{ key: 'rx.retentionMonths', value: 42 }] },
@@ -69,9 +69,9 @@ test.describe('SYS-15 owner offline updates UI', () => {
       await ensureBackupConfigured(page, dest)
       await openUpdatesTab(page)
 
-      // Initial healthy state: app 0.1.0 / schema v9, backup ready, no update yet.
+      // Initial healthy state: app 0.1.0 / schema v10, backup ready, no update yet.
       await expect(page.getByTestId('update-status')).toContainText('Update health')
-      await expect(page.getByTestId('update-status')).toContainText('App 0.1.0 · database schema v9')
+      await expect(page.getByTestId('update-status')).toContainText('App 0.1.0 · database schema v10')
       await expect(page.getByTestId('update-status')).toContainText('Ready for a signed offline update')
       await expect(page.getByTestId('update-status')).toContainText('poc-vendor-2026')
       await expect(page.getByTestId('update-status')).toContainText('No update applied yet')
@@ -100,7 +100,7 @@ test.describe('SYS-15 owner offline updates UI', () => {
       await expect(summary).toContainText('Package verified — ready to apply after your confirmation')
       await expect(summary).toContainText('ui-e2e-config')
       await expect(summary).toContainText('Signed by poc-vendor-2026'.replace('Signed by ', ''))
-      await expect(summary).toContainText('Database schema v9 → v9 (no schema change)')
+      await expect(summary).toContainText('Database schema v10 → v10 (no schema change)')
       await expect(summary).toContainText('rx.retentionMonths → 42')
       await expect(summary).toContainText('Historic sales, stock, ledger, users and attachments unchanged')
       await expect(summary).toContainText('Only the declared products, rules, settings and migrations changed')

@@ -25,12 +25,13 @@ node scripts/agent-board.mjs sync --check
 node scripts/agent-board.mjs show
 ```
 
-- **Board state after the 22 Dec post-UX follow-up audit (main `f6ee2df`):**
-  7 Done (INV-05 #14, SYS-06 #76, PUR-02 #35, PUR-04 #37, PUR-07 #40, RX-02 #30,
-  RX-04 #32), 55 In Progress, 26 Todo; `next = [71, 79]` (SYS-01, SYS-09 — the
-  remaining eligible Foundation issues). Everything else becomes eligible as
-  its prerequisites become `done`; the order comes from `ISSUE_INDEX.md`. See
-  [audits/2026-12-22-post-ux-followup-audit.md](audits/2026-12-22-post-ux-followup-audit.md).
+- **Board state after the 22 Dec final post-wave audit (main `23a052f`):**
+  8 Done (ON-02 #2, INV-05 #14, SYS-06 #76, PUR-02 #35, PUR-04 #37, PUR-07 #40,
+  RX-02 #30, RX-04 #32), 59 In Progress, 21 Todo; `next = [71, 79]` (SYS-01,
+  SYS-09 — the remaining eligible Foundation issues). Everything else becomes
+  eligible as its prerequisites become `done`; the order comes from
+  `ISSUE_INDEX.md`. See
+  [audits/2026-12-22-final-wave-audit.md](audits/2026-12-22-final-wave-audit.md).
 - **BLOCK-001 is resolved** (22 Dec 2026): the user granted the `project` scope
   and the GitHub Project is readable/writable (`board.json.projectSync` is
   `active`/`updated: true`). The post-merge audit updated Project Statuses via

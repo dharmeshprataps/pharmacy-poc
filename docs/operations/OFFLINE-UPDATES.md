@@ -214,8 +214,8 @@ by these refusals.
 archive is a normal encrypted SYS-14 `.phb` with `kind=pre-update` and the schema before the
 update. SYS-14 restore compatibility is now a range: it accepts archives whose schema is between
 the app's bundled baseline (`latestSchemaVersion()`) and the current database schema
-(`schemaVersionOf(db)`). On an updated DB (e.g. schema 10) both a pre-update archive (schema 9) and
-a post-update archive (schema 10) are restorable; a fresh installation at the baseline (schema 9)
+(`schemaVersionOf(db)`). On an updated DB (e.g. schema 11 after this package) both a pre-update archive (schema 10) and
+a post-update archive (schema 11) are restorable; a fresh installation at the baseline (schema 10)
 rejects schema-10 archives (`SCHEMA_VERSION_UNSUPPORTED`) until the update that knows that schema
 is applied. After restoring an older schema, stale `update_jobs` rows from the snapshot are expired
 by startup reconciliation and the package can be validated/applied again.
@@ -255,8 +255,8 @@ cat > payload.json <<'JSON'
   "vendor": "Pharmacy POC Synthetic Vendor",
   "createdAt": "2026-12-22T08:00:00.000Z",
   "releaseNotes": "…",
-  "compatibility": { "minAppVersion": "0.1.0", "minSchemaVersion": 9, "targetSchemaVersion": 10 },
-  "migrations": [{ "version": 10, "name": "update_catalogue_notes", "sql": "CREATE TABLE …;" }],
+  "compatibility": { "minAppVersion": "0.1.0", "minSchemaVersion": 10, "targetSchemaVersion": 11 },
+  "migrations": [{ "version": 11, "name": "update_catalogue_notes", "sql": "CREATE TABLE …;" }],
   "catalogue": { "products": [ … ], "rules": [ … ] },
   "configuration": { "settings": [ { "key": "rx.retentionMonths", "value": 24 } ] }
 }
@@ -313,9 +313,13 @@ Stable error codes: `UPDATE_CONFIRMATION_REQUIRED`, `UPDATE_PREFLIGHT_REQUIRED`,
 
 ## 7. State and implementation map
 
+> Migration order: **v9** is INV-08 cold storage (`cold_storage_temperature_logs_and_excursions`, merged
+> in PR #122); SYS-15 adds **v10 `offline_update_jobs`** after it and does not edit v1–v9. A generated
+> `.phup` may advance the schema further (e.g. v10 → v11 in tests/demo) — see the package example above.
+
 | Path / table | Purpose |
 | --- | --- |
-| `update_jobs` (v9) | One row per attempt: package identity/hash/path/key, from/to schema, status (`validated` → `backup_created` → `applying` → `applied` \| `failed` \| `rolled_back`; rejected), backup run id/path/sha, error, summary, actor, timestamps, hashed preflight token. |
+| `update_jobs` (v10) | One row per attempt: package identity/hash/path/key, from/to schema, status (`validated` → `backup_created` → `applying` → `applied` \| `failed` \| `rolled_back`; rejected), backup run id/path/sha, error, summary, actor, timestamps, hashed preflight token. |
 | `update_log` (v1) | Outcome log: `applied` / `failed` / `rejected` with version, package SHA-256, backup id, actor, notes. |
 | `audit_events` | `update.validated`, `update.applied`, `update.failed`, `update.rolled_back`, `update.rejected` with actor/reason/metadata (no secrets). |
 | `dataDir/update-pending.json` | Durable marker written before the apply transaction; reconciled on startup. |
@@ -326,12 +330,12 @@ Stable error codes: `UPDATE_CONFIRMATION_REQUIRED`, `UPDATE_PREFLIGHT_REQUIRED`,
 | `src/server/services/update-trust.ts` | Compiled-in Ed25519 trust anchors (synthetic POC anchor + rotation fields). |
 | `src/server/services/update-package.ts` | Envelope, canonical signing/verification, payload schema, allow-list, compatibility/migration plan, summary. |
 | `src/server/services/updates.ts` | Preflight + snapshot dry-run, migration SQL guard enforcement, apply (backup → marker → one transaction → postconditions), recovery/reconciliation (fatal-state exit signal, invalid-marker handling), pending-restore guards, status, rejected-attempt audit. |
-| `src/server/routes/updates.ts`, `app.ts`, `index.ts`, `migrations.ts` (v9) | Owner-only routes, startup reconciliation/exit 3 on fatal update recovery, `update_jobs` migration. |
+| `src/server/routes/updates.ts`, `app.ts`, `index.ts`, `migrations.ts` (v10) | Owner-only routes, startup reconciliation/exit 3 on fatal update recovery, `update_jobs` migration. |
 | `src/client/pages/UpdatePanel.tsx`, `SettingsPage.tsx`, `styles.css` | Settings → Offline updates UI. |
 | `scripts/build-update-package.mjs` | Vendor/test `.phup` builder + Ed25519 signing. |
 | `scripts/capture-ui-updates.mjs` | Real capture script for the 9 update screens. |
 | `src/server/services/backup.ts` / `backup-archive.ts` | `pre-update` backup kind; schema-range restore compatibility; existing restore/rollback reused. |
-| `tests/unit/update-package.test.ts`, `tests/integration/updates.test.ts`, `tests/e2e/ui-updates.spec.ts`, `tests/unit/migrations.test.ts` | Signature/tamper/compat/migration tests; full lifecycle, RBAC, rollback, crash/recovery; UI; v9 migration integrity. |
+| `tests/unit/update-package.test.ts`, `tests/integration/updates.test.ts`, `tests/e2e/ui-updates.spec.ts`, `tests/unit/migrations.test.ts` | Signature/tamper/compat/migration tests; full lifecycle, RBAC, rollback, crash/recovery; UI; migration v10 integrity after INV-08 cold storage v9. |
 
 ## 8. Honest gaps and pending acceptance (#85 stays In Progress)
 

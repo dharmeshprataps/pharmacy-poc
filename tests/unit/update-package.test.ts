@@ -42,7 +42,7 @@ function payload(overrides: Partial<UpdatePackagePayload> = {}): UpdatePackagePa
     vendor: 'Pharmacy POC Synthetic Vendor',
     createdAt: '2026-12-22T08:00:00.000Z',
     releaseNotes: 'Synthetic update package for tests',
-    compatibility: { minAppVersion: '0.1.0', minSchemaVersion: 9, targetSchemaVersion: 9 },
+    compatibility: { minAppVersion: '0.1.0', minSchemaVersion: 10, targetSchemaVersion: 10 },
     migrations: [],
     catalogue: { products: [], rules: [] },
     configuration: {
@@ -144,9 +144,9 @@ describe('SYS-15 update package format, signature and trust anchor', () => {
   })
 
   it('validates payload structure after the signature check and reports precise issues', () => {
-    const bad = { ...payload(), compatibility: { minAppVersion: 'one', minSchemaVersion: 9, targetSchemaVersion: 9 } }
+    const bad = { ...payload(), compatibility: { minAppVersion: 'one', minSchemaVersion: 10, targetSchemaVersion: 10 } }
     expectCode(() => parseUpdatePackage(rawSigned(bad), { now: NOW }), 'PACKAGE_INVALID')
-    const badMigration = payload({ migrations: [{ version: 10, name: 'Bad Name!', sql: 'SELECT 1' }], compatibility: { minAppVersion: '0.1.0', minSchemaVersion: 9, targetSchemaVersion: 10 } })
+    const badMigration = payload({ migrations: [{ version: 11, name: 'Bad Name!', sql: 'SELECT 1' }], compatibility: { minAppVersion: '0.1.0', minSchemaVersion: 10, targetSchemaVersion: 11 } })
     expectCode(() => parseUpdatePackage(rawSigned(badMigration), { now: NOW }), 'PACKAGE_INVALID')
     const unknownField = { ...payload(), surprise: true }
     expectCode(() => parseUpdatePackage(rawSigned(unknownField), { now: NOW }), 'PACKAGE_INVALID')
@@ -199,8 +199,8 @@ describe('SYS-15 migration SQL guard (transaction escape / SQLite internals)', (
     const withMigration = (sql: string, name = 'guard_escape') =>
       payload({
         kind: 'software',
-        compatibility: { minAppVersion: '0.1.0', minSchemaVersion: 9, targetSchemaVersion: 10 },
-        migrations: [{ version: 10, name, sql }],
+        compatibility: { minAppVersion: '0.1.0', minSchemaVersion: 10, targetSchemaVersion: 11 },
+        migrations: [{ version: 11, name, sql }],
         configuration: { settings: [] },
         catalogue: { products: [], rules: [] },
       })
@@ -212,12 +212,12 @@ describe('SYS-15 migration SQL guard (transaction escape / SQLite internals)', (
       'VACUUM;',
     ]) {
       const parsed = parseUpdatePackage(rawSigned(withMigration(sql)), { now: NOW })
-      expectCode(() => validateUpdateCompatibility(parsed.payload, { appVersion: '0.1.0', currentSchemaVersion: 9 }), 'MIGRATION_SQL_NOT_ALLOWED')
+      expectCode(() => validateUpdateCompatibility(parsed.payload, { appVersion: '0.1.0', currentSchemaVersion: 10 }), 'MIGRATION_SQL_NOT_ALLOWED')
     }
     // A normal trigger migration passes compatibility.
     const triggerSql = "CREATE TABLE guard_probe (id TEXT PRIMARY KEY, val INTEGER NOT NULL DEFAULT 0);\nCREATE TRIGGER guard_trg AFTER INSERT ON guard_probe BEGIN UPDATE guard_probe SET val = CASE WHEN NEW.val = 0 THEN 1 ELSE NEW.val END WHERE id = NEW.id; END;"
     const parsed = parseUpdatePackage(rawSigned(withMigration(triggerSql, 'guard_trigger')), { now: NOW })
-    const plan = validateUpdateCompatibility(parsed.payload, { appVersion: '0.1.0', currentSchemaVersion: 9 })
+    const plan = validateUpdateCompatibility(parsed.payload, { appVersion: '0.1.0', currentSchemaVersion: 10 })
     expect(plan.migrations).toHaveLength(1)
   })
 })
@@ -225,8 +225,8 @@ describe('SYS-15 migration SQL guard (transaction escape / SQLite internals)', (
 describe('SYS-15 compatibility and migration planning', () => {
   it('accepts a compatible configuration/catalogue package for the current app and schema', () => {
     const parsed = parseUpdatePackage(signed().buffer, { now: NOW })
-    const plan = validateUpdateCompatibility(parsed.payload, { appVersion: APP_VERSION, currentSchemaVersion: 9 })
-    expect(plan).toMatchObject({ fromSchemaVersion: 9, targetSchemaVersion: 9, migrations: [] })
+    const plan = validateUpdateCompatibility(parsed.payload, { appVersion: APP_VERSION, currentSchemaVersion: 10 })
+    expect(plan).toMatchObject({ fromSchemaVersion: 10, targetSchemaVersion: 10, migrations: [] })
     expect(plan.settings).toEqual([
       { key: 'rx.retentionMonths', value: 24 },
       { key: 'sales.blockBelowCost', value: true },
@@ -234,74 +234,74 @@ describe('SYS-15 compatibility and migration planning', () => {
   })
 
   it('rejects app versions outside the package compatibility window', () => {
-    const parsed = parseUpdatePackage(rawSigned(payload({ compatibility: { minAppVersion: '0.2.0', minSchemaVersion: 9, targetSchemaVersion: 9 } })), { now: NOW })
-    expectCode(() => validateUpdateCompatibility(parsed.payload, { appVersion: '0.1.0', currentSchemaVersion: 9 }), 'APP_VERSION_UNSUPPORTED')
-    const maxed = parseUpdatePackage(rawSigned(payload({ compatibility: { minAppVersion: '0.1.0', maxAppVersion: '0.0.9', minSchemaVersion: 9, targetSchemaVersion: 9 } })), { now: NOW })
-    expectCode(() => validateUpdateCompatibility(maxed.payload, { appVersion: '0.1.0', currentSchemaVersion: 9 }), 'APP_VERSION_UNSUPPORTED')
+    const parsed = parseUpdatePackage(rawSigned(payload({ compatibility: { minAppVersion: '0.2.0', minSchemaVersion: 10, targetSchemaVersion: 10 } })), { now: NOW })
+    expectCode(() => validateUpdateCompatibility(parsed.payload, { appVersion: '0.1.0', currentSchemaVersion: 10 }), 'APP_VERSION_UNSUPPORTED')
+    const maxed = parseUpdatePackage(rawSigned(payload({ compatibility: { minAppVersion: '0.1.0', maxAppVersion: '0.0.9', minSchemaVersion: 10, targetSchemaVersion: 10 } })), { now: NOW })
+    expectCode(() => validateUpdateCompatibility(maxed.payload, { appVersion: '0.1.0', currentSchemaVersion: 10 }), 'APP_VERSION_UNSUPPORTED')
     expect(compareUpdateVersions('0.1.0', '0.1.0')).toBe(0)
     expect(compareUpdateVersions('0.1.1', '0.1.0')).toBe(1)
     expect(compareUpdateVersions('0.0.9', '0.1.0')).toBe(-1)
   })
 
   it('rejects downgrades, too-new minimum schemas, empty packages and non-contiguous migration plans', () => {
-    const downgrade = parseUpdatePackage(rawSigned(payload({ compatibility: { minAppVersion: '0.1.0', minSchemaVersion: 8, targetSchemaVersion: 8 } })), { now: NOW })
-    expectCode(() => validateUpdateCompatibility(downgrade.payload, { appVersion: '0.1.0', currentSchemaVersion: 9 }), 'UPDATE_DOWNGRADE_UNSUPPORTED')
+    const downgrade = parseUpdatePackage(rawSigned(payload({ compatibility: { minAppVersion: '0.1.0', minSchemaVersion: 9, targetSchemaVersion: 9 } })), { now: NOW })
+    expectCode(() => validateUpdateCompatibility(downgrade.payload, { appVersion: '0.1.0', currentSchemaVersion: 10 }), 'UPDATE_DOWNGRADE_UNSUPPORTED')
 
-    const tooNewMinimum = parseUpdatePackage(rawSigned(payload({ compatibility: { minAppVersion: '0.1.0', minSchemaVersion: 10, targetSchemaVersion: 10 }, migrations: [{ version: 10, name: 'm10_update', sql: 'CREATE TABLE x (id TEXT)' }] })), { now: NOW })
-    expectCode(() => validateUpdateCompatibility(tooNewMinimum.payload, { appVersion: '0.1.0', currentSchemaVersion: 9 }), 'SCHEMA_VERSION_UNSUPPORTED')
+    const tooNewMinimum = parseUpdatePackage(rawSigned(payload({ compatibility: { minAppVersion: '0.1.0', minSchemaVersion: 11, targetSchemaVersion: 11 }, migrations: [{ version: 11, name: 'm11_update', sql: 'CREATE TABLE x (id TEXT)' }] })), { now: NOW })
+    expectCode(() => validateUpdateCompatibility(tooNewMinimum.payload, { appVersion: '0.1.0', currentSchemaVersion: 10 }), 'SCHEMA_VERSION_UNSUPPORTED')
 
     const empty = parseUpdatePackage(rawSigned(payload({ configuration: { settings: [] } })), { now: NOW })
-    expectCode(() => validateUpdateCompatibility(empty.payload, { appVersion: '0.1.0', currentSchemaVersion: 9 }), 'PACKAGE_EMPTY')
+    expectCode(() => validateUpdateCompatibility(empty.payload, { appVersion: '0.1.0', currentSchemaVersion: 10 }), 'PACKAGE_EMPTY')
 
     const cases: Array<{ migrations: UpdatePackagePayload['migrations']; target: number }> = [
-      { migrations: [], target: 10 }, // declared target with no migration
-      { migrations: [{ version: 11, name: 'm11_wrong', sql: 'SELECT 1' }], target: 10 }, // gap / wrong version
-      { migrations: [{ version: 10, name: 'm10_update', sql: 'SELECT 1' }, { version: 12, name: 'm12_gap', sql: 'SELECT 1' }], target: 12 }, // missing v11
-      { migrations: [{ version: 10, name: 'm10_update', sql: 'SELECT 1' }], target: 9 }, // migrations but target == current
+      { migrations: [], target: 11 }, // declared target with no migration
+      { migrations: [{ version: 12, name: 'm12_wrong', sql: 'SELECT 1' }], target: 11 }, // gap / wrong version
+      { migrations: [{ version: 11, name: 'm11_update', sql: 'SELECT 1' }, { version: 13, name: 'm13_gap', sql: 'SELECT 1' }], target: 13 }, // missing v12
+      { migrations: [{ version: 11, name: 'm11_update', sql: 'SELECT 1' }], target: 10 }, // migrations but target == current
     ]
     for (const item of cases) {
-      const p = parseUpdatePackage(rawSigned(payload({ migrations: item.migrations, compatibility: { minAppVersion: '0.1.0', minSchemaVersion: 9, targetSchemaVersion: item.target } })), { now: NOW })
-      expectCode(() => validateUpdateCompatibility(p.payload, { appVersion: '0.1.0', currentSchemaVersion: 9 }), 'MIGRATION_PLAN_INVALID')
+      const p = parseUpdatePackage(rawSigned(payload({ migrations: item.migrations, compatibility: { minAppVersion: '0.1.0', minSchemaVersion: 10, targetSchemaVersion: item.target } })), { now: NOW })
+      expectCode(() => validateUpdateCompatibility(p.payload, { appVersion: '0.1.0', currentSchemaVersion: 10 }), 'MIGRATION_PLAN_INVALID')
     }
     const dupNames = parseUpdatePackage(
-      rawSigned(payload({ migrations: [{ version: 10, name: 'm10_same_name', sql: 'SELECT 1' }, { version: 11, name: 'm10_same_name', sql: 'SELECT 1' }], compatibility: { minAppVersion: '0.1.0', minSchemaVersion: 9, targetSchemaVersion: 11 } })),
+      rawSigned(payload({ migrations: [{ version: 11, name: 'm11_same_name', sql: 'SELECT 1' }, { version: 12, name: 'm11_same_name', sql: 'SELECT 1' }], compatibility: { minAppVersion: '0.1.0', minSchemaVersion: 10, targetSchemaVersion: 12 } })),
       { now: NOW },
     )
-    expectCode(() => validateUpdateCompatibility(dupNames.payload, { appVersion: '0.1.0', currentSchemaVersion: 9 }), 'MIGRATION_PLAN_INVALID')
+    expectCode(() => validateUpdateCompatibility(dupNames.payload, { appVersion: '0.1.0', currentSchemaVersion: 10 }), 'MIGRATION_PLAN_INVALID')
   })
 
   it('accepts a contiguous migration plan from the current schema to the target', () => {
     const p = payload({
       kind: 'software',
-      compatibility: { minAppVersion: '0.1.0', minSchemaVersion: 9, targetSchemaVersion: 11 },
+      compatibility: { minAppVersion: '0.1.0', minSchemaVersion: 10, targetSchemaVersion: 12 },
       migrations: [
-        { version: 11, name: 'm11_additional', sql: 'CREATE TABLE IF NOT EXISTS m11_t (id TEXT)' },
-        { version: 10, name: 'm10_update', sql: 'CREATE TABLE IF NOT EXISTS m10_t (id TEXT)' },
+        { version: 12, name: 'm12_additional', sql: 'CREATE TABLE IF NOT EXISTS m11_t (id TEXT)' },
+        { version: 11, name: 'm11_update', sql: 'CREATE TABLE IF NOT EXISTS m10_t (id TEXT)' },
       ],
       configuration: { settings: [] },
       catalogue: { products: [], rules: [] },
     })
     const parsed = parseUpdatePackage(rawSigned(p), { now: NOW })
-    const plan = validateUpdateCompatibility(parsed.payload, { appVersion: '0.1.0', currentSchemaVersion: 9 })
+    const plan = validateUpdateCompatibility(parsed.payload, { appVersion: '0.1.0', currentSchemaVersion: 10 })
     // Sorted ascending regardless of package order.
-    expect(plan.migrations.map((m) => m.version)).toEqual([10, 11])
-    expect(plan.targetSchemaVersion).toBe(11)
+    expect(plan.migrations.map((m) => m.version)).toEqual([11, 12])
+    expect(plan.targetSchemaVersion).toBe(12)
   })
 
   it('allow-lists configuration keys and validates bounded values', () => {
     const unknown = parseUpdatePackage(rawSigned(payload({ configuration: { settings: [{ key: 'store.gstin', value: '27ABCDE1234F1Z5' }] } })), { now: NOW })
-    expectCode(() => validateUpdateCompatibility(unknown.payload, { appVersion: '0.1.0', currentSchemaVersion: 9 }), 'CONFIGURATION_SETTING_NOT_ALLOWED')
+    expectCode(() => validateUpdateCompatibility(unknown.payload, { appVersion: '0.1.0', currentSchemaVersion: 10 }), 'CONFIGURATION_SETTING_NOT_ALLOWED')
     const badValue = parseUpdatePackage(rawSigned(payload({ configuration: { settings: [{ key: 'rx.retentionMonths', value: 999 }] } })), { now: NOW })
-    expectCode(() => validateUpdateCompatibility(badValue.payload, { appVersion: '0.1.0', currentSchemaVersion: 9 }), 'CONFIGURATION_VALUE_INVALID')
+    expectCode(() => validateUpdateCompatibility(badValue.payload, { appVersion: '0.1.0', currentSchemaVersion: 10 }), 'CONFIGURATION_VALUE_INVALID')
     const duplicateKey = parseUpdatePackage(rawSigned(payload({ configuration: { settings: [{ key: 'rx.retentionMonths', value: 12 }, { key: 'rx.retentionMonths', value: 24 }] } })), { now: NOW })
-    expectCode(() => validateUpdateCompatibility(duplicateKey.payload, { appVersion: '0.1.0', currentSchemaVersion: 9 }), 'PACKAGE_INVALID')
+    expectCode(() => validateUpdateCompatibility(duplicateKey.payload, { appVersion: '0.1.0', currentSchemaVersion: 10 }), 'PACKAGE_INVALID')
     // Duplicate product SKUs inside the package are refused.
     const product = {
       skuCode: 'UPD-DUP-1', name: 'Update Duplicate One', packSizeBase: 10, packLabel: 'Strip of 10', baseUnitLabel: 'tablet',
       rule: { hsn: '30049099', gstRateBp: 1200, schedule: 'otc' as const, prescriptionRequired: false, classificationVerified: true },
     }
     const dupProduct = parseUpdatePackage(rawSigned(payload({ configuration: { settings: [] }, catalogue: { products: [product, product], rules: [] } })), { now: NOW })
-    expectCode(() => validateUpdateCompatibility(dupProduct.payload, { appVersion: '0.1.0', currentSchemaVersion: 9 }), 'PACKAGE_INVALID')
+    expectCode(() => validateUpdateCompatibility(dupProduct.payload, { appVersion: '0.1.0', currentSchemaVersion: 10 }), 'PACKAGE_INVALID')
   })
 
   it('reports anchor fingerprints and verifies the fixture public key matches the synthetic private key', () => {

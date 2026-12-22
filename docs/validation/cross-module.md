@@ -117,7 +117,9 @@ v5 is onboarding and v6 is backup after the post-fix renumber):
 - **Not covered by this suite:** prescriptions/Rx gates and H1 register (own suite), OCR import → purchase
   post, supplier returns/claims settlement, sale voids, sale drafts, expenses, multi-day business-date
   rollover/shift handover, concurrent writers on separate DB connections, CSV exports, UI/Playwright
-  journeys, and Windows/hardware behaviour. Reservation ↔ sales consumption and expiry are covered by the
+  journeys, and Windows/hardware behaviour. Cold storage, temperature logs and excursion quarantine
+  (INV-08) are covered by the separate `tests/integration/coldchain.test.ts` suite and
+  `docs/validation/cold-chain.md`. Reservation ↔ sales consumption and expiry are covered by the
   separate `reservation-lifecycle.test.ts` suite above, not by `cross-module-flow.test.ts`.
 - Evidence here is a local macOS run of TypeScript and Vitest against temp SQLite databases. It is not
   Windows, low-end hardware, printer/scanner or Android evidence.

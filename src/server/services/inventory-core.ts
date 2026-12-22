@@ -270,6 +270,12 @@ export interface EligibleLot extends LotRow {
  * Return FEFO-ordered saleable lots that can be sold on businessDate. Blocked
  * states are absent because balances are state-specific; expired lots, active
  * recalls and zero balances are excluded defensively at commit time.
+ *
+ * INV-08 defence-in-depth: a lot recorded in any open (`pending_review`)
+ * temperature excursion is excluded even if it has a saleable balance again
+ * (e.g. a return disposition or adjustment added stock while the review is
+ * still open). The excursion flow quarantines saleable AND reserved units and
+ * suspends active holds, so this gate is a backstop, not the primary control.
  */
 export function listEligibleLots(db: Db, storeId: string, productId: string, businessDate: string): EligibleLot[] {
   const rows = db
@@ -281,6 +287,11 @@ export function listEligibleLots(db: Db, storeId: string, productId: string, bus
        JOIN products p ON p.id = l.product_id
        LEFT JOIN stock_movements m ON m.lot_id = l.id
        WHERE l.store_id = ? AND l.product_id = ? AND l.expiry_date >= ?
+         AND NOT EXISTS (
+           SELECT 1 FROM temperature_excursion_lots el
+           JOIN temperature_excursions e ON e.id = el.excursion_id AND e.store_id = el.store_id
+           WHERE el.lot_id = l.id AND el.disposition = 'pending' AND e.status = 'pending_review'
+         )
        GROUP BY l.id
        HAVING saleable > 0 AND active_recall_id IS NULL
        ORDER BY l.expiry_date ASC, l.created_at ASC, l.id ASC`,
@@ -322,12 +333,28 @@ export function planSaleAllocations(
       const raw = getLot(db, input.storeId, entry.lotId)
       if (!lot) {
         const recall = activeRecallForBatch(db, input.storeId, input.productId, raw.batch_no)
-        const reason = raw.product_id !== input.productId ? 'LOT_PRODUCT_MISMATCH' : recall ? 'LOT_RECALLED' : raw.expiry_date < input.businessDate ? 'LOT_EXPIRED' : 'LOT_UNAVAILABLE'
-        throw conflict(reason, reason === 'LOT_EXPIRED' ? 'This lot has expired and cannot be sold' : reason === 'LOT_RECALLED' ? 'This batch is recalled and cannot be sold' : 'The selected lot is not eligible for sale', {
-          lotId: entry.lotId,
-          batchNo: raw.batch_no,
-          expiryDate: raw.expiry_date,
-        })
+        const coldOpen = db
+          .prepare(
+            `SELECT 1 AS ok FROM temperature_excursion_lots el JOIN temperature_excursions e ON e.id = el.excursion_id AND e.store_id = el.store_id
+             WHERE el.lot_id = ? AND el.disposition = 'pending' AND e.status = 'pending_review' LIMIT 1`,
+          )
+          .get(entry.lotId)
+        const reason = raw.product_id !== input.productId ? 'LOT_PRODUCT_MISMATCH' : recall ? 'LOT_RECALLED' : raw.expiry_date < input.businessDate ? 'LOT_EXPIRED' : coldOpen ? 'LOT_UNDER_EXCURSION_REVIEW' : 'LOT_UNAVAILABLE'
+        throw conflict(
+          reason,
+          reason === 'LOT_EXPIRED'
+            ? 'This lot has expired and cannot be sold'
+            : reason === 'LOT_RECALLED'
+              ? 'This batch is recalled and cannot be sold'
+              : reason === 'LOT_UNDER_EXCURSION_REVIEW'
+                ? 'This lot is quarantined under an open temperature excursion and cannot be sold until a pharmacist resolves the review'
+                : 'The selected lot is not eligible for sale',
+          {
+            lotId: entry.lotId,
+            batchNo: raw.batch_no,
+            expiryDate: raw.expiry_date,
+          },
+        )
       }
       if (entry.qtyBase > lot.saleable) {
         throw conflict('STOCK_CONFLICT', `Only ${lot.saleable} base units are available in batch ${lot.batch_no}`, {
