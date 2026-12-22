@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, errorMessage, type User } from '../api'
+import { openingLotReconciliationText } from '../format'
 import { Icon } from '../components/Icons'
 import { Alert, Field, PageHeader, StatusPill } from '../components/Ui'
 import { ErrorPanel, LoadingPanel, OpsEmpty, formatMoney, formatNumber, useApi } from '../components/Ops'
@@ -410,7 +411,7 @@ export default function OpeningImportPage({ user, navigate }: { user: User; navi
       />
 
       <Alert tone="info" title="Local templates · dry-run preview · one atomic approval">
-        Templates are generated locally and never call the internet. Staging and preview validate every row by dry-running the approval path inside a rolled-back transaction — no product, stock movement, ledger entry or approval audit is written until <strong>Approve opening import</strong>. Approval is owner-only, requires one idempotency key and posts everything in a single transaction; any blocking row blocks the whole import.
+        Templates are generated locally and never call the internet. Staging and preview validate every row by dry-running the approval path inside a rolled-back transaction — no product, stock movement, ledger entry or approval audit is written before approval. Approval is owner-only and requires one idempotency key; it posts everything in a single transaction and any blocking row blocks the whole import. Use the <strong>Approve opening import</strong> button only when the preview is Ready.
       </Alert>
 
       {error && (
@@ -610,7 +611,7 @@ export default function OpeningImportPage({ user, navigate }: { user: User; navi
                   ))}
                 </ul>
               )}
-              <span className="cell-sub">Posted as opening movements (type opening, is_opening=1); 12 strips × 10 = 120 base units.</span>
+              <span className="cell-sub">{openingLotReconciliationText({ rows: preview.datasets.opening_lots?.rows ?? [], qtyBase: preview.reconciliation.openingLots.qtyBase, lotCount: preview.reconciliation.openingLots.count, approved: isApproved })}</span>
             </div>
             <div className="onb-recon-card">
               <span className="eyebrow">Reconciliation preview</span>

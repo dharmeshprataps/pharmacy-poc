@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AppError } from '../../src/shared/errors'
+import { openingLotMathLines, openingLotReconciliationText } from '../../src/client/format'
 import {
   IMPORT_DATASETS,
   IMPORT_TEMPLATES,
@@ -102,5 +103,52 @@ describe('ON-02 CSV/XLSX header detection and file validation', () => {
       [4, 'S2'],
     ])
     expect(parsed.rows[0]?.raw).toEqual({ sourceId: 'S1', name: 'Supplier One' })
+  })
+})
+
+
+describe('ON-02 reconciliation copy: unit math comes from the actual batch, never a hardcoded example', () => {
+  it('renders 3 packs × 10 = 30 base units for a 30-base-unit batch and never the 12-strip/120 example', () => {
+    const rows = [{ outcome: 'valid', resolved: { qtyUnits: 3, unitCode: 'pack', unitFactor: 10, qtyBase: 30 } }]
+    expect(openingLotMathLines(rows)).toEqual(['3 packs × 10 = 30 base units'])
+    const text = openingLotReconciliationText({ rows, qtyBase: 30, lotCount: 1, approved: false })
+    expect(text).toBe('Will post as opening movements (type opening, is_opening=1). This batch: 3 packs × 10 = 30 base units.')
+    expect(text).not.toContain('12 strips')
+    expect(text).not.toContain('120')
+    expect(text).not.toContain('base units ×')
+  })
+
+  it('joins multiple lots, pluralises boxes, and switches wording to Posted after approval', () => {
+    const rows = [
+      { outcome: 'valid', resolved: { qtyUnits: 12, unitCode: 'pack', unitFactor: 10, qtyBase: 120 } },
+      { outcome: 'valid', resolved: { qtyUnits: 1, unitCode: 'box', unitFactor: 100, qtyBase: 100 } },
+      { outcome: 'error', resolved: { qtyUnits: 99, unitCode: 'pack', unitFactor: 10, qtyBase: 990 } },
+    ]
+    expect(openingLotMathLines(rows)).toEqual(['12 packs × 10 = 120 base units', '1 box × 100 = 100 base units'])
+    const previewText = openingLotReconciliationText({ rows, qtyBase: 220, lotCount: 2, approved: false })
+    expect(previewText).toBe('Will post as opening movements (type opening, is_opening=1). This batch: 12 packs × 10 = 120 base units; 1 box × 100 = 100 base units.')
+    const approvedText = openingLotReconciliationText({ rows, qtyBase: 220, lotCount: 2, approved: true })
+    expect(approvedText).toMatch(/^Posted as opening movements/)
+    expect(approvedText).toContain('1 box × 100 = 100 base units')
+    // 2 boxes pluralises; 2 pack → packs.
+    const plural = openingLotMathLines([
+      { outcome: 'valid', resolved: { qtyUnits: 2, unitCode: 'box', unitFactor: 100, qtyBase: 200 } },
+      { outcome: 'valid', resolved: { qtyUnits: 2, unitCode: 'pack', unitFactor: 10, qtyBase: 20 } },
+    ])
+    expect(plural).toEqual(['2 boxes × 100 = 200 base units', '2 packs × 10 = 20 base units'])
+  })
+
+  it('falls back to the real batch total (not an example) when per-row math is absent or inconsistent', () => {
+    const noRows = openingLotReconciliationText({ rows: [], qtyBase: 45, lotCount: 2, approved: false })
+    expect(noRows).toBe('Will post as opening movements (type opening, is_opening=1). 2 lots totalling 45 base units.')
+    expect(noRows).not.toContain('12 strips')
+    // A row whose resolved qtyBase disagrees with its units × factor is not shown as an equation.
+    const mismatched = [{ outcome: 'valid', resolved: { qtyUnits: 3, unitCode: 'pack', unitFactor: 10, qtyBase: 31 } }]
+    expect(openingLotMathLines(mismatched)).toEqual([])
+    const fallback = openingLotReconciliationText({ rows: mismatched, qtyBase: 31, lotCount: 1, approved: true })
+    expect(fallback).toBe('Posted as opening movements (type opening, is_opening=1). 1 lot totalling 31 base units.')
+    expect(fallback).not.toContain('×')
+    const nonNumeric = [{ outcome: 'valid', resolved: { qtyUnits: 'three', unitCode: 'pack', unitFactor: 10, qtyBase: 30 } }]
+    expect(openingLotMathLines(nonNumeric)).toEqual([])
   })
 })

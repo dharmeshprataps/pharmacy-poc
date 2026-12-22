@@ -13,6 +13,7 @@ import {
   type PreviewRow,
 } from '../../src/server/services/imports'
 import { planSaleAllocations } from '../../src/server/services/inventory-core'
+import { openingLotReconciliationText } from '../../src/client/format'
 
 const cleanups: Array<() => void> = []
 afterEach(() => {
@@ -145,6 +146,10 @@ describe('ON-02 happy path: template-generated opening catalogue, parties, lots 
     })
     // Preview target IDs for not-yet-created rows are null; mapped/reused only carry real IDs.
     expect(preview.datasets.opening_lots.rows.every((r: { outcome: string; targetId: string | null }) => r.outcome === 'valid' && r.targetId === null)).toBe(true)
+    // The reconciliation sentence shown on the screen is derived from these actual preview rows (not a hardcoded example).
+    expect(openingLotReconciliationText({ rows: preview.datasets.opening_lots.rows, qtyBase: rec.openingLots.qtyBase, lotCount: rec.openingLots.count, approved: false })).toBe(
+      'Will post as opening movements (type opening, is_opening=1). This batch: 12 packs × 10 = 120 base units; 5 packs × 10 = 50 base units; 6 packs × 20 = 120 base units; 1 box × 100 = 100 base units.',
+    )
 
     // Preview/re-fetch never posts: only staging rows + one staging audit event exist.
     const reread = await getBatch(h, stock, batch.id)
@@ -406,6 +411,10 @@ describe('ON-02 source-ID mapping: reuse existing SKU/supplier/customer without 
     preview = afterSupplier.body.preview
     expect(preview.datasets.opening_lots.rows[0].outcome).toBe('valid')
     expect(preview.datasets.opening_lots.rows[0].resolved).toMatchObject({ productId: para500.id, supplierId: sup01.id, unitCode: 'pack', qtyUnits: 3, qtyBase: 30, totalCostPaise: 15000, valuationPaise: 15000, landedCostMicros: 500_000_000 })
+    // The screen's reconciliation sentence must state this batch's 3 packs × 10 = 30, never the 12-strip example.
+    const mappedReconText = openingLotReconciliationText({ rows: preview.datasets.opening_lots.rows, qtyBase: preview.reconciliation.openingLots.qtyBase, lotCount: preview.reconciliation.openingLots.count, approved: false })
+    expect(mappedReconText).toBe('Will post as opening movements (type opening, is_opening=1). This batch: 3 packs × 10 = 30 base units.')
+    expect(mappedReconText).not.toContain('12 strips')
     expect(preview.datasets.opening_balances.rows[0].outcome).toBe('valid')
     expect(preview.datasets.opening_balances.rows[1].outcome).toBe('unmatched')
     expect(preview.summary.canApprove).toBe(false)
@@ -445,6 +454,9 @@ describe('ON-02 source-ID mapping: reuse existing SKU/supplier/customer without 
     })
     expect(approved.body.preview.datasets.products.rows[0].targetId).toBe(para500.id)
     expect(approved.body.preview.datasets.opening_lots.rows[0].targetId).toMatch(/^[0-9a-f-]{36}$/)
+    const approvedReconText = openingLotReconciliationText({ rows: approved.body.preview.datasets.opening_lots.rows, qtyBase: approved.body.preview.reconciliation.openingLots.qtyBase, lotCount: approved.body.preview.reconciliation.openingLots.count, approved: true })
+    expect(approvedReconText).toBe('Posted as opening movements (type opening, is_opening=1). This batch: 3 packs × 10 = 30 base units.')
+    expect(approvedReconText).not.toContain('120 base units')
 
     expect(count(h, 'products')).toBe(before.products)
     expect(count(h, 'suppliers')).toBe(before.suppliers)

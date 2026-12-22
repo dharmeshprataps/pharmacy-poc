@@ -176,6 +176,10 @@ try {
   if (!approveEnabled) throw new Error('Approve button should be enabled in ready state')
   await page.waitForTimeout(700)
 
+  // The reconciliation sentence must be derived from this batch (3 packs × 10 = 30), not a hardcoded example.
+  const readyReconText = await page.locator('.onb-recon-card').first().innerText()
+  if (!readyReconText.includes('This batch: 3 packs × 10 = 30 base units.')) throw new Error(`ready reconciliation copy does not match batch: ${readyReconText}`)
+  if (readyReconText.includes('12 strips') || readyReconText.includes('120 base units')) throw new Error(`ready reconciliation copy shows the stale 12-strip example: ${readyReconText}`)
   await scrollTo(page, '.onb-preview', 78)
   await shot(page, {
     id: 'opening-import-ready-1366',
@@ -218,6 +222,9 @@ try {
   if (approval.status() !== 200) throw new Error(`approval failed: ${approval.status()}`)
   await page.locator('.onb-preview h3').filter({ hasText: 'Approved opening import' }).waitFor()
   await page.waitForTimeout(800)
+  const approvedReconText = await page.locator('.onb-recon-card').first().innerText()
+  if (!approvedReconText.includes('This batch: 3 packs × 10 = 30 base units.')) throw new Error(`approved reconciliation copy does not match batch: ${approvedReconText}`)
+  if (approvedReconText.includes('12 strips') || approvedReconText.includes('120 base units')) throw new Error(`approved reconciliation copy shows the stale 12-strip example: ${approvedReconText}`)
   await scrollTo(page, '.onb-preview', 78)
   await shot(page, {
     id: 'opening-import-approved-1366',
