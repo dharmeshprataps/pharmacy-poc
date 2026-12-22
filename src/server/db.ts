@@ -33,12 +33,22 @@ export function runMigrations(db: Db): number {
     name TEXT NOT NULL,
     applied_at TEXT NOT NULL
   )`)
-  const applied = new Set(
-    (db.prepare('SELECT version FROM schema_migrations').all() as Array<{ version: number }>).map((r) => r.version),
-  )
+  const appliedRows = db.prepare('SELECT version, name FROM schema_migrations').all() as Array<{ version: number; name: string }>
+  const applied = new Map(appliedRows.map((row) => [row.version, row.name]))
   let latest = 0
   for (const migration of MIGRATIONS) {
     if (applied.has(migration.version)) {
+      const recordedName = applied.get(migration.version)
+      // A version number is part of the on-disk data contract. If two branches
+      // ever reuse the same version for different migrations (or a migration is
+      // renamed after shipping), refuse to start instead of silently treating
+      // the wrong schema as applied.
+      if (recordedName !== migration.name) {
+        throw new Error(
+          `Migration ${migration.version} name mismatch: this database recorded "${recordedName}" but the app defines "${migration.name}". ` +
+            'Refusing to continue. Restore a backup made by the matching app version; do not edit schema_migrations by hand.',
+        )
+      }
       latest = Math.max(latest, migration.version)
       continue
     }

@@ -3,6 +3,7 @@ import { api, errorMessage, fiscalYearForDate, todayIso } from '../api'
 import { BrandMark } from '../components/Shell'
 import { Icon } from '../components/Icons'
 import { Alert, Field, PasswordField, Spinner } from '../components/Ui'
+import { FreshRestorePanel } from './BackupRestorePanel'
 
 interface SetupPageProps {
   onCompleted: () => Promise<void>
@@ -111,6 +112,7 @@ export default function SetupPage({ onCompleted }: SetupPageProps) {
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [serverError, setServerError] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [showRestore, setShowRestore] = useState(false)
 
   const setField = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     setForm((current) => ({ ...current, [key]: value }))
@@ -201,22 +203,32 @@ export default function SetupPage({ onCompleted }: SetupPageProps) {
           <BrandMark size={40} />
           <span className="auth-wordmark">Pharmacy POC</span>
         </div>
-        <div className="setup-aside-body">
-          <div className="eyebrow eyebrow-light">First-run setup</div>
-          <h1>Let’s get your workspace ready.</h1>
-          <p>It takes about two minutes. Everything you enter is stored locally on this PC and can be changed later in Settings.</p>
-        </div>
-        <ol className="setup-steps" aria-label="Setup progress">
-          {STEPS.map((item, index) => (
-            <li key={item.label} className={`setup-step ${index === step ? 'setup-step-active' : ''} ${index < step ? 'setup-step-done' : ''}`}>
-              <span className="setup-step-num">{index < step ? <Icon name="check" size={15} /> : index + 1}</span>
-              <div>
-                <strong>{item.label}</strong>
-                <span>{item.hint}</span>
-              </div>
-            </li>
-          ))}
-        </ol>
+        {showRestore ? (
+          <div className="setup-aside-body">
+            <div className="eyebrow eyebrow-light">Restore from backup</div>
+            <h1>Bring your pharmacy data back.</h1>
+            <p>Verify the encrypted backup from your other PC, then restart to apply it. Accounts, invoices, stock, ledger balances and protected Rx attachments come back together.</p>
+          </div>
+        ) : (
+          <>
+            <div className="setup-aside-body">
+              <div className="eyebrow eyebrow-light">First-run setup</div>
+              <h1>Let’s get your workspace ready.</h1>
+              <p>It takes about two minutes. Everything you enter is stored locally on this PC and can be changed later in Settings.</p>
+            </div>
+            <ol className="setup-steps" aria-label="Setup progress">
+              {STEPS.map((item, index) => (
+                <li key={item.label} className={`setup-step ${index === step ? 'setup-step-active' : ''} ${index < step ? 'setup-step-done' : ''}`}>
+                  <span className="setup-step-num">{index < step ? <Icon name="check" size={15} /> : index + 1}</span>
+                  <div>
+                    <strong>{item.label}</strong>
+                    <span>{item.hint}</span>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </>
+        )}
         <div className="setup-aside-foot">
           <Icon name="shield" size={16} />
           <span>Offline setup · Local accounts · No remote sign-in</span>
@@ -226,6 +238,19 @@ export default function SetupPage({ onCompleted }: SetupPageProps) {
 
       <main className="setup-main">
         <div className="setup-card">
+          {showRestore ? (
+            <>
+              <div className="setup-progress">
+                <span>Restore from backup</span>
+                <div className="progress-track" aria-hidden="true">
+                  <span style={{ width: '100%' }} />
+                </div>
+              </div>
+              <h2>Restore from an encrypted backup</h2>
+              <FreshRestorePanel onCancel={() => setShowRestore(false)} />
+            </>
+          ) : (
+            <>
           <div className="setup-progress">
             <span>
               Step {step + 1} of {STEPS.length}
@@ -247,6 +272,14 @@ export default function SetupPage({ onCompleted }: SetupPageProps) {
               {serverError}
             </Alert>
           )}
+
+          <div className="setup-restore-entry" data-testid="setup-restore-entry">
+            <Icon name="shield" size={16} />
+            <span>Already have an encrypted backup from another PC?</span>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowRestore(true)}>
+              Restore from a backup instead
+            </button>
+          </div>
 
           <form onSubmit={submit} noValidate>
             {step === 0 && (
@@ -352,6 +385,8 @@ export default function SetupPage({ onCompleted }: SetupPageProps) {
               </button>
             </div>
           </form>
+            </>
+          )}
         </div>
       </main>
     </div>

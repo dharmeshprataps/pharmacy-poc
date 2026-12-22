@@ -204,6 +204,23 @@ export const MODULES: ModuleDefinition[] = [
     ],
   },
   {
+    path: '/imports',
+    navLabel: 'Opening import',
+    title: 'Opening import',
+    kicker: 'ON-02 · MD-01 · MD-03 · INV-01 · PUR-01',
+    icon: 'imports',
+    permissions: ['purchase.import'],
+    implemented: true,
+    summary: 'Bring the opening catalogue, suppliers, customers, lots and dues in from local templates with row-level preview, source-ID mapping and one owner-approved atomic posting.',
+    requirements: ['ON-02', 'MD-01', 'MD-03', 'INV-01', 'PUR-01'],
+    capabilities: [
+      'Downloadable local CSV/XLSX templates for products, suppliers, customers, opening lots and opening balances',
+      'Staging batch with row-level validity, duplicate, unmatched and ambiguous reasons before anything posts',
+      'Map source IDs to existing internal SKUs, suppliers and customers without overwriting masters',
+      'Owner-only, idempotent approval posting traceable opening movements and dated opening ledger references exactly once',
+    ],
+  },
+  {
     path: '/closing',
     navLabel: 'Daily close',
     title: 'Daily close',
@@ -257,7 +274,7 @@ export function canAccess(permissions: string[], required?: string[]): boolean {
 export function visibleNav(permissions: string[]): NavSection[] {
   const sections: Array<{ label: string; paths: string[] }> = [
     { label: 'Workspace', paths: ['/', '/billing', '/invoices'] },
-    { label: 'Stock', paths: ['/catalogue', '/inventory', '/receiving', '/scanner'] },
+    { label: 'Stock', paths: ['/catalogue', '/inventory', '/receiving', '/imports', '/scanner'] },
     { label: 'Operations', paths: ['/reorder', '/expiry', '/customers', '/prescriptions', '/suppliers'] },
     { label: 'Finance', paths: ['/closing', '/reports'] },
     { label: 'Administration', paths: ['/settings'] },

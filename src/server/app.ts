@@ -6,12 +6,14 @@ import { AppError } from '../shared/errors'
 import { requireCsrf } from './auth'
 import { authRouter } from './routes/auth'
 import { platformRouter } from './routes/platform'
+import { backupRouter } from './routes/backup'
 import { inventoryRouter } from './routes/inventory'
 import { catalogRouter } from './routes/catalog'
 import { reorderRouter } from './routes/reorder'
 import { expiryRouter } from './routes/expiry'
 import { claimsRouter } from './routes/claims'
 import { customersRouter } from './routes/customers'
+import { importsRouter } from './routes/imports'
 import { ocrRouter } from './routes/ocr'
 import { purchasingRouter } from './routes/purchasing'
 import { salesRouter } from './routes/sales'
@@ -30,6 +32,8 @@ export interface AppOptions {
   listenPort?: number
   /** Injectable network interface listing for tests; defaults to os.networkInterfaces(). */
   networkInterfaces?: () => NodeJS.Dict<import('node:os').NetworkInterfaceInfo[]>
+  /** Injectable free-space probe for deterministic backup/restore disk-precheck tests. */
+  backupFreeBytes?: (dir: string) => number | null
 }
 
 const CSRF_EXEMPT_PREFIXES = ['/api/health', '/api/setup', '/api/auth/login', '/api/auth/unlock', '/api/devices/pair']
@@ -72,6 +76,7 @@ export function createApp(options: AppOptions): express.Express {
     requireCsrf(req, res, next)
   })
   app.use('/api', platformRouter())
+  app.use('/api', backupRouter({ db, dataDir, now, freeBytes: options.backupFreeBytes }))
   // purchasing + OCR are mounted before inventory/catalog/reorder/...: those
   // routers apply a blanket `router.use(requireAuth)`, while /api/devices/pair
   // is public and /api/ocr/scans authenticates a device Bearer token (no
@@ -95,6 +100,7 @@ export function createApp(options: AppOptions): express.Express {
   app.use('/api', expiryRouter())
   app.use('/api', claimsRouter())
   app.use('/api', customersRouter())
+  app.use('/api', importsRouter())
   app.use('/api', salesRouter())
   app.use('/api', prescriptionsRouter())
   app.use('/api', financeRouter())

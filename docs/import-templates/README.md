@@ -1,3 +1,16 @@
+# Import templates
+
+This folder holds the local, synthetic templates for both importers:
+
+- **Opening import (ON-02):** product variants, suppliers, customers, opening
+  lots and opening balances — see [opening-import.md](./opening-import.md) and
+  the `opening-import-*.csv` files. The API also generates CSV/XLSX live from
+  the template definitions.
+- **Purchase invoice import (PUR-03):** supplier bill rows — documented below
+  and in [purchase-import-template.csv](./purchase-import-template.csv).
+
+---
+
 # Purchase import templates (PUR-03)
 
 Synthetic CSV/XLSX supplier-bill templates for the offline importer. The

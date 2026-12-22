@@ -1,0 +1,3 @@
+Source ID,Party Type,Party Source ID,Opening Balance,As Of Date,Reference,Notes
+BAL-OPEN-1,supplier,SUP-OPEN-1,12500.00,2026-12-22,OPEN-2026-SUP-01,Opening payable per synthetic supplier statement
+BAL-OPEN-2,customer,CUST-OPEN-1,2400.00,2026-12-22,OPEN-2026-CUST-01,Opening receivable per synthetic customer ledger

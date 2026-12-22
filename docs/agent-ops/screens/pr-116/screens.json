@@ -1,0 +1,94 @@
+{
+  "screens": [
+    {
+      "id": "opening-import-templates-1366",
+      "title": "Opening import — local templates for products, suppliers, customers, opening lots and balances, with stage-file controls",
+      "route": "/imports",
+      "viewport": "1366x768",
+      "image": "opening-import-templates-1366.png",
+      "capturedAt": "2026-12-22T21:25:05.254Z",
+      "evidence": "node scripts/capture-ui-opening-import.mjs --base-url http://127.0.0.1:4551 --out docs/agent-ops/screens/pr-116",
+      "notes": "Synthetic demo seed data + committed synthetic opening-import CSV fixtures only; local SQLite; no remote assets. Fresh seeded demo store as owner. The five templates are generated locally by GET /api/imports/templates (CSV and XLSX links, column/unit notes in the expandable list); no external requests. Step 2 lets staff pick one or more downloaded CSV/XLSX files. No batch exists yet; the history panel shows the honest empty state. This is the real /imports screen after sign-in."
+    },
+    {
+      "id": "opening-import-preview-blocked-lots-1366",
+      "title": "Opening import — blocked preview: ambiguous pack, malformed expiry, unknown supplier and unmatched product are row-level reasons; Approve is disabled",
+      "route": "/imports",
+      "viewport": "1366x768",
+      "image": "opening-import-preview-blocked-lots-1366.png",
+      "capturedAt": "2026-12-22T21:25:06.819Z",
+      "evidence": "node scripts/capture-ui-opening-import.mjs --base-url http://127.0.0.1:4551 --out docs/agent-ops/screens/pr-116",
+      "notes": "Synthetic demo seed data + committed synthetic opening-import CSV fixtures only; local SQLite; no remote assets. Staged through the screen with the committed tests/fixtures/opening-import/blocked-*.csv files. Preview is a rolled-back dry-run: 11 rows (3 valid, 1 duplicate, 5 error, 2 unmatched) and 8 blocking; nothing has posted. The Opening lots table shows AMBIGUOUS_PACK for a blank Unit on a product with tablet/pack choices, INVALID_EXPIRY for 32/13/2027, UNKNOWN_SUPPLIER for SUP-MISSING, UNMATCHED_PRODUCT for NO-SUCH-REF, and the one valid ERR-LOT-GOOD row. The owner Approve button is disabled while rows are blocking; the stock clerk/owner mapping selects are offered for unmatched references."
+    },
+    {
+      "id": "opening-import-preview-blocked-balances-1366",
+      "title": "Opening import — blocked preview: opening balances show unmatched party and zero balance reasons before any ledger posting",
+      "route": "/imports",
+      "viewport": "1366x768",
+      "image": "opening-import-preview-blocked-balances-1366.png",
+      "capturedAt": "2026-12-22T21:25:07.582Z",
+      "evidence": "node scripts/capture-ui-opening-import.mjs --base-url http://127.0.0.1:4551 --out docs/agent-ops/screens/pr-116",
+      "notes": "Synthetic demo seed data + committed synthetic opening-import CSV fixtures only; local SQLite; no remote assets. Same blocked fixture batch (blocked-balances.csv). ERR-BAL-1 is a valid ₹150 supplier opening payable; ERR-BAL-2 is UNMATCHED_PARTY for SUP-NOT-THERE; ERR-BAL-3 is ZERO_BALANCE. Preview still shows zero ledger entries; nothing posts while blocked. Approve remains disabled and the reconciliation panel reports what would be posted only for valid rows."
+    },
+    {
+      "id": "opening-import-mapping-product-1366",
+      "title": "Opening import — duplicate SKU is never silently merged: the row carries the SKU_EXISTS reason and a one-click “Map to Demo Para 500” action",
+      "route": "/imports",
+      "viewport": "1366x768",
+      "image": "opening-import-mapping-product-1366.png",
+      "capturedAt": "2026-12-22T21:25:09.117Z",
+      "evidence": "node scripts/capture-ui-opening-import.mjs --base-url http://127.0.0.1:4551 --out docs/agent-ops/screens/pr-116",
+      "notes": "Synthetic demo seed data + committed synthetic opening-import CSV fixtures only; local SQLite; no remote assets. Second batch staged through the screen with mapping-*.csv fixtures. A products row whose SKU already exists (DEMO-PARA-500) is shown as Duplicate / SKU_EXISTS with the existing target suggested, not merged or overwritten. Nothing has posted. The mapping action below will reuse the existing Demo Para 500 product (keeping its name, rack and stock) and then resolve the Opening lot against it."
+    },
+    {
+      "id": "opening-import-mapping-parties-1366",
+      "title": "Opening import — source-ID mapping selects for an unmatched product/supplier reference before approval",
+      "route": "/imports",
+      "viewport": "1366x768",
+      "image": "opening-import-mapping-parties-1366.png",
+      "capturedAt": "2026-12-22T21:25:09.867Z",
+      "evidence": "node scripts/capture-ui-opening-import.mjs --base-url http://127.0.0.1:4551 --out docs/agent-ops/screens/pr-116",
+      "notes": "Synthetic demo seed data + committed synthetic opening-import CSV fixtures only; local SQLite; no remote assets. Before mapping, the Opening lot with Product Source ID ERP-PARA-500 is UNMATCHED_PRODUCT and the supplier reference ERP-SUP-01 is not yet mapped. The row-level mapping control lists real existing store products/suppliers from the local API; preview is still blocked and nothing has posted."
+    },
+    {
+      "id": "opening-import-ready-1366",
+      "title": "Opening import — after mapping: all rows valid/reused, approval gate Ready, reconciliation shows the exact opening stock and dues to post",
+      "route": "/imports",
+      "viewport": "1366x768",
+      "image": "opening-import-ready-1366.png",
+      "capturedAt": "2026-12-22T21:25:11.481Z",
+      "evidence": "node scripts/capture-ui-opening-import.mjs --base-url http://127.0.0.1:4551 --out docs/agent-ops/screens/pr-116",
+      "notes": "Synthetic demo seed data + committed synthetic opening-import CSV fixtures only; local SQLite; no remote assets. After the real UI mapping actions (Map to Demo Para 500 → supplier select Demo Distributors — SUP-01 → customer select Demo Customer — 9000000101), preview recomputed: 1 mapped/reused row + 3 valid rows, 0 blocking, 0 duplicate approved batch, Approve enabled for the owner. Reconciliation shows 1 opening lot × 30 base units (3 packs × 10) valued ₹150.00 and 2 opening dues entries (₹500 supplier payable, ₹100 customer advance) — none posted yet (batch still Staged · preview only)."
+    },
+    {
+      "id": "opening-import-ready-1024",
+      "title": "Opening import — 1024×768: ready preview, reconciliation and owner approval remain visible and usable without horizontal overflow",
+      "route": "/imports",
+      "viewport": "1024x768",
+      "image": "opening-import-ready-1024.png",
+      "capturedAt": "2026-12-22T21:25:13.340Z",
+      "evidence": "node scripts/capture-ui-opening-import.mjs --base-url http://127.0.0.1:4551 --out docs/agent-ops/screens/pr-116",
+      "notes": "Synthetic demo seed data + committed synthetic opening-import CSV fixtures only; local SQLite; no remote assets. Same ready mapped batch opened at 1024×768 in a new session; the most recent batch auto-opens. Header, approval gate, reconciliation cards and the Approve button remain visible; layout reflows to one/two columns with no horizontal page overflow."
+    },
+    {
+      "id": "opening-import-approved-1366",
+      "title": "Opening import — approved once: posting success, exact reconciliation and immutable batch (re-upload blocked, replay idempotent)",
+      "route": "/imports",
+      "viewport": "1366x768",
+      "image": "opening-import-approved-1366.png",
+      "capturedAt": "2026-12-22T21:25:15.316Z",
+      "evidence": "node scripts/capture-ui-opening-import.mjs --base-url http://127.0.0.1:4551 --out docs/agent-ops/screens/pr-116",
+      "notes": "Synthetic demo seed data + committed synthetic opening-import CSV fixtures only; local SQLite; no remote assets. Owner clicked Approve opening import on the mapped batch; the real POST returned 200 once (idempotency key generated by the screen). Success banner confirms one transaction and immutability; the batch is Approved with approval audit reference. Reconciliation matches the ready preview: 1 opening lot / 30 base units / ₹150.00 valuation and 2 opening ledger entries (₹500 supplier payable, ₹100 customer advance). The opening movement is type opening with source_id = this batch; no cash/payment row is created. Approve/Cancel are gone; re-uploading the same files is blocked as a duplicate."
+    },
+    {
+      "id": "opening-import-history-1366",
+      "title": "Opening import — history keeps the blocked staged batch as preview-only evidence alongside the approved batch result",
+      "route": "/imports",
+      "viewport": "1366x768",
+      "image": "opening-import-history-1366.png",
+      "capturedAt": "2026-12-22T21:25:16.090Z",
+      "evidence": "node scripts/capture-ui-opening-import.mjs --base-url http://127.0.0.1:4551 --out docs/agent-ops/screens/pr-116",
+      "notes": "Synthetic demo seed data + committed synthetic opening-import CSV fixtures only; local SQLite; no remote assets. Recent opening import batches after the captures: the earlier blocked fixture batch remains Staged · preview only (never posted), and the mapped batch is Approved with its stored opening result (30 base units · ₹500 supplier payable; ₹100 customer advance). Opening a staged batch recomputes its preview; an approved batch shows the immutable stored result. History is store-scoped and lists real API data only."
+    }
+  ]
+}
