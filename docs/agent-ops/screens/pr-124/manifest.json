@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "pr": 124,
-  "head": "777dff9b2c7d5ff8db9f9364127cfa0accf8fa2f",
-  "generatedAt": "2026-12-22T22:51:27.555Z",
+  "head": "97a17b631735add23055000a3ba6fddd1cd2a4e5",
+  "generatedAt": "2026-12-22T22:53:36.096Z",
   "generator": "scripts/agent-screens.mjs manifest",
   "screens": [
     {
@@ -11,10 +11,10 @@
       "route": "/settings",
       "viewport": "1366x768",
       "image": "external-services-empty-1366.png",
-      "capturedAt": "2026-12-22T22:50:54.372Z",
+      "capturedAt": "2026-12-22T22:53:28.535Z",
       "evidence": "node scripts/capture-ui-external-outbox.mjs --base-url http://127.0.0.1:4561 --out docs/agent-ops/screens/pr-124 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server with the default unconfigured external gateway, built at the capture head)",
       "notes": "Fresh synthetic demo store, owner. Default gateway is `unconfigured`, so all four capabilities are honestly Unavailable with reason provider_not_configured and each shows its manual fallback; the retry/timeout policy strip and the six state definitions are visible. No outbox operation exists yet: the empty table explains that a pending UPI/card tender or a placed purchase order creates one. No provider is called and nothing is claimed as sent.",
-      "sha256": "46ab1cf8d252ecca262afab67229045db90e92c1681d5ec73b2af2fdfb0ef4ff"
+      "sha256": "5ed0d8ff1da8429ba16f726bfdfc5cb7e816cd68d1bddc651c91e75b29facc01"
     },
     {
       "id": "external-services-owner-1366",
@@ -22,10 +22,10 @@
       "route": "/settings",
       "viewport": "1366x768",
       "image": "external-services-owner-1366.png",
-      "capturedAt": "2026-12-22T22:50:55.739Z",
+      "capturedAt": "2026-12-22T22:53:29.862Z",
       "evidence": "node scripts/capture-ui-external-outbox.mjs --base-url http://127.0.0.1:4561 --out docs/agent-ops/screens/pr-124 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server with the default unconfigured external gateway, built at the capture head)",
       "notes": "Owner after real API activity on the seeded store: one pending-UPI verification, one failed card verification, one phone-confirmed supplier order and one outbound message. All four capabilities remain Unavailable (provider_not_configured) with their manual fallback text; the policy strip shows 3 attempts/run, 30 s → 60 s backoff (cap 15 min), 2 s provider timeout and batch 25. Counts update from the live outbox: confirmation and failure are shown separately; nothing claims a provider acknowledgement.",
-      "sha256": "78b4f594446d44285936184c91b637bbfa6a57e197c854362d3a71ffb12bfd39"
+      "sha256": "5ea061abb35293eb165835f88e7e38eabb3b02d81c77fa9c9713105d813d1fcb"
     },
     {
       "id": "external-services-outbox-1366",
@@ -33,10 +33,10 @@
       "route": "/settings",
       "viewport": "1366x768",
       "image": "external-services-outbox-1366.png",
-      "capturedAt": "2026-12-22T22:50:56.642Z",
+      "capturedAt": "2026-12-22T22:53:30.757Z",
       "evidence": "node scripts/capture-ui-external-outbox.mjs --base-url http://127.0.0.1:4561 --out docs/agent-ops/screens/pr-124 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server with the default unconfigured external gateway, built at the capture head)",
       "notes": "The outbox table shows the real rows created by the flows: Digital payment verification for UPI-SCREEN-1 (Unavailable after dispatch; 0/3 attempts; CAPABILITY_UNAVAILABLE), supplier order for the placed PO (Confirmed, phone reference PHONE-ORDER-77, provider manual), card verification for CARD-SCREEN-1 (Failed, TENDER_FAILED after the tender was failed at the counter) and the outbound message (Unavailable). Each row carries its idempotency key, attempt counter/next attempt where relevant, acknowledgement/source and manual workflow actions. No duplicate sale, tender, purchase order or message record exists; expected cash is unchanged by digital tenders.",
-      "sha256": "414495ffa7da1064de76990c2d4043be0f57267bffd6eb967e0e627773e340cc"
+      "sha256": "a4a6e5e0f11a6996b3c7187cacf9c3cca730d9d0d18aff5ba8e9f7482a69a880"
     },
     {
       "id": "external-services-confirm-form-1366",
@@ -44,10 +44,10 @@
       "route": "/settings",
       "viewport": "1366x768",
       "image": "external-services-confirm-form-1366.png",
-      "capturedAt": "2026-12-22T22:50:57.584Z",
+      "capturedAt": "2026-12-22T22:53:31.713Z",
       "evidence": "node scripts/capture-ui-external-outbox.mjs --base-url http://127.0.0.1:4561 --out docs/agent-ops/screens/pr-124 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server with the default unconfigured external gateway, built at the capture head)",
       "notes": "The owner opened Confirm… on the unavailable pending-UPI verification. The inline form asks for an external reference the operator verified in the bank/UPI app (optional free text) and explains that recording it confirms the pending tender through the normal tender workflow. Nothing was submitted in this capture, so the row is still Unavailable. This is the local manual workflow: it never calls a provider and never creates a second payment or cash movement.",
-      "sha256": "116d06243ab4ff31e0fee2236a1878021d301f809d2e5db95d0dd7e8db01b8c1"
+      "sha256": "afe3bb6cf37785a6b431bd97da3bd2ddf971ea8f572209d605cfa85117f917cd"
     },
     {
       "id": "external-services-outbox-1024",
@@ -55,10 +55,10 @@
       "route": "/settings",
       "viewport": "1024x768",
       "image": "external-services-outbox-1024.png",
-      "capturedAt": "2026-12-22T22:50:58.908Z",
+      "capturedAt": "2026-12-22T22:53:33.053Z",
       "evidence": "node scripts/capture-ui-external-outbox.mjs --base-url http://127.0.0.1:4561 --out docs/agent-ops/screens/pr-124 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server with the default unconfigured external gateway, built at the capture head)",
       "notes": "Same owner session and outbox state at 1024×768 (the supported minimum display). The capability cards stack to one column and the outbox table keeps its actions inside the available width; no page-level horizontal scroll is introduced by the new panel.",
-      "sha256": "0bc5e1332ea16e44fc0caa4fe18736567f92c23b1b30f4168ff3e37ad6cefe61"
+      "sha256": "d7731641ad3c76074c5335798ad16e0afff9171464fc015dc96d6a9d25744a1a"
     },
     {
       "id": "external-services-cashier-1366",
@@ -66,10 +66,10 @@
       "route": "/settings",
       "viewport": "1366x768",
       "image": "external-services-cashier-1366.png",
-      "capturedAt": "2026-12-22T22:51:00.384Z",
+      "capturedAt": "2026-12-22T22:53:34.515Z",
       "evidence": "node scripts/capture-ui-external-outbox.mjs --base-url http://127.0.0.1:4561 --out docs/agent-ops/screens/pr-124 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server with the default unconfigured external gateway, built at the capture head)",
       "notes": "Cashier (payment.manage, report.dashboard; no outbox.manage): the External services tab is visible for reconciliation. The pending-UPI verification row offers Retry/Confirm/Cancel because digital-payment verification is counter/finance work. The supplier-order and outbound-message rows show “Owner / payment role only” with no action buttons. Attempt due now is available and only processes the actor’s permitted kinds (the API enforces this). The page shows the honest provider-not-configured state; no fake acknowledgement or cash movement exists.",
-      "sha256": "63b09b7b7174f93145bf5864cca0e308eeade27961ecf5244aecfd362cd87791"
+      "sha256": "ef7b6155e4a8eb1d2546aef56ca5a4e76872b90d373fcf5dc4cd79de3716bc7c"
     },
     {
       "id": "external-services-readonly-1366",
@@ -77,10 +77,10 @@
       "route": "/settings",
       "viewport": "1366x768",
       "image": "external-services-readonly-1366.png",
-      "capturedAt": "2026-12-22T22:51:01.861Z",
+      "capturedAt": "2026-12-22T22:53:36.015Z",
       "evidence": "node scripts/capture-ui-external-outbox.mjs --base-url http://127.0.0.1:4561 --out docs/agent-ops/screens/pr-124 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server with the default unconfigured external gateway, built at the capture head)",
       "notes": "Pharmacist (report.dashboard only; no payment.manage or outbox.manage): the panel is read-only. The info alert states that the owner or a payment.manage role handles manual fallback; no Retry/Confirm/Cancel buttons or Attempt due now button are rendered. Capability cards and outbox rows still show the real unavailable/confirmed/failed state.",
-      "sha256": "5df562183c09b44e401a53b31705a70bbd27bd611aeafcbd36d761406e4ef58a"
+      "sha256": "8fe57ea2a26a3d1c0cb5cf81043078a463fc76f8c32881161805d48ec2e87ca1"
     }
   ]
 }
