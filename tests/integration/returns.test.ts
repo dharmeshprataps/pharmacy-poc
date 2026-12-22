@@ -400,7 +400,7 @@ describe('POS-09 discounted / mixed-tax original lines reverse exactly and link 
 })
 
 describe('POS-10 returned-medicine disposition', () => {
-  it('quarantines returned stock, lets only a pharmacist/owner move it and rejects double/unauthorized dispositions', async () => {
+  it('quarantines returned stock, lets only a pharmacist move it (owner alone is denied) and rejects double/unauthorized dispositions', async () => {
     const h = harness()
     const s = await sessions(h, ['accountant', 'cashier', 'owner', 'pharmacist', 'stock'])
     const fefo = createTestProduct(h.db, {
@@ -460,8 +460,8 @@ describe('POS-10 returned-medicine disposition', () => {
     const cashBefore = count(h.db, 'SELECT COUNT(*) FROM cash_movements')
     const ledgerBefore = count(h.db, 'SELECT COUNT(*) FROM ledger_entries')
 
-    // Unauthorized users cannot dispose (cashier lacks return.disposition, stock clerk too).
-    for (const session of [s.cashier, s.stock, s.accountant]) {
+    // Unauthorized users cannot dispose: cashier, stock clerk, accountant and an owner without the pharmacist role all lack return.disposition.
+    for (const session of [s.cashier, s.stock, s.accountant, s.owner]) {
       const denied = await request(h.app)
         .post(`/api/sales/${saleId}/returns/${ret1Id}/dispositions`)
         .set(authHeaders(session))
@@ -507,13 +507,13 @@ describe('POS-10 returned-medicine disposition', () => {
     expect(stateQty(h.db, lotA, 'saleable')).toBe(2)
     expect(stateQty(h.db, lotA, 'quarantined')).toBe(0)
 
-    // Disposed: lot B's 1 returned unit from return 1 moves quarantined → disposed (via /returns/:id/dispositions).
+    // Disposed: lot B's 1 returned unit from return 1 moves quarantined → disposed by the pharmacist.
     const disposed = await request(h.app)
       .post(`/api/returns/${ret1Id}/dispositions`)
-      .set(authHeaders(s.owner))
+      .set(authHeaders(s.pharmacist))
       .send({ returnLotId: returnLotB1, decision: 'disposed', reason: 'Damaged packaging — destroy' })
     expect(disposed.status).toBe(200)
-    expect(disposed.body.lines[0].lots[1]).toMatchObject({ disposition: 'disposed', disposition_by: userId(h.db, 'owner') })
+    expect(disposed.body.lines[0].lots[1]).toMatchObject({ disposition: 'disposed', disposition_by: userId(h.db, 'pharmacist') })
     expect(stateQty(h.db, lotB, 'quarantined')).toBe(2)
     expect(stateQty(h.db, lotB, 'disposed')).toBe(1)
     expect(stateQty(h.db, lotB, 'saleable')).toBe(7)
