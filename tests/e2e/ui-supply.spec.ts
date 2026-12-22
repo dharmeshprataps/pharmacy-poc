@@ -316,7 +316,16 @@ test.describe('UI supply — receiving + scanner', () => {
 
     // The web screen never pretends to capture; the empty state explains the separate Android app.
     await expect(page.getByText('Capture happens in the separate Android app')).toBeVisible()
-    await expect(page.getByText('No scan packages have arrived yet.')).toBeVisible()
+    // The shared e2e DB may already hold scans from an earlier spec (e.g. the PUR-08
+    // desktop-fallback journey runs alphabetically before this file), so only assert
+    // the zero-scan empty state when the list is genuinely empty instead of assuming a
+    // globally empty DB. The rest of this test filters rows by its own unique scan IDs.
+    await page.locator('.supply-empty, .supply-scan-table').first().waitFor()
+    if ((await page.locator('.supply-scan-table tbody tr').count()) === 0) {
+      await expect(page.getByText('No scan packages have arrived yet.')).toBeVisible()
+    } else {
+      await expect(page.locator('.supply-scan-table tbody tr').first()).toBeVisible()
+    }
 
     // --- pairing code -> pair through the public device endpoint -> device listed ---
     await page.getByRole('tab', { name: /Devices & pairing/ }).click()
