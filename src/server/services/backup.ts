@@ -1782,8 +1782,17 @@ interface PreflightInternalOptions {
   freeBytes?: (dir: string) => number | null
 }
 
+function pendingRestoreConflict(dataDir: string): AppError {
+  const pending = getPendingRestoreInfo(dataDir)
+  return new AppError(409, 'RESTORE_PENDING', 'A verified restore is already staged and will be applied when the app restarts.', {
+    hint: 'Restart the app to apply the staged restore (or, on a configured installation, cancel it from Settings → Backup & restore) before verifying another archive.',
+    ...(pending?.restoreId ? { details: { restoreId: pending.restoreId } } : {}),
+  })
+}
+
 function preflightRestoreInternal(options: PreflightInternalOptions): { summary: RestorePreflightSummary; token: string } {
   assertPassphrase(options.passphrase)
+  if (getPendingRestoreInfo(options.dataDir)) throw pendingRestoreConflict(options.dataDir)
   cleanupRestoreRequests(options.dataDir, options.now)
   const inspected = inspectArchiveFile(options.archivePath, options.passphrase, { dataDir: options.dataDir, freeBytes: options.freeBytes })
   const expiresAt = new Date(options.now.getTime() + RESTORE_REQUEST_TTL_MS).toISOString()
@@ -2076,6 +2085,7 @@ function activateRestoreInternal(options: ActivateInternalOptions): RestoreActiv
     throw badRequest('RESTORE_CONFIRMATION_REQUIRED', `Restoring replaces all current data. Type ${RESTORE_CONFIRMATION_PHRASE} to confirm the restore.`)
   }
   assertPassphrase(options.passphrase)
+  if (getPendingRestoreInfo(dataDir)) throw pendingRestoreConflict(dataDir)
   const req = readRestoreRequest(dataDir, options.preflightToken)
   if (Date.parse(req.expiresAt) <= now.getTime()) {
     throw new AppError(400, 'RESTORE_PREFLIGHT_EXPIRED', 'The restore verification has expired. Verify the archive again.')

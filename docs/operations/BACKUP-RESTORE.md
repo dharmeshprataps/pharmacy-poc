@@ -146,6 +146,15 @@ Restore can be cancelled before restart from Settings → Backup & restore
 (`POST /api/restore/cancel`): the marker and staging folder are removed, the existing data
 is unchanged, and the safety backup remains on disk.
 
+While a restore is pending for the next restart: the scheduler refuses to take new
+backups, new restore preflights are rejected with `409 RESTORE_PENDING` (verify the archive
+again only after a restart or a cancel), and a fresh installation cannot create a workspace
+(`POST /api/setup` → `409 RESTORE_PENDING`) so a newly created store can never be silently
+replaced by the staged backup. **Restart promptly after staging:** data entered after
+activation is not part of the pre-restore safety backup (which was taken at activation) and
+will be replaced when the restore is applied. Do not move or rename the data directory
+between activation and restart — the pending marker stores the database file path.
+
 After a restore, sign in with the accounts that were in the backup. On a new PC, set the
 backup passphrase again before enabling scheduled backups.
 

@@ -230,8 +230,16 @@ describe('SYS-14 consistent encrypted backup → guided restore on a fresh insta
     expect(activated.body.guidance.join(' ')).toMatch(/restart/i)
     expect(existsSync(join(freshDir, RESTORE_PENDING_FILE))).toBe(true)
     expect(getPendingRestoreInfo(freshDir)?.store?.name).toBe('Backup Restore Chemist (Synthetic)')
-    // Before the restart the fresh installation is still unconfigured.
+    // Before the restart the fresh installation is still unconfigured. A
+    // staged restore blocks creating a workspace or starting another restore
+    // (the staged backup would otherwise silently replace the new workspace).
     expect((await request(fresh.app).get('/api/setup/status')).body.needsSetup).toBe(true)
+    const blockedSetup = await request(fresh.app).post('/api/setup').send({})
+    expect(blockedSetup.status).toBe(409)
+    expect(blockedSetup.body.error.code).toBe('RESTORE_PENDING')
+    const blockedPreflight = await request(fresh.app).post('/api/setup/restore/preflight').send({ archivePath: created.body.archivePath, passphrase: PASS })
+    expect(blockedPreflight.status).toBe(409)
+    expect(blockedPreflight.body.error.code).toBe('RESTORE_PENDING')
     fresh.close({ keepData: true })
 
     // ---- "Restart": apply the staged restore before opening the DB ----------
