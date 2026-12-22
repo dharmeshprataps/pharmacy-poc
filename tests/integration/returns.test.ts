@@ -396,19 +396,19 @@ describe('POS-09 round-off reversal on returns (FIN-04 reconciliation)', () => {
 
     // Reconciliation over the sale: line totals 897 + round-off 3 = refund 900 = sale total; tax value 801 + 96 = 897.
     const agg = h.db
-      .prepare('SELECT SUM(refund_total_paise) AS refund, SUM(taxable_reversed_paise) AS taxable, SUM(tax_reversed_paise) AS tax, SUM(roundoff_reversed_paise) AS roundoff FROM sale_returns WHERE sale_id = ?')
+      .prepare('SELECT SUM(refund_total_paise) AS refund, SUM(taxable_reversed_paise) AS taxable, SUM(tax_reversed_paise) AS tax FROM sale_returns WHERE sale_id = ?')
       .get(saleId) as Record<string, number>
     expect(Number(agg.refund)).toBe(900)
     expect(Number(agg.taxable)).toBe(801)
     expect(Number(agg.tax)).toBe(96)
-    expect(Number(agg.roundoff)).toBe(3)
     const lineAgg = h.db
       .prepare('SELECT SUM(total_reversed_paise) AS total, SUM(taxable_reversed_paise) AS taxable, SUM(cgst_reversed_paise + sgst_reversed_paise + igst_reversed_paise) AS tax FROM sale_return_lines WHERE sale_id = ?')
       .get(saleId) as Record<string, number>
     expect(Number(lineAgg.total)).toBe(897)
     expect(Number(lineAgg.taxable)).toBe(801)
     expect(Number(lineAgg.tax)).toBe(96)
-    expect(Number(lineAgg.total) + Number(agg.roundoff)).toBe(Number(agg.refund))
+    // Finance #93 derives round-off reversal as refund_total − SUM(line totals): 900 − 897 = 3.
+    expect(Number(agg.refund) - Number(lineAgg.total)).toBe(3)
     // Cash refunds are 300 + 600 = 900 and never land on a NULL shift.
     expect(count(h.db, "SELECT COUNT(*) FROM cash_movements WHERE type = 'sale_refund' AND shift_id IS NULL")).toBe(0)
     expect(count(h.db, "SELECT COALESCE(SUM(amount_paise),0) FROM cash_movements WHERE type = 'sale_refund'")).toBe(-900)
