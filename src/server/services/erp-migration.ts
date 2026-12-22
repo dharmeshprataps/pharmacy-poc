@@ -17,6 +17,7 @@
  * Preview/dry-run is ON-02's rolled-back preview: no product, stock, ledger,
  * audit or applied key is persisted until the owner approves the cutover.
  */
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import type { Db } from '../db'
 import { fromJson, newId, pagination, sha256Hex, stableStringify, toJson, withImmediate } from '../db'
 import type { ServiceContext } from '../context'
@@ -42,7 +43,7 @@ import {
   type Reconciliation,
   type RowIssue,
 } from './imports'
-import { createManualBackup } from './backup'
+import { computeAggregates, countAllTables, createManualBackup } from './backup'
 
 // ---------------------------------------------------------------------------
 // Presets and field metadata (synthetic examples only — no vendor credentials)
@@ -289,6 +290,10 @@ export interface PreMigrationBackupSnapshot {
   verifiedAt: string | null
   createdAt: string
   createdBy: string
+  /** Hash of migration inputs at backup time (source fingerprint, mapping, as-of, expected totals, resolutions). */
+  stateFingerprint?: string
+  /** Hash of business row counts + reconciliation aggregates at backup time (excludes control/audit/migration tables). */
+  dataStamp?: string
 }
 
 export interface MigrationView {
@@ -492,10 +497,19 @@ function validateExplicitColumnMap(dataset: ImportDataset, explicit: Record<stri
   if (!explicit) return out
   if (typeof explicit !== 'object' || Array.isArray(explicit)) throw badRequest('INVALID_COLUMN_MAPPING', 'columnMap must be an object of canonical field → source header label')
   const known = new Set(IMPORT_TEMPLATES[dataset].columns.map((c) => c.key))
+  const seenHeaders = new Map<string, string>()
   for (const [key, value] of Object.entries(explicit)) {
-    if (!known.has(key)) throw badRequest('INVALID_COLUMN_MAPPING', `Unknown ${dataset} field "${key}" in column mapping`, { dataset, field: key })
+    if (!known.has(key)) throw badRequest('INVALID_COLUMN_MAPPING', `Unknown ${dataset} field "${key}" in column mapping`, { dataset, field: key, reason: 'UNKNOWN_FIELD' })
     if (value === null || value === undefined || String(value).trim() === '') continue
-    out[key] = String(value).trim()
+    const label = String(value).trim()
+    const normalized = normalizeImportHeader(label)
+    if (!normalized) throw badRequest('INVALID_COLUMN_MAPPING', `Column mapping for ${dataset}.${key} needs a usable source header label`, { dataset, field: key, reason: 'EMPTY_SOURCE_LABEL' })
+    const previous = seenHeaders.get(normalized)
+    if (previous) {
+      throw badRequest('INVALID_COLUMN_MAPPING', `Column mapping for ${dataset} maps both "${previous}" and "${key}" to the same source header "${label}"; each canonical field needs its own source column`, { dataset, fields: [previous, key], sourceLabel: label, reason: 'DUPLICATE_SOURCE_HEADER' })
+    }
+    seenHeaders.set(normalized, key)
+    out[key] = label
   }
   return out
 }
@@ -640,7 +654,7 @@ export function inspectMigrationSources(ctx: ServiceContext, input: { presetId?:
       missingRequiredColumns,
       unmatchedExplicitFields,
       unmappedSourceHeaders,
-      canStage: missingRequiredFields.length === 0,
+      canStage: missingRequiredFields.length === 0 && unmatchedExplicitFields.length === 0,
     })
   }
   return { preset: { id: preset?.id ?? null, name: preset?.name ?? 'Custom field mapping' }, files: results, canStage: results.every((file) => file.canStage) }
@@ -660,14 +674,180 @@ function findApprovedDuplicateFor(db: Db, storeId: string, run: MigrationRunRow)
   return { migrationId: otherMigration?.id ?? null, importBatchId: otherBatch?.id ?? null }
 }
 
-function preMigrationBackupState(ctx: ServiceContext, run: MigrationRunRow): { snapshot: PreMigrationBackupSnapshot | null; valid: boolean } {
+/** Any other staged run with the same fingerprint (for the informational duplicateSourceDocument field). */
+function findAnyOtherStagedFor(db: Db, storeId: string, run: MigrationRunRow): { id: string } | undefined {
+  return db
+    .prepare("SELECT id FROM migration_runs WHERE store_id = ? AND source_fingerprint = ? AND status = 'staged' AND id <> ? ORDER BY rowid ASC LIMIT 1")
+    .get(storeId, run.source_fingerprint, run.id) as { id: string } | undefined
+}
+
+/**
+ * Earliest staged run wins: a later staged migration for the same source
+ * fingerprint is blocked until the earlier one is cancelled (or becomes the
+ * approved run, in which case the approved-duplicate guard blocks it).
+ */
+function findEarlierStagedDuplicateFor(db: Db, storeId: string, run: MigrationRunRow): { id: string } | undefined {
+  return db
+    .prepare(
+      `SELECT m.id FROM migration_runs m
+       WHERE m.store_id = ? AND m.source_fingerprint = ? AND m.status = 'staged' AND m.id <> ?
+         AND m.rowid < (SELECT rowid FROM migration_runs WHERE id = ? AND store_id = ?)
+       ORDER BY m.rowid ASC LIMIT 1`,
+    )
+    .get(storeId, run.source_fingerprint, run.id, run.id, storeId) as { id: string } | undefined
+}
+
+/**
+ * Tables excluded from the pre-migration backup business-data stamp: control /
+ * audit / staging / session tables that legitimately change while a migration
+ * is prepared or approved. Everything else (masters, stock, ledger, sales,
+ * purchases, payments, expenses, shifts, attachments, users, settings, ...) is
+ * included through countAllTables + computeAggregates.
+ */
+const MIGRATION_DATA_STAMP_EXCLUDED = new Set([
+  'audit_events',
+  'idempotency_keys',
+  'backups',
+  'backup_settings',
+  'migration_runs',
+  'import_applied_items',
+  'import_batches',
+  'import_rows',
+  'schema_migrations',
+  'sessions',
+  'pairing_challenges',
+  'devices',
+  'update_log',
+  'outbox',
+])
+
+/** Stable hash of business row counts + stock/sales/ledger/attachment aggregates at backup time. */
+export function migrationDataStamp(db: Db): string {
+  const counts = countAllTables(db)
+  const filtered: Record<string, number> = {}
+  for (const name of Object.keys(counts).sort()) {
+    if (!MIGRATION_DATA_STAMP_EXCLUDED.has(name)) filtered[name] = counts[name]
+  }
+  return sha256Hex(stableStringify({ counts: filtered, aggregates: computeAggregates(db) }))
+}
+
+/** Hash of the migration's final inputs at backup time: source files, mapping, as-of, expected totals and resolutions. */
+export function migrationStateFingerprint(db: Db, run: MigrationRunRow): string {
+  const batch = db.prepare('SELECT mapping_json FROM import_batches WHERE id = ? AND store_id = ?').get(run.import_batch_id, run.store_id) as { mapping_json: string } | undefined
+  let mapping: unknown = {}
+  try {
+    mapping = JSON.parse(batch?.mapping_json ?? '{}')
+  } catch {
+    mapping = batch?.mapping_json ?? ''
+  }
+  const state = loadExpectedState(run)
+  return sha256Hex(stableStringify({ migrationId: run.id, sourceFingerprint: run.source_fingerprint, asOfDate: run.as_of_date, expected: state.expected, resolutions: state.resolutions, mapping }))
+}
+
+interface BackupGateState {
+  snapshot: PreMigrationBackupSnapshot | null
+  issue: RowIssue | null
+}
+
+/**
+ * Verify that the recorded pre-migration backup is a usable, fresh recovery
+ * point: same-store normal backup row, completed/verified, matching snapshot /
+ * row archive identity, archive file exists + readable + size/SHA-256 match,
+ * no migration-input changes and no business-data changes since the backup.
+ */
+function backupGateState(ctx: ServiceContext, run: MigrationRunRow): BackupGateState {
   const snapshot = fromJson<PreMigrationBackupSnapshot | null>(run.pre_backup_json, null)
-  if (!snapshot?.runId) return { snapshot: null, valid: false }
-  const row = ctx.db.prepare('SELECT id, status, archive_path FROM backups WHERE id = ? AND store_id = ?').get(snapshot.runId, ctx.actor.storeId) as
-    | { id: string; status: string; archive_path: string | null }
+  if (!snapshot?.runId) {
+    return {
+      snapshot: null,
+      issue: {
+        code: 'PRE_MIGRATION_BACKUP_REQUIRED',
+        message: 'Create a pre-migration backup before approving cutover. There is no undo for an approved migration; the encrypted backup is the documented recovery path.',
+        details: { action: 'POST /api/migrations/:id/backup (owner; backup.manage)' },
+      },
+    }
+  }
+  const invalid = (reason: string, extra: Record<string, unknown> = {}): BackupGateState => ({
+    snapshot,
+    issue: {
+      code: 'PRE_MIGRATION_BACKUP_INVALID',
+      message: `The recorded pre-migration backup is not a usable recovery point (${reason.toLowerCase().replaceAll('_', ' ')}). Create a fresh pre-migration backup before approving cutover.`,
+      details: { reason, backupRunId: snapshot.runId, ...extra, hint: 'POST /api/migrations/:id/backup creates a fresh verified backup of the current database.' },
+    },
+  })
+  const row = ctx.db
+    .prepare('SELECT id, store_id, kind, filename, sha256, size_bytes, status, archive_path FROM backups WHERE id = ? AND store_id = ?')
+    .get(snapshot.runId, ctx.actor.storeId) as
+    | { id: string; store_id: string; kind: string; filename: string; sha256: string; size_bytes: number; status: string; archive_path: string | null }
     | undefined
-  const valid = Boolean(row && ['completed', 'verified'].includes(row.status))
-  return { snapshot: valid ? { ...snapshot, status: row?.status ?? snapshot.status, archivePath: row?.archive_path ?? snapshot.archivePath } : snapshot, valid }
+  if (!row) return invalid('BACKUP_ROW_MISSING', { storeId: ctx.actor.storeId })
+  if (!['completed', 'verified'].includes(row.status)) return invalid('BACKUP_NOT_COMPLETED', { status: row.status })
+  if (!['manual', 'scheduled-daily', 'scheduled-hourly'].includes(row.kind)) return invalid('UNSUPPORTED_BACKUP_KIND', { kind: row.kind, hint: 'Use a normal manual/scheduled backup; pre-restore safety archives cannot be used as a pre-migration backup.' })
+  if (row.archive_path !== snapshot.archivePath || row.sha256 !== snapshot.archiveSha256 || Number(row.size_bytes) !== snapshot.sizeBytes || row.filename !== snapshot.filename) {
+    return invalid('BACKUP_SNAPSHOT_MISMATCH', { rowArchivePath: row.archive_path, snapshotArchivePath: snapshot.archivePath })
+  }
+  if (!snapshot.archivePath) return invalid('BACKUP_ARCHIVE_PATH_MISSING')
+  let fileStat: { isFile: () => boolean; size: number }
+  try {
+    fileStat = statSync(snapshot.archivePath)
+  } catch {
+    return invalid('BACKUP_ARCHIVE_MISSING', { archivePath: snapshot.archivePath })
+  }
+  if (!fileStat.isFile()) return invalid('BACKUP_ARCHIVE_NOT_FILE', { archivePath: snapshot.archivePath })
+  if (Number(fileStat.size) !== snapshot.sizeBytes) {
+    return invalid('BACKUP_ARCHIVE_SIZE_MISMATCH', { archivePath: snapshot.archivePath, expectedBytes: snapshot.sizeBytes, actualBytes: Number(fileStat.size) })
+  }
+  let actualSha: string
+  try {
+    actualSha = sha256Hex(readFileSync(snapshot.archivePath))
+  } catch {
+    return invalid('BACKUP_ARCHIVE_UNREADABLE', { archivePath: snapshot.archivePath })
+  }
+  if (actualSha !== snapshot.archiveSha256 || actualSha !== row.sha256) {
+    return invalid('BACKUP_ARCHIVE_HASH_MISMATCH', { archivePath: snapshot.archivePath, expectedSha256: snapshot.archiveSha256, actualSha256: actualSha, rowSha256: row.sha256 })
+  }
+  // Freshness 1: migration inputs (mapping / as-of / expected / resolutions) must not change after the backup.
+  const stateFingerprint = migrationStateFingerprint(ctx.db, run)
+  if (!snapshot.stateFingerprint || snapshot.stateFingerprint !== stateFingerprint) {
+    return {
+      snapshot,
+      issue: {
+        code: 'PRE_MIGRATION_BACKUP_STALE',
+        message: 'Migration inputs (mapping, as-of date, expected totals or discrepancy resolutions) changed after the pre-migration backup was taken. Create a fresh pre-migration backup after the final inputs and before approval.',
+        details: { reason: 'MIGRATION_INPUTS_CHANGED', backupRunId: snapshot.runId, hint: 'POST /api/migrations/:id/backup must be run again after the final mapping/reconciliation edits.' },
+      },
+    }
+  }
+  // Freshness 2: any business data posting after the backup makes the recovery point stale (restoring would lose it).
+  const dataStamp = migrationDataStamp(ctx.db)
+  if (!snapshot.dataStamp || snapshot.dataStamp !== dataStamp) {
+    return {
+      snapshot,
+      issue: {
+        code: 'PRE_MIGRATION_BACKUP_STALE',
+        message: 'Business data changed after the pre-migration backup was taken (stock, ledger, sales, purchases, expenses or other business rows). Restoring this backup would lose those postings; create a fresh pre-migration backup immediately before approval.',
+        details: { reason: 'BUSINESS_DATA_CHANGED', backupRunId: snapshot.runId, recordedDataStamp: snapshot.dataStamp ?? null, currentDataStamp: dataStamp, hint: 'POST /api/migrations/:id/backup creates a fresh backup immediately before cutover.' },
+      },
+    }
+  }
+  const usable: PreMigrationBackupSnapshot = {
+    ...snapshot,
+    kind: row.kind,
+    filename: row.filename,
+    archivePath: row.archive_path,
+    archiveSha256: row.sha256,
+    sizeBytes: Number(row.size_bytes),
+    status: row.status,
+    verifiedAt: snapshot.verifiedAt,
+    dataStamp,
+    stateFingerprint,
+  }
+  return { snapshot: usable, issue: null }
+}
+
+/** Raw recorded snapshot for approved runs (already cut over: same-key replay must not require backup freshness/file checks). */
+function recordedBackupSnapshot(run: MigrationRunRow): PreMigrationBackupSnapshot | null {
+  return fromJson<PreMigrationBackupSnapshot | null>(run.pre_backup_json, null)
 }
 
 const NO_UNDO_POLICY =
@@ -676,7 +856,7 @@ const NO_UNDO_POLICY =
 function assessMigration(ctx: ServiceContext, run: MigrationRunRow, preview: ImportPreview | null): { reconciliation: MigrationReconciliationAssessment | null; blockingIssues: RowIssue[]; canApprove: boolean } {
   const blockingIssues: RowIssue[] = []
   const state = loadExpectedState(run)
-  const backupState = preMigrationBackupState(ctx, run)
+  const backupState: BackupGateState = run.status === 'staged' ? backupGateState(ctx, run) : { snapshot: recordedBackupSnapshot(run), issue: null }
   if (run.status === 'cancelled') {
     return { reconciliation: null, blockingIssues: [{ code: 'MIGRATION_CANCELLED', message: 'This migration batch was cancelled; stage a new migration with corrected files.' }], canApprove: false }
   }
@@ -684,9 +864,8 @@ function assessMigration(ctx: ServiceContext, run: MigrationRunRow, preview: Imp
     return { reconciliation: null, blockingIssues: [{ code: 'MIGRATION_PREVIEW_UNAVAILABLE', message: 'The migration preview is not available; reopen the migration or stage a new one.' }], canApprove: false }
   }
   const duplicate = findApprovedDuplicateFor(ctx.db, ctx.actor.storeId, run)
-  const staged = ctx.db
-    .prepare("SELECT id FROM migration_runs WHERE store_id = ? AND source_fingerprint = ? AND status = 'staged' AND id <> ? ORDER BY created_at ASC LIMIT 1")
-    .get(ctx.actor.storeId, run.source_fingerprint, run.id) as { id: string } | undefined
+  const staged = run.status === 'staged' ? findAnyOtherStagedFor(ctx.db, ctx.actor.storeId, run) : undefined
+  const earlierStaged = run.status === 'staged' ? findEarlierStagedDuplicateFor(ctx.db, ctx.actor.storeId, run) : undefined
   const actual = actualTotalsFrom(preview)
   const rows: MigrationReconciliationRow[] = MIGRATION_METRICS.map((metric) => {
     const expectedValue = state.expected[metric.key]
@@ -790,6 +969,13 @@ function assessMigration(ctx: ServiceContext, run: MigrationRunRow, preview: Imp
       details: { sourceFingerprint: run.source_fingerprint, approvedMigrationId: duplicate.migrationId, approvedImportBatchId: duplicate.importBatchId },
     })
   }
+  if (earlierStaged) {
+    blockingIssues.push({
+      code: 'DUPLICATE_STAGED_MIGRATION',
+      message: `Another staged migration (${earlierStaged.id.slice(0, 8)}) already uses these exact source files and was staged earlier. The earliest staged run wins: cancel the duplicate staged migration or approve/use that one; this later run cannot be cut over while the earlier staged run exists.`,
+      details: { sourceFingerprint: run.source_fingerprint, otherStagedMigrationId: earlierStaged.id, hint: 'Cancel the duplicate staged migration through /api/migrations/:id/cancel to unblock this later run.' },
+    })
+  }
   if (!expectedComplete) {
     blockingIssues.push({
       code: 'RECONCILIATION_INCOMPLETE',
@@ -814,21 +1000,7 @@ function assessMigration(ctx: ServiceContext, run: MigrationRunRow, preview: Imp
       details: { asOfDate: run.as_of_date, bills: laterBillDates.map((bill) => ({ sourceId: bill.sourceId, partyType: bill.partyType, document: bill.document, docDate: bill.docDate })) },
     })
   }
-  if (run.status === 'staged') {
-    if (!backupState.snapshot) {
-      blockingIssues.push({
-        code: 'PRE_MIGRATION_BACKUP_REQUIRED',
-        message: `Create a pre-migration backup before approving cutover. There is no undo for an approved migration; the encrypted backup is the documented recovery path.`,
-        details: { action: 'POST /api/migrations/:id/backup (owner; backup.manage)' },
-      })
-    } else if (!backupState.valid) {
-      blockingIssues.push({
-        code: 'PRE_MIGRATION_BACKUP_INVALID',
-        message: 'The recorded pre-migration backup run is missing or did not complete/verify; create a fresh pre-migration backup before cutover.',
-        details: { backupRunId: backupState.snapshot.runId, status: backupState.snapshot.status },
-      })
-    }
-  }
+  if (run.status === 'staged' && backupState.issue) blockingIssues.push(backupState.issue)
   const canApprove = run.status === 'staged' && blockingIssues.length === 0
   return { reconciliation, blockingIssues, canApprove }
 }
@@ -904,7 +1076,12 @@ function buildCutoverReport(
 }
 
 function csvCell(value: unknown): string {
-  const s = String(value ?? '')
+  let s = String(value ?? '')
+  // CSV formula-injection guard: spreadsheet apps treat cells starting with a
+  // formula trigger as code. Plain signed numbers (amounts/differences) are
+  // left numeric; any other formula-looking text is neutralised with a leading
+  // apostrophe before RFC-4180 quoting.
+  if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(?:\.\d+)?$/.test(s)) s = `'${s}`
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
 }
 
@@ -1049,7 +1226,7 @@ export function createMigration(ctx: ServiceContext, input: CreateMigrationInput
       sha256: file.sha256,
       sizeBytes: file.sizeBytes,
       rowCount: file.rowCount,
-      columnMap: prepared[index]?.columnMap ?? {},
+      columnMap: file.columnMap ?? prepared[index]?.columnMap ?? {},
       presetId: preset?.id ?? null,
     }))
     const id = newId()
@@ -1160,17 +1337,24 @@ export function updateMigrationMapping(ctx: ServiceContext, migrationId: string,
     const run = loadMigrationRun(ctx, migrationId)
     if (run.status !== 'staged') throw conflict('MIGRATION_NOT_EDITABLE', `Source-ID mapping can only be changed while a migration is staged (this migration is ${run.status})`, { status: run.status })
     const beforeMapping = getImportBatch(ctx, run.import_batch_id).batch.mapping
-    updateImportMapping(ctx, run.import_batch_id, input)
+    updateImportMapping(ctx, run.import_batch_id, input, { viaMigration: true })
     const afterMapping = getImportBatch(ctx, run.import_batch_id).batch.mapping
-    ctx.db.prepare('UPDATE migration_runs SET updated_at = ? WHERE id = ? AND store_id = ?').run(ctx.now().toISOString(), migrationId, ctx.actor.storeId)
+    const mappingChanged = stableStringify(beforeMapping) !== stableStringify(afterMapping)
+    // Any change to migration inputs invalidates the recorded pre-migration backup: a fresh backup must be taken after the final inputs.
+    const backupInvalidated = mappingChanged && Boolean(run.pre_backup_json)
+    if (backupInvalidated) {
+      ctx.db.prepare('UPDATE migration_runs SET pre_backup_json = NULL, updated_at = ? WHERE id = ? AND store_id = ?').run(ctx.now().toISOString(), migrationId, ctx.actor.storeId)
+    } else {
+      ctx.db.prepare('UPDATE migration_runs SET updated_at = ? WHERE id = ? AND store_id = ?').run(ctx.now().toISOString(), migrationId, ctx.actor.storeId)
+    }
     writeAudit(ctx.db, {
       storeId: ctx.actor.storeId,
       actorUserId: ctx.actor.userId,
       action: 'migration.mapping_updated',
       entityType: 'migration_run',
       entityId: migrationId,
-      before: { importBatchId: run.import_batch_id, mapping: beforeMapping },
-      after: { importBatchId: run.import_batch_id, mapping: afterMapping },
+      before: { importBatchId: run.import_batch_id, mapping: beforeMapping, preMigrationBackupRunId: fromJson<PreMigrationBackupSnapshot | null>(run.pre_backup_json, null)?.runId ?? null },
+      after: { importBatchId: run.import_batch_id, mapping: afterMapping, backupInvalidated },
       now: ctx.now(),
     })
     return getMigration(ctx, migrationId)
@@ -1186,18 +1370,21 @@ export function updateMigrationReconciliation(ctx: ServiceContext, migrationId: 
     const asOfDate = input.asOfDate === undefined ? run.as_of_date : validateAsOfDate(ctx, input.asOfDate)
     const expected = parseExpectedInput(input.expected, before.expected)
     const resolutions = parseResolutionsInput(input.resolutions, before.resolutions)
+    const changed = asOfDate !== run.as_of_date || stableStringify(before.expected) !== stableStringify(expected) || stableStringify(before.resolutions) !== stableStringify(resolutions)
+    // Any change to migration inputs invalidates the recorded pre-migration backup: a fresh backup must be taken after the final reconciliation.
+    const backupInvalidated = changed && Boolean(run.pre_backup_json)
     const now = ctx.now()
     ctx.db
-      .prepare('UPDATE migration_runs SET as_of_date = ?, expected_json = ?, updated_at = ? WHERE id = ? AND store_id = ?')
-      .run(asOfDate, toJson({ expected, resolutions }), now.toISOString(), migrationId, ctx.actor.storeId)
+      .prepare('UPDATE migration_runs SET as_of_date = ?, expected_json = ?, pre_backup_json = ?, updated_at = ? WHERE id = ? AND store_id = ?')
+      .run(asOfDate, toJson({ expected, resolutions }), backupInvalidated ? null : run.pre_backup_json, now.toISOString(), migrationId, ctx.actor.storeId)
     writeAudit(ctx.db, {
       storeId: ctx.actor.storeId,
       actorUserId: ctx.actor.userId,
       action: 'migration.reconciliation_updated',
       entityType: 'migration_run',
       entityId: migrationId,
-      before: { asOfDate: run.as_of_date, expected: before.expected, resolutions: before.resolutions },
-      after: { asOfDate, expected, resolutions },
+      before: { asOfDate: run.as_of_date, expected: before.expected, resolutions: before.resolutions, preMigrationBackupRunId: fromJson<PreMigrationBackupSnapshot | null>(run.pre_backup_json, null)?.runId ?? null },
+      after: { asOfDate, expected, resolutions, backupInvalidated },
       now,
     })
     return getMigration(ctx, migrationId)
@@ -1242,6 +1429,8 @@ export function createPreMigrationBackup(ctx: ServiceContext, migrationId: strin
       verifiedAt: backup.verifiedAt,
       createdAt: now.toISOString(),
       createdBy: ctx.actor.userId,
+      stateFingerprint: migrationStateFingerprint(ctx.db, latest),
+      dataStamp: migrationDataStamp(ctx.db),
     }
     ctx.db.prepare('UPDATE migration_runs SET pre_backup_json = ?, updated_at = ? WHERE id = ? AND store_id = ?').run(toJson(snapshot), now.toISOString(), migrationId, ctx.actor.storeId)
     writeAudit(ctx.db, {
@@ -1257,92 +1446,156 @@ export function createPreMigrationBackup(ctx: ServiceContext, migrationId: strin
   })
 }
 
+function isFingerprintUniqueError(error: unknown): boolean {
+  const message = String((error as { message?: unknown })?.message ?? '')
+  return /uq_migration_runs_approved_fingerprint|UNIQUE constraint failed: migration_runs\.store_id, migration_runs\.source_fingerprint/.test(message)
+}
+
 export function approveMigration(ctx: ServiceContext, migrationId: string, idempotencyKey: string | undefined): MigrationDetail {
   assertPermission(ctx, 'store.manage')
   const key = String(idempotencyKey ?? '').trim()
   if (!key) throw badRequest('VALIDATION_ERROR', 'An idempotencyKey (body or Idempotency-Key header) is required to approve a migration cutover; retry with the same key to replay safely')
-  return withImmediate(ctx.db, () => {
-    const run = loadMigrationRun(ctx, migrationId)
-    // Already cut over: delegate key semantics to the ON-02 batch approval (same
-    // key replays; a different key is rejected BATCH_ALREADY_APPROVED).
-    if (run.status === 'approved') {
-      approveImportBatch(ctx, run.import_batch_id, key)
-      return getMigration(ctx, migrationId)
-    }
-    if (run.status === 'cancelled') throw conflict('MIGRATION_CANCELLED', 'A cancelled migration cannot be approved; stage a new migration', { migrationId })
-    const before = getMigration(ctx, migrationId)
-    if (!before.canApprove) {
-      throw conflict('MIGRATION_NOT_READY', 'The migration cannot be cut over yet. Resolve every blocking issue (reconciliation, unresolved rows, duplicate source document or pre-migration backup) before approval; nothing was posted.', {
-        migrationId,
-        blockingIssues: before.blockingIssues,
-        reconciliation: before.reconciliation?.rows ?? null,
-        expectedComplete: before.reconciliation?.expectedComplete ?? false,
-        preMigrationBackup: before.migration.preMigrationBackup,
-      })
-    }
-    // Duplicate guard before the ON-02 call gives a migration-specific error
-    // (ON-02's own content-hash/applied-key/idempotency guards still run inside).
-    const duplicate = findApprovedDuplicateFor(ctx.db, ctx.actor.storeId, run)
-    if (duplicate.migrationId || duplicate.importBatchId) {
-      throw conflict('DUPLICATE_SOURCE_DOCUMENT', 'These exact source files were already cut over; a legacy source document can be migrated only once.', {
-        sourceFingerprint: run.source_fingerprint,
-        approvedMigrationId: duplicate.migrationId,
-        approvedImportBatchId: duplicate.importBatchId,
-      })
-    }
-    const batchResp = approveImportBatch(ctx, run.import_batch_id, key)
-    const appliedPreview = batchResp.preview
-    if (!appliedPreview) throw conflict('MIGRATION_APPROVAL_FAILED', 'The opening-import approval returned no applied preview; nothing was committed.', { migrationId })
-    const assessment = assessMigration(ctx, { ...run, status: 'approved' }, appliedPreview)
-    if (!assessment.reconciliation) throw conflict('MIGRATION_APPROVAL_FAILED', 'The migration reconciliation could not be assessed after approval; nothing was committed.', { migrationId })
-    const now = ctx.now()
-    const approvedAt = now.toISOString()
-    const user = ctx.db.prepare('SELECT display_name FROM users WHERE id = ?').get(ctx.actor.userId) as { display_name: string } | undefined
-    const report = buildCutoverReport(ctx, { ...run, status: 'approved', approved_by: ctx.actor.userId, approved_at: approvedAt }, appliedPreview, assessment.reconciliation, {
-      status: 'approved',
-      blockingIssues: [],
-      cutover: {
-        approvedAt,
-        approvedBy: ctx.actor.userId,
-        approvedByDisplayName: user?.display_name ?? null,
-        importApprovalAuditEventId: appliedPreview.result?.auditEventId ?? null,
-        preMigrationBackup: assessment.reconciliation.preMigrationBackup,
-      },
-    })
-    ctx.db
-      .prepare("UPDATE migration_runs SET status = 'approved', approved_by = ?, approved_at = ?, updated_at = ?, report_json = ? WHERE id = ? AND store_id = ? AND status = 'staged'")
-      .run(ctx.actor.userId, approvedAt, approvedAt, toJson(report), migrationId, ctx.actor.storeId)
-    const auditEventId = writeAudit(ctx.db, {
-      storeId: ctx.actor.storeId,
-      actorUserId: ctx.actor.userId,
-      action: 'migration.approved',
-      entityType: 'migration_run',
-      entityId: migrationId,
-      before: { status: 'staged', sourceFingerprint: run.source_fingerprint, expected: loadExpectedState(run).expected, resolutions: loadExpectedState(run).resolutions, preMigrationBackupRunId: assessment.reconciliation.preMigrationBackup?.runId ?? null },
-      after: {
+  try {
+    return withImmediate(ctx.db, () => {
+      const run = loadMigrationRun(ctx, migrationId)
+      // Already cut over: same key replays the stored report with no writes; a
+      // different key is a migration-specific conflict (never BATCH_ALREADY_APPROVED).
+      if (run.status === 'approved') {
+        try {
+          approveImportBatch(ctx, run.import_batch_id, key, { viaMigration: true })
+        } catch (error) {
+          if (error instanceof AppError && error.code === 'BATCH_ALREADY_APPROVED') {
+            throw conflict('MIGRATION_ALREADY_APPROVED', 'This migration cutover is already approved; no second cutover is possible. Use the original idempotencyKey to replay the stored cutover report.', {
+              migrationId,
+              approvedAt: run.approved_at,
+              importBatchId: run.import_batch_id,
+              hint: 'Replay with the original idempotencyKey, or read GET /api/migrations/:id/report for the stored report.',
+            })
+          }
+          throw error
+        }
+        return getMigration(ctx, migrationId)
+      }
+      if (run.status === 'cancelled') throw conflict('MIGRATION_CANCELLED', 'A cancelled migration cannot be approved; stage a new migration', { migrationId })
+      // Explicit duplicate checks BEFORE the generic !canApprove ordering so the
+      // caller gets the specific 409 code for the actual conflict.
+      const approvedDuplicate = findApprovedDuplicateFor(ctx.db, ctx.actor.storeId, run)
+      if (approvedDuplicate.migrationId || approvedDuplicate.importBatchId) {
+        throw conflict('DUPLICATE_SOURCE_DOCUMENT', 'These exact source files were already cut over; a legacy source document can be migrated only once.', {
+          sourceFingerprint: run.source_fingerprint,
+          approvedMigrationId: approvedDuplicate.migrationId,
+          approvedImportBatchId: approvedDuplicate.importBatchId,
+          hint: 'If the previous cutover is wrong, follow the no-undo policy: restore the pre-migration backup, correct the export and stage a new migration.',
+        })
+      }
+      const earlierStaged = findEarlierStagedDuplicateFor(ctx.db, ctx.actor.storeId, run)
+      if (earlierStaged) {
+        throw conflict('DUPLICATE_STAGED_MIGRATION', 'Another staged migration already uses these exact source files and was staged earlier. The earliest staged run wins; cancel the duplicate staged migration or approve that one instead.', {
+          sourceFingerprint: run.source_fingerprint,
+          migrationId,
+          otherStagedMigrationId: earlierStaged.id,
+          hint: 'Cancel the earlier duplicate through /api/migrations/:id/cancel to let this later run proceed.',
+        })
+      }
+      const before = getMigration(ctx, migrationId)
+      if (!before.canApprove) {
+        throw conflict('MIGRATION_NOT_READY', 'The migration cannot be cut over yet. Resolve every blocking issue (reconciliation, unresolved rows, duplicate source document or pre-migration backup) before approval; nothing was posted.', {
+          migrationId,
+          blockingIssues: before.blockingIssues,
+          reconciliation: before.reconciliation?.rows ?? null,
+          expectedComplete: before.reconciliation?.expectedComplete ?? false,
+          preMigrationBackup: before.migration.preMigrationBackup,
+        })
+      }
+      // Re-verify the pre-migration backup archive/hash/freshness immediately
+      // before the ON-02 approval call (not only during the earlier preview).
+      const finalBackupGate = backupGateState(ctx, run)
+      if (finalBackupGate.issue) {
+        const issue = finalBackupGate.issue
+        const code = issue.code === 'PRE_MIGRATION_BACKUP_REQUIRED' ? 'PRE_MIGRATION_BACKUP_INVALID' : issue.code
+        throw conflict(code, issue.message, (issue.details ?? {}) as Record<string, unknown>)
+      }
+      let batchResp: ImportBatchResponse & { preview: ImportPreview }
+      try {
+        batchResp = approveImportBatch(ctx, run.import_batch_id, key, { viaMigration: true })
+      } catch (error) {
+        if (error instanceof AppError && error.code === 'DUPLICATE_IMPORT') {
+          const details = (error.details ?? {}) as Record<string, unknown>
+          throw conflict('DUPLICATE_SOURCE_DOCUMENT', 'An approved opening-import batch already posted identical files; this legacy source document can be migrated only once.', {
+            sourceFingerprint: run.source_fingerprint,
+            ...details,
+          })
+        }
+        throw error
+      }
+      const appliedPreview = batchResp.preview
+      if (!appliedPreview) throw conflict('MIGRATION_APPROVAL_FAILED', 'The opening-import approval returned no applied preview; nothing was committed.', { migrationId })
+      const assessment = assessMigration(ctx, { ...run, status: 'approved' }, appliedPreview)
+      if (!assessment.reconciliation) throw conflict('MIGRATION_APPROVAL_FAILED', 'The migration reconciliation could not be assessed after approval; nothing was committed.', { migrationId })
+      const now = ctx.now()
+      const approvedAt = now.toISOString()
+      const user = ctx.db.prepare('SELECT display_name FROM users WHERE id = ?').get(ctx.actor.userId) as { display_name: string } | undefined
+      const report = buildCutoverReport(ctx, { ...run, status: 'approved', approved_by: ctx.actor.userId, approved_at: approvedAt }, appliedPreview, assessment.reconciliation, {
         status: 'approved',
-        approvedAt,
-        sourceFingerprint: run.source_fingerprint,
-        presetId: run.preset_id,
-        asOfDate: run.as_of_date,
-        importBatchId: run.import_batch_id,
-        expected: loadExpectedState(run).expected,
-        resolutions: loadExpectedState(run).resolutions,
-        importApprovalAuditEventId: report.cutover.importApprovalAuditEventId,
-        reconciliation: report.reconciliation.rows,
-        stockValuation: report.reconciliation.stockValuation,
-        billLevelLiabilities: report.reconciliation.billLevelLiabilities,
-        counts: report.counts,
-        applied: report.applied,
-        preMigrationBackup: report.cutover.preMigrationBackup,
-        noUndoPolicy: NO_UNDO_POLICY,
-      },
-      now,
+        blockingIssues: [],
+        cutover: {
+          approvedAt,
+          approvedBy: ctx.actor.userId,
+          approvedByDisplayName: user?.display_name ?? null,
+          importApprovalAuditEventId: appliedPreview.result?.auditEventId ?? null,
+          preMigrationBackup: assessment.reconciliation.preMigrationBackup,
+        },
+      })
+      const expectedState = loadExpectedState(run)
+      // Write the migration audit first to obtain its id, then write the FINAL
+      // report + status='approved' in ONE UPDATE. The approved-row immutability
+      // trigger therefore never blocks a second report update.
+      const auditEventId = writeAudit(ctx.db, {
+        storeId: ctx.actor.storeId,
+        actorUserId: ctx.actor.userId,
+        action: 'migration.approved',
+        entityType: 'migration_run',
+        entityId: migrationId,
+        before: { status: 'staged', sourceFingerprint: run.source_fingerprint, expected: expectedState.expected, resolutions: expectedState.resolutions, preMigrationBackupRunId: finalBackupGate.snapshot?.runId ?? null },
+        after: {
+          status: 'approved',
+          approvedAt,
+          sourceFingerprint: run.source_fingerprint,
+          presetId: run.preset_id,
+          asOfDate: run.as_of_date,
+          importBatchId: run.import_batch_id,
+          expected: expectedState.expected,
+          resolutions: expectedState.resolutions,
+          importApprovalAuditEventId: report.cutover.importApprovalAuditEventId,
+          reconciliation: report.reconciliation.rows,
+          stockValuation: report.reconciliation.stockValuation,
+          billLevelLiabilities: report.reconciliation.billLevelLiabilities,
+          counts: report.counts,
+          applied: report.applied,
+          preMigrationBackup: report.cutover.preMigrationBackup,
+          report,
+          noUndoPolicy: NO_UNDO_POLICY,
+        },
+        now,
+      })
+      report.cutover.migrationAuditEventId = auditEventId
+      const updated = ctx.db
+        .prepare("UPDATE migration_runs SET status = 'approved', approved_by = ?, approved_at = ?, updated_at = ?, report_json = ? WHERE id = ? AND store_id = ? AND status = 'staged'")
+        .run(ctx.actor.userId, approvedAt, approvedAt, toJson(report), migrationId, ctx.actor.storeId)
+      if (Number(updated.changes ?? 0) !== 1) {
+        throw conflict('MIGRATION_APPROVAL_FAILED', 'The migration could not be marked approved; the ON-02 posting and report were rolled back. Refresh and retry with the same key.', { migrationId })
+      }
+      return getMigration(ctx, migrationId)
     })
-    report.cutover.migrationAuditEventId = auditEventId
-    ctx.db.prepare('UPDATE migration_runs SET report_json = ?, updated_at = ? WHERE id = ? AND store_id = ?').run(toJson(report), approvedAt, migrationId, ctx.actor.storeId)
-    return getMigration(ctx, migrationId)
-  })
+  } catch (error) {
+    if (error instanceof AppError) throw error
+    if (isFingerprintUniqueError(error)) {
+      throw conflict('DUPLICATE_SOURCE_DOCUMENT', 'These exact source files were already cut over (approved-source unique index); nothing was posted and no second report was written.', {
+        hint: 'Refresh migration history; the earlier approved migration is authoritative. If this cutover is wrong, restore the pre-migration backup and stage a corrected export.',
+      })
+    }
+    throw error
+  }
 }
 
 export function cancelMigration(ctx: ServiceContext, migrationId: string, input: { reason?: string | null } = {}): MigrationDetail {
@@ -1351,7 +1604,7 @@ export function cancelMigration(ctx: ServiceContext, migrationId: string, input:
     const run = loadMigrationRun(ctx, migrationId)
     if (run.status === 'approved') throw conflict('MIGRATION_ALREADY_APPROVED', 'An approved cutover is immutable and cannot be cancelled; follow the no-undo policy for corrections.', { migrationId })
     if (run.status === 'cancelled') return getMigration(ctx, migrationId)
-    cancelImportBatch(ctx, run.import_batch_id, { reason: cleanText(input?.reason) ?? 'Migration cancelled before cutover' })
+    cancelImportBatch(ctx, run.import_batch_id, { reason: cleanText(input?.reason) ?? 'Migration cancelled before cutover' }, { viaMigration: true })
     const now = ctx.now()
     ctx.db.prepare("UPDATE migration_runs SET status = 'cancelled', cancelled_by = ?, cancelled_at = ?, updated_at = ? WHERE id = ? AND store_id = ? AND status = 'staged'").run(ctx.actor.userId, now.toISOString(), now.toISOString(), migrationId, ctx.actor.storeId)
     writeAudit(ctx.db, {

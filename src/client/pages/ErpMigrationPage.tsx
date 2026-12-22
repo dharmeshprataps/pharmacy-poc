@@ -473,10 +473,16 @@ export default function ErpMigrationPage({ user, navigate }: { user: User; navig
     const body: Record<string, unknown> = { expected, resolutions }
     if (reconAsOf.trim() !== active.migration.asOfDate) body.asOfDate = reconAsOf.trim() || null
     setBusy('reconcile')
+    const hadBackup = Boolean(active.migration.preMigrationBackup)
     try {
       const detail = await api<MigrationDetail>(`/migrations/${active.migration.id}/reconciliation`, { method: 'PATCH', body })
       setActive(detail)
-      setNotice('Reconciliation saved and the dry-run recalculated. Expected vs actual totals and any explicit discrepancy resolutions are shown below; nothing has been posted.')
+      const invalidated = hadBackup && !detail.migration.preMigrationBackup
+      setNotice(
+        invalidated
+          ? 'Reconciliation saved and the dry-run recalculated. The previous pre-migration backup was invalidated because the reconciliation inputs changed — create a fresh pre-migration backup in Step 3 before cutover.'
+          : 'Reconciliation saved and the dry-run recalculated. Expected vs actual totals and any explicit discrepancy resolutions are shown below; nothing has been posted.',
+      )
       migrations.reload()
     } catch (err) {
       setError(errorMessage(err))
@@ -490,10 +496,15 @@ export default function ErpMigrationPage({ user, navigate }: { user: User; navig
     setError('')
     setNotice('')
     setBusy('map')
+    const hadBackup = Boolean(active.migration.preMigrationBackup)
     try {
       const detail = await api<MigrationDetail>(`/migrations/${active.migration.id}/mapping`, { method: 'PATCH', body: { mapping: { [dataset]: { [sourceId]: targetId } } } })
       setActive(detail)
-      setNotice(`Mapped legacy source ID “${sourceId}” to the selected internal ${dataset === 'products' ? 'product SKU' : dataset === 'suppliers' ? 'supplier' : 'customer'}. The preview and reconciliation were recalculated; nothing is posted until cutover approval.`)
+      const invalidated = hadBackup && !detail.migration.preMigrationBackup
+      setNotice(
+        `Mapped legacy source ID “${sourceId}” to the selected internal ${dataset === 'products' ? 'product SKU' : dataset === 'suppliers' ? 'supplier' : 'customer'}. The preview and reconciliation were recalculated; nothing is posted until cutover approval.` +
+          (invalidated ? ' The previous pre-migration backup was invalidated because mapping inputs changed — create a fresh backup in Step 3 before cutover.' : ''),
+      )
       migrations.reload()
     } catch (err) {
       setError(errorMessage(err))
@@ -1158,6 +1169,12 @@ export default function ErpMigrationPage({ user, navigate }: { user: User; navig
                 <StatusPill tone={active.migration.preMigrationBackup ? 'good' : 'warn'}>{active.migration.preMigrationBackup ? 'Backup recorded' : 'Required'}</StatusPill>
               </div>
               <p className="onb-help">Uses the existing encrypted local backup (Settings → Backup &amp; restore). The backup is created from the current database <strong>before</strong> cutover; it is the documented recovery path if the cutover must be retried after an operator-level inconsistency. Approval is atomic, so an interrupted approval rolls back in place without needing a restore.</p>
+              <p className="onb-help">Before approval the gate re-verifies the backup row, the archive file’s existence/readability/size/SHA-256 and freshness: any later mapping or reconciliation edit invalidates the backup, and any business posting after the backup makes it stale. In both cases create a fresh pre-migration backup immediately before cutover.</p>
+              {active.migration.preMigrationBackup && blocking.some((issue) => issue.code === 'PRE_MIGRATION_BACKUP_STALE' || issue.code === 'PRE_MIGRATION_BACKUP_INVALID') && (
+                <Alert tone="warning" title={blocking.find((issue) => issue.code === 'PRE_MIGRATION_BACKUP_STALE' || issue.code === 'PRE_MIGRATION_BACKUP_INVALID')!.code}>
+                  {blocking.find((issue) => issue.code === 'PRE_MIGRATION_BACKUP_STALE' || issue.code === 'PRE_MIGRATION_BACKUP_INVALID')!.message}
+                </Alert>
+              )}
               {active.migration.preMigrationBackup ? (
                 <dl className="mig-kv">
                   <div><dt>Archive</dt><dd><strong>{active.migration.preMigrationBackup.filename}</strong></dd></div>

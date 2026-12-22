@@ -1352,6 +1352,19 @@ CREATE TABLE migration_runs (
 CREATE INDEX idx_migration_runs_store_created ON migration_runs(store_id, created_at);
 -- A source document fingerprint can be cut over only once per store.
 CREATE UNIQUE INDEX uq_migration_runs_approved_fingerprint ON migration_runs(store_id, source_fingerprint) WHERE status = 'approved';
+-- Approved migration runs are immutable evidence: DB backstop for the service
+-- discipline. Staged rows remain editable/cancellable; approved rows may never
+-- be updated (report/status/audit identity) or deleted.
+CREATE TRIGGER migration_runs_approved_no_update BEFORE UPDATE ON migration_runs
+WHEN OLD.status = 'approved'
+BEGIN
+  SELECT RAISE(ABORT, 'MIGRATION_RUN_IMMUTABLE: an approved migration run cannot be updated');
+END;
+CREATE TRIGGER migration_runs_approved_no_delete BEFORE DELETE ON migration_runs
+WHEN OLD.status = 'approved'
+BEGIN
+  SELECT RAISE(ABORT, 'MIGRATION_RUN_IMMUTABLE: an approved migration run cannot be deleted');
+END;
 `
 
 export const MIGRATIONS: Migration[] = [

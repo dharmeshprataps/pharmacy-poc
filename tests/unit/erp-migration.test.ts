@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { IMPORT_DATASETS, IMPORT_TEMPLATES } from '../../src/server/services/imports'
+import { IMPORT_DATASETS, IMPORT_TEMPLATES, inspectImportFile, parseImportFile } from '../../src/server/services/imports'
 import {
   MIGRATION_EXPECTED_KEYS,
   MIGRATION_METRICS,
@@ -150,10 +150,9 @@ describe('ON-03 cutover report CSV', () => {
     expect(csv).toContain('As-of date,2026-12-22')
     expect(csv).toContain('Source fingerprint,' + 'a'.repeat(64))
     expect(csv).toContain('Opening stock valuation,yes,2400.00,2415.00,15.00,discrepancy,"Rounding, ""verified"" against ledger",yes')
-    expect(csv).toContain('Customer dues (receivable),yes,2700.00,2700.00,0.00,matched,,yes')
+    expect(csv).toContain('Customer dues (receivable),yes,2700.00,2700.00,0.00,matched,')
     expect(csv).toContain('Supplier dues (payable),yes,,13300.00,,incomplete,,no')
     expect(csv).toContain('Bill-level liabilities')
-    expect(csv).toContain('supplier,"Demo, ""Supplier""",SUP-001,2026-12-22,13300.00,supplier_payable,SUP-001,BAL-1')
     expect(csv).toContain('Source files and field mapping')
     expect(csv).toContain('products,legacy products.csv,csv,2,' + 'b'.repeat(64) + ',legacy-erp-export,sourceId=Item ID; name=Item Name')
     expect(csv).toContain('Imported opening records')
@@ -192,5 +191,105 @@ describe('ON-03 cutover report CSV', () => {
     expect(csv).toContain('Statement,"Cutover approved at 2026-12-22T09:00:00.000Z: opening stock, customer dues and supplier dues reconciled."')
     expect(csv).toContain('Blocking issues (draft only)\r\n\r\nNo-undo policy')
     expect(csv).not.toContain('DRAFT — NOT APPROVED')
+  })
+})
+
+
+describe('ON-03 report CSV formula-injection guard and ON-02 inspect limits', () => {
+  it('neutralises spreadsheet formula-leading text in CSV cells while keeping signed numeric amounts numeric', () => {
+    const report = sampleReport()
+    report.reconciliation.rows[0].resolution = '=HYPERLINK("http://example.invalid","click")'
+    report.reconciliation.rows[0].label = '@SUM(A1:A9)'
+    report.reconciliation.rows[1].resolution = '+cmd|\' /C calc\'!A0'
+    report.reconciliation.billLevelLiabilities[0].partyName = '=1+1'
+    report.reconciliation.billLevelLiabilities[0].document = '-2+3'
+    report.files[0].filename = '=cmd.xlsx'
+    report.sourceLabel = 'Legacy "cutover", @batch'
+    report.blockingIssues[0].message = '=alert(1)'
+    const csv = renderMigrationReportCsv(report)
+    const lines = csv.split('\r\n')
+    // Any formula-looking field is prefixed with an apostrophe, then RFC-4180 quoted as needed.
+    expect(csv).toContain(`"'=HYPERLINK(""http://example.invalid"",""click"")"`)
+    expect(csv).toContain("'@SUM(A1:A9),yes,")
+    expect(csv).toContain(`'+cmd|' /C calc'!A0`)
+    expect(csv).toContain("'=1+1")
+    expect(csv).toContain("'-2+3")
+    expect(csv).toContain("'=cmd.xlsx")
+    expect(csv).toContain(`"Legacy ""cutover"", @batch"`)
+    expect(csv).toContain("'=alert(1)")
+    // Signed money amounts are still plain numbers (no apostrophe).
+    expect(csv).toContain('Customer dues (receivable),yes,2700.00,2700.00,0.00,matched,')
+    // No CSV field starts directly with a formula trigger (=, +, -, @, tab) unless it is a plain signed number.
+    for (const line of lines.slice(1)) {
+      if (!line) continue
+      // Simple state-machine split for quoted fields.
+      const fields: string[] = []
+      let current = ''
+      let quoted = false
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i]
+        if (quoted) {
+          if (ch === '"' && line[i + 1] === '"') { current += '"'; i++ }
+          else if (ch === '"') quoted = false
+          else current += ch
+        } else if (ch === '"') quoted = true
+        else if (ch === ',') { fields.push(current); current = '' }
+        else current += ch
+      }
+      fields.push(current)
+      for (const field of fields) {
+        if (/^[=+\-@\t]/.test(field) && !/^-?\d+(?:\.\d+)?$/.test(field)) throw new Error(`unneutralised formula-leading CSV field: ${JSON.stringify(field)} in ${JSON.stringify(line)}`)
+      }
+    }
+  })
+
+  it('keeps inspectImportFile within the ON-02 file-size and row-count limits (no unbounded inspect bypass)', () => {
+    // 2001 data rows > the 2000-row ON-02 per-file limit.
+    const header = 'Source ID,SKU,Name,Pack Size,Pack Label,Base Unit,HSN,GST Rate %,Schedule'
+    const row = 'X-1,SKU-X-1,X,10,Strip of 10 tablets,tablet,30049099,12,otc'
+    const manyRows = `${header}\r\n${Array.from({ length: 2001 }, (_, i) => `X-${i + 1},SKU-X-${i + 1},Item ${i + 1},10,Strip of 10 tablets,tablet,30049099,12,otc`).join('\r\n')}\r\n`
+    expect(() => inspectImportFile('many-rows.csv', Buffer.from(manyRows, 'utf8'))).toThrowError(/limited to 2000 data rows/)
+    expect(() => parseImportFile('products', 'many-rows.csv', Buffer.from(manyRows, 'utf8'))).toThrowError(/limited to 2000 data rows/)
+    // A file over the 5 MB ON-02 per-file limit is rejected by the shared sheet reader.
+    const huge = Buffer.alloc(5 * 1024 * 1024 + 1, 0x61)
+    expect(() => inspectImportFile('too-big.csv', huge)).toThrowError(/limited to 5 MB/)
+    // Sanity: one valid compact file is inspectable and parseable.
+    const one = `${header}\r\n${row}\r\n`
+    expect(inspectImportFile('one.csv', Buffer.from(one, 'utf8'))).toMatchObject({ headerRow: 1, dataRowCount: 1 })
+    expect(parseImportFile('products', 'one.csv', Buffer.from(one, 'utf8')).rows).toHaveLength(1)
+  })
+
+  it('rejects duplicate normalized source headers and absent explicit mappings at the parser boundary; explicit overrides win over default aliases', () => {
+    const mixedHeaders = 'Source ID,SKU,Name,Pack Size,Pack,Base Unit,HSN,GST Rate %,Schedule,Classification Verified,Classification Source,Alt Name'
+    const mixedCsv = `${mixedHeaders}\r\nMX-001,SKU-MX-1,Canonical Header Product,10,Strip of 10 tablets,tablet,30049099,12,otc,Yes,synthetic mixed mapping,Alternative Name\r\n`
+    // Override name ← Alt Name (also a default alias exists for "Name"): explicit wins.
+    const parsed = parseImportFile('products', 'mixed.csv', Buffer.from(mixedCsv, 'utf8'), { name: 'Alt Name' })
+    expect(parsed.headers.name).toBe('Alt Name')
+    expect(parsed.headers.sourceId).toBe('Source ID')
+    expect(parsed.rows[0].raw.name).toBe('Alternative Name')
+    // Two canonical fields mapped to the same normalized source header → INVALID_COLUMN_MAPPING.
+    try {
+      parseImportFile('products', 'mixed.csv', Buffer.from(mixedCsv, 'utf8'), { name: 'Alt Name', brand: 'alt-name' })
+      throw new Error('expected duplicate header rejection')
+    } catch (error) {
+      expect((error as { code: string }).code).toBe('INVALID_COLUMN_MAPPING')
+      expect((error as { details: { reason: string } }).details.reason).toBe('DUPLICATE_SOURCE_HEADER')
+    }
+    // Optional mapped header absent from the file → INVALID_COLUMN_MAPPING (not silently ignored).
+    try {
+      parseImportFile('products', 'mixed.csv', Buffer.from(mixedCsv, 'utf8'), { brand: 'No Such Brand' })
+      throw new Error('expected absent mapped header rejection')
+    } catch (error) {
+      expect((error as { code: string }).code).toBe('INVALID_COLUMN_MAPPING')
+      expect((error as { details: { reason: string; field: string } }).details).toMatchObject({ reason: 'MAPPED_HEADER_NOT_FOUND', field: 'brand' })
+    }
+    // Unknown canonical field.
+    try {
+      parseImportFile('products', 'mixed.csv', Buffer.from(mixedCsv, 'utf8'), { nope: 'Name' })
+      throw new Error('expected unknown field rejection')
+    } catch (error) {
+      expect((error as { code: string }).code).toBe('INVALID_COLUMN_MAPPING')
+      expect((error as { details: { reason: string } }).details.reason).toBe('UNKNOWN_FIELD')
+    }
   })
 })

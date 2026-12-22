@@ -48,14 +48,28 @@ CSRF header, mirroring the rest of the app.
    the raw source headers, suggested canonical→source mapping, missing required
    fields and unmapped source headers for every file. The wizard renders one
    editable select per canonical field; the user can override any suggested
-   mapping. Nothing is persisted by inspect.
+   mapping. Nothing is persisted by inspect. Explicit `columnMap` validation
+   rejects unknown canonical fields, empty labels, duplicate normalized source
+   headers (two canonical fields → the same source column), mapped headers
+   missing from the chosen header row, and ambiguous duplicate header cells in
+   the file; an explicit mapping wins over a default alias for that field while
+   other fields stay auto-detected. Auto-detection/aliases are unchanged when
+   no `columnMap` is supplied.
 3. **Stage migration & dry run** — `POST /api/migrations` with the edited
    `files[].columnMap`, `asOfDate`, `sourceLabel`, `notes` and optional
    `expected`. The server maps every file to the canonical dataset through the
    ON-02 parser, creates an ON-02 staged batch (which stores original file
    SHA-256/bytes and the ON-02 content hash) and records the migration run.
    Required columns that remain unmapped fail with
-   `MIGRATION_COLUMN_MAPPING_INCOMPLETE` before any batch/run row persists.
+   `MIGRATION_COLUMN_MAPPING_INCOMPLETE` before any batch/run row persists; an
+   invalid explicit mapping fails with `INVALID_COLUMN_MAPPING` (details
+   `reason`: `UNKNOWN_FIELD`, `EMPTY_SOURCE_LABEL`, `DUPLICATE_SOURCE_HEADER`,
+   `MAPPED_HEADER_NOT_FOUND`, `MAPPED_HEADER_AMBIGUOUS`) and stages nothing.
+   The **effective** canonical→source `columnMap` actually used for every file
+   (explicit + preset + auto-detected) is recorded in `import_batches.files_json`
+   as `files[].columnMap`, and copied into `migration_runs.files_json` and the
+   cutover report. `contentHash` / `source_fingerprint` remain based only on
+   dataset + original file bytes (not filename, order or columnMap).
    **Nothing posts while staged**: preview is ON-02's rolled-back transaction.
 4. **Reconcile opening totals side-by-side** — `GET /api/migrations/:id` returns
    the ON-02 preview plus `reconciliation.rows`:
@@ -90,26 +104,83 @@ CSRF header, mirroring the rest of the app.
    until `preview.summary.blockingRows = 0`.
 6. **Pre-migration backup** — `POST /api/migrations/:id/backup` (`backup.manage`,
    owner; optional `{passphrase}` if no stored backup key). Uses the existing
-   encrypted local backup (`createManualBackup` from SYS-14) and records the
-   verified run reference (`runId`, filename, SHA-256, archive path, status) on
-   the migration. It runs **outside** a DB transaction because the backup
-   snapshot uses `VACUUM INTO`. It can only be created while the migration is
-   staged. Approval is blocked with `PRE_MIGRATION_BACKUP_REQUIRED` until a
-   verified backup is recorded; a missing/not-complete backup run yields
-   `PRE_MIGRATION_BACKUP_INVALID`.
+   encrypted local backup (`createManualBackup` from SYS-14), records the
+   verified run reference (`runId`, filename, SHA-256, archive path, size,
+   status) plus a **migration-state fingerprint** (source fingerprint, mapping,
+   as-of, expected totals, resolutions) and a **business-data stamp** (hash of
+   filtered business row counts + backup aggregates) on the migration. It runs
+   **outside** a DB transaction because the backup snapshot uses `VACUUM INTO`;
+   multiple backups while staged are allowed, and the latest valid backup is the
+   one the report records. It can only be created while the migration is staged.
+   Approval is blocked with `PRE_MIGRATION_BACKUP_REQUIRED` until a backup is
+   recorded, then the gate re-verifies (at assessment **and again immediately
+   before the ON-02 approval call**):
+   - same-store `backups` row, kind `manual` / `scheduled-daily` /
+     `scheduled-hourly` (pre-restore safety archives are rejected),
+     completed/verified; snapshot and row archive identity agree;
+   - `archivePath` exists, is a regular readable file, `statSync.size` matches
+     `sizeBytes`, and SHA-256 of the archive bytes equals both recorded hashes;
+   - no migration-input changes since the backup (the state fingerprint still
+     matches); any mapping or reconciliation/as-of/expected/resolution change
+     clears `pre_backup_json`, so a fresh backup is required after the final
+     inputs;
+   - no business-data changes since the backup (the data stamp still matches);
+     a sale/purchase/payment/stock movement/expense/ledger posting or any other
+     included business row change yields `PRE_MIGRATION_BACKUP_STALE` and
+     requires a fresh backup immediately before approval.
+   Missing/corrupt/mismatched artifacts yield `PRE_MIGRATION_BACKUP_INVALID`
+   with a `reason` (`BACKUP_ROW_MISSING`, `BACKUP_NOT_COMPLETED`,
+   `UNSUPPORTED_BACKUP_KIND`, `BACKUP_SNAPSHOT_MISMATCH`,
+   `BACKUP_ARCHIVE_MISSING`, `BACKUP_ARCHIVE_NOT_FILE`,
+   `BACKUP_ARCHIVE_SIZE_MISMATCH`, `BACKUP_ARCHIVE_UNREADABLE`,
+   `BACKUP_ARCHIVE_HASH_MISMATCH`). The data stamp excludes control/audit/
+   staging/session tables (`audit_events`, `idempotency_keys`, `backups`,
+   `backup_settings`, `migration_runs`, `import_*`, `schema_migrations`,
+   `sessions`, `pairing_challenges`, `devices`, `update_log`, `outbox`), so the
+   backup's own metadata/audit writes do not self-invalidate it.
 7. **Owner approval / cutover** — `POST /api/migrations/:id/approve` with
    `idempotencyKey` (body or `Idempotency-Key` header; `store.manage` only).
-   The service re-runs the migration gate, then calls the ON-02
-   `approveImportBatch` inside the same outer transaction. On success it stores
-   an immutable `report_json` snapshot and writes `migration.approved` (after
-   `import.approved`, product/supplier/customer/lot/opening-ledger audit events).
+   Explicit approved-duplicate and earlier-staged-duplicate checks run before the
+   generic `!canApprove` ordering (so the caller gets `DUPLICATE_SOURCE_DOCUMENT`
+   or `DUPLICATE_STAGED_MIGRATION`). The service re-runs the migration gate,
+   re-verifies the backup archive/hash/freshness, then calls the ON-02
+   `approveImportBatch` inside the same outer transaction. It writes the
+   `migration.approved` audit first (obtaining its id), then writes the final
+   `report_json` + `status='approved'` in **one** UPDATE, so the approved-row
+   immutability trigger never blocks a second report update. `migration.approved`
+   (after `import.approved`, product/supplier/customer/lot/opening-ledger audit
+   events) records expected/resolutions, reconciliation rows, valuation,
+   bill-level liabilities, counts/applied records, backup identity, the report
+   and both audit ids.
    `GET /api/migrations/:id/report` returns `{report}`; `?format=csv` downloads
    the same evidence as CSV. Staged migrations have a **DRAFT — NOT APPROVED**
    report (dry-run); approved migrations have the stored immutable report.
+   **Same key after success** replays the stored report/audit id with no writes
+   (and does not re-check backup freshness/file state); **a different key**
+   returns migration-specific `MIGRATION_ALREADY_APPROVED` (details
+   `approvedAt`/`importBatchId`), not `BATCH_ALREADY_APPROVED`. A unique-index
+   race on the approved fingerprint is mapped to `DUPLICATE_SOURCE_DOCUMENT`
+   (never a raw `SQLITE_CONSTRAINT`).
 8. **Cancel before cutover** — `POST /api/migrations/:id/cancel` (`purchase.import`)
    cancels the underlying ON-02 batch and the migration run. Nothing is posted;
    the source fingerprint is not consumed, so corrected files can be staged as a
    new migration. Repeating cancel is idempotent.
+
+### ON-02 boundary (direct endpoints cannot bypass the gate)
+
+A batch linked to a **staged** `migration_runs` row is migration-managed: direct
+ON-02 `POST /api/imports/:batch/approve`, `PATCH /api/imports/:batch/mapping`
+and `POST /api/imports/:batch/cancel` are rejected with **409
+`MIGRATION_MANAGED_BATCH`** (details `code: 'USE_MIGRATION_WORKFLOW'`,
+`migrationId`, `migrationStatus`, `action`, `workflow: '/api/migrations/:id/...'`).
+The ON-02 service functions accept an internal `{ viaMigration: true }` option
+used only by `approveMigration`, `updateMigrationMapping` and `cancelMigration`;
+the HTTP routes never pass it. After the migration is approved/cancelled, the
+ON-02 batch-status and content-hash guards still apply: direct edit/cancel of the
+approved batch returns `BATCH_NOT_EDITABLE` / `BATCH_ALREADY_APPROVED`, and a
+different unlinked ON-02 batch with the same bytes is refused with
+`DUPLICATE_IMPORT` (approved content-hash guard). Cancelling through ON-03 still
+cancels the linked ON-02 batch. No new posting path bypasses ON-02.
 
 ## Reconciliation, duplicate and conflict policy
 
@@ -122,9 +193,13 @@ can only approve when `canApprove = true` (which implies `blockingIssues = []`).
 | `RECONCILIATION_INCOMPLETE` | One or more required expected totals are missing → **incomplete balances**; approval blocked. Details include `missingKeys`/`missingLabels`. |
 | `RECONCILIATION_DISCREPANCY_UNRESOLVED` | Expected ≠ actual and no explicit resolution note for that metric → **inconsistent / unreconciled balances**; approval blocked. Each discrepancy needs its own written resolution (non-empty, ≤500 chars), stored on the migration and in the audit/report. |
 | `BALANCE_AS_OF_AFTER_CUTOVER` | At least one opening-balance bill has `docDate` after the migration as-of date. Move as-of date later (not after the store business date) or correct the bill date. |
-| `DUPLICATE_SOURCE_DOCUMENT` | The exact source files (same ON-02 content hash / source fingerprint) were already cut over by another migration or an approved ON-02 batch. Re-upload is rejected at create with 409; a staged duplicate that loses the race is blocked at approval. |
-| `PRE_MIGRATION_BACKUP_REQUIRED` / `PRE_MIGRATION_BACKUP_INVALID` | Required verified backup is absent or its run is missing/not completed. |
-| `MIGRATION_CANCELLED`, `MIGRATION_NOT_EDITABLE`, `MIGRATION_ALREADY_APPROVED`, `MIGRATION_NOT_READY` | State/conflict errors (409/400) for cancelled/approved/blocked migrations. |
+| `DUPLICATE_SOURCE_DOCUMENT` | The exact source files (same ON-02 content hash / source fingerprint) were already cut over by another migration or an approved ON-02 batch. Re-upload is rejected at create with 409; approval has an explicit 409 before generic `MIGRATION_NOT_READY`; the partial unique index is the race backstop (mapped, not raw SQLite error). |
+| `DUPLICATE_STAGED_MIGRATION` | Another, **earlier-staged** migration has the same fingerprint. Earliest staged run wins (insertion/rowid order); the later run is blocked at assessment/approval with `otherStagedMigrationId` and can proceed once the earlier run is cancelled (or is blocked by `DUPLICATE_SOURCE_DOCUMENT` once the earlier run is approved). |
+| `PRE_MIGRATION_BACKUP_REQUIRED` | No backup recorded yet. |
+| `PRE_MIGRATION_BACKUP_INVALID` | Recorded backup artifact is unusable: row missing/not completed, non-normal kind, archive missing/unreadable, size/SHA-256 mismatch, or snapshot/row mismatch. Details include `reason`. |
+| `PRE_MIGRATION_BACKUP_STALE` | Backup is no longer a fresh recovery point: migration inputs changed (`reason: MIGRATION_INPUTS_CHANGED`, usually also cleared by the edit endpoint) or business data changed (`reason: BUSINESS_DATA_CHANGED`, data-stamp mismatch). Create a fresh backup immediately before approval. |
+| `MIGRATION_MANAGED_BATCH` | Direct ON-02 approve/mapping/cancel was attempted on a staged migration-linked batch; use `/api/migrations/:id/*` (`details.code = USE_MIGRATION_WORKFLOW`). |
+| `MIGRATION_CANCELLED`, `MIGRATION_NOT_EDITABLE`, `MIGRATION_ALREADY_APPROVED`, `MIGRATION_NOT_READY` | State/conflict errors (409/400) for cancelled/approved/blocked migrations. A different idempotency key on an approved migration returns `MIGRATION_ALREADY_APPROVED`; same key returns 200 with the stored report. |
 
 Additional guards inherited from ON-02: duplicate balance reference for the same
 party (`DUPLICATE_OPENING_REFERENCE`), duplicate SKU/supplier/customer codes,
@@ -137,14 +212,18 @@ as-of date → `INVALID_AS_OF_DATE`; missing/empty files → `MALFORMED_IMPORT_F
 or `UNSUPPORTED_IMPORT_FORMAT`; malformed file → ON-02 `MALFORMED_IMPORT_FILE`.
 
 **Duplicate source document** semantics: the source fingerprint is the ON-02
-content hash of the original file bytes by dataset (not the mapped/normalized
-values). Re-uploading the same export with different column mappings is still
-the same source document and is rejected. Staging the same files twice before
-either is approved is allowed, but the second preview shows
-`reconciliation.duplicateSourceDocument.otherStagedMigrationId`; after the first
-is approved the second gains `DUPLICATE_SOURCE_DOCUMENT` and cannot be approved.
+content hash of the original file bytes by dataset (not filename, upload order
+or columnMap; mapping is provenance). The same legacy bytes re-uploaded with a
+different filename and/or different column mapping are still the same source
+document and are rejected; changed file bytes are a different document.
+Staging the same files twice before either is approved is allowed, but the
+**later** run is blocked with `DUPLICATE_STAGED_MIGRATION` (earliest staged row
+wins; `reconciliation.duplicateSourceDocument.otherStagedMigrationId` shows the
+earlier run). Cancelling the earlier staged run lets the later one proceed;
+once the earlier run is approved the later one gains `DUPLICATE_SOURCE_DOCUMENT`.
 A DB partial unique index on `(store_id, source_fingerprint) WHERE status =
-'approved'` backs the check.
+'approved'` backs the check, and duplicate-index races are mapped to
+`DUPLICATE_SOURCE_DOCUMENT`.
 
 **Explicit discrepancy resolution**: the resolution note is free text stored
 per metric (not just a boolean acknowledgement), appears in the draft/approved
@@ -156,6 +235,13 @@ an approved cutover is rejected (`MIGRATION_NOT_EDITABLE`).
 
 **No-undo policy:** an approved cutover is immutable and cannot be cancelled,
 re-mapped, re-reconciled, re-backed-up or deleted from the migration screen.
+DB triggers `migration_runs_approved_no_update` and
+`migration_runs_approved_no_delete` abort any direct SQL UPDATE/DELETE of an
+approved `migration_runs` row (the final report is written in the single
+staged→approved UPDATE, with its audit event id pre-assigned); staged rows remain
+editable/cancellable. Same-key replay reads the stored report without writes and
+does not re-check a now-deleted archive; a different key returns
+`MIGRATION_ALREADY_APPROVED`.
 Corrections use the existing audited workflows (cycle counts and approved
 adjustments, quarantine/recall, supplier credits/claims, ledger corrections).
 The approved report is a stored snapshot (`report_json`) and all posted rows
@@ -189,7 +275,11 @@ migration is rejected (`BATCH_ALREADY_APPROVED`).
    predates the backup's own metadata row (a backup archive cannot contain the
    `backups`/`pre_backup_json` record created after the archive), so the
    restored migration is `staged` and requires a **fresh pre-migration backup**
-   before its retry. This is expected and is enforced by the same gate.
+   before its retry (`PRE_MIGRATION_BACKUP_REQUIRED`). This is expected and is
+   enforced by the same archive/hash/freshness gate. A post-approval backup also
+   preserves the approved migration row/report, the immutability triggers and
+   the approved-fingerprint index; restoring it removes later dirty rows and the
+   duplicate guard still rejects re-uploading the same bytes.
 4. Create the fresh backup, then retry `POST /api/migrations/:id/approve` with
    an idempotency key. The retry posts exactly once; the previously restored
    dirty rows are gone and the new report references the fresh backup run.

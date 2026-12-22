@@ -133,6 +133,8 @@ export interface StagedFile {
   sha256: string
   sizeBytes: number
   rowCount: number
+  /** Effective canonical field -> source header label actually used for this file (ON-03 provenance; auto-detected or explicit). */
+  columnMap?: Record<string, string>
 }
 
 export interface ImportCounts {
@@ -682,29 +684,47 @@ export function inspectImportFile(filename: string, bytes: Buffer): { format: 'c
   for (let i = headerRowIndex + 1; i < rows.length; i++) {
     if ((rows[i] ?? []).some((cell) => cell !== undefined && cell !== null && String(cell).trim() !== '')) dataRowCount += 1
   }
+  if (dataRowCount > MAX_ROWS_PER_FILE) throw unprocessable('IMPORT_TOO_MANY_ROWS', `Import files are limited to ${MAX_ROWS_PER_FILE} data rows each`, { filename, rows: dataRowCount })
   return { format, headerRow: headerRowIndex + 1, headers, dataRowCount }
 }
 
 export function parseImportFile(dataset: ImportDataset, filename: string, bytes: Buffer, columnMap?: Record<string, string> | null): ParsedFile {
   const { format, rows } = readImportSheetRows(filename, bytes, dataset)
   const lookup = headerLookupFor(dataset)
+  const def = IMPORT_TEMPLATES[dataset]
   // ON-03 legacy ERP exports: an explicit canonical field -> source header
   // mapping overrides the default aliases. Keys must be known canonical fields
   // for this dataset; the original ON-02 auto-detection still works when no
   // columnMap is supplied.
+  const explicitEntries: Array<{ field: string; sourceLabel: string; normalized: string }> = []
   if (columnMap) {
-    const knownKeys = new Set(IMPORT_TEMPLATES[dataset].columns.map((c) => c.key))
-    for (const [key, label] of Object.entries(columnMap)) {
-      if (!knownKeys.has(key)) throw badRequest('INVALID_COLUMN_MAPPING', `Unknown ${dataset} field "${key}" in column mapping`, { dataset, field: key })
-      const sourceLabel = String(label ?? '').trim()
-      if (!sourceLabel) throw badRequest('INVALID_COLUMN_MAPPING', `Column mapping for ${dataset}.${key} needs a source header label`, { dataset, field: key })
-      lookup.set(normalizeImportHeader(sourceLabel), key)
+    const knownKeys = new Set(def.columns.map((c) => c.key))
+    const seenSourceHeaders = new Map<string, string>()
+    for (const [key, rawLabel] of Object.entries(columnMap)) {
+      if (!knownKeys.has(key)) throw badRequest('INVALID_COLUMN_MAPPING', `Unknown ${dataset} field "${key}" in column mapping`, { dataset, field: key, reason: 'UNKNOWN_FIELD' })
+      const sourceLabel = String(rawLabel ?? '').trim()
+      const normalized = normalizeImportHeader(sourceLabel)
+      if (!sourceLabel || !normalized) throw badRequest('INVALID_COLUMN_MAPPING', `Column mapping for ${dataset}.${key} needs a source header label`, { dataset, field: key, reason: 'EMPTY_SOURCE_LABEL' })
+      const previous = seenSourceHeaders.get(normalized)
+      if (previous) {
+        throw badRequest('INVALID_COLUMN_MAPPING', `Column mapping for ${dataset} maps both "${previous}" and "${key}" to the same source header "${sourceLabel}"; each canonical field needs its own source column`, {
+          dataset,
+          fields: [previous, key],
+          sourceLabel,
+          reason: 'DUPLICATE_SOURCE_HEADER',
+        })
+      }
+      seenSourceHeaders.set(normalized, key)
+      explicitEntries.push({ field: key, sourceLabel, normalized })
     }
+    for (const entry of explicitEntries) lookup.set(entry.normalized, entry.field)
   }
   let headerRowIndex = -1
   let headers: Record<string, string> = {}
   let columnIndex: Record<string, number> = {}
   let detectedRawHeaders: string[] = []
+  let firstNonEmptyRowIndex = -1
+  let firstNonEmptyRawHeaders: string[] = []
   for (let i = 0; i < Math.min(rows.length, 15); i++) {
     const row = rows[i] ?? []
     const found: Record<string, string> = {}
@@ -717,15 +737,70 @@ export function parseImportFile(dataset: ImportDataset, filename: string, bytes:
         found[key] = String(cell).trim()
       }
     })
+    const rawCells = row.map((cell) => String(cell ?? '').trim()).filter((cell) => cell !== '')
+    if (firstNonEmptyRowIndex < 0 && rawCells.length > 0) {
+      firstNonEmptyRowIndex = i
+      firstNonEmptyRawHeaders = rawCells
+    }
     if (Object.keys(found).length > 0) {
       headerRowIndex = i
       headers = found
       columnIndex = indexes
-      detectedRawHeaders = row.map((cell) => String(cell ?? '').trim()).filter((cell) => cell !== '')
+      detectedRawHeaders = rawCells
       break
     }
   }
-  const def = IMPORT_TEMPLATES[dataset]
+  // An explicit mapping whose labels do not exist in the file must fail as a
+  // mapping error (even for optional fields), not silently ignore the field. If
+  // no canonical header matched at all, fall back to the first non-empty row so
+  // we can report the mapped-header-not-found reason with the real headers.
+  if (headerRowIndex < 0 && explicitEntries.length > 0 && firstNonEmptyRowIndex >= 0) {
+    headerRowIndex = firstNonEmptyRowIndex
+    detectedRawHeaders = firstNonEmptyRawHeaders
+  }
+  if (headerRowIndex >= 0 && explicitEntries.length > 0) {
+    const headerRow = rows[headerRowIndex] ?? []
+    const rawHeaderCounts = new Map<string, number>()
+    const rawHeaderIndex = new Map<string, { index: number; text: string }>()
+    headerRow.forEach((cell, index) => {
+      if (cell === undefined || cell === null || String(cell).trim() === '') return
+      const text = String(cell).trim()
+      const norm = normalizeImportHeader(text)
+      if (!norm) return
+      rawHeaderCounts.set(norm, (rawHeaderCounts.get(norm) ?? 0) + 1)
+      if (!rawHeaderIndex.has(norm)) rawHeaderIndex.set(norm, { index, text })
+    })
+    for (const entry of explicitEntries) {
+      const matches = rawHeaderCounts.get(entry.normalized) ?? 0
+      if (matches === 0) {
+        throw badRequest('INVALID_COLUMN_MAPPING', `Column mapping for ${dataset}.${entry.field} points to source header "${entry.sourceLabel}", which is not present in the file header row`, {
+          dataset,
+          field: entry.field,
+          sourceLabel: entry.sourceLabel,
+          reason: 'MAPPED_HEADER_NOT_FOUND',
+          detectedRawHeaders,
+          hint: 'Inspect the source headers and map the field to one of the detected columns.',
+        })
+      }
+      if (matches > 1) {
+        throw badRequest('INVALID_COLUMN_MAPPING', `Column mapping for ${dataset}.${entry.field} points to source header "${entry.sourceLabel}", which appears ${matches} times in the file header row; deduplicate the source column or choose another header`, {
+          dataset,
+          field: entry.field,
+          sourceLabel: entry.sourceLabel,
+          reason: 'MAPPED_HEADER_AMBIGUOUS',
+          matches,
+          detectedRawHeaders,
+        })
+      }
+      // An explicit remap wins over a default alias: e.g. mapping name ← "Alt Name"
+      // must not be shadowed by the canonical "Name" header appearing earlier.
+      const explicitHeader = rawHeaderIndex.get(entry.normalized)
+      if (explicitHeader) {
+        columnIndex[entry.field] = explicitHeader.index
+        headers[entry.field] = explicitHeader.text
+      }
+    }
+  }
   const required = def.columns.filter((c) => c.required)
   const missing = required.filter((c) => columnIndex[c.key] === undefined)
   if (headerRowIndex < 0 || missing.length > 0) {
@@ -2048,7 +2123,7 @@ export function createImportBatch(ctx: ServiceContext, input: CreateImportBatchI
       if (!filename) throw badRequest('VALIDATION_ERROR', 'filename is required for every uploaded file')
       const bytes = decodeBase64Strict(file?.contentBase64)
       const parsed = parseImportFile(dataset, filename, bytes, file?.columnMap ?? null)
-      stagedFiles.push({ dataset, filename, format: parsed.format, sha256: parsed.sha256, sizeBytes: parsed.sizeBytes, rowCount: parsed.rows.length })
+      stagedFiles.push({ dataset, filename, format: parsed.format, sha256: parsed.sha256, sizeBytes: parsed.sizeBytes, rowCount: parsed.rows.length, columnMap: parsed.headers })
       for (const row of parsed.rows) rowsToInsert.push({ dataset, sourceRow: row.sourceRow, sourceId: row.sourceId, raw: row.raw, filename })
     }
     if (rowsToInsert.length > MAX_ROWS_PER_BATCH) throw unprocessable('IMPORT_TOO_MANY_ROWS', `At most ${MAX_ROWS_PER_BATCH} data rows can be staged in one batch`, { rows: rowsToInsert.length })
@@ -2092,10 +2167,45 @@ export interface MappingUpdateInput {
   }
 }
 
-export function updateImportMapping(ctx: ServiceContext, batchId: string, input: MappingUpdateInput): ImportBatchResponse {
+interface MigrationBatchLink {
+  id: string
+  status: string
+}
+
+/** ON-03 linkage: any import batch managed by a migration run. Table may not exist in isolated unit DBs; fail open there. */
+function migrationLinkedToImportBatch(ctx: ServiceContext, batchId: string): MigrationBatchLink | undefined {
+  try {
+    return ctx.db.prepare('SELECT id, status FROM migration_runs WHERE store_id = ? AND import_batch_id = ? LIMIT 1').get(ctx.actor.storeId, batchId) as MigrationBatchLink | undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Direct ON-02 approve/mapping/cancel must not bypass the ON-03 migration gate
+ * for a batch whose migration run is still staged. The migration service calls
+ * the ON-02 functions with `{ viaMigration: true }` inside its own workflow.
+ */
+function assertImportBatchNotMigrationManaged(ctx: ServiceContext, batchId: string, action: 'approve' | 'mapping' | 'cancel'): void {
+  const linked = migrationLinkedToImportBatch(ctx, batchId)
+  if (!linked || linked.status !== 'staged') return
+  const route = action === 'approve' ? 'approve' : action === 'mapping' ? 'mapping' : 'cancel'
+  const verb = action === 'approve' ? 'approval' : action === 'mapping' ? 'source-ID mapping change' : 'cancellation'
+  throw conflict('MIGRATION_MANAGED_BATCH', `This opening-import batch is managed by staged ON-03 migration ${linked.id}. Direct ON-02 ${verb} is blocked: use the migration workflow at /api/migrations/${linked.id}/${route} so reconciliation, the pre-migration backup gate, cutover audit and report remain authoritative.`, {
+    code: 'USE_MIGRATION_WORKFLOW',
+    action,
+    batchId,
+    migrationId: linked.id,
+    migrationStatus: linked.status,
+    workflow: `/api/migrations/${linked.id}/${route}`,
+  })
+}
+
+export function updateImportMapping(ctx: ServiceContext, batchId: string, input: MappingUpdateInput, options: { viaMigration?: boolean } = {}): ImportBatchResponse {
   assertPermission(ctx, 'purchase.import')
   return withImmediate(ctx.db, () => {
     const batch = loadImportBatchRow(ctx, batchId)
+    if (!options.viaMigration) assertImportBatchNotMigrationManaged(ctx, batchId, 'mapping')
     if (batch.status !== 'staged') throw conflict('BATCH_NOT_EDITABLE', `Mapping can only be changed while a batch is staged (this batch is ${batch.status})`, { status: batch.status })
     const before = parseImportMapping(batch.mapping_json)
     const next: ResolvedMapping = { products: { ...before.products }, suppliers: { ...before.suppliers }, customers: { ...before.customers } }
@@ -2132,10 +2242,11 @@ export function updateImportMapping(ctx: ServiceContext, batchId: string, input:
   })
 }
 
-export function approveImportBatch(ctx: ServiceContext, batchId: string, idempotencyKey: string | undefined): ImportBatchResponse & { preview: ImportPreview } {
+export function approveImportBatch(ctx: ServiceContext, batchId: string, idempotencyKey: string | undefined, options: { viaMigration?: boolean } = {}): ImportBatchResponse & { preview: ImportPreview } {
   assertPermission(ctx, 'store.manage')
   const key = String(idempotencyKey ?? '').trim()
   if (!key) throw badRequest('VALIDATION_ERROR', 'An idempotencyKey (body or Idempotency-Key header) is required to approve an import; retry with the same key to replay safely')
+  if (!options.viaMigration) assertImportBatchNotMigrationManaged(ctx, batchId, 'approve')
   return withIdempotentOperation<ImportBatchResponse & { preview: ImportPreview }>(
     ctx.db,
     { storeId: ctx.actor.storeId, key, operationType: 'import.approve', payload: { batchId }, now: ctx.now() },
@@ -2201,10 +2312,11 @@ export function approveImportBatch(ctx: ServiceContext, batchId: string, idempot
   )
 }
 
-export function cancelImportBatch(ctx: ServiceContext, batchId: string, input: { reason?: string | null } = {}): { batch: ImportBatchView } {
+export function cancelImportBatch(ctx: ServiceContext, batchId: string, input: { reason?: string | null } = {}, options: { viaMigration?: boolean } = {}): { batch: ImportBatchView } {
   assertPermission(ctx, 'purchase.import')
   return withImmediate(ctx.db, () => {
     const batch = loadImportBatchRow(ctx, batchId)
+    if (!options.viaMigration) assertImportBatchNotMigrationManaged(ctx, batchId, 'cancel')
     if (batch.status === 'approved') throw conflict('BATCH_ALREADY_APPROVED', 'An approved import cannot be cancelled; opening stock/ledger corrections require their own audited workflows', { batchId })
     if (batch.status === 'cancelled') return { batch: mapBatchView(ctx, batch) }
     const now = ctx.now()

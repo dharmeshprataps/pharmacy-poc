@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import request from 'supertest'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DEMO, authHeaders, login, makeHarness, type TestHarness } from '../helpers/app'
@@ -594,7 +594,13 @@ describe('ON-03 incomplete/inconsistent balances, explicit discrepancy resolutio
     const secondId = secondDetail.migration.id
     expect(secondDetail.migration.sourceFingerprint).toBe((first.body as MigrationDetail).migration.sourceFingerprint)
     expect(secondDetail.reconciliation!.duplicateSourceDocument).toMatchObject({ approvedMigrationId: null, otherStagedMigrationId: firstId })
-    expect(issueCodes(secondDetail)).toEqual(['PRE_MIGRATION_BACKUP_REQUIRED'])
+    expect(issueCodes(secondDetail)).toEqual(expect.arrayContaining(['DUPLICATE_STAGED_MIGRATION', 'PRE_MIGRATION_BACKUP_REQUIRED']))
+    expect(secondDetail.canApprove).toBe(false)
+    // The later staged duplicate is blocked with a specific 409 before any backup or canApprove work.
+    const blockedSecond = await approveMigration(h, owner, secondId, 'dup-source-second')
+    expect(blockedSecond.status).toBe(409)
+    expect(blockedSecond.body.error.code).toBe('DUPLICATE_STAGED_MIGRATION')
+    expect(blockedSecond.body.error.details.otherStagedMigrationId).toBe(firstId)
 
     // Cut over the first (backup + approval); the second's preview now reports DUPLICATE_SOURCE_DOCUMENT and approval is refused.
     expect((await preBackup(h, owner, firstId)).status).toBe(200)
@@ -606,7 +612,10 @@ describe('ON-03 incomplete/inconsistent balances, explicit discrepancy resolutio
     expect(afterFirst.reconciliation!.duplicateSourceDocument).toMatchObject({ approvedMigrationId: firstId, otherStagedMigrationId: null })
     expect(issueCodes(afterFirst)).toContain('DUPLICATE_SOURCE_DOCUMENT')
     expect(afterFirst.canApprove).toBe(false)
-    expect((await approveMigration(h, owner, secondId, 'dup-source-second')).body.error.code).toBe('MIGRATION_NOT_READY')
+    const afterFirstApproveAttempt = await approveMigration(h, owner, secondId, 'dup-source-second')
+    expect(afterFirstApproveAttempt.status).toBe(409)
+    expect(afterFirstApproveAttempt.body.error.code).toBe('DUPLICATE_SOURCE_DOCUMENT')
+    expect(afterFirstApproveAttempt.body.error.details.approvedMigrationId).toBe(firstId)
     // Re-uploading the same files as a new migration is rejected outright with the previous migration id.
     const reupload = await createMigration(h, stock, { files: small.files, asOfDate: '2026-12-22', expected: small.expected })
     expect(reupload.status).toBe(409)
@@ -857,5 +866,586 @@ describe('ON-03 RBAC, cancellation and tenant isolation', () => {
     expect(crossMap.body.error.code).toBe('INVALID_MAPPING')
     // The other store's migration is untouched.
     expect(one(h, 'SELECT status FROM migration_runs WHERE id = ?', otherMigrationId)).toEqual({ status: 'staged' })
+  })
+})
+
+describe('ON-03 duplicate-source policy, fingerprint stability and approval replay conflicts', () => {
+  it('lets the earliest staged duplicate win, unblocks the later run when it is cancelled, keeps the fingerprint independent of filename/columnMap, and returns MIGRATION_ALREADY_APPROVED for a different key', async () => {
+    const h = setup()
+    const owner = await login(h.app, ...DEMO.owner)
+    const stock = await login(h.app, ...DEMO.stock)
+    await configureBackup(h, owner)
+    const small = smallMigration('WIN')
+
+    // Two staged runs with the same bytes: the later one is blocked; cancelling the earliest lets it proceed.
+    const first = await createMigration(h, stock, { files: small.files, asOfDate: '2026-12-22', expected: small.expected })
+    expect(first.status, JSON.stringify(first.body)).toBe(200)
+    const firstId = (first.body as MigrationDetail).migration.id
+    const second = await createMigration(h, stock, { files: small.files, asOfDate: '2026-12-22', expected: small.expected })
+    expect(second.status, JSON.stringify(second.body)).toBe(200)
+    const secondId = (second.body as MigrationDetail).migration.id
+    let secondDetail = second.body as MigrationDetail
+    expect(secondDetail.reconciliation!.duplicateSourceDocument.otherStagedMigrationId).toBe(firstId)
+    expect(issueCodes(secondDetail)).toContain('DUPLICATE_STAGED_MIGRATION')
+    const blocked = await approveMigration(h, owner, secondId, 'win-second-key')
+    expect(blocked.status).toBe(409)
+    expect(blocked.body.error.code).toBe('DUPLICATE_STAGED_MIGRATION')
+    expect(blocked.body.error.details.otherStagedMigrationId).toBe(firstId)
+
+    const cancelledFirst = await request(h.app).post(`/api/migrations/${firstId}/cancel`).set(authHeaders(stock)).send({ reason: 'Duplicate staged run — let the later one proceed' })
+    expect(cancelledFirst.status, JSON.stringify(cancelledFirst.body)).toBe(200)
+    expect(cancelledFirst.body.migration.status).toBe('cancelled')
+    expect(one(h, 'SELECT status FROM import_batches WHERE id = ?', (first.body as MigrationDetail).migration.importBatchId)).toEqual({ status: 'cancelled' })
+    secondDetail = (await getMigration(h, owner, secondId)).body as MigrationDetail
+    expect(secondDetail.reconciliation!.duplicateSourceDocument).toMatchObject({ approvedMigrationId: null, otherStagedMigrationId: null })
+    expect(issueCodes(secondDetail)).not.toContain('DUPLICATE_STAGED_MIGRATION')
+    expect(issueCodes(secondDetail)).not.toContain('DUPLICATE_SOURCE_DOCUMENT')
+    expect(issueCodes(secondDetail)).toEqual(['PRE_MIGRATION_BACKUP_REQUIRED'])
+
+    // Backup the now-earliest staged run, approve it, then reject a different key with the migration-specific code.
+    expect((await preBackup(h, owner, secondId)).status).toBe(200)
+    const approved = await approveMigration(h, owner, secondId, 'win-second-key')
+    expect(approved.status, JSON.stringify(approved.body)).toBe(200)
+    expect(approved.body.migration.status).toBe('approved')
+    const snapshot = { products: count(h, 'products'), lots: count(h, 'lots'), movements: count(h, 'stock_movements'), ledger: count(h, 'ledger_entries'), audit: count(h, 'audit_events'), batches: count(h, 'import_batches') }
+    const differentKey = await approveMigration(h, owner, secondId, 'win-different-key')
+    expect(differentKey.status).toBe(409)
+    expect(differentKey.body.error.code).toBe('MIGRATION_ALREADY_APPROVED')
+    expect(differentKey.body.error.details).toMatchObject({ migrationId: secondId, importBatchId: approved.body.migration.importBatchId })
+    expect(differentKey.body.error.details.approvedAt).toBe(approved.body.migration.approvedAt)
+    expect({ products: count(h, 'products'), lots: count(h, 'lots'), movements: count(h, 'stock_movements'), ledger: count(h, 'ledger_entries'), audit: count(h, 'audit_events'), batches: count(h, 'import_batches') }).toEqual(snapshot)
+    // Same-key replay returns the stored report bytes/audit id without writes.
+    const replay = await approveMigration(h, owner, secondId, 'win-second-key')
+    expect(replay.status).toBe(200)
+    expect(replay.body.report).toEqual(approved.body.report)
+    expect(replay.body.report.cutover.migrationAuditEventId).toBe(approved.body.report.cutover.migrationAuditEventId)
+    expect({ products: count(h, 'products'), lots: count(h, 'lots'), movements: count(h, 'stock_movements'), ledger: count(h, 'ledger_entries'), audit: count(h, 'audit_events'), batches: count(h, 'import_batches') }).toEqual(snapshot)
+
+    // Fingerprint is independent of filename and columnMap: same bytes, renamed files + an explicit full mapping still duplicate.
+    const productLabels = Object.fromEntries(IMPORT_TEMPLATES.products.columns.map((c) => [c.key, c.label]))
+    const supplierLabels = Object.fromEntries(IMPORT_TEMPLATES.suppliers.columns.map((c) => [c.key, c.label]))
+    const lotLabels = Object.fromEntries(IMPORT_TEMPLATES.opening_lots.columns.map((c) => [c.key, c.label]))
+    const balanceLabels = Object.fromEntries(IMPORT_TEMPLATES.opening_balances.columns.map((c) => [c.key, c.label]))
+    const renamed = [
+      { ...small.files[0], filename: 'renamed-products-export.csv', columnMap: productLabels },
+      { ...small.files[1], filename: 'renamed-suppliers-export.csv', columnMap: supplierLabels },
+      { ...small.files[2], filename: 'renamed-lots-export.csv', columnMap: lotLabels },
+      { ...small.files[3], filename: 'renamed-balances-export.csv', columnMap: balanceLabels },
+    ]
+    const renamedDuplicate = await createMigration(h, stock, { files: renamed, asOfDate: '2026-12-22', expected: small.expected })
+    expect(renamedDuplicate.status).toBe(409)
+    expect(renamedDuplicate.body.error.code).toBe('DUPLICATE_SOURCE_DOCUMENT')
+    expect(renamedDuplicate.body.error.details.approvedMigrationId).toBe(secondId)
+
+    // Changed source bytes are a different document (not falsely colliding).
+    const changedProbe = smallMigration('WIN2')
+    const changed = await createMigration(h, stock, { files: changedProbe.files, asOfDate: '2026-12-22', expected: changedProbe.expected })
+    expect(changed.status, JSON.stringify(changed.body)).toBe(200)
+    const changedDetail = changed.body as MigrationDetail
+    expect(changedDetail.migration.sourceFingerprint).not.toBe(approved.body.migration.sourceFingerprint)
+    expect(changedDetail.migration.status).toBe('staged')
+  })
+})
+
+describe('ON-03 / ON-02 boundary: migration-managed batches cannot bypass the gate via direct ON-02 endpoints', () => {
+  it('blocks direct ON-02 approve/mapping/cancel for a staged migration batch, keeps ON-03 approval working, and preserves the approved/duplicate directions', async () => {
+    const h = setup()
+    const owner = await login(h.app, ...DEMO.owner)
+    const stock = await login(h.app, ...DEMO.stock)
+    await configureBackup(h, owner)
+    const small = smallMigration('BYP')
+    const created = await createMigration(h, stock, { files: small.files, asOfDate: '2026-12-22', expected: small.expected })
+    expect(created.status, JSON.stringify(created.body)).toBe(200)
+    const detail = created.body as MigrationDetail
+    const migrationId = detail.migration.id
+    const batchId = detail.migration.importBatchId
+    const before = { products: count(h, 'products'), lots: count(h, 'lots'), movements: count(h, 'stock_movements'), ledger: count(h, 'ledger_entries'), applied: count(h, 'import_applied_items'), idempotency: count(h, 'idempotency_keys'), audit: count(h, 'audit_events') }
+
+    // Direct ON-02 approve is blocked (owner has store.manage, but the batch is managed by the staged migration).
+    const directApprove = await request(h.app).post(`/api/imports/${batchId}/approve`).set(authHeaders(owner)).send({ idempotencyKey: 'bypass-direct-approve' })
+    expect(directApprove.status, JSON.stringify(directApprove.body)).toBe(409)
+    expect(directApprove.body.error.code).toBe('MIGRATION_MANAGED_BATCH')
+    expect(directApprove.body.error.details).toMatchObject({ code: 'USE_MIGRATION_WORKFLOW', action: 'approve', migrationId, batchId, workflow: `/api/migrations/${migrationId}/approve` })
+    // Direct ON-02 mapping change is blocked.
+    const directMapping = await request(h.app).patch(`/api/imports/${batchId}/mapping`).set(authHeaders(stock)).send({ mapping: { products: { 'BYP-P': 'DEMO-PARA-500' } } })
+    expect(directMapping.status, JSON.stringify(directMapping.body)).toBe(409)
+    expect(directMapping.body.error.code).toBe('MIGRATION_MANAGED_BATCH')
+    expect(directMapping.body.error.details.action).toBe('mapping')
+    // Direct ON-02 cancel is blocked.
+    const directCancel = await request(h.app).post(`/api/imports/${batchId}/cancel`).set(authHeaders(stock)).send({ reason: 'bypass attempt' })
+    expect(directCancel.status, JSON.stringify(directCancel.body)).toBe(409)
+    expect(directCancel.body.error.code).toBe('MIGRATION_MANAGED_BATCH')
+    expect(directCancel.body.error.details.action).toBe('cancel')
+    // Nothing changed: no applied/posted rows, no import approval, migration and batch still staged, mapping unchanged.
+    expect({ products: count(h, 'products'), lots: count(h, 'lots'), movements: count(h, 'stock_movements'), ledger: count(h, 'ledger_entries'), applied: count(h, 'import_applied_items'), idempotency: count(h, 'idempotency_keys') }).toEqual({ products: before.products, lots: before.lots, movements: before.movements, ledger: before.ledger, applied: before.applied, idempotency: before.idempotency })
+    expect(countWhere(h, 'audit_events', "action = 'import.approved'")).toBe(0)
+    expect(one(h, 'SELECT status FROM migration_runs WHERE id = ?', migrationId)).toEqual({ status: 'staged' })
+    expect(one(h, 'SELECT status FROM import_batches WHERE id = ?', batchId)).toEqual({ status: 'staged' })
+    expect((await getMigration(h, owner, migrationId)).body.canApprove).toBe(false) // still needs backup
+    expect((await request(h.app).get(`/api/imports/${batchId}`).set(authHeaders(stock))).body.batch.mapping.products).toEqual({})
+
+    // The migration workflow still works after the blocked bypass attempts: backup + approve via /api/migrations.
+    expect((await preBackup(h, owner, migrationId)).status).toBe(200)
+    const approved = await approveMigration(h, owner, migrationId, 'bypass-migration-key')
+    expect(approved.status, JSON.stringify(approved.body)).toBe(200)
+    expect(approved.body.migration.status).toBe('approved')
+    expect(one(h, 'SELECT status FROM import_batches WHERE id = ?', batchId)).toEqual({ status: 'approved' })
+    expect(countWhere(h, 'audit_events', "action = 'import.approved'")).toBe(1)
+    const afterApproval = { products: count(h, 'products'), lots: count(h, 'lots'), movements: count(h, 'stock_movements'), ledger: count(h, 'ledger_entries'), applied: count(h, 'import_applied_items') }
+
+    // After approval, direct ON-02 paths are still refused by batch status (approved rows stay immutable).
+    const directApproveAgain = await request(h.app).post(`/api/imports/${batchId}/approve`).set(authHeaders(owner)).send({ idempotencyKey: 'bypass-direct-approve-2' })
+    expect(directApproveAgain.status).toBe(409)
+    expect(directApproveAgain.body.error.code).toBe('BATCH_ALREADY_APPROVED')
+    const directMapApproved = await request(h.app).patch(`/api/imports/${batchId}/mapping`).set(authHeaders(stock)).send({ mapping: { products: { 'BYP-P': 'DEMO-PARA-500' } } })
+    expect(directMapApproved.status).toBe(409)
+    expect(directMapApproved.body.error.code).toBe('BATCH_NOT_EDITABLE')
+    const directCancelApproved = await request(h.app).post(`/api/imports/${batchId}/cancel`).set(authHeaders(stock)).send({ reason: 'after approval' })
+    expect(directCancelApproved.status).toBe(409)
+    expect(directCancelApproved.body.error.code).toBe('BATCH_ALREADY_APPROVED')
+    expect({ products: count(h, 'products'), lots: count(h, 'lots'), movements: count(h, 'stock_movements'), ledger: count(h, 'ledger_entries'), applied: count(h, 'import_applied_items') }).toEqual(afterApproval)
+    expect(one(h, 'SELECT status FROM migration_runs WHERE id = ?', migrationId)).toEqual({ status: 'approved' })
+
+    // A different unlinked ON-02 batch with the same bytes is still blocked by ON-02's approved content-hash guard.
+    const stagedDuplicate = await request(h.app).post('/api/imports').set(authHeaders(stock)).send({ files: small.files, sourceLabel: 'non-migration duplicate attempt' })
+    expect(stagedDuplicate.status, JSON.stringify(stagedDuplicate.body)).toBe(200)
+    expect(stagedDuplicate.body.batch.contentHash).toBe(detail.migration.sourceFingerprint)
+    expect(stagedDuplicate.body.preview.duplicates.approvedBatchId).toBe(batchId)
+    const duplicateOn02Approve = await request(h.app).post(`/api/imports/${stagedDuplicate.body.batch.id}/approve`).set(authHeaders(owner)).send({ idempotencyKey: 'on02-duplicate-after-migration' })
+    expect(duplicateOn02Approve.status).toBe(409)
+    expect(duplicateOn02Approve.body.error.code).toBe('DUPLICATE_IMPORT')
+    expect(duplicateOn02Approve.body.error.details.approvedBatchId).toBe(batchId)
+    expect({ products: count(h, 'products'), lots: count(h, 'lots'), movements: count(h, 'stock_movements'), ledger: count(h, 'ledger_entries'), applied: count(h, 'import_applied_items') }).toEqual(afterApproval)
+
+    // ON-03 cancellation still cancels its own linked ON-02 batch.
+    const smallCancel = smallMigration('BYP2')
+    const cancelStage = await createMigration(h, stock, { files: smallCancel.files, asOfDate: '2026-12-22', expected: smallCancel.expected })
+    expect(cancelStage.status).toBe(200)
+    const cancelMigrationId = (cancelStage.body as MigrationDetail).migration.id
+    const cancelBatchId = (cancelStage.body as MigrationDetail).migration.importBatchId
+    const cancelledViaOn03 = await request(h.app).post(`/api/migrations/${cancelMigrationId}/cancel`).set(authHeaders(stock)).send({ reason: 'ON-03 cancel must work' })
+    expect(cancelledViaOn03.status, JSON.stringify(cancelledViaOn03.body)).toBe(200)
+    expect(one(h, 'SELECT status FROM import_batches WHERE id = ?', cancelBatchId)).toEqual({ status: 'cancelled' })
+    expect(one(h, 'SELECT status FROM migration_runs WHERE id = ?', cancelMigrationId)).toEqual({ status: 'cancelled' })
+    // After cancellation the linked batch cannot be approved directly either (ON-02 BATCH_CANCELLED).
+    const approveCancelled = await request(h.app).post(`/api/imports/${cancelBatchId}/approve`).set(authHeaders(owner)).send({ idempotencyKey: 'cancelled-batch-approve' })
+    expect(approveCancelled.status).toBe(409)
+    expect(approveCancelled.body.error.code).toBe('BATCH_CANCELLED')
+  })
+})
+
+describe('ON-03 ON-02 columnMap validation and provenance', () => {
+  const customHeaders = 'PROD_KEY,PROD_CODE,PROD_NAME,PACK_N,STRIP_LABEL,BASE_UOM,HSN_CODE,GST_PCT,DRUG_CLASS,VERIFIED,SOURCE,ALT_TITLE'
+  const customRow = 'CM-001,SKU-CM-1,Custom Mapped Product,10,Strip of 10 tablets,tablet,30049099,12,otc,Yes,synthetic custom mapping,Alternate Title'
+  const customCsv = `${customHeaders}\r\n${customRow}\r\n`
+  const customFile = (): { dataset: 'products'; filename: string; contentBase64: string } => ({ dataset: 'products', filename: 'custom-mapped.csv', contentBase64: Buffer.from(customCsv, 'utf8').toString('base64') })
+  const fullMapping = {
+    sourceId: 'PROD_KEY', skuCode: 'PROD_CODE', name: 'PROD_NAME', packSizeBase: 'PACK_N', packLabel: 'STRIP_LABEL', baseUnitLabel: 'BASE_UOM',
+    hsn: 'HSN_CODE', gstRateBp: 'GST_PCT', schedule: 'DRUG_CLASS', classificationVerified: 'VERIFIED', classificationSource: 'SOURCE',
+  }
+
+  it('accepts a full valid remap, records the effective columnMap in batch files_json, and leaves contentHash bytes-only and auto-detection intact', async () => {
+    const h = setup()
+    const owner = await login(h.app, ...DEMO.owner)
+    const stock = await login(h.app, ...DEMO.stock)
+
+    // Valid explicit remap for arbitrary headers: stages, preview valid, effective mapping recorded.
+    const staged = await request(h.app).post('/api/imports').set(authHeaders(stock)).send({ files: [{ ...customFile(), columnMap: fullMapping }] })
+    expect(staged.status, JSON.stringify(staged.body)).toBe(200)
+    const fileRecord = staged.body.batch.files[0] as { columnMap: Record<string, string>; sha256: string; filename: string }
+    expect(fileRecord.columnMap).toMatchObject({ sourceId: 'PROD_KEY', skuCode: 'PROD_CODE', name: 'PROD_NAME', packSizeBase: 'PACK_N', packLabel: 'STRIP_LABEL', baseUnitLabel: 'BASE_UOM', hsn: 'HSN_CODE', gstRateBp: 'GST_PCT', schedule: 'DRUG_CLASS', classificationVerified: 'VERIFIED', classificationSource: 'SOURCE' })
+    expect(staged.body.preview.counts).toMatchObject({ total: 1, valid: 1, error: 0, unmatched: 0 })
+    expect(staged.body.batch.contentHash).toMatch(/^[0-9a-f]{64}$/)
+    // The same bytes using only name → ALT_TITLE plus auto-detection for the canonical headers: one explicit override must not disturb the others.
+    const mixedHeaders = 'Source ID,SKU,Name,Pack Size,Pack,Base Unit,HSN,GST Rate %,Schedule,Classification Verified,Classification Source,Alt Name'
+    const mixedCsv = `${mixedHeaders}\r\nMX-001,SKU-MX-1,Canonical Header Product,10,Strip of 10 tablets,tablet,30049099,12,otc,Yes,synthetic mixed mapping,Alternative Name\r\n`
+    const mixed = await request(h.app).post('/api/imports').set(authHeaders(stock)).send({
+      files: [{ dataset: 'products', filename: 'mixed.csv', contentBase64: Buffer.from(mixedCsv, 'utf8').toString('base64'), columnMap: { name: 'Alt Name' } }],
+    })
+    expect(mixed.status, JSON.stringify(mixed.body)).toBe(200)
+    expect(mixed.body.batch.files[0].columnMap).toMatchObject({ sourceId: 'Source ID', skuCode: 'SKU', name: 'Alt Name', packSizeBase: 'Pack Size', packLabel: 'Pack', baseUnitLabel: 'Base Unit', hsn: 'HSN', gstRateBp: 'GST Rate %', schedule: 'Schedule' })
+    expect(mixed.body.preview.counts).toMatchObject({ total: 1, valid: 1 })
+    // Auto-detection unchanged with no columnMap: effective mapping is still recorded.
+    const auto = await request(h.app).post('/api/imports').set(authHeaders(stock)).send({ files: [canonicalFile('products', [{ sourceId: 'AUTO-1', skuCode: 'SKU-AUTO-1', name: 'Auto Detected Product', packSizeBase: 10, packLabel: 'Strip of 10 tablets', baseUnitLabel: 'tablet', hsn: '30049099', gstRateBp: '12', schedule: 'otc', classificationVerified: 'Yes', classificationSource: 'synthetic auto mapping' }])] })
+    expect(auto.status, JSON.stringify(auto.body)).toBe(200)
+    expect(auto.body.batch.files[0].columnMap).toMatchObject({ sourceId: 'Source ID', skuCode: 'SKU', name: 'Name', packSizeBase: 'Pack Size', packLabel: 'Pack Label', baseUnitLabel: 'Base Unit', hsn: 'HSN', gstRateBp: 'GST Rate %', schedule: 'Schedule' })
+    expect(auto.body.preview.counts).toMatchObject({ total: 1, valid: 1 })
+    // contentHash is independent of filename and columnMap (same custom bytes, renamed + different map).
+    const renamed = await request(h.app).post('/api/imports').set(authHeaders(stock)).send({ files: [{ ...customFile(), filename: 'renamed-custom-export.csv', columnMap: { ...fullMapping, name: 'ALT_TITLE' } }] })
+    expect(renamed.status, JSON.stringify(renamed.body)).toBe(200)
+    expect(renamed.body.batch.contentHash).toBe(staged.body.batch.contentHash)
+    expect(renamed.body.batch.files[0].filename).toBe('renamed-custom-export.csv')
+    expect(renamed.body.batch.files[0].columnMap.name).toBe('ALT_TITLE')
+    expect(renamed.body.preview.counts).toMatchObject({ total: 1, valid: 1 })
+  })
+
+  it('rejects duplicate normalized source headers, mapped headers absent from the file, ambiguous duplicate headers, unknown canonical fields and missing required fields without staging a batch', async () => {
+    const h = setup()
+    const stock = await login(h.app, ...DEMO.stock)
+    const product = { sourceId: 'V-1', skuCode: 'SKU-V-1', name: 'Validation Product', packSizeBase: 10, packLabel: 'Strip of 10 tablets', baseUnitLabel: 'tablet', hsn: '30049099', gstRateBp: '12', schedule: 'otc', classificationVerified: 'Yes', classificationSource: 'synthetic validation' }
+    const file = (rows: Array<Record<string, unknown>> = [product], filename = 'products.csv') => canonicalFile('products', rows, filename)
+    const base = { sourceId: 'Source ID', skuCode: 'SKU', name: 'Name', packSizeBase: 'Pack Size', packLabel: 'Pack Label', baseUnitLabel: 'Base Unit', hsn: 'HSN', gstRateBp: 'GST Rate %', schedule: 'Schedule', classificationVerified: 'Classification Verified', classificationSource: 'Classification Source' }
+    const stage = (columnMap: Record<string, string>, inputFile = file()) => request(h.app).post('/api/imports').set(authHeaders(stock)).send({ files: [{ ...inputFile, columnMap }] })
+
+    // Duplicate normalized source header: "Name" and "name " are the same column for two canonical fields.
+    const duplicateHeader = await stage({ ...base, name: 'Name', brand: 'name ' })
+    expect(duplicateHeader.status, JSON.stringify(duplicateHeader.body)).toBe(400)
+    expect(duplicateHeader.body.error.code).toBe('INVALID_COLUMN_MAPPING')
+    expect(duplicateHeader.body.error.details).toMatchObject({ reason: 'DUPLICATE_SOURCE_HEADER', fields: ['name', 'brand'] })
+
+    // Mapped required header is absent from the file's header row.
+    const absentRequired = await stage({ ...base, name: 'No Such Name Column' })
+    expect(absentRequired.status).toBe(400)
+    expect(absentRequired.body.error.code).toBe('INVALID_COLUMN_MAPPING')
+    expect(absentRequired.body.error.details).toMatchObject({ reason: 'MAPPED_HEADER_NOT_FOUND', field: 'name', sourceLabel: 'No Such Name Column' })
+    expect(absentRequired.body.error.details.detectedRawHeaders).toContain('Name')
+
+    // Mapped optional header absent → error, not silently "not checked".
+    const absentOptional = await stage({ ...base, brand: 'No Such Brand Column' })
+    expect(absentOptional.status).toBe(400)
+    expect(absentOptional.body.error.code).toBe('INVALID_COLUMN_MAPPING')
+    expect(absentOptional.body.error.details).toMatchObject({ reason: 'MAPPED_HEADER_NOT_FOUND', field: 'brand', sourceLabel: 'No Such Brand Column' })
+
+    // Ambiguous duplicate source header in the file itself (two "Name" columns) mapped to `name`.
+    const duplicateFileCsv = 'Source ID,SKU,Name,Name,Pack Size,Pack,Base Unit,HSN,GST Rate %,Schedule,Classification Verified,Classification Source\r\nDUP-H-1,SKU-DUP-H,First,Second,10,Strip of 10 tablets,tablet,30049099,12,otc,Yes,synthetic duplicate header\r\n'
+    const ambiguous = await stage(base, { dataset: 'products', filename: 'duplicate-header.csv', contentBase64: Buffer.from(duplicateFileCsv, 'utf8').toString('base64') })
+    expect(ambiguous.status).toBe(400)
+    expect(ambiguous.body.error.code).toBe('INVALID_COLUMN_MAPPING')
+    expect(ambiguous.body.error.details).toMatchObject({ reason: 'MAPPED_HEADER_AMBIGUOUS', field: 'name', matches: 2 })
+
+    // Unknown canonical field.
+    const unknown = await stage({ ...base, notAField: 'Name' })
+    expect(unknown.status).toBe(400)
+    expect(unknown.body.error.code).toBe('INVALID_COLUMN_MAPPING')
+    expect(unknown.body.error.details).toMatchObject({ reason: 'UNKNOWN_FIELD', field: 'notAField' })
+
+    // Missing required canonical mapping (skuCode omitted on custom headers that have no canonical SKU header) → header error with missingFields, not an invalid-column-map.
+    const missingBase: Record<string, string> = { ...fullMapping }
+    delete missingBase.skuCode
+    const missing = await stage(missingBase, customFile())
+    expect(missing.status).toBe(422)
+    expect(missing.body.error.code).toBe('IMPORT_HEADERS_UNRECOGNIZED')
+    expect(missing.body.error.details.missingFields).toContain('skuCode')
+    expect(missing.body.error.details.detectedRawHeaders).toContain('PROD_CODE')
+
+    // None of the rejected attempts staged a batch or posted anything.
+    expect(count(h, 'import_batches')).toBe(0)
+    expect(count(h, 'import_rows')).toBe(0)
+    expect(count(h, 'products')).toBe(10)
+  })
+})
+
+describe('ON-03 pre-migration backup gate: archive integrity, freshness and stale-data rejection', () => {
+  it('blocks a missing, truncated, modified or unbacked archive and a non-normal backup kind; a fresh backup re-arms approval', async () => {
+    const h = setup()
+    const owner = await login(h.app, ...DEMO.owner)
+    const stock = await login(h.app, ...DEMO.stock)
+    await configureBackup(h, owner)
+    const small = smallMigration('ARC')
+    const created = await createMigration(h, stock, { files: small.files, asOfDate: '2026-12-22', expected: small.expected })
+    expect(created.status, JSON.stringify(created.body)).toBe(200)
+    const id = (created.body as MigrationDetail).migration.id
+    const initial = await preBackup(h, owner, id)
+    expect(initial.status, JSON.stringify(initial.body)).toBe(200)
+    let snapshot = (initial.body as MigrationDetail).migration.preMigrationBackup!
+    expect(initial.body.canApprove).toBe(true)
+
+    const issue = async (code: string, reason: string) => {
+      const detail = (await getMigration(h, owner, id)).body as MigrationDetail
+      const found = detail.blockingIssues.find((item) => item.code === code)
+      expect(found, JSON.stringify(detail.blockingIssues)).toBeTruthy()
+      expect(found!.details).toMatchObject({ reason })
+      expect(detail.canApprove).toBe(false)
+      return detail
+    }
+    const blockedApprove = async () => {
+      const attempt = await approveMigration(h, owner, id, 'arc-key')
+      expect(attempt.status).toBe(409)
+      expect(attempt.body.error.code).toBe('MIGRATION_NOT_READY')
+      expect(attempt.body.error.details.blockingIssues.map((item: { code: string }) => item.code)).toContain('PRE_MIGRATION_BACKUP_INVALID')
+      expect(count(h, 'lots')).toBe(11)
+      expect(count(h, 'ledger_entries')).toBe(0)
+      expect(countWhere(h, 'audit_events', "action = 'import.approved'")).toBe(0)
+      expect(one(h, 'SELECT status FROM migration_runs WHERE id = ?', id)).toEqual({ status: 'staged' })
+    }
+
+    // 1) Archive file deleted → invalid; fresh backup re-arms.
+    rmSync(snapshot.archivePath!, { force: true })
+    await issue('PRE_MIGRATION_BACKUP_INVALID', 'BACKUP_ARCHIVE_MISSING')
+    await blockedApprove()
+    let fresh = await preBackup(h, owner, id)
+    expect(fresh.status, JSON.stringify(fresh.body)).toBe(200)
+    expect(fresh.body.canApprove).toBe(true)
+    expect(fresh.body.migration.preMigrationBackup.runId).not.toBe(snapshot.runId)
+    snapshot = fresh.body.migration.preMigrationBackup
+
+    // 2) Archive truncated (size mismatch) → invalid; fresh backup re-arms.
+    writeFileSync(snapshot.archivePath!, readFileSync(snapshot.archivePath!).subarray(0, 64))
+    await issue('PRE_MIGRATION_BACKUP_INVALID', 'BACKUP_ARCHIVE_SIZE_MISMATCH')
+    await blockedApprove()
+    fresh = await preBackup(h, owner, id)
+    expect(fresh.body.canApprove).toBe(true)
+    snapshot = fresh.body.migration.preMigrationBackup
+
+    // 3) Archive modified bytes with the same size (SHA-256 mismatch) → invalid; fresh backup re-arms.
+    const tampered = readFileSync(snapshot.archivePath!)
+    tampered[tampered.length - 1] = tampered[tampered.length - 1] ^ 0xff
+    writeFileSync(snapshot.archivePath!, tampered)
+    await issue('PRE_MIGRATION_BACKUP_INVALID', 'BACKUP_ARCHIVE_HASH_MISMATCH')
+    await blockedApprove()
+    fresh = await preBackup(h, owner, id)
+    expect(fresh.body.canApprove).toBe(true)
+    snapshot = fresh.body.migration.preMigrationBackup
+
+    // 4) Backup row deleted → invalid; fresh backup re-arms.
+    h.db.prepare('DELETE FROM backups WHERE id = ?').run(snapshot.runId)
+    await issue('PRE_MIGRATION_BACKUP_INVALID', 'BACKUP_ROW_MISSING')
+    await blockedApprove()
+    fresh = await preBackup(h, owner, id)
+    expect(fresh.body.canApprove).toBe(true)
+    snapshot = fresh.body.migration.preMigrationBackup
+
+    // 5) Non-normal backup kind (pre-restore safety archive) → invalid; fresh normal backup re-arms.
+    h.db.prepare("UPDATE backups SET kind = 'pre-restore' WHERE id = ?").run(snapshot.runId)
+    await issue('PRE_MIGRATION_BACKUP_INVALID', 'UNSUPPORTED_BACKUP_KIND')
+    await blockedApprove()
+    fresh = await preBackup(h, owner, id)
+    expect(fresh.body.canApprove).toBe(true)
+    snapshot = fresh.body.migration.preMigrationBackup
+
+    // Multiple backups while staged are allowed; older archives remain on disk. The final fresh one is what the report records.
+    expect(count(h, 'backups')).toBeGreaterThanOrEqual(5)
+    const approved = await approveMigration(h, owner, id, 'arc-key')
+    expect(approved.status, JSON.stringify(approved.body)).toBe(200)
+    expect(approved.body.report!.cutover.preMigrationBackup!.runId).toBe(snapshot.runId)
+    expect(approved.body.report!.cutover.preMigrationBackup!.archiveSha256).toBe(snapshot.archiveSha256)
+    expect(approved.body.report!.cutover.preMigrationBackup!.status).toMatch(/completed|verified/)
+    expect(count(h, 'lots')).toBe(12)
+    expect(count(h, 'ledger_entries')).toBe(1)
+  })
+
+  it('invalidates the backup on any mapping/reconciliation/as-of edit and marks it stale when business data changes after the backup', async () => {
+    const h = setup()
+    const owner = await login(h.app, ...DEMO.owner)
+    const stock = await login(h.app, ...DEMO.stock)
+    await configureBackup(h, owner)
+
+    // ---- input edits invalidate the recorded backup (mapping + reconciliation) ----
+    const legacy = await createMigration(h, stock, { presetId: 'legacy-erp-export', files: legacyErpFiles(), asOfDate: '2026-12-22', expected: expectedTotals() })
+    expect(legacy.status, JSON.stringify(legacy.body)).toBe(200)
+    const legacyId = (legacy.body as MigrationDetail).migration.id
+    expect((await patchMapping(h, stock, legacyId, legacyMapping())).status).toBe(200)
+    let detail = (await preBackup(h, owner, legacyId)).body as MigrationDetail
+    expect(detail.canApprove).toBe(true)
+    const firstBackup = detail.migration.preMigrationBackup!
+    // Recon PATCH that changes expected totals clears pre_backup_json → backup required again.
+    let patched = await patchReconciliation(h, stock, legacyId, { expected: { openingStockValuePaise: 241501 } })
+    expect(patched.status, JSON.stringify(patched.body)).toBe(200)
+    detail = patched.body as MigrationDetail
+    expect(detail.migration.preMigrationBackup).toBeNull()
+    expect(issueCodes(detail)).toEqual(expect.arrayContaining(['PRE_MIGRATION_BACKUP_REQUIRED', 'RECONCILIATION_DISCREPANCY_UNRESOLVED']))
+    expect(detail.canApprove).toBe(false)
+    expect(countWhere(h, 'audit_events', "action = 'migration.reconciliation_updated' AND entity_id = ?", legacyId)).toBe(1)
+    expect(JSON.parse(one<{ after_json: string }>(h, "SELECT after_json FROM audit_events WHERE action = 'migration.reconciliation_updated' AND entity_id = ? ORDER BY rowid DESC LIMIT 1", legacyId).after_json).backupInvalidated).toBe(true)
+    // Restore expected; backup still absent until a fresh backup is taken.
+    patched = await patchReconciliation(h, stock, legacyId, { expected: { openingStockValuePaise: 241500 } })
+    expect(patched.body.migration.preMigrationBackup).toBeNull()
+    expect(issueCodes(patched.body as MigrationDetail)).toEqual(['PRE_MIGRATION_BACKUP_REQUIRED'])
+    detail = (await preBackup(h, owner, legacyId)).body as MigrationDetail
+    expect(detail.canApprove).toBe(true)
+    const secondBackup = detail.migration.preMigrationBackup!
+    expect(secondBackup.runId).not.toBe(firstBackup.runId)
+    // Mapping edit after a backup clears it again; alt existing product target keeps totals matched.
+    const altProduct = await request(h.app).post('/api/products').set(authHeaders(owner)).send({
+      skuCode: 'MIG-MAP-ALT', name: 'MIG Map Alternate Product', packSizeBase: 10, packLabel: 'Strip of 10 tablets', baseUnitLabel: 'tablet', barcode: null,
+      rule: { hsn: '30049099', gstRateBp: 1200, schedule: 'otc', classificationVerified: true, source: 'synthetic ON-03 mapping-invalidation master' },
+    })
+    expect(altProduct.status, JSON.stringify(altProduct.body)).toBe(200)
+    const remapped = await patchMapping(h, stock, legacyId, { products: { 'ERP-P-EXIST': 'MIG-MAP-ALT' } })
+    expect(remapped.status, JSON.stringify(remapped.body)).toBe(200)
+    detail = remapped.body as MigrationDetail
+    expect(detail.migration.preMigrationBackup).toBeNull()
+    expect(issueCodes(detail)).toEqual(['PRE_MIGRATION_BACKUP_REQUIRED'])
+    expect(JSON.parse(one<{ after_json: string }>(h, "SELECT after_json FROM audit_events WHERE action = 'migration.mapping_updated' AND entity_id = ? ORDER BY rowid DESC LIMIT 1", legacyId).after_json).backupInvalidated).toBe(true)
+    detail = (await preBackup(h, owner, legacyId)).body as MigrationDetail
+    expect(detail.canApprove).toBe(true)
+    const thirdBackup = detail.migration.preMigrationBackup!
+    expect(thirdBackup.runId).not.toBe(secondBackup.runId)
+    const approvedLegacy = await approveMigration(h, owner, legacyId, 'legacy-freshness-key')
+    expect(approvedLegacy.status, JSON.stringify(approvedLegacy.body)).toBe(200)
+    expect(approvedLegacy.body.report!.cutover.preMigrationBackup!.runId).toBe(thirdBackup.runId)
+
+    // ---- business data posting after the backup makes it stale; fresh backup passes ----
+    const small = smallMigration('STALE')
+    const created = await createMigration(h, stock, { files: small.files, asOfDate: '2026-12-22', expected: small.expected })
+    expect(created.status).toBe(200)
+    const staleId = (created.body as MigrationDetail).migration.id
+    const staleBackup = (await preBackup(h, owner, staleId)).body as MigrationDetail
+    expect(staleBackup.canApprove).toBe(true)
+    const staleRunId = staleBackup.migration.preMigrationBackup!.runId
+    // A post-backup business master change (new product) changes the data stamp.
+    const extra = await request(h.app).post('/api/products').set(authHeaders(owner)).send({
+      skuCode: 'POST-BACKUP-BUSINESS', name: 'Post Backup Business Product', packSizeBase: 10, packLabel: 'Strip of 10 tablets', baseUnitLabel: 'tablet', barcode: null,
+      rule: { hsn: '30049099', gstRateBp: 1200, schedule: 'otc', classificationVerified: true, source: 'synthetic post-backup business data' },
+    })
+    expect(extra.status, JSON.stringify(extra.body)).toBe(200)
+    const stale = (await getMigration(h, owner, staleId)).body as MigrationDetail
+    const staleIssue = stale.blockingIssues.find((item) => item.code === 'PRE_MIGRATION_BACKUP_STALE')
+    expect(staleIssue, JSON.stringify(stale.blockingIssues)).toBeTruthy()
+    expect(staleIssue!.details).toMatchObject({ reason: 'BUSINESS_DATA_CHANGED', backupRunId: staleRunId })
+    expect(stale.migration.preMigrationBackup!.runId).toBe(staleRunId)
+    expect(stale.canApprove).toBe(false)
+    const staleApprove = await approveMigration(h, owner, staleId, 'stale-key')
+    expect(staleApprove.status).toBe(409)
+    expect(staleApprove.body.error.code).toBe('MIGRATION_NOT_READY')
+    expect(staleApprove.body.error.details.blockingIssues.some((item: { code: string }) => item.code === 'PRE_MIGRATION_BACKUP_STALE')).toBe(true)
+    expect(countWhere(h, 'products', "sku_code = 'MIG-STALE-SKU'")).toBe(0)
+    expect(count(h, 'lots')).toBe(16)
+    const fresh = (await preBackup(h, owner, staleId)).body as MigrationDetail
+    expect(fresh.canApprove).toBe(true)
+    expect(fresh.migration.preMigrationBackup!.runId).not.toBe(staleRunId)
+    expect(fresh.migration.preMigrationBackup!.dataStamp).not.toBe(staleBackup.migration.preMigrationBackup!.dataStamp)
+    const approvedStale = await approveMigration(h, owner, staleId, 'stale-key')
+    expect(approvedStale.status, JSON.stringify(approvedStale.body)).toBe(200)
+    expect(approvedStale.body.report!.cutover.preMigrationBackup!.runId).toBe(fresh.migration.preMigrationBackup!.runId)
+    expect(countWhere(h, 'products', "sku_code = 'MIG-STALE-SKU'")).toBe(1)
+    expect(countWhere(h, 'audit_events', "action = 'migration.approved' AND entity_id = ?", staleId)).toBe(1)
+  })
+})
+
+describe('ON-03 approved-row immutability and stored-report replay', () => {
+  it('aborts direct SQL UPDATE/DELETE on approved migration runs, permits staged edits, and replays the stored report without re-checking a deleted backup archive', async () => {
+    const h = setup()
+    const owner = await login(h.app, ...DEMO.owner)
+    const stock = await login(h.app, ...DEMO.stock)
+    await configureBackup(h, owner)
+    const small = smallMigration('IMM')
+    const created = await createMigration(h, stock, { files: small.files, asOfDate: '2026-12-22', expected: small.expected })
+    expect(created.status).toBe(200)
+    const id = (created.body as MigrationDetail).migration.id
+
+    // Staged rows remain editable and the approval trigger must not fire before approval.
+    expect((await patchReconciliation(h, stock, id, { expected: { customerDuesPaise: 0 } })).status).toBe(200)
+    expect((await preBackup(h, owner, id)).status).toBe(200)
+    const approved = await approveMigration(h, owner, id, 'imm-key')
+    expect(approved.status, JSON.stringify(approved.body)).toBe(200)
+    const storedReport = one<{ report_json: string; status: string }>(h, 'SELECT report_json, status FROM migration_runs WHERE id = ?', id)
+    expect(storedReport.status).toBe('approved')
+    const approvedAuditId = JSON.parse(storedReport.report_json).cutover.migrationAuditEventId
+    expect(approvedAuditId).toBe(approved.body.report!.cutover.migrationAuditEventId)
+    expect(countWhere(h, 'audit_events', "action = 'migration.approved' AND entity_id = ?", id)).toBe(1)
+    expect(one(h, 'SELECT id FROM audit_events WHERE id = ?', approvedAuditId)).toEqual({ id: approvedAuditId })
+    // The migration approval audit's after payload carries the final report details; the stored report has the audit id filled in.
+    const after = JSON.parse(one<{ after_json: string }>(h, 'SELECT after_json FROM audit_events WHERE id = ?', approvedAuditId).after_json)
+    expect(after.status).toBe('approved')
+    expect(after.report.cutover.approvedAt).toBe(approved.body.migration.approvedAt)
+    expect(after.report.cutover.migrationAuditEventId).toBeNull() // its own id is filled into the stored report, not its own after payload
+    expect(after.preMigrationBackup.runId).toBe(approved.body.report!.cutover.preMigrationBackup!.runId)
+    // DB triggers exist.
+    expect(one(h, "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'migration_runs_approved_no_update'")).toBeTruthy()
+    expect(one(h, "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'migration_runs_approved_no_delete'")).toBeTruthy()
+    // Direct SQL updates/deletes of the approved run/report abort atomically; stored report bytes unchanged.
+    expect(() => h.db.prepare("UPDATE migration_runs SET report_json = '{}' WHERE id = ?").run(id)).toThrowError(/MIGRATION_RUN_IMMUTABLE/)
+    expect(() => h.db.prepare("UPDATE migration_runs SET status = 'staged' WHERE id = ?").run(id)).toThrowError(/MIGRATION_RUN_IMMUTABLE/)
+    expect(() => h.db.prepare("UPDATE migration_runs SET pre_backup_json = NULL WHERE id = ?").run(id)).toThrowError(/MIGRATION_RUN_IMMUTABLE/)
+    expect(() => h.db.prepare('DELETE FROM migration_runs WHERE id = ?').run(id)).toThrowError(/MIGRATION_RUN_IMMUTABLE/)
+    expect(one<{ report_json: string }>(h, 'SELECT report_json FROM migration_runs WHERE id = ?', id).report_json).toBe(storedReport.report_json)
+
+    // Same-key replay does not re-require the backup archive (approved run): delete it and still replay the stored report bytes.
+    const backupPath = JSON.parse(storedReport.report_json).cutover.preMigrationBackup.archivePath as string
+    rmSync(backupPath, { force: true })
+    const before = { products: count(h, 'products'), lots: count(h, 'lots'), movements: count(h, 'stock_movements'), ledger: count(h, 'ledger_entries'), audit: count(h, 'audit_events') }
+    const replay = await approveMigration(h, owner, id, 'imm-key')
+    expect(replay.status, JSON.stringify(replay.body)).toBe(200)
+    expect(replay.body.report).toEqual(approved.body.report)
+    expect(JSON.stringify(replay.body.report)).toBe(storedReport.report_json)
+    expect({ products: count(h, 'products'), lots: count(h, 'lots'), movements: count(h, 'stock_movements'), ledger: count(h, 'ledger_entries'), audit: count(h, 'audit_events') }).toEqual(before)
+    // Approved GET/CSV still serve the stored report even with the archive removed (no recompute/rewrite).
+    const getAfter = (await getMigration(h, owner, id)).body as MigrationDetail
+    expect(getAfter.canApprove).toBe(false)
+    expect(issueCodes(getAfter)).toEqual([])
+    expect(getAfter.report).toEqual(approved.body.report)
+    // A different key is MIGRATION_ALREADY_APPROVED, not a backup-invalid error.
+    const different = await approveMigration(h, owner, id, 'imm-other-key')
+    expect(different.status).toBe(409)
+    expect(different.body.error.code).toBe('MIGRATION_ALREADY_APPROVED')
+  })
+})
+
+describe('ON-03 backup/restore round-trip with an approved migration', () => {
+  it('preserves the approved migration row, report, immutability trigger and duplicate-source index across a post-approval backup/restore', async () => {
+    const h = setup()
+    const owner = await login(h.app, ...DEMO.owner)
+    const stock = await login(h.app, ...DEMO.stock)
+    await configureBackup(h, owner)
+    const small = smallMigration('RST')
+    const created = await createMigration(h, stock, { files: small.files, asOfDate: '2026-12-22', expected: small.expected })
+    expect(created.status, JSON.stringify(created.body)).toBe(200)
+    const id = (created.body as MigrationDetail).migration.id
+    const batchId = (created.body as MigrationDetail).migration.importBatchId
+    expect((await preBackup(h, owner, id)).status).toBe(200)
+    const approved = await approveMigration(h, owner, id, 'rst-key')
+    expect(approved.status, JSON.stringify(approved.body)).toBe(200)
+    const storedReport = one<{ report_json: string; status: string; source_fingerprint: string }>(h, 'SELECT report_json, status, source_fingerprint FROM migration_runs WHERE id = ?', id)
+    const approvedAt = approved.body.migration.approvedAt
+
+    // Take a post-approval backup (contains the approved migration row, report, approved batch + pre-migration backup metadata).
+    const postBackup = await request(h.app).post('/api/backups').set(authHeaders(owner)).send({})
+    expect(postBackup.status, JSON.stringify(postBackup.body)).toBe(200)
+    const archivePath = postBackup.body.archivePath as string
+    expect(existsSync(archivePath)).toBe(true)
+    // Dirty data after the backup proves the restore actually replaces the DB.
+    const dirty = await request(h.app).post('/api/products').set(authHeaders(owner)).send({
+      skuCode: 'POST-APPROVAL-DIRTY', name: 'Post-Approval Dirty Product', packSizeBase: 10, packLabel: 'Strip of 10 tablets', baseUnitLabel: 'tablet', barcode: null,
+      rule: { hsn: '30049099', gstRateBp: 1200, schedule: 'otc', classificationVerified: true, source: 'synthetic post-approval dirty row' },
+    })
+    expect(dirty.status, JSON.stringify(dirty.body)).toBe(200)
+    expect(countWhere(h, 'products', "sku_code = 'POST-APPROVAL-DIRTY'")).toBe(1)
+
+    // Existing local restore workflow: preflight → activate → restart apply.
+    const preflight = await request(h.app).post('/api/restore/preflight').set(authHeaders(owner)).send({ archivePath, passphrase: BACKUP_PASS })
+    expect(preflight.status, JSON.stringify(preflight.body)).toBe(200)
+    const activated = await request(h.app).post('/api/restore/activate').set(authHeaders(owner)).send({ archivePath, passphrase: BACKUP_PASS, preflightToken: preflight.body.token, confirmation: 'RESTORE' })
+    expect(activated.status, JSON.stringify(activated.body)).toBe(200)
+    h.close({ keepData: true })
+    const applied = applyPendingRestore(h.dir)
+    expect(applied).toMatchObject({ applied: true, status: 'applied', reconciled: true })
+    const restoredDb = openDatabase(join(h.dir, 'pharmacy.db'))
+    cleanups.push(() => {
+      try {
+        restoredDb.close()
+      } catch {}
+    })
+    runMigrations(restoredDb)
+    const rh = { db: restoredDb } as unknown as TestHarness
+    const app2 = createApp({ db: restoredDb, dataDir: h.dir, now: () => h.now() })
+    const owner2 = await login(app2, 'owner', 'Owner#2026')
+    const stock2 = await login(app2, ...DEMO.stock)
+
+    // Dirty row gone; approved migration + report + batch survive byte-for-byte; schema/index/triggers survive restore.
+    expect(countWhere(rh, 'products', "sku_code = 'POST-APPROVAL-DIRTY'")).toBe(0)
+    const restoredRun = one<{ status: string; report_json: string; source_fingerprint: string; approved_at: string | null }>(rh, 'SELECT status, report_json, source_fingerprint, approved_at FROM migration_runs WHERE id = ?', id)
+    expect(restoredRun.status).toBe('approved')
+    expect(restoredRun.report_json).toBe(storedReport.report_json)
+    expect(restoredRun.source_fingerprint).toBe(storedReport.source_fingerprint)
+    expect(restoredRun.approved_at).toBe(approvedAt)
+    expect(one(rh, 'SELECT status FROM import_batches WHERE id = ?', batchId)).toEqual({ status: 'approved' })
+    expect(one(rh, "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'uq_migration_runs_approved_fingerprint'")).toBeTruthy()
+    expect(one(rh, "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'migration_runs_approved_no_update'")).toBeTruthy()
+    expect(one(rh, "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'migration_runs_approved_no_delete'")).toBeTruthy()
+    expect(() => restoredDb.prepare("UPDATE migration_runs SET report_json = '{}' WHERE id = ?").run(id)).toThrowError(/MIGRATION_RUN_IMMUTABLE/)
+    const reportAfter = await request(app2).get(`/api/migrations/${id}/report`).set(authHeaders(owner2))
+    expect(reportAfter.status).toBe(200)
+    expect(reportAfter.body.report).toEqual(approved.body.report)
+    // Duplicate-source guard still holds after restore: re-uploading the same bytes is rejected against the restored approved row.
+    const duplicate = await request(app2).post('/api/migrations').set(authHeaders(stock2)).send({ files: small.files, asOfDate: '2026-12-22', expected: small.expected })
+    expect(duplicate.status, JSON.stringify(duplicate.body)).toBe(409)
+    expect(duplicate.body.error.code).toBe('DUPLICATE_SOURCE_DOCUMENT')
+    expect(duplicate.body.error.details.approvedMigrationId).toBe(id)
+    // And a fresh different migration can still be staged after the restore.
+    const other = smallMigration('RST2')
+    const next = await request(app2).post('/api/migrations').set(authHeaders(stock2)).send({ files: other.files, asOfDate: '2026-12-22', expected: other.expected })
+    expect(next.status, JSON.stringify(next.body)).toBe(200)
+    expect(next.body.migration.status).toBe('staged')
   })
 })
