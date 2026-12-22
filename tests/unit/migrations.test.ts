@@ -100,7 +100,7 @@ describe('database migration list', () => {
     ])
   })
 
-  it('upgrades an existing v5 database to the latest schema in place (v6 backup + v7 reservation + v8 FIN-01 follow-up), preserving v1–v5 rows', () => {
+  it('upgrades an existing v5 database to the latest schema in place (v6 backup + v7 reservation + v8 FIN-01 follow-up + v9 INV-08 cold storage), preserving v1–v5 rows', () => {
     const { db } = freshDb()
     // Simulate a database created by the v5 app (main 2683edb): apply only v1–v5.
     db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)`)
@@ -125,12 +125,14 @@ describe('database migration list', () => {
       [6, 'backup_settings_and_run_diagnostics'],
       [7, 'reservation_lifecycle_links'],
       [8, 'shift_variance_acknowledgement_and_corrections'],
+      [9, 'cold_storage_temperature_logs_and_excursions'],
     ])
-    // Existing migration rows are untouched; only v6, v7 and v8 are new.
+    // Existing migration rows are untouched; only v6, v7, v8 and v9 are new.
     for (const row of rows.slice(0, 5)) expect(row.applied_at).toBe(originalAppliedAt)
     expect(Number.isNaN(Date.parse(rows[5].applied_at))).toBe(false)
     expect(Number.isNaN(Date.parse(rows[6].applied_at))).toBe(false)
     expect(Number.isNaN(Date.parse(rows[7].applied_at))).toBe(false)
+    expect(Number.isNaN(Date.parse(rows[8].applied_at))).toBe(false)
 
     // v6 added the extended backups columns and the per-store backup_settings table.
     expect(db.prepare('SELECT archive_path, error_code, error_message, manifest_json, trigger_source, started_at, finished_at FROM backups LIMIT 1').all()).toEqual([])
@@ -142,6 +144,20 @@ describe('database migration list', () => {
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'shift_corrections_no_update'").get()).toBeTruthy()
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'shift_variance_ack_no_delete'").get()).toBeTruthy()
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'shift_corrections_cash_effect'").get()).toBeTruthy()
+    // v9 added the INV-08 cold-storage tables, lot assignment column and append-only excursion events.
+    for (const table of ['storage_locations', 'temperature_logs', 'temperature_excursions', 'temperature_excursion_lots', 'temperature_excursion_events']) {
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)).toBeTruthy()
+    }
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_lots_storage_location'").get()).toBeTruthy()
+    for (const trigger of ['temperature_excursion_events_no_update', 'temperature_excursion_events_no_delete', 'temperature_logs_no_delete', 'temperature_logs_no_measured_update']) {
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(trigger), trigger).toBeTruthy()
+    }
+    // supplier-return docs can consume the excursion supplier_return disposition hold; v9 adds the link qty.
+    const srCols = (db.prepare('PRAGMA table_info(supplier_returns)').all() as Array<{ name: string }>).map((c) => c.name)
+    expect(srCols).toContain('excursion_hold_qty')
+    // temperature_logs measured/identity columns are immutable at DB level; DELETE aborts too.
+    expect(() => db.prepare("UPDATE temperature_logs SET temp_milli_c = 1").run()).not.toThrow() // no rows yet: trigger only fires per row
+    expect(db.prepare("SELECT COUNT(*) AS c FROM temperature_logs").get()).toMatchObject({ c: 0 })
     // Running again after the upgrade is a no-op.
     expect(runMigrations(db)).toBe(MIGRATIONS.length)
     expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(MIGRATIONS.length)

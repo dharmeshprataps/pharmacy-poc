@@ -9,6 +9,7 @@ import { platformRouter } from './routes/platform'
 import { backupRouter } from './routes/backup'
 import { inventoryRouter } from './routes/inventory'
 import { catalogRouter } from './routes/catalog'
+import { coldchainRouter } from './routes/coldchain'
 import { reorderRouter } from './routes/reorder'
 import { expiryRouter } from './routes/expiry'
 import { claimsRouter } from './routes/claims'
@@ -96,6 +97,7 @@ export function createApp(options: AppOptions): express.Express {
   )
   app.use('/api', inventoryRouter())
   app.use('/api', catalogRouter())
+  app.use('/api', coldchainRouter())
   app.use('/api', reorderRouter())
   app.use('/api', expiryRouter())
   app.use('/api', claimsRouter())

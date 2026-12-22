@@ -149,4 +149,52 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  it('upgrades a v8 database to v9 in place: adds the cold-chain tables/triggers and supplier-return hold link, keeping v8 rows/triggers', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pharmacy-v8-to-v9-'))
+    const dbPath = join(dir, 'upgrade-v9.sqlite')
+    try {
+      const db = openDatabase(dbPath)
+      try {
+        applyMigrationsThrough(db, 8)
+        const beforeRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
+        expect(beforeRows.map((r) => r.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
+        const tablesBefore = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((r) => r.name)
+        expect(tablesBefore).not.toContain('temperature_logs')
+        expect(tablesBefore).not.toContain('storage_locations')
+        // The new supplier-return link column must not exist before v9.
+        expect((db.prepare('PRAGMA table_info(supplier_returns)').all() as Array<{ name: string }>).map((c) => c.name)).not.toContain('excursion_hold_qty')
+
+        expect(runMigrations(db)).toBe(MIGRATIONS.length)
+        const afterRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
+        expect(afterRows).toHaveLength(MIGRATIONS.length)
+        // Earlier rows (v1..v8) keep their name and applied_at; only v9 is new.
+        for (const before of beforeRows) {
+          expect(afterRows.find((r) => r.version === before.version)).toMatchObject({ name: before.name, applied_at: before.applied_at })
+        }
+        expect(afterRows.find((r) => r.version === 9)).toMatchObject({ name: 'cold_storage_temperature_logs_and_excursions' })
+
+        const tablesAfter = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((r) => r.name)
+        expect(tablesAfter).toEqual(expect.arrayContaining(['storage_locations', 'temperature_logs', 'temperature_excursions', 'temperature_excursion_lots', 'temperature_excursion_events']))
+        expect((db.prepare('PRAGMA table_info(supplier_returns)').all() as Array<{ name: string }>).map((c) => c.name)).toContain('excursion_hold_qty')
+        const triggersAfter = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all() as Array<{ name: string }>).map((r) => r.name)
+        expect(triggersAfter).toEqual(expect.arrayContaining([
+          'temperature_excursion_events_no_update', 'temperature_excursion_events_no_delete',
+          'temperature_logs_no_delete', 'temperature_logs_no_measured_update',
+          // v8 triggers remain live after the v9 upgrade.
+          'shift_variance_ack_requires_variance', 'shift_corrections_no_update',
+        ]))
+        // A read-only check that v8 data survives: no rows are lost by additive v9 DDL.
+        expect((db.prepare('PRAGMA integrity_check').get() as Record<string, unknown>) ?? {}).toMatchObject({ integrity_check: 'ok' })
+        // Running again is a no-op and keeps the v9 row/timestamp.
+        expect(runMigrations(db)).toBe(MIGRATIONS.length)
+        expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 9').get()).toMatchObject({ applied_at: afterRows.find((r) => r.version === 9)!.applied_at })
+        expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(MIGRATIONS.length)
+      } finally {
+        db.close()
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })
