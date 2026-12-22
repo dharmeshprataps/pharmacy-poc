@@ -301,6 +301,17 @@ Use durable commit settings (including FULL synchronization if WAL is selected),
 
 The app can run without internet, but physical UPI/card network settlement, supplier live stock, outgoing messaging and statutory online filing still require appropriate external access. Record cash and manual credit locally; for online tender, record the amount and reference and leave reconciliation pending until authorized confirmation. Simulate external supplier/payment connectors using clearly marked fixtures.
 
+### Windows test environments
+
+Use GitHub Actions Windows x64 CI for routine automated Windows compatibility,
+package smoke testing and applicable integration/UI tests. Keep the local ARM
+guest stopped following the reported Mac restart; any interactive guest session
+requires explicit owner authorization. See the [Windows testing runbook](docs/agent-ops/WINDOWS-TESTING.md).
+Measure baseline performance, offline installation and physical peripheral
+acceptance on representative Windows x64 shop hardware. The existing Android
+real-device acceptance criteria also apply. The test environment decision
+preserves all product requirements and definitions of done.
+
 ### Minimum hardware and performance budget
 
 These are proposed engineering and benchmark targets, not observations about the hardware distribution of Indian chemists. Validate at shops before committing production support.

@@ -1098,8 +1098,26 @@ BEGIN
 END;
 `
 
+const v4 = `
+-- v4: append-only print/reprint history (POS-08 audited reprint).
+-- (v3 is the finance branch's closed-shift guards; the merged migration list is
+-- [v1, v2, v3, v4].) print_events is audit evidence: print attempts and
+-- reprints append new rows, and existing rows can never be edited or deleted,
+-- exactly like audit_events, stock_movements and h1_register.
+--
+-- Invoice round-off reversal on returns needs no new column: sale_returns.refund_total_paise
+-- carries line totals + round-off, and finance tax reconciliation derives
+-- roundoff_reversed = refund_total_paise - SUM(sale_return_lines.total_reversed_paise)
+-- (RPT/FIN-04, coordinated with PR #93; credit-note/tax value = line totals only).
+CREATE TRIGGER print_events_no_update BEFORE UPDATE ON print_events
+BEGIN SELECT RAISE(ABORT, 'print_events is append-only'); END;
+CREATE TRIGGER print_events_no_delete BEFORE DELETE ON print_events
+BEGIN SELECT RAISE(ABORT, 'print_events is append-only'); END;
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'initial_schema', sql: v1 },
   { version: 2, name: 'ledger_non_negative_and_single_open_shift', sql: v2 },
   { version: 3, name: 'closed_shift_and_open_shift_guards', sql: v3 },
+  { version: 4, name: 'print_events_append_only', sql: v4 },
 ]

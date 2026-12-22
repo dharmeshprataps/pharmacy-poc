@@ -14,6 +14,8 @@ import { claimsRouter } from './routes/claims'
 import { customersRouter } from './routes/customers'
 import { ocrRouter } from './routes/ocr'
 import { purchasingRouter } from './routes/purchasing'
+import { salesRouter } from './routes/sales'
+import { prescriptionsRouter } from './routes/prescriptions'
 import { financeRouter } from './routes/finance'
 import { ledgerRouter } from './routes/ledger'
 import { reportsRouter } from './routes/reports'
@@ -78,6 +80,8 @@ export function createApp(options: AppOptions): express.Express {
   app.use('/api', expiryRouter())
   app.use('/api', claimsRouter())
   app.use('/api', customersRouter())
+  app.use('/api', salesRouter())
+  app.use('/api', prescriptionsRouter())
   app.use('/api', financeRouter())
   app.use('/api', ledgerRouter())
   app.use('/api', reportsRouter())
