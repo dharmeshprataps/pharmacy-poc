@@ -1,4 +1,9 @@
 #!/usr/bin/env node
+// HISTORICAL: capture script used for PR #106 (the first receiving/scanner slice).
+// It targets the pre-owner-UX screen layout (read-only parsed rows, stacked draft
+// form). The owner-UX follow-up (task-51) replaced those parts with the editable
+// purchase grid + OCR review workspace; use scripts/capture-ui-purchase-grid.mjs
+// for the current screens. Kept for provenance of the pr-106 manifest.
 // Capture real screenshots for the receiving + scanner screens (task-35).
 //
 // Usage:

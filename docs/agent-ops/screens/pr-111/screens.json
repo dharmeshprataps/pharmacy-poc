@@ -1,0 +1,164 @@
+{
+  "screens": [
+    {
+      "id": "receiving-grid-create-1366",
+      "title": "Receive stock — compact 2-line purchase grid with live source-vs-computed totals",
+      "route": "/receiving",
+      "viewport": "1366x768",
+      "image": "receiving-grid-create-1366.png",
+      "capturedAt": "2026-12-22T20:06:37.813Z",
+      "evidence": "node scripts/capture-ui-purchase-grid.mjs --base-url http://127.0.0.1:4481 --out docs/agent-ops/screens/pr-111",
+      "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Manual draft CAP-GRID-001: two lines entered in the compact grid (Demo Para 500 2 packs @ PTR ₹24.00; Demo Para 650 1 pack @ PTR ₹26.00). The sticky summary shows source/declared ₹82.88 vs computed ₹82.88 (difference ₹0.00, “Source total matches computed total”), GST and accepted stock; persistent column headers show PTR/MRP, GST/HSN, line total/discount and per-row qty (billed/free/accepted/rejected/short)."
+    },
+    {
+      "id": "receiving-grid-error-1366",
+      "title": "Receive stock — inline blocking error with jump-to-cell, entries preserved",
+      "route": "/receiving",
+      "viewport": "1366x768",
+      "image": "receiving-grid-error-1366.png",
+      "capturedAt": "2026-12-22T20:06:38.595Z",
+      "evidence": "node scripts/capture-ui-purchase-grid.mjs --base-url http://127.0.0.1:4481 --out docs/agent-ops/screens/pr-111",
+      "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Clearing the Batch cell and pressing “Save purchase draft” keeps the form (no draft created): the issue summary names BATCH_REQUIRED / line 1, the cell is marked invalid and focused for correction, and all other entered values (qty 2, PTR/MRP, second line) remain. Clicking an issue or “Jump to next issue” focuses the blocking cell."
+    },
+    {
+      "id": "receiving-grid-csv-import-1366",
+      "title": "Receive stock — CSV/XLSX import preview loaded into the same editable purchase grid",
+      "route": "/receiving",
+      "viewport": "1366x768",
+      "image": "receiving-grid-csv-import-1366.png",
+      "capturedAt": "2026-12-22T20:06:39.947Z",
+      "evidence": "node scripts/capture-ui-purchase-grid.mjs --base-url http://127.0.0.1:4481 --out docs/agent-ops/screens/pr-111",
+      "notes": "Synthetic demo seed data only; local SQLite; no remote assets. A synthetic supplier CSV (2 rows: one catalogue match “Demo Para 500”, one unknown “Mystery Tonic 100ml”) was uploaded through the real POST /api/purchases/import-preview. Preview itself created no draft or stock: its rows are now editable grid rows with the imported batch/expiry/qty/PTR/MRP/GST, matched/unmatched status, source fingerprint notice and live totals. Saving flags the unmatched row until it is mapped (or removed); the same grid validates and posts."
+    },
+    {
+      "id": "scanner-review-source-1366",
+      "title": "Invoice scanner — review workspace with source photo beside editable OCR rows",
+      "route": "/scanner",
+      "viewport": "1366x768",
+      "image": "scanner-review-source-1366.png",
+      "capturedAt": "2026-12-22T20:06:43.569Z",
+      "evidence": "node scripts/capture-ui-purchase-grid.mjs --base-url http://127.0.0.1:4481 --out docs/agent-ops/screens/pr-111",
+      "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Synthetic invoice photo for ocr-cap-grid-0001 (Demo Distributors, DD/2026/0042, ₹868.00) loaded from the authenticated, permissioned, audited image endpoint. The review workspace shows the source photo with scan metadata; the editable rows, mapping status and totals sit alongside it. Raw base64 is never in the scan JSON."
+    },
+    {
+      "id": "scanner-review-errors-1366",
+      "title": "Invoice scanner — mixed unmatched/unreadable rows with textual status, filter and blocking summary",
+      "route": "/scanner",
+      "viewport": "1366x768",
+      "image": "scanner-review-errors-1366.png",
+      "capturedAt": "2026-12-22T20:06:46.489Z",
+      "evidence": "node scripts/capture-ui-purchase-grid.mjs --base-url http://127.0.0.1:4481 --out docs/agent-ops/screens/pr-111",
+      "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Row 1 product text was changed to an unknown medicine (textual status “Unmatched · …”; PRODUCT_UNMATCHED) and its batch cleared (BATCH_REQUIRED); row 2 expiry was set to a past date (EXPIRY_NOT_FUTURE). The “Needs attention” filter shows the problem rows; the blocking summary lists codes and “Jump to next issue” focused the first flagged cell. Entries are preserved; the Create draft button is disabled."
+    },
+    {
+      "id": "scanner-review-total-mismatch-1366",
+      "title": "Invoice scanner — source/declared vs computed total discrepancy blocks draft creation",
+      "route": "/scanner",
+      "viewport": "1366x768",
+      "image": "scanner-review-total-mismatch-1366.png",
+      "capturedAt": "2026-12-22T20:06:48.995Z",
+      "evidence": "node scripts/capture-ui-purchase-grid.mjs --base-url http://127.0.0.1:4481 --out docs/agent-ops/screens/pr-111",
+      "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Declared bill total edited to ₹860.00 while the reviewed rows compute ₹868.00: the totals strip shows “Differs from the declared total by −₹8.00” and the blocker list adds TOTAL_MISMATCH. The Create draft button stays disabled until the discrepancy is resolved; corrected back to ₹868.00 before verification."
+    },
+    {
+      "id": "scanner-review-verified-1366",
+      "title": "Invoice scanner — every row explicitly verified and final review confirmation ticked",
+      "route": "/scanner",
+      "viewport": "1366x768",
+      "image": "scanner-review-verified-1366.png",
+      "capturedAt": "2026-12-22T20:06:50.405Z",
+      "evidence": "node scripts/capture-ui-purchase-grid.mjs --base-url http://127.0.0.1:4481 --out docs/agent-ops/screens/pr-111",
+      "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Both rows show “Row verified” after the reviewer compared batch/expiry/qty/unit/PTR/MRP/GST against the source photo; the final confirmation checkbox is ticked. The blocker list is empty, “All reviewed rows verified and reconciled” is shown, and “Create purchase draft” is enabled. Changing any field or the header resets verification."
+    },
+    {
+      "id": "scanner-review-created-1366",
+      "title": "Invoice scanner — reviewed draft created with row mapping result and link to purchase",
+      "route": "/scanner",
+      "viewport": "1366x768",
+      "image": "scanner-review-created-1366.png",
+      "capturedAt": "2026-12-22T20:06:51.188Z",
+      "evidence": "node scripts/capture-ui-purchase-grid.mjs --base-url http://127.0.0.1:4481 --out docs/agent-ops/screens/pr-111",
+      "notes": "Synthetic demo seed data only; local SQLite; no remote assets. After explicit verification, POST /api/ocr/scans/:id/create-draft created a valid purchase draft from the reviewed rows (2 of 2 matched, batch/row edits preserved, review snapshot stored). Stock is not posted; the success panel links to the purchase draft, which opens in the same editable grid."
+    },
+    {
+      "id": "receiving-grid-edit-ocr-1366",
+      "title": "Receive stock — OCR-reviewed draft opened in the same editable purchase grid",
+      "route": "/receiving",
+      "viewport": "1366x768",
+      "image": "receiving-grid-edit-ocr-1366.png",
+      "capturedAt": "2026-12-22T20:06:53.179Z",
+      "evidence": "node scripts/capture-ui-purchase-grid.mjs --base-url http://127.0.0.1:4481 --out docs/agent-ops/screens/pr-111",
+      "notes": "Synthetic demo seed data only; local SQLite; no remote assets. The draft created from ocr-cap-grid-0001 opens in the shared grid: two hydrated lines with pack units (10 base each), OCR source line totals (₹672.00 / ₹196.00), the source-rows sum ₹868.00, accepted stock 150 base units (free 20) and the declared-total reconciliation. OCR rows are ordinary editable cells; nothing is read-only or silently inferred."
+    },
+    {
+      "id": "receiving-grid-edit-mismatch-1366",
+      "title": "Receive stock — edit-grid qty change caught by live reconciliation and blocking validation",
+      "route": "/receiving",
+      "viewport": "1366x768",
+      "image": "receiving-grid-edit-mismatch-1366.png",
+      "capturedAt": "2026-12-22T20:06:53.980Z",
+      "evidence": "node scripts/capture-ui-purchase-grid.mjs --base-url http://127.0.0.1:4481 --out docs/agent-ops/screens/pr-111",
+      "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Changing row 1 billed qty from 10 to 12 packs raises the computed total to ₹1,002.40 while the declared bill total is ₹868.00: the sticky summary shows “Difference −₹134.40 vs source”. “Save & validate draft” stays in the editor with TOTAL_MISMATCH in the blocker list, focuses the declared-total cell and keeps the edited qty (no server write, no stock)."
+    },
+    {
+      "id": "receiving-ocr-posted-1366",
+      "title": "Receive stock — reviewed-and-corrected OCR purchase posted once",
+      "route": "/receiving",
+      "viewport": "1366x768",
+      "image": "receiving-ocr-posted-1366.png",
+      "capturedAt": "2026-12-22T20:06:54.999Z",
+      "evidence": "node scripts/capture-ui-purchase-grid.mjs --base-url http://127.0.0.1:4481 --out docs/agent-ops/screens/pr-111",
+      "notes": "Synthetic demo seed data only; local SQLite; no remote assets. After correcting the declared total to ₹1,002.40 the draft validated and the owner posted it once: the receipt total reconciles to the edited 12-pack line plus the 5-pack line (140 + 50 base units including 2 free packs), and the supplier payable/ledger entry is created in the same transaction. Scanning/drafting never posted stock on its own."
+    },
+    {
+      "id": "receiving-grid-1024",
+      "title": "Receive stock — populated editable purchase grid at 1024×768",
+      "route": "/receiving",
+      "viewport": "1024x768",
+      "image": "receiving-grid-1024.png",
+      "capturedAt": "2026-12-22T20:06:57.281Z",
+      "evidence": "node scripts/capture-ui-purchase-grid.mjs --base-url http://127.0.0.1:4481 --out docs/agent-ops/screens/pr-111",
+      "notes": "Synthetic demo seed data only; local SQLite; no remote assets. 1024×768 check of the populated 2-line grid (manual draft CAP-GRID-001): the page itself has no horizontal scroll; the wide grid scrolls inside its own region with sticky column headers, and the sticky summary keeps source-vs-computed totals/actions visible. This is the required “populated grid at 1024×768” capture."
+    },
+    {
+      "id": "scanner-review-1024",
+      "title": "Invoice scanner — review workspace at 1024×768 (source preview collapsed to keep rows in view)",
+      "route": "/scanner",
+      "viewport": "1024x768",
+      "image": "scanner-review-1024.png",
+      "capturedAt": "2026-12-22T20:06:59.949Z",
+      "evidence": "node scripts/capture-ui-purchase-grid.mjs --base-url http://127.0.0.1:4481 --out docs/agent-ops/screens/pr-111",
+      "notes": "Synthetic demo seed data only; local SQLite; no remote assets. At 1024×768 the source photo starts collapsed so the editable rows and totals keep the width; “Show source photo” toggles a preview above the rows without unmounting them. No page-level horizontal scroll."
+    },
+    {
+      "id": "scanner-review-source-toggle-1024",
+      "title": "Invoice scanner — 1024×768 source preview opened without losing the current row/edits",
+      "route": "/scanner",
+      "viewport": "1024x768",
+      "image": "scanner-review-source-toggle-1024.png",
+      "capturedAt": "2026-12-22T20:07:00.759Z",
+      "evidence": "node scripts/capture-ui-purchase-grid.mjs --base-url http://127.0.0.1:4481 --out docs/agent-ops/screens/pr-111",
+      "notes": "Synthetic demo seed data only; local SQLite; no remote assets. With the source preview toggled open at 1024×768 the original invoice photo is visible above the review; the edited batch value CAP-1024 typed before the toggle is still present (the row state is preserved) and the page still has no horizontal scroll."
+    },
+    {
+      "id": "receiving-grid-125",
+      "title": "Receive stock — editable purchase grid at 125%-equivalent scaling (1093×614)",
+      "route": "/receiving",
+      "viewport": "1093x614",
+      "image": "receiving-grid-125.png",
+      "capturedAt": "2026-12-22T20:07:03.048Z",
+      "evidence": "node scripts/capture-ui-purchase-grid.mjs --base-url http://127.0.0.1:4481 --out docs/agent-ops/screens/pr-111",
+      "notes": "Synthetic demo seed data only; local SQLite; no remote assets. 125% scaling-equivalent check (1366/1.25 ≈ 1093 wide, 768/1.25 ≈ 614 high) of the populated grid: the page has no horizontal scroll, the grid scrolls in its own region with sticky headers and the summary/actions remain visible. This is browser zoom-equivalent evidence, not a Windows 125% OS-scale measurement."
+    },
+    {
+      "id": "scanner-review-125",
+      "title": "Invoice scanner — review workspace at 125%-equivalent scaling (1093×614)",
+      "route": "/scanner",
+      "viewport": "1093x614",
+      "image": "scanner-review-125.png",
+      "capturedAt": "2026-12-22T20:07:05.692Z",
+      "evidence": "node scripts/capture-ui-purchase-grid.mjs --base-url http://127.0.0.1:4481 --out docs/agent-ops/screens/pr-111",
+      "notes": "Synthetic demo seed data only; local SQLite; no remote assets. 125% scaling-equivalent check of the OCR review workspace: rows, mapping status, totals and the verification block stay inside the viewport with no page-level horizontal scroll; the source photo remains available via “Show source photo”."
+    }
+  ]
+}
