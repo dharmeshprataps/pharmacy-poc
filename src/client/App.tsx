@@ -13,8 +13,10 @@ import InventoryPage from './pages/InventoryPage'
 import LockPage from './pages/LockPage'
 import LoginPage from './pages/LoginPage'
 import ModulePage from './pages/ModulePage'
-import ReportsPage from './pages/ReportsPage'
+import ReceivingPage from './pages/ReceivingPage'
 import ReorderPage from './pages/ReorderPage'
+import ReportsPage from './pages/ReportsPage'
+import ScannerPage from './pages/ScannerPage'
 import SettingsPage from './pages/SettingsPage'
 import SetupPage from './pages/SetupPage'
 import SuppliersPage from './pages/SuppliersPage'
@@ -224,6 +226,10 @@ export default function App() {
   } else if (module) {
     if (!canAccess(auth.user.permissions, module.permissions)) {
       page = <RestrictedPage onHome={() => navigate('/')} />
+    } else if (module.path === '/receiving') {
+      page = <ReceivingPage user={auth.user} navigate={navigate} businessDate={auth.store.businessDate} />
+    } else if (module.path === '/scanner') {
+      page = <ScannerPage user={auth.user} navigate={navigate} businessDate={auth.store.businessDate} />
     } else if (path === '/catalogue') {
       page = <CataloguePage user={auth.user} />
     } else if (path === '/inventory') {
