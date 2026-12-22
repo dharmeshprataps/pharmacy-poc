@@ -100,7 +100,7 @@ describe('database migration list', () => {
     ])
   })
 
-  it('upgrades an existing v5 database to the latest schema in place (v6 backup + v7 reservation + v8 FIN-01 follow-up), preserving v1–v5 rows', () => {
+  it('upgrades an existing v5 database to the latest schema in place (v6 backup + v7 reservation + v8 FIN-01 follow-up + v9 offline updates), preserving v1–v5 rows', () => {
     const { db } = freshDb()
     // Simulate a database created by the v5 app (main 2683edb): apply only v1–v5.
     db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)`)
@@ -125,12 +125,14 @@ describe('database migration list', () => {
       [6, 'backup_settings_and_run_diagnostics'],
       [7, 'reservation_lifecycle_links'],
       [8, 'shift_variance_acknowledgement_and_corrections'],
+      [9, 'offline_update_jobs'],
     ])
-    // Existing migration rows are untouched; only v6, v7 and v8 are new.
+    // Existing migration rows are untouched; only v6–v9 are new.
     for (const row of rows.slice(0, 5)) expect(row.applied_at).toBe(originalAppliedAt)
     expect(Number.isNaN(Date.parse(rows[5].applied_at))).toBe(false)
     expect(Number.isNaN(Date.parse(rows[6].applied_at))).toBe(false)
     expect(Number.isNaN(Date.parse(rows[7].applied_at))).toBe(false)
+    expect(Number.isNaN(Date.parse(rows[8].applied_at))).toBe(false)
 
     // v6 added the extended backups columns and the per-store backup_settings table.
     expect(db.prepare('SELECT archive_path, error_code, error_message, manifest_json, trigger_source, started_at, finished_at FROM backups LIMIT 1').all()).toEqual([])
@@ -142,6 +144,9 @@ describe('database migration list', () => {
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'shift_corrections_no_update'").get()).toBeTruthy()
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'shift_variance_ack_no_delete'").get()).toBeTruthy()
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'shift_corrections_cash_effect'").get()).toBeTruthy()
+    // v9 added the SYS-15 offline update job table on the upgraded database.
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'update_jobs'").get()).toBeTruthy()
+    expect(db.prepare('SELECT id, status, package_id, package_sha256, from_schema_version, to_schema_version FROM update_jobs LIMIT 1').all()).toEqual([])
     // Running again after the upgrade is a no-op.
     expect(runMigrations(db)).toBe(MIGRATIONS.length)
     expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(MIGRATIONS.length)
@@ -155,5 +160,8 @@ describe('database migration list', () => {
     expect(backup?.version).toBe(6)
     expect(backup?.sql).toContain('CREATE TABLE backup_settings')
     expect(backup?.sql).toContain('ALTER TABLE backups ADD COLUMN archive_path TEXT')
+    // SYS-15 offline update state is the next free slot (v9) and does not edit v1–v8.
+    expect(MIGRATIONS.find((migration) => migration.version === 9)?.name).toBe('offline_update_jobs')
+    expect(MIGRATIONS.find((migration) => migration.version === 9)?.sql).toContain('CREATE TABLE update_jobs')
   })
 })

@@ -11340,3 +11340,164 @@ kbd {
     align-items: flex-start;
   }
 }
+
+/* ---- SYS-15 signed offline updates (Settings → Offline updates) ---- */
+.update-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.update-blockers {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.update-status-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.update-status-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  min-width: 0;
+}
+.update-status-card strong {
+  font-size: 14.5px;
+  color: var(--ink);
+}
+.update-status-card > span:not(.backup-summary-label) {
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.update-status-good {
+  border-color: #b9dcc9;
+  background: var(--success-bg);
+}
+.update-status-bad {
+  border-color: #e3b8b1;
+  background: var(--danger-bg);
+}
+.update-status-card .btn {
+  align-self: flex-start;
+  margin-top: 4px;
+}
+.update-anchor {
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.update-muted {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.update-trust-note {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.update-rollback-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin-top: 12px;
+  padding: 9px 12px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  line-height: 1.5;
+}
+.update-rollback-note .btn {
+  margin-left: auto;
+}
+.update-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.update-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.update-summary-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  min-width: 0;
+}
+.update-summary-card strong {
+  font-size: 14px;
+}
+.update-summary-card > span:not(.backup-summary-label) {
+  font-size: 12px;
+  color: var(--ink-soft);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.update-change-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.update-change-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.update-confirm-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.update-applied {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.update-jobs-table td {
+  vertical-align: top;
+}
+.update-settings-allowlist {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+.update-panel code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+@media (max-width: 1180px) {
+  .update-status-grid,
+  .update-summary-grid {
+    grid-template-columns: 1fr;
+  }
+}

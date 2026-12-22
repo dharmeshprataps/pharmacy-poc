@@ -711,7 +711,7 @@ export interface CreateBackupOptions {
   now: Date
   actorUserId?: string | null
   kind: BackupKind
-  triggerSource?: 'manual' | 'scheduler' | 'restore-safety'
+  triggerSource?: 'manual' | 'scheduler' | 'restore-safety' | 'update'
   passphrase?: string
   /** Restore safety backups derive their own key from the supplied passphrase. */
   freshFromPassphrase?: boolean
@@ -851,7 +851,7 @@ function decodeAttachmentKeyFile(fileBytes: Buffer): Buffer {
 export function inspectArchiveFile(
   archivePath: string,
   passphrase: string,
-  options: { dataDir: string; freeBytes?: (dir: string) => number | null },
+  options: { dataDir: string; freeBytes?: (dir: string) => number | null; currentSchemaVersion?: number },
 ): InspectedArchive {
   const path = resolve(archivePath)
   if (!existsSync(path)) {
@@ -886,13 +886,26 @@ export function inspectArchiveFile(
   if (typeof manifest.schemaVersion !== 'number' || !manifest.counts || !manifest.aggregates || !Array.isArray(manifest.attachments)) {
     throw new AppError(422, 'ARCHIVE_CORRUPT', 'The backup manifest is missing required fields. No data was activated.')
   }
-  const expectedSchema = latestSchemaVersion()
-  if (manifest.schemaVersion !== expectedSchema) {
+  // Schema compatibility is a range, not exact equality:
+  //   - the app ships a baseline schema (latestSchemaVersion()) that a fresh
+  //     installation has;
+  //   - a signed update package may have advanced this database further
+  //     (schemaVersionOf(live db) > baseline), so a backup made after that
+  //     update (schema 10) and a backup made before it (schema 9) are both
+  //     restorable on this installation;
+  //   - a fresh installation (schema == baseline) only accepts baseline
+  //     archives; a newer-schema archive is rejected until the update that
+  //     knows that schema is applied.
+  const baselineSchema = latestSchemaVersion()
+  const currentSchema = Math.max(baselineSchema, options.currentSchemaVersion ?? baselineSchema)
+  if (manifest.schemaVersion < baselineSchema || manifest.schemaVersion > currentSchema) {
     throw new AppError(
       422,
       'SCHEMA_VERSION_UNSUPPORTED',
-      `This backup was made with database schema v${manifest.schemaVersion}, but this app uses schema v${expectedSchema}. Use the matching app version to restore it.`,
-      { hint: 'Install the app version that created the backup, or create a fresh backup after updating and keep future restores on the matching version.' },
+      manifest.schemaVersion > currentSchema
+        ? `This backup was made with database schema v${manifest.schemaVersion}, but this installation is at schema v${currentSchema}. Apply the matching update package or install the newer app version first.`
+        : `This backup was made with database schema v${manifest.schemaVersion}, which is older than the minimum supported schema v${baselineSchema}.`,
+      { hint: 'Use a backup made for a schema between the app baseline and the current database schema; no data was activated.' },
     )
   }
   const dbEntry = entries.get('database.sqlite')
@@ -1210,6 +1223,7 @@ export function createBackup(options: CreateBackupOptions): BackupRunResult {
     let attachmentKeyBytes: Buffer | null
     let reconciliation: Reconciliation
     let manifest: Omit<BackupManifest, 'entries'>
+    let snapshotSchemaVersion = latestSchemaVersion()
     let storeRow: { id: string; code: string; name: string; legal_name: string | null; state_code: string | null; gstin: string | null; business_date: string } | undefined
     try {
       snapshotDb = new DatabaseSync(snapshotPath, { readOnly: true })
@@ -1217,6 +1231,9 @@ export function createBackup(options: CreateBackupOptions): BackupRunResult {
       // manifest describes exactly what is in the archive (not a later live DB).
       storeRow = snapshotDb.prepare('SELECT id, code, name, legal_name, state_code, gstin, business_date FROM stores WHERE id = ?').get(storeId) as typeof storeRow
       reconciliation = computeReconciliation(snapshotDb)
+      // Record the schema actually present in the snapshot (a signed update
+      // package may have advanced it beyond the app's bundled baseline).
+      snapshotSchemaVersion = Math.max(latestSchemaVersion(), schemaVersionOf(snapshotDb))
       if (reconciliation.integrity !== 'ok') {
         throw new AppError(503, 'SNAPSHOT_CORRUPT', `The database snapshot failed its integrity check: ${reconciliation.integrity}`, { hint: FAILURE_HINTS.SNAPSHOT_CORRUPT })
       }
@@ -1251,7 +1268,7 @@ export function createBackup(options: CreateBackupOptions): BackupRunResult {
     void dbEntry
     const config = {
       appVersion,
-      schemaVersion: latestSchemaVersion(),
+      schemaVersion: snapshotSchemaVersion,
       createdAt,
       kind: options.kind,
       platform: process.platform,
@@ -1299,7 +1316,7 @@ export function createBackup(options: CreateBackupOptions): BackupRunResult {
       kind: options.kind,
       createdAt,
       appVersion,
-      schemaVersion: latestSchemaVersion(),
+      schemaVersion: snapshotSchemaVersion,
       store,
       counts: reconciliation.counts,
       aggregates: reconciliation.aggregates,
@@ -1389,7 +1406,7 @@ export function createBackup(options: CreateBackupOptions): BackupRunResult {
       rxAttachments: attachments.filter((a) => a.kind === 'prescription').length,
       warnings,
       archiveFormatVersion: BACKUP_FORMAT_VERSION,
-      schemaVersion: latestSchemaVersion(),
+      schemaVersion: snapshotSchemaVersion,
     })
     withImmediate(db, () => {
       insertBackupRun(db, {
@@ -1816,7 +1833,7 @@ function preflightRestoreInternal(options: PreflightInternalOptions): { summary:
   assertPassphrase(options.passphrase)
   if (getPendingRestoreInfo(options.dataDir)) throw pendingRestoreConflict(options.dataDir)
   cleanupRestoreRequests(options.dataDir, options.now)
-  const inspected = inspectArchiveFile(options.archivePath, options.passphrase, { dataDir: options.dataDir, freeBytes: options.freeBytes })
+  const inspected = inspectArchiveFile(options.archivePath, options.passphrase, { dataDir: options.dataDir, freeBytes: options.freeBytes, currentSchemaVersion: schemaVersionOf(options.db) })
   const expiresAt = new Date(options.now.getTime() + RESTORE_REQUEST_TTL_MS).toISOString()
   const summary = buildRestoreSummary(inspected, options.db, options.freshInstallation, expiresAt)
   const token = randomBytes(24).toString('base64url')
@@ -2124,7 +2141,7 @@ function activateRestoreInternal(options: ActivateInternalOptions): RestoreActiv
   }
   // Re-verify the archive from scratch: a file changed after preflight must
   // never be activated.
-  const inspected = inspectArchiveFile(options.archivePath, options.passphrase, { dataDir, freeBytes: options.freeBytes })
+  const inspected = inspectArchiveFile(options.archivePath, options.passphrase, { dataDir, freeBytes: options.freeBytes, currentSchemaVersion: schemaVersionOf(db) })
   if (inspected.archiveSha256 !== req.archiveSha256) {
     throw new AppError(409, 'ARCHIVE_CHANGED', 'The backup file changed after it was verified. Verify the archive again.', {
       hint: 'The archive was modified or replaced after verification; nothing was activated.',

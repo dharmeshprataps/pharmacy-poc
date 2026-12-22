@@ -5,6 +5,7 @@ import { createApp } from './app'
 import { setupStatus } from './services/platform'
 import { applyPendingRestore, getBackupStatus } from './services/backup'
 import { createBackupScheduler } from './services/backup-scheduler'
+import { reconcileUpdateState } from './services/updates'
 
 const port = Number(process.env.PHARMACY_PORT ?? 4310)
 const host = process.env.PHARMACY_HOST ?? '127.0.0.1'
@@ -22,7 +23,7 @@ if (process.env.PHARMACY_RESET_DATA === '1') {
   // derived backup keys, restore logs and safety backups must not leak across
   // runs. Only paths owned by the backup feature under the test data dir are
   // removed.
-  for (const name of ['restore-pending.json', 'restore-staging', 'restore-requests', 'restore-rollback', 'restore-log.json', 'backup.key', 'safety-backups']) {
+  for (const name of ['restore-pending.json', 'restore-staging', 'restore-requests', 'restore-rollback', 'restore-log.json', 'backup.key', 'safety-backups', 'update-pending.json']) {
     rmSync(resolve(dataDir, name), { recursive: true, force: true })
   }
 }
@@ -72,6 +73,25 @@ try {
     db.close()
   } catch {}
   process.exit(4)
+}
+
+// SYS-15: reconcile an interrupted update before serving requests. The
+// transaction is all-or-nothing, so a non-applied job means SQLite rolled the
+// update back; the previous data stays live and the pre-update backup path is
+// kept. Stale preflight tokens from a previous run are expired here.
+try {
+  const reconciled = reconcileUpdateState(db, dataDir, new Date())
+  if (reconciled.recovery.status === 'rolled_back') {
+    console.log(`[update] Interrupted update ${reconciled.recovery.jobId ?? ''} was rolled back by SQLite; previous data is live. Pre-update backup remains available.`)
+  } else if (reconciled.recovery.status === 'applied_cleanup') {
+    console.log(`[update] Update ${reconciled.recovery.jobId ?? ''} had already committed; cleared the leftover pending marker.`)
+  } else if (reconciled.recovery.status === 'inconsistent' || reconciled.recovery.status === 'failed') {
+    console.error(`[update] Interrupted update ${reconciled.recovery.jobId ?? ''} needs attention: ${reconciled.recovery.error ?? 'unknown'}. See update history; the marker was kept.`)
+  }
+  if (reconciled.expiredValidations > 0) console.log(`[update] Expired ${reconciled.expiredValidations} stale update validation(s) from a previous run.`)
+  if (reconciled.staleJobs > 0) console.error(`[update] Marked ${reconciled.staleJobs} stale in-progress update job(s) as rolled_back (the app restarted before they committed).`)
+} catch (error) {
+  console.error('[update] Startup update reconciliation failed (the previous data is still live):', error)
 }
 
 if (process.env.PHARMACY_SEED_DEMO === '1' && setupStatus(db).needsSetup) {
