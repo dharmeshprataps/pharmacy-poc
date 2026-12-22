@@ -47,6 +47,7 @@ import {
   createBackup,
   getBackupSettings,
   getPassphraseState,
+  getPendingRestoreInfo,
   latestSchemaVersion,
   schemaVersionOf,
   type BackupRunResult,
@@ -58,6 +59,7 @@ import {
   UpdatePackageError,
   parseUpdatePackage,
   summarizeUpdatePackage,
+  validateMigrationSql,
   validateUpdateCompatibility,
   type ParsedUpdatePackage,
   type UpdatePackagePayload,
@@ -313,29 +315,64 @@ function pendingUpdatePath(dataDir: string): string {
   return join(resolve(dataDir), UPDATE_PENDING_FILE)
 }
 
-export function getPendingUpdateInfo(dataDir: string): PendingUpdateInfo | null {
+export type PendingUpdateMarkerRead =
+  | { state: 'none' }
+  | { state: 'valid'; info: PendingUpdateInfo }
+  | { state: 'invalid'; error: string }
+
+/**
+ * Read + validate the durable update marker. A file that exists but cannot be
+ * parsed/validated is `invalid` — startup must stop rather than treat it as
+ * "no pending update" (which would let stale in-progress jobs be marked
+ * rolled_back blindly).
+ */
+export function readPendingUpdateMarker(dataDir: string): PendingUpdateMarkerRead {
   const path = pendingUpdatePath(dataDir)
-  if (!existsSync(path)) return null
+  if (!existsSync(path)) return { state: 'none' }
+  let raw: unknown
   try {
-    const raw = JSON.parse(readFileSync(path, 'utf8')) as Partial<PendingUpdateInfo>
-    if (!raw || typeof raw.jobId !== 'string' || typeof raw.packagePath !== 'string') return null
-    return {
-      jobId: raw.jobId,
-      packageId: raw.packageId ?? 'unknown',
-      packageVersion: raw.packageVersion ?? 'unknown',
-      packagePath: raw.packagePath,
-      packageSha256: raw.packageSha256 ?? '',
-      fromSchemaVersion: Number(raw.fromSchemaVersion ?? 0),
-      toSchemaVersion: Number(raw.toSchemaVersion ?? 0),
-      backupRunId: raw.backupRunId ?? null,
-      backupPath: raw.backupPath ?? null,
-      backupSha256: raw.backupSha256 ?? null,
-      startedAt: raw.startedAt ?? '',
-      storeId: raw.storeId ?? null,
-    }
-  } catch {
-    return null
+    raw = JSON.parse(readFileSync(path, 'utf8'))
+  } catch (error) {
+    return { state: 'invalid', error: `The pending-update marker is not valid JSON: ${(error as Error)?.message ?? 'parse error'}` }
   }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { state: 'invalid', error: 'The pending-update marker is not an object.' }
+  const value = raw as Partial<PendingUpdateInfo>
+  const valid =
+    typeof value.jobId === 'string' &&
+    value.jobId.length > 0 &&
+    typeof value.packagePath === 'string' &&
+    value.packagePath.length > 0 &&
+    typeof value.packageSha256 === 'string' &&
+    value.packageSha256.length > 0 &&
+    typeof value.packageId === 'string' &&
+    typeof value.packageVersion === 'string' &&
+    Number.isInteger(value.fromSchemaVersion) &&
+    Number.isInteger(value.toSchemaVersion) &&
+    typeof value.startedAt === 'string'
+  if (!valid) return { state: 'invalid', error: 'The pending-update marker is missing required fields (jobId, packagePath, packageSha256, from/to schema, startedAt).' }
+  return {
+    state: 'valid',
+    info: {
+      jobId: value.jobId as string,
+      packageId: value.packageId as string,
+      packageVersion: value.packageVersion as string,
+      packagePath: value.packagePath as string,
+      packageSha256: value.packageSha256 as string,
+      fromSchemaVersion: Number(value.fromSchemaVersion),
+      toSchemaVersion: Number(value.toSchemaVersion),
+      backupRunId: value.backupRunId ?? null,
+      backupPath: value.backupPath ?? null,
+      backupSha256: value.backupSha256 ?? null,
+      startedAt: value.startedAt as string,
+      storeId: value.storeId ?? null,
+    },
+  }
+}
+
+/** UI/status helper: returns the marker only when it is valid; callers that must act on invalid markers use readPendingUpdateMarker. */
+export function getPendingUpdateInfo(dataDir: string): PendingUpdateInfo | null {
+  const read = readPendingUpdateMarker(dataDir)
+  return read.state === 'valid' ? read.info : null
 }
 
 function writePendingMarker(dataDir: string, info: PendingUpdateInfo): void {
@@ -595,6 +632,12 @@ function runDryRun(db: Db, ctx: ServiceContext, storeId: string, plan: UpdatePla
     try {
       withImmediate(snapDb, () => {
         for (const migration of plan.migrations) {
+          const sqlProblem = validateMigrationSql(migration.sql)
+          if (sqlProblem) {
+            throw new AppError(422, 'MIGRATION_SQL_NOT_ALLOWED', `Migration v${migration.version} (${migration.name}) contains SQL that is not allowed in a signed migration: ${sqlProblem}.`, {
+              details: { version: migration.version, name: migration.name },
+            })
+          }
           try {
             snapDb.exec(migration.sql)
           } catch (error) {
@@ -602,6 +645,7 @@ function runDryRun(db: Db, ctx: ServiceContext, storeId: string, plan: UpdatePla
               details: { version: migration.version, name: migration.name },
             })
           }
+          assertMigrationInsideTransaction(snapDb, migration, 'dry-run')
           snapDb.prepare('INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)').run(migration.version, migration.name, now.toISOString())
         }
         for (const product of plan.products) {
@@ -697,6 +741,39 @@ function runDryRun(db: Db, ctx: ServiceContext, storeId: string, plan: UpdatePla
 }
 
 // ---------------------------------------------------------------------------
+// Cross-feature pending guards (non-blocking reviewer recommendation)
+// ---------------------------------------------------------------------------
+
+function assertNoPendingRestoreOrUpdate(ctx: ServiceContext): void {
+  const restore = getPendingRestoreInfo(ctx.dataDir)
+  if (restore) {
+    throw new AppError(409, 'RESTORE_PENDING', 'A restore is staged and will be applied when the app restarts.', {
+      hint: 'Restart the app to apply the staged restore (or cancel it from Settings → Backup & restore on a configured installation) before validating or applying an update. No update was applied.',
+    })
+  }
+  if (existsSync(pendingUpdatePath(ctx.dataDir))) {
+    throw new AppError(409, 'UPDATE_PENDING', 'An update is already pending or was interrupted; restart the app to reconcile it before starting another update.', {
+      hint: 'Restart the app to reconcile the pending update marker. Do not delete the marker or the pre-update backup by hand.',
+    })
+  }
+}
+
+/** Returns true when the update transaction is no longer active (only when node:sqlite exposes isTransaction). */
+function migrationLeftTransaction(db: Db): boolean {
+  const value = (db as unknown as { isTransaction?: boolean }).isTransaction
+  return value === false
+}
+
+function assertMigrationInsideTransaction(db: Db, migration: { version: number; name: string }, phase: 'dry-run' | 'apply'): void {
+  if (migrationLeftTransaction(db)) {
+    throw new AppError(422, 'MIGRATION_SQL_NOT_ALLOWED', `Migration v${migration.version} (${migration.name}) ended or committed the update transaction during ${phase}; only data/schema statements are allowed.`, {
+      hint: 'The update was rejected/rolled back; the live data is unchanged. Ask the vendor for a corrected package.',
+      details: { version: migration.version, name: migration.name },
+    })
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Preflight
 // ---------------------------------------------------------------------------
 
@@ -706,6 +783,7 @@ export interface PreflightUpdateInput {
 
 export function preflightUpdate(ctx: ServiceContext, input: PreflightUpdateInput, options: UpdateServiceOptions = {}): UpdatePreflightResult {
   assertPermission(ctx, 'updates.apply')
+  assertNoPendingRestoreOrUpdate(ctx)
   const now = ctx.now()
   const storeId = ctx.actor.storeId
   const trustAnchors = options.trustAnchors ?? DEFAULT_UPDATE_TRUST_ANCHORS
@@ -928,6 +1006,7 @@ function failValidatedJob(ctx: ServiceContext, jobId: string, storeId: string, c
 
 export function applyUpdate(ctx: ServiceContext, input: ApplyUpdateInput, options: UpdateApplyOptions = {}): UpdateApplyResult {
   assertPermission(ctx, 'updates.apply')
+  assertNoPendingRestoreOrUpdate(ctx)
   const now = ctx.now()
   const storeId = ctx.actor.storeId
   const trustAnchors = options.trustAnchors ?? DEFAULT_UPDATE_TRUST_ANCHORS
@@ -1109,6 +1188,12 @@ export function applyUpdate(ctx: ServiceContext, input: ApplyUpdateInput, option
     withImmediate(ctx.db, () => {
       // 2. Package migrations, recorded in schema_migrations inside the same transaction.
       for (const migration of plan.migrations) {
+        const sqlProblem = validateMigrationSql(migration.sql)
+        if (sqlProblem) {
+          throw new AppError(422, 'MIGRATION_SQL_NOT_ALLOWED', `Migration v${migration.version} (${migration.name}) contains SQL that is not allowed in a signed migration: ${sqlProblem}. The whole update was rolled back.`, {
+            details: { version: migration.version, name: migration.name },
+          })
+        }
         try {
           ctx.db.exec(migration.sql)
         } catch (error) {
@@ -1116,6 +1201,7 @@ export function applyUpdate(ctx: ServiceContext, input: ApplyUpdateInput, option
             details: { version: migration.version, name: migration.name },
           })
         }
+        assertMigrationInsideTransaction(ctx.db, migration, 'apply')
         ctx.db.prepare('INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)').run(migration.version, migration.name, now.toISOString())
       }
       options.hook?.('after-migrations')
@@ -1282,10 +1368,21 @@ export function applyUpdate(ctx: ServiceContext, input: ApplyUpdateInput, option
 // ---------------------------------------------------------------------------
 
 export interface UpdateRecoveryResult {
-  status: 'none' | 'applied_cleanup' | 'rolled_back' | 'inconsistent' | 'failed'
+  status: 'none' | 'applied_cleanup' | 'rolled_back' | 'inconsistent' | 'failed' | 'marker_invalid'
   jobId?: string
   error?: string
+  markerError?: string
   markerRemoved?: boolean
+}
+
+/**
+ * Startup must refuse to serve when an update marker is unreadable or an
+ * interrupted update cannot be reconciled safely: continuing could let stale
+ * jobs be marked rolled_back blindly or run on a half-reconciled state.
+ * Returns the non-zero exit code index.ts should use, or null when safe.
+ */
+export function updateRecoveryFatalExit(result: UpdateRecoveryResult): number | null {
+  return result.status === 'inconsistent' || result.status === 'failed' || result.status === 'marker_invalid' ? 3 : null
 }
 
 /**
@@ -1297,8 +1394,14 @@ export interface UpdateRecoveryResult {
  * re-applies a package automatically.
  */
 export function recoverInterruptedUpdate(db: Db, dataDir: string, now: Date): UpdateRecoveryResult {
-  const marker = getPendingUpdateInfo(dataDir)
-  if (!marker) return { status: 'none' }
+  const markerRead = readPendingUpdateMarker(dataDir)
+  if (markerRead.state === 'none') return { status: 'none' }
+  if (markerRead.state === 'invalid') {
+    // Keep the unreadable marker for inspection; do not guess which job (if
+    // any) it belongs to, and do not let stale-job cleanup run blind.
+    return { status: 'marker_invalid', error: 'UPDATE_PENDING_MARKER_INVALID', markerError: markerRead.error, markerRemoved: false }
+  }
+  const marker = markerRead.info
   const job = getJobRow(db, marker.jobId)
   const currentSchema = schemaVersionOf(db)
   try {
@@ -1368,6 +1471,9 @@ export function reconcileUpdateState(db: Db, dataDir: string, now: Date): { reco
   const recovery = recoverInterruptedUpdate(db, dataDir, now)
   let expiredValidations = 0
   let staleJobs = 0
+  // Fatal recovery states must stop startup; do not touch stale/in-progress
+  // jobs in that case (index.ts exits non-zero, keeping marker + backup).
+  if (updateRecoveryFatalExit(recovery) !== null) return { recovery, expiredValidations: 0, staleJobs: 0 }
   try {
     const rows = db.prepare("SELECT * FROM update_jobs WHERE status IN ('validated','backup_created','applying')").all() as unknown as UpdateJobRow[]
     for (const job of rows) {

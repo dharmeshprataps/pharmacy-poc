@@ -438,6 +438,220 @@ export function parseUpdatePackage(input: Buffer | string, options: ParseUpdateP
   }
 }
 
+// ---------------------------------------------------------------------------
+// Migration SQL guard
+// ---------------------------------------------------------------------------
+
+interface SqlToken {
+  kind: 'word' | 'punct' | 'string' | 'ident' | 'number'
+  value: string
+  upper: string
+}
+
+/**
+ * Tokenize SQL enough to reason about statement boundaries and keywords:
+ * single-quoted strings, quoted identifiers (`"x"`, `` `x` ``, `[x]`), line
+ * comments and block comments are skipped/opaque; other words are upper-cased.
+ */
+function tokenizeMigrationSql(sql: string): SqlToken[] {
+  const tokens: SqlToken[] = []
+  let i = 0
+  const n = sql.length
+  while (i < n) {
+    const ch = sql[i]
+    if (/\s/.test(ch)) {
+      i += 1
+      continue
+    }
+    if (ch === '-' && sql[i + 1] === '-') {
+      const nl = sql.indexOf('\n', i)
+      i = nl === -1 ? n : nl + 1
+      continue
+    }
+    if (ch === '/' && sql[i + 1] === '*') {
+      const end = sql.indexOf('*/', i + 2)
+      i = end === -1 ? n : end + 2
+      continue
+    }
+    if (ch === "'") {
+      let j = i + 1
+      while (j < n) {
+        if (sql[j] === "'") {
+          if (sql[j + 1] === "'") {
+            j += 2
+            continue
+          }
+          break
+        }
+        j += 1
+      }
+      tokens.push({ kind: 'string', value: "'", upper: '' })
+      i = j + 1
+      continue
+    }
+    if (ch === '"' || ch === '`') {
+      let j = i + 1
+      while (j < n) {
+        if (sql[j] === ch) {
+          if (sql[j + 1] === ch) {
+            j += 2
+            continue
+          }
+          break
+        }
+        j += 1
+      }
+      tokens.push({ kind: 'ident', value: ch, upper: '' })
+      i = j + 1
+      continue
+    }
+    if (ch === '[') {
+      const end = sql.indexOf(']', i + 1)
+      tokens.push({ kind: 'ident', value: '[', upper: '' })
+      i = end === -1 ? n : end + 1
+      continue
+    }
+    if (/[A-Za-z_]/.test(ch)) {
+      let j = i + 1
+      while (j < n && /[A-Za-z0-9_$]/.test(sql[j])) j += 1
+      const value = sql.slice(i, j)
+      tokens.push({ kind: 'word', value, upper: value.toUpperCase() })
+      i = j
+      continue
+    }
+    if (/[0-9]/.test(ch)) {
+      let j = i + 1
+      while (j < n && /[0-9A-Za-z_.]/.test(sql[j])) j += 1
+      tokens.push({ kind: 'number', value: sql.slice(i, j), upper: '' })
+      i = j
+      continue
+    }
+    tokens.push({ kind: 'punct', value: ch, upper: ch })
+    i += 1
+  }
+  return tokens
+}
+
+function startsCreateTrigger(tokens: SqlToken[], index: number): boolean {
+  if (tokens[index]?.kind !== 'word' || tokens[index].upper !== 'CREATE') return false
+  let j = index + 1
+  if (tokens[j]?.upper === 'TEMP' || tokens[j]?.upper === 'TEMPORARY') j += 1
+  if (tokens[j]?.upper === 'IF' && tokens[j + 1]?.upper === 'NOT' && tokens[j + 2]?.upper === 'EXISTS') j += 3
+  return tokens[j]?.kind === 'word' && tokens[j].upper === 'TRIGGER'
+}
+
+// Keywords that may never appear in a signed migration (outside strings,
+// quoted identifiers and comments). BEGIN/END are handled separately so that
+// `CREATE TRIGGER ... BEGIN ... END` and `CASE ... END` expressions remain valid.
+const MIGRATION_FORBIDDEN_KEYWORDS = new Set(['PRAGMA', 'ATTACH', 'DETACH', 'VACUUM', 'COMMIT', 'ROLLBACK', 'SAVEPOINT', 'RELEASE'])
+const MIGRATION_FORBIDDEN_LEADING = new Set(['BEGIN', 'END', 'COMMIT', 'ROLLBACK', 'SAVEPOINT', 'RELEASE'])
+const MIGRATION_ALLOWED_FIRST = new Set([
+  'SELECT', 'INSERT', 'UPDATE', 'DELETE', 'REPLACE', 'WITH', 'CREATE', 'ALTER', 'DROP', 'INDEX', 'REINDEX', 'ANALYZE',
+])
+
+/**
+ * Validate the SQL of one package migration. Signed migration SQL is vendor-
+ * controlled, but a migration must stay inside the update's single transaction:
+ * it may not commit/roll back/start transactions or savepoints, and may not use
+ * PRAGMA / ATTACH / DETACH / VACUUM to escape the transaction or change SQLite
+ * internals. `CREATE TRIGGER ... BEGIN ... END` bodies (and CASE ... END
+ * expressions) are allowed. Returns a human-readable reason, or null when safe.
+ */
+export function validateMigrationSql(sql: string): string | null {
+  const tokens = tokenizeMigrationSql(sql)
+  if (tokens.length === 0) return 'the migration SQL is empty'
+  interface Statement {
+    tokens: SqlToken[]
+    isTrigger: boolean
+  }
+  const statements: Statement[] = []
+  let i = 0
+  while (i < tokens.length) {
+    const token = tokens[i]
+    if (token.kind === 'punct' && token.value === ';') {
+      i += 1
+      continue
+    }
+    if (startsCreateTrigger(tokens, i)) {
+      const stmt: SqlToken[] = []
+      let beginSeen = false
+      let bodyDepth = 0
+      let caseDepth = 0
+      let j = i
+      let closed = false
+      while (j < tokens.length) {
+        const tok = tokens[j]
+        stmt.push(tok)
+        if (tok.kind === 'word') {
+          if (!beginSeen) {
+            if (tok.upper === 'CASE') caseDepth += 1
+            else if (tok.upper === 'END' && caseDepth > 0) caseDepth -= 1
+            else if (tok.upper === 'BEGIN' && caseDepth === 0) {
+              beginSeen = true
+              bodyDepth = 1
+            }
+          } else if (tok.upper === 'CASE') caseDepth += 1
+          else if (tok.upper === 'END') {
+            if (caseDepth > 0) caseDepth -= 1
+            else {
+              bodyDepth -= 1
+              if (bodyDepth === 0) closed = true
+            }
+          } else if (tok.upper === 'BEGIN') bodyDepth += 1
+        }
+        if (closed && tok.kind === 'punct' && tok.value === ';') {
+          j += 1
+          break
+        }
+        j += 1
+      }
+      if (!beginSeen || !closed) return 'a CREATE TRIGGER statement is missing its BEGIN … END body'
+      statements.push({ tokens: stmt, isTrigger: true })
+      i = j
+      continue
+    }
+    // Plain statement: collect until the next top-level semicolon. Semicolons
+    // are not valid inside non-trigger SQL statements in SQLite, so a plain
+    // scan is sufficient here.
+    const stmt: SqlToken[] = []
+    let j = i
+    while (j < tokens.length) {
+      const tok = tokens[j]
+      if (tok.kind === 'punct' && tok.value === ';') {
+        j += 1
+        break
+      }
+      stmt.push(tok)
+      j += 1
+    }
+    if (stmt.length > 0) statements.push({ tokens: stmt, isTrigger: false })
+    i = j
+  }
+  if (statements.length === 0) return 'the migration SQL does not contain a statement'
+
+  for (const statement of statements) {
+    const words = statement.tokens.filter((token) => token.kind === 'word')
+    const firstWord = words[0]
+    const leading = statement.tokens.find((token) => token.kind !== 'punct')
+    if (firstWord && MIGRATION_FORBIDDEN_LEADING.has(firstWord.upper)) {
+      return `${firstWord.upper} statements are not allowed in a migration (the update manages one transaction)`
+    }
+    if (!statement.isTrigger && firstWord && !MIGRATION_ALLOWED_FIRST.has(firstWord.upper)) {
+      return `statement starting with ${firstWord.upper || leading?.value || '?'} is not allowed in a migration`
+    }
+    for (const token of statement.tokens) {
+      if (token.kind !== 'word') continue
+      if (MIGRATION_FORBIDDEN_KEYWORDS.has(token.upper)) {
+        return `${token.upper} is not allowed in a migration (use data/schema statements only)`
+      }
+      if (token.upper === 'BEGIN' && !statement.isTrigger) {
+        return 'BEGIN is not allowed in a migration outside a CREATE TRIGGER body'
+      }
+    }
+  }
+  return null
+}
+
 /**
  * Check application/schema compatibility and build the executable plan.
  * Throws UpdatePackageError (with a specific code) on any incompatibility.
@@ -499,6 +713,18 @@ export function validateUpdateCompatibility(payload: UpdatePackagePayload, input
     for (const migration of migrations) {
       if (names.has(migration.name)) throw new UpdatePackageError('MIGRATION_PLAN_INVALID', `Duplicate migration name in the package: ${migration.name}`)
       names.add(migration.name)
+    }
+  }
+
+  // Signed migration SQL may not escape the update's single transaction or
+  // change SQLite internals (transaction control, PRAGMA, ATTACH/DETACH, VACUUM).
+  for (const migration of migrations) {
+    const reason = validateMigrationSql(migration.sql)
+    if (reason) {
+      throw new UpdatePackageError('MIGRATION_SQL_NOT_ALLOWED', `Migration v${migration.version} (${migration.name}) contains SQL that is not allowed in a signed migration: ${reason}.`, {
+        hint: 'The package was rejected before any change. Ask the vendor for a corrected package; migrations may contain schema/data statements and CREATE TRIGGER … BEGIN … END bodies only.',
+        details: { version: migration.version, name: migration.name, reason },
+      })
     }
   }
 

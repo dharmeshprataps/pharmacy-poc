@@ -1829,8 +1829,19 @@ function pendingRestoreConflict(dataDir: string): AppError {
   })
 }
 
+function assertNoPendingUpdate(dataDir: string): void {
+  // SYS-15: an update whose marker is still present is pending/interrupted; do
+  // not let a restore run on top of it (restart reconciles/stops first).
+  if (existsSync(join(resolve(dataDir), 'update-pending.json'))) {
+    throw new AppError(409, 'UPDATE_PENDING', 'An update is pending for the next start; a backup restore cannot run until it is reconciled.', {
+      hint: 'Restart the app to reconcile the interrupted update (startup stops if it cannot be reconciled safely), then restore the backup. No data was activated.',
+    })
+  }
+}
+
 function preflightRestoreInternal(options: PreflightInternalOptions): { summary: RestorePreflightSummary; token: string } {
   assertPassphrase(options.passphrase)
+  assertNoPendingUpdate(options.dataDir)
   if (getPendingRestoreInfo(options.dataDir)) throw pendingRestoreConflict(options.dataDir)
   cleanupRestoreRequests(options.dataDir, options.now)
   const inspected = inspectArchiveFile(options.archivePath, options.passphrase, { dataDir: options.dataDir, freeBytes: options.freeBytes, currentSchemaVersion: schemaVersionOf(options.db) })
@@ -2126,6 +2137,7 @@ function activateRestoreInternal(options: ActivateInternalOptions): RestoreActiv
     throw badRequest('RESTORE_CONFIRMATION_REQUIRED', `Restoring replaces all current data. Type ${RESTORE_CONFIRMATION_PHRASE} to confirm the restore.`)
   }
   assertPassphrase(options.passphrase)
+  assertNoPendingUpdate(dataDir)
   if (getPendingRestoreInfo(dataDir)) throw pendingRestoreConflict(dataDir)
   const req = readRestoreRequest(dataDir, options.preflightToken)
   if (Date.parse(req.expiresAt) <= now.getTime()) {

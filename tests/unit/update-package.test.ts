@@ -16,6 +16,7 @@ import {
   parseUpdatePackage,
   summarizeUpdatePackage,
   updateAnchorFingerprint,
+  validateMigrationSql,
   validateUpdateCompatibility,
   type UpdatePackagePayload,
 } from '../../src/server/services/update-package'
@@ -154,6 +155,70 @@ describe('SYS-15 update package format, signature and trust anchor', () => {
     expectCode(() => parseUpdatePackage(rawSigned(expired), { now: NOW }), 'PACKAGE_EXPIRED')
     // Builder refuses malformed payloads before signing anything.
     expectCode(() => buildSignedUpdatePackage(bad, PRIVATE_KEY), 'PACKAGE_INVALID')
+  })
+})
+
+describe('SYS-15 migration SQL guard (transaction escape / SQLite internals)', () => {
+  it('rejects transaction-control, PRAGMA, ATTACH/DETACH and VACUUM statements, including lower-case/comment-hidden ones', () => {
+    const unsafe = [
+      'CREATE TABLE t (x TEXT); COMMIT;',
+      'BEGIN IMMEDIATE; CREATE TABLE t (x TEXT);',
+      'CREATE TABLE t (x TEXT); ROLLBACK;',
+      'SAVEPOINT sp; CREATE TABLE t (x TEXT); RELEASE sp;',
+      'END;',
+      'CREATE TABLE t (x TEXT);\n  commit transaction;',
+      '/* harmless comment */ PRAGMA writable_schema=ON;',
+      'PRAGMA foreign_keys = OFF;',
+      'PRAGMA journal_mode = DELETE;',
+      "ATTACH DATABASE ':memory:' AS other;",
+      'DETACH DATABASE other;',
+      'VACUUM;',
+      "VACUUM INTO 'copy.db';",
+      "CREATE TABLE t (x TEXT); -- comment\nPRAGMA writable_schema = ON;",
+      'CREATE TABLE t (x TEXT); COMMIT; CREATE TABLE after_commit (id TEXT);',
+      'CREATE TABLE t (x TEXT); BEGIN; INSERT INTO t VALUES (1);',
+    ]
+    for (const sql of unsafe) expect(validateMigrationSql(sql), sql).toBeTruthy()
+  })
+
+  it('allows normal DDL/DML, keyword-like text in strings/comments, CASE ... END expressions and CREATE TRIGGER ... BEGIN ... END bodies', () => {
+    const safe = [
+      "CREATE TABLE t (id TEXT PRIMARY KEY, note TEXT DEFAULT 'COMMIT; PRAGMA writable_schema=ON;');",
+      '-- COMMIT; PRAGMA foreign_keys=OFF; ATTACH DATABASE x AS y;\nCREATE INDEX idx_t ON t(id);',
+      "INSERT INTO t(id, note) VALUES ('BEGIN', 'END');",
+      "UPDATE t SET note = CASE WHEN id IS NULL THEN 'BEGIN' ELSE note END;",
+      'CREATE TRIGGER trg_after_t AFTER INSERT ON t BEGIN UPDATE t SET note = CASE WHEN NEW.note IS NULL THEN \'x\' ELSE NEW.note END WHERE id = NEW.id; END;',
+      'CREATE TABLE guard_probe (id TEXT PRIMARY KEY, val INTEGER NOT NULL DEFAULT 0);\nCREATE TRIGGER guard_trg AFTER INSERT ON guard_probe BEGIN UPDATE guard_probe SET val = CASE WHEN NEW.val = 0 THEN 1 ELSE NEW.val END WHERE id = NEW.id; END;',
+      'CREATE TEMP TRIGGER IF NOT EXISTS guard_trg2 AFTER UPDATE ON guard_probe BEGIN SELECT CASE WHEN NEW.val < 0 THEN RAISE(ABORT, \'negative\') END; END;',
+      'ALTER TABLE guard_probe ADD COLUMN label TEXT;',
+    ]
+    for (const sql of safe) expect(validateMigrationSql(sql), sql).toBeNull()
+  })
+
+  it('rejects transaction-control and PRAGMA migrations during compatibility validation (before any dry-run or apply)', () => {
+    const withMigration = (sql: string, name = 'guard_escape') =>
+      payload({
+        kind: 'software',
+        compatibility: { minAppVersion: '0.1.0', minSchemaVersion: 9, targetSchemaVersion: 10 },
+        migrations: [{ version: 10, name, sql }],
+        configuration: { settings: [] },
+        catalogue: { products: [], rules: [] },
+      })
+    for (const sql of [
+      'CREATE TABLE escape_probe (id TEXT); COMMIT; CREATE TABLE escape_after (id TEXT);',
+      'PRAGMA writable_schema=ON; CREATE TABLE escape_probe (id TEXT);',
+      'PRAGMA foreign_keys=OFF;',
+      "ATTACH DATABASE ':memory:' AS other;",
+      'VACUUM;',
+    ]) {
+      const parsed = parseUpdatePackage(rawSigned(withMigration(sql)), { now: NOW })
+      expectCode(() => validateUpdateCompatibility(parsed.payload, { appVersion: '0.1.0', currentSchemaVersion: 9 }), 'MIGRATION_SQL_NOT_ALLOWED')
+    }
+    // A normal trigger migration passes compatibility.
+    const triggerSql = "CREATE TABLE guard_probe (id TEXT PRIMARY KEY, val INTEGER NOT NULL DEFAULT 0);\nCREATE TRIGGER guard_trg AFTER INSERT ON guard_probe BEGIN UPDATE guard_probe SET val = CASE WHEN NEW.val = 0 THEN 1 ELSE NEW.val END WHERE id = NEW.id; END;"
+    const parsed = parseUpdatePackage(rawSigned(withMigration(triggerSql, 'guard_trigger')), { now: NOW })
+    const plan = validateUpdateCompatibility(parsed.payload, { appVersion: '0.1.0', currentSchemaVersion: 9 })
+    expect(plan.migrations).toHaveLength(1)
   })
 })
 

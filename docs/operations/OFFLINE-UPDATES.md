@@ -39,7 +39,7 @@ key; the app never signs packages.
 | `vendor`, `createdAt`, optional `expiresAt`, `releaseNotes` | Provenance/metadata. An expired package is rejected (`PACKAGE_EXPIRED`). |
 | `compatibility.minAppVersion`, optional `maxAppVersion` | Allowed app versions. Current app is `0.1.0`. Outside the window → `APP_VERSION_UNSUPPORTED`. |
 | `compatibility.minSchemaVersion`, `targetSchemaVersion` | Database schema requirements. Current DB schema must be ≥ `minSchemaVersion`; `target < current` → `UPDATE_DOWNGRADE_UNSUPPORTED`; `target > current` requires migrations that cover exactly `current+1 … target`. |
-| `migrations[]` | `{ version, name, sql }` sorted ascending. Versions must be contiguous from the current schema to the target, names unique (lowercase snake_case), SQL non-empty. `schema_migrations` gets one row per applied migration inside the same transaction. |
+| `migrations[]` | `{ version, name, sql }` sorted ascending. Versions must be contiguous from the current schema to the target, names unique (lowercase snake_case), SQL non-empty. `schema_migrations` gets one row per applied migration inside the same transaction. **SQL guard**: migrations stay inside the update's single transaction — transaction-control statements (`BEGIN`/`COMMIT`/`END`/`ROLLBACK`/`SAVEPOINT`/`RELEASE`), `PRAGMA`, `ATTACH`/`DETACH` and `VACUUM` are rejected with `MIGRATION_SQL_NOT_ALLOWED` (checked in compatibility, in the snapshot dry-run and again at apply; after each migration the transaction must still be active). Normal DDL/DML, `CASE … END` expressions, keyword-like text in strings/comments and `CREATE TRIGGER … BEGIN … END` bodies are allowed. |
 | `catalogue.products[]` | New **product master** entries, same fields as `createProduct` (SKU, name, pack size/labels, optional units, rule with HSN/GST/schedule, aliases…). Applied through the normal catalog service → units, initial rule, stock policy and audit rows are created correctly. Duplicate SKU → validation fails and nothing is applied. |
 | `catalogue.rules[]` | `{ skuCode, rule: { hsn, gstRateBp, schedule, …, effectiveFrom?, effectiveTo? } }` — effective-dated classification/tax changes for an existing SKU, applied through `createProductRule` (overlap rules and auto-closing the previous open rule still apply). |
 | `configuration.settings[]` | Allow-listed operational settings only (see §3), with typed/bounded values. Unknown key → `CONFIGURATION_SETTING_NOT_ALLOWED`; bad value → `CONFIGURATION_VALUE_INVALID`; duplicate key → `PACKAGE_INVALID`. |
@@ -74,8 +74,11 @@ fields are rejected by the schema (`PACKAGE_INVALID`).
    `PACKAGE_TOO_LARGE`, `PACKAGE_CORRUPT`).
 2. Verify the Ed25519 signature against the trusted anchor **before** interpreting the payload;
    validate the payload schema and expiry.
-3. Check app/schema compatibility and the migration plan; refuse an already-applied
-   `packageId+version` or file hash (`PACKAGE_ALREADY_APPLIED`), migration version/name conflicts.
+3. Check app/schema compatibility, the migration plan and the **migration SQL guard**
+   (`MIGRATION_SQL_NOT_ALLOWED`: no transaction control, PRAGMA, ATTACH/DETACH or VACUUM in
+   signed migration SQL; `CREATE TRIGGER … BEGIN … END` remains allowed); refuse an
+   already-applied `packageId+version` or file hash (`PACKAGE_ALREADY_APPLIED`) and migration
+   version/name conflicts.
 4. **Dry-run on a consistent snapshot copy**: `VACUUM INTO` a temporary copy of the live DB, then
    apply the package there — each migration (and its `schema_migrations` row), each catalogue
    product/rule through the real catalog services, each setting — all inside one transaction on the
@@ -178,11 +181,33 @@ old schema/data are live.
   audit gets `update.rolled_back`, the marker is removed, and the pre-update backup path is kept.
   The old data is live. **Nothing is re-applied automatically.**
 - If the schema somehow differs from the marker's `fromSchema` while the job is not applied, the
-  job is marked failed (`UPDATE_INTERRUPTED_SCHEMA_MISMATCH`), the marker is kept and startup logs
-  the problem for inspection.
+  job is marked failed (`UPDATE_INTERRUPTED_SCHEMA_MISMATCH`), the marker is kept and **startup
+  stops** (see fatal states below).
 - Without a marker, any job left `validated` is expired; any `backup_created`/`applying` job is
   marked `rolled_back` (the app restarted before it committed).
 - The pre-update backup is never deleted by recovery; the job history and `update_log` show it.
+
+**Fatal recovery states — startup stops (non-zero exit 3) instead of serving.** The app refuses to
+listen and keeps both the marker and the pre-update backup when:
+
+- the marker exists but is unreadable/invalid JSON or is missing required fields
+  (`marker_invalid` / `UPDATE_PENDING_MARKER_INVALID`) — it is **not** treated as “no marker”; stale
+  `applying` jobs are **not** rewritten as rolled_back blindly, and no stale validations are expired;
+- an interrupted update is `inconsistent` (schema differs from the marker's `fromSchema`), or
+  recovery itself `failed` (`UPDATE_INTERRUPTED_*` / recovery error).
+
+The console/log explains that the marker (`dataDir/update-pending.json`) and pre-update backup were
+kept. Operator: inspect Settings → Offline updates history / `update_log` / `update_jobs`; to
+recover, restore the pre-update backup through Settings → Backup & restore, or contact the vendor.
+A duplicate marker file can be repaired by an operator only after confirming the backup and the
+desired state; do not delete it to “make startup pass” without inspecting. After a transient
+marker problem is fixed, a normal restart reconciles any remaining stale `applying` job as
+`rolled_back`.
+
+**Cross-feature pending guards:** an update cannot be validated/applied while a SYS-14 restore is
+staged (`RESTORE_PENDING`), and a backup restore cannot be preflighted/activated while an update
+marker exists (`UPDATE_PENDING`); finish/cancel or restart to reconcile first. No data is changed
+by these refusals.
 
 **Undo a successful update** (reversible migration): restore the pre-update backup through
 **Settings → Backup & restore** (owner passphrase + explicit confirmation + restart). The pre-update
@@ -247,6 +272,11 @@ public anchor in the app. Keep a copy of each payload (what changed) with the re
 - **Automatic**: a failed apply rolls back immediately; a crash mid-apply is rolled back by SQLite
   and reported on the next start (job `rolled_back`, error `UPDATE_INTERRUPTED_ROLLED_BACK`), old
   data live. Check Settings → Offline updates history and the log.
+- **Startup stopped with exit 3**: the log says an interrupted update could not be reconciled safely
+  (invalid/unreadable marker, inconsistent schema, or recovery failure). The marker and pre-update
+  backup are kept. Do not delete the marker or the backup blindly: inspect the log/history, restore
+  the pre-update backup through Settings → Backup & restore if needed, and contact the vendor if the
+  state is unclear. Startup will keep refusing while the unsafe marker is present.
 - **Undo a successful update**: restore the pre-update backup via Settings → Backup & restore
   (path shown in update history); confirm and restart.
 - Never delete the pre-update backup or edit `schema_migrations` by hand. `runMigrations` refuses a
@@ -274,11 +304,12 @@ Stable error codes: `UPDATE_CONFIRMATION_REQUIRED`, `UPDATE_PREFLIGHT_REQUIRED`,
 `PACKAGE_EXPIRED`, `PACKAGE_EMPTY`, `SIGNATURE_INVALID`, `UNKNOWN_SIGNING_KEY`,
 `SIGNING_KEY_NOT_ACTIVE`, `SIGNING_KEY_EXPIRED`, `APP_VERSION_UNSUPPORTED`,
 `SCHEMA_VERSION_UNSUPPORTED`, `UPDATE_DOWNGRADE_UNSUPPORTED`, `MIGRATION_PLAN_INVALID`,
-`MIGRATION_FAILED`, `MIGRATION_NAME_CONFLICT`, `MIGRATION_VERSION_CONFLICT`,
+`MIGRATION_FAILED`, `MIGRATION_SQL_NOT_ALLOWED`, `MIGRATION_NAME_CONFLICT`, `MIGRATION_VERSION_CONFLICT`,
 `CATALOGUE_UPDATE_FAILED`, `CONFIGURATION_SETTING_NOT_ALLOWED`, `CONFIGURATION_VALUE_INVALID`,
 `UPDATE_DRY_RUN_FAILED`, `UPDATE_VERIFICATION_FAILED`, `UPDATE_BACKUP_NOT_CONFIGURED`,
 `UPDATE_BACKUP_FAILED`, `UPDATE_STATE_FAILED`, `UPDATE_INTERRUPTED_ROLLED_BACK`,
-`UPDATE_INTERRUPTED_SCHEMA_MISMATCH`, `UPDATE_VALIDATION_EXPIRED`.
+`UPDATE_INTERRUPTED_SCHEMA_MISMATCH`, `UPDATE_VALIDATION_EXPIRED`, `UPDATE_PENDING_MARKER_INVALID`,
+`UPDATE_PENDING`, `RESTORE_PENDING`.
 
 ## 7. State and implementation map
 
@@ -294,8 +325,8 @@ Stable error codes: `UPDATE_CONFIRMATION_REQUIRED`, `UPDATE_PREFLIGHT_REQUIRED`,
 | --- | --- |
 | `src/server/services/update-trust.ts` | Compiled-in Ed25519 trust anchors (synthetic POC anchor + rotation fields). |
 | `src/server/services/update-package.ts` | Envelope, canonical signing/verification, payload schema, allow-list, compatibility/migration plan, summary. |
-| `src/server/services/updates.ts` | Preflight + snapshot dry-run, apply (backup → marker → one transaction → postconditions), recovery/reconciliation, status, rejected-attempt audit. |
-| `src/server/routes/updates.ts`, `app.ts`, `index.ts`, `migrations.ts` (v9) | Owner-only routes, startup reconciliation, `update_jobs` migration. |
+| `src/server/services/updates.ts` | Preflight + snapshot dry-run, migration SQL guard enforcement, apply (backup → marker → one transaction → postconditions), recovery/reconciliation (fatal-state exit signal, invalid-marker handling), pending-restore guards, status, rejected-attempt audit. |
+| `src/server/routes/updates.ts`, `app.ts`, `index.ts`, `migrations.ts` (v9) | Owner-only routes, startup reconciliation/exit 3 on fatal update recovery, `update_jobs` migration. |
 | `src/client/pages/UpdatePanel.tsx`, `SettingsPage.tsx`, `styles.css` | Settings → Offline updates UI. |
 | `scripts/build-update-package.mjs` | Vendor/test `.phup` builder + Ed25519 signing. |
 | `scripts/capture-ui-updates.mjs` | Real capture script for the 9 update screens. |
@@ -321,6 +352,15 @@ Stable error codes: `UPDATE_CONFIRMATION_REQUIRED`, `UPDATE_PREFLIGHT_REQUIRED`,
   authenticity boundary is the vendor's private key + compiled anchor. Real key custody/HSM,
   signing ceremony, key-revocation distribution and anchor rotation in a shipped installer are
   vendor/operator responsibilities, not implemented.
+- **Migration SQL is signed vendor SQL**: the guard rejects transaction control, PRAGMA,
+  ATTACH/DETACH and VACUUM and keeps the update inside one transaction; other DDL/DML (including
+  destructive statements) remains possible for a *trusted* vendor package and is bounded by the
+  snapshot dry-run, the single transaction and postcondition/historic-data checks. A malicious
+  trusted vendor could still write arbitrary schema/data allowed by that guard — authenticity is
+  the vendor signing key.
+- **Startup stops hard on fatal update recovery**: the operator must inspect/repair (restore backup
+  or fix the marker) before the app serves again; this is deliberate (fail closed) and is tested via
+  a real spawned `index.ts` exit code 3, but there is no automated repair wizard.
 - **No downgrade / no cross-version migration of old packages**: `targetSchemaVersion` below the
   current DB is refused. Reverting a *successful* update means restoring the pre-update backup
   (which restores data+schema at the old schema); the pre-update archive can only be restored on
