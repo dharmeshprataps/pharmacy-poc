@@ -1,4 +1,6 @@
 import { Router } from 'express'
+import { existsSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { z } from 'zod'
 import type { Db } from '../db'
 import { withImmediate } from '../db'
@@ -19,7 +21,7 @@ import {
 import { attachRequestContext, requireAuth, requireCsrf } from '../auth'
 import { createFirstRun, getStoreRow, setupStatus } from '../services/platform'
 import { writeAudit } from '../audit'
-import { AppError, badRequest, forbidden, unauthorized } from '../../shared/errors'
+import { AppError, badRequest, conflict, forbidden, unauthorized } from '../../shared/errors'
 import { listPermissions } from '../../shared/permissions'
 import { ctxOf, parse, route, writeRoute } from './helpers'
 
@@ -113,6 +115,13 @@ export function authRouter(options: AuthRouteOptions): Router {
   router.post(
     '/setup',
     route((req, res) => {
+      // Do not create a workspace on top of a staged restore: the staged backup
+      // would replace it on the next start. Restart applies the restore first.
+      if (existsSync(join(resolve(options.dataDir), 'restore-pending.json'))) {
+        throw conflict('RESTORE_PENDING', 'A verified restore is staged and will be applied when the app restarts. Restart the app to apply it before creating a workspace.', {
+          hint: 'Close this window and start the app again to apply the staged restore. A fresh installation has no owner session: to abandon the staged restore, stop the app and delete restore-pending.json and restore-staging/ from the data directory before restarting.',
+        })
+      }
       const input = parse(SetupInputSchema, req.body)
       const result = withImmediate(db, () => createFirstRun(db, input, options.now()))
       const auth = login(db, { username: input.owner.username, password: input.owner.password }, options.now())
