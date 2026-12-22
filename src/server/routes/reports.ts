@@ -5,13 +5,10 @@ import { badRequest } from '../../shared/errors'
 import {
   abcReport,
   auditReport,
-  claimsDrillDown,
   dashboardReport,
-  expiryActionsDrillDown,
   inventoryReport,
   profitReport,
   salesReport,
-  shortagesDrillDown,
   taxReport,
   tenderDrillDown,
   type CsvExportResult,
@@ -133,55 +130,6 @@ export function reportsRouter(): Router {
           date: queryString(q.date),
           status: queryString(q.status),
           modes: queryString(q.modes),
-          limit: optionalInt(q.limit),
-          offset: optionalInt(q.offset),
-        }),
-      )
-    }),
-  )
-
-  router.get(
-    '/reports/shortages',
-    requireAuth,
-    route((req, res) => {
-      const q = req.query as Record<string, unknown>
-      sendResult(
-        res,
-        shortagesDrillDown(ctxOf(req), {
-          status: queryString(q.status),
-          limit: optionalInt(q.limit),
-          offset: optionalInt(q.offset),
-        }),
-      )
-    }),
-  )
-
-  router.get(
-    '/reports/expiry-actions',
-    requireAuth,
-    route((req, res) => {
-      const q = req.query as Record<string, unknown>
-      sendResult(
-        res,
-        expiryActionsDrillDown(ctxOf(req), {
-          asOf: queryString(q.asOf),
-          bucket: queryString(q.bucket),
-          limit: optionalInt(q.limit),
-          offset: optionalInt(q.offset),
-        }),
-      )
-    }),
-  )
-
-  router.get(
-    '/reports/claims',
-    requireAuth,
-    route((req, res) => {
-      const q = req.query as Record<string, unknown>
-      sendResult(
-        res,
-        claimsDrillDown(ctxOf(req), {
-          status: queryString(q.status),
           limit: optionalInt(q.limit),
           offset: optionalInt(q.offset),
         }),

@@ -281,7 +281,7 @@ describe('FIN-02 supplier ledger, payments and bill-wise allocations', () => {
       .send({ partyType: 'supplier', partyId: ids.supplier1Id, amountPaise: 5000, mode: 'adjustment', reference: 'Write-off request', idempotencyKey: 'adj-cashier-1' })
     expect(cashierAdj.status).toBe(403)
     expect(cashierAdj.body.error.code).toBe('FORBIDDEN')
-    expect(cashierAdj.body.error.details).toMatchObject({ mode: 'adjustment', requiredPermission: 'report.financial' })
+    expect(cashierAdj.body.error.details).toMatchObject({ mode: 'adjustment', requiredPermissions: ['claim.settle', 'report.financial'] })
     expect(count(h.db, 'SELECT COUNT(*) AS c FROM payments')).toBe(0)
 
     // Owner/accountant still need a non-empty reference/reason.
@@ -626,8 +626,8 @@ describe('FIN-02 aging and cash-shift requirements for payments', () => {
   })
 })
 
-describe('FIN-02 as-of snapshot contract (B3): entries by doc_date, payments/allocations by business_date', () => {
-  it('excludes a future-dated payment from an earlier ledger snapshot and keeps it reconciling (Repro A)', async () => {
+describe('FIN-02 as-of snapshot contract (B3/Q1): entries by doc_date, payments/allocations by business_date', () => {
+  it('rejects future-dated payments; a payment dated after asOf does not reduce that snapshot and every asOf reconciles (Repro A)', async () => {
     const h = makeHarness()
     cleanups.push(h.close)
     const ids = seedLookup(h.db)
@@ -636,16 +636,36 @@ describe('FIN-02 as-of snapshot contract (B3): entries by doc_date, payments/all
 
     const bill = insertLedgerEntry(h.db, { storeId: ids.storeId, partyType: 'customer', partyId: ids.customer1Id, entryType: 'sale', docType: 'sale', docNo: 'B3-INV-1', docDate: '2026-12-22', amountPaise: 100000 })
 
-    // Payment is dated 2026-12-23 (after the store business date) and auto-allocates the 12-22 bill.
-    const pay = await request(h.app)
+    // Store business date is 2026-12-22: a payment dated 2026-12-23 is rejected (no future-dated payments, Q1).
+    const future = await request(h.app)
       .post('/api/payments')
       .set(authHeaders(owner))
       .send({ partyType: 'customer', partyId: ids.customer1Id, amountPaise: 100000, mode: 'bank', businessDate: '2026-12-23', idempotencyKey: 'b3-future-pay-1' })
+    expect(future.status).toBe(400)
+    expect(future.body.error.code).toBe('FUTURE_BUSINESS_DATE')
+    expect(future.body.error.details).toMatchObject({ businessDate: '2026-12-23', storeBusinessDate: '2026-12-22' })
+    expect(Number((h.db.prepare('SELECT COUNT(*) AS c FROM payments').get() as { c: number }).c)).toBe(0)
+    expect(Number((h.db.prepare('SELECT COUNT(*) AS c FROM ledger_entries').get() as { c: number }).c)).toBe(1)
+
+    // Advance the store business date to 2026-12-23 so the 12-23 payment is valid; it auto-allocates the 12-22 bill.
+    const moved = await request(h.app).put('/api/store').set(authHeaders(owner)).send({ businessDate: '2026-12-23' })
+    expect(moved.status).toBe(200)
+    const pay = await request(h.app)
+      .post('/api/payments')
+      .set(authHeaders(owner))
+      .send({ partyType: 'customer', partyId: ids.customer1Id, amountPaise: 100000, mode: 'bank', businessDate: '2026-12-23', idempotencyKey: 'b3-later-pay-1' })
     expect(pay.status).toBe(200)
     expect(pay.body.allocations).toEqual([{ entryId: bill, amountPaise: 100000 }])
     expect(pay.body.ledgerBalancePaise).toBe(0)
 
-    // asOf 2026-12-22: the payment and its allocation are dated after asOf, so the bill is still outstanding.
+    // Every asOf reconciles: before the bill (12-21), bill day (12-22, payment/allocation excluded), payment day (12-23).
+    const asOf21 = await request(h.app).get(`/api/ledger/customer/${ids.customer1Id}?asOf=2026-12-21`).set(authHeaders(accountant))
+    expect(asOf21.body.totalBalancePaise).toBe(0)
+    expect(asOf21.body.totalOutstandingPaise).toBe(0)
+    expect(asOf21.body.totalUnappliedPaise).toBe(0)
+    expect(asOf21.body.totalEntries).toBe(0)
+    expect(asOf21.body.reconciles).toBe(true)
+
     const asOf22 = await request(h.app).get(`/api/ledger/customer/${ids.customer1Id}?asOf=2026-12-22`).set(authHeaders(accountant))
     expect(asOf22.status).toBe(200)
     expect(asOf22.body.asOf).toBe('2026-12-22')
@@ -658,7 +678,6 @@ describe('FIN-02 as-of snapshot contract (B3): entries by doc_date, payments/all
     expect(asOf22.body.unappliedPayments).toHaveLength(0)
     expect(typeof asOf22.body.definitions.asOf).toBe('string')
 
-    // asOf 2026-12-23: the payment is now in the snapshot and settles the bill.
     const asOf23 = await request(h.app).get(`/api/ledger/customer/${ids.customer1Id}?asOf=2026-12-23`).set(authHeaders(accountant))
     expect(asOf23.status).toBe(200)
     expect(asOf23.body.totalBalancePaise).toBe(0)
@@ -676,7 +695,10 @@ describe('FIN-02 as-of snapshot contract (B3): entries by doc_date, payments/all
     expect(current.body.totalOutstandingPaise).toBe(0)
     expect(current.body.reconciles).toBe(true)
 
-    // Aging follows the same contract: 12-22 still has the 100000 bill; 12-23 has nothing outstanding.
+    // Aging follows the same contract: 12-21 none; 12-22 has the 100000 bill; 12-23 has nothing outstanding.
+    const aging21 = await request(h.app).get('/api/ledger/aging?partyType=customer&asOf=2026-12-21').set(authHeaders(accountant))
+    expect(aging21.body.totalOutstandingPaise).toBe(0)
+    expect(aging21.body.parties).toHaveLength(0)
     const aging22 = await request(h.app).get('/api/ledger/aging?partyType=customer&asOf=2026-12-22').set(authHeaders(accountant))
     expect(aging22.body.totals).toEqual({ '0-30': 100000, '31-60': 0, '61-90': 0, '90+': 0 })
     expect(aging22.body.totalOutstandingPaise).toBe(100000)
@@ -685,6 +707,14 @@ describe('FIN-02 as-of snapshot contract (B3): entries by doc_date, payments/all
     expect(aging23.body.totalOutstandingPaise).toBe(0)
     expect(aging23.body.parties).toHaveLength(0)
     expect(typeof aging22.body.definitions.asOf).toBe('string')
+
+    // Dashboard dues use the SAME as-of helper at asOf = dashboard date: 12-22 still shows the bill; 12-23 shows 0.
+    const dash22 = await request(h.app).get('/api/reports/dashboard?date=2026-12-22').set(authHeaders(accountant))
+    expect(dash22.status).toBe(200)
+    expect(dash22.body.customerDues).toMatchObject({ asOf: '2026-12-22', scope: 'as-of-date', totalPaise: 100000, grossOutstandingPaise: 100000, unappliedPaymentsPaise: 0, unappliedCreditsPaise: 0, ledgerBalancePaise: 100000, reconciles: true })
+    expect(dash22.body.scopes.customerDues).toMatch(/as-of-date/)
+    const dash23 = await request(h.app).get('/api/reports/dashboard?date=2026-12-23').set(authHeaders(accountant))
+    expect(dash23.body.customerDues).toMatchObject({ asOf: '2026-12-23', totalPaise: 0, grossOutstandingPaise: 0, unappliedPaymentsPaise: 0, unappliedCreditsPaise: 0, ledgerBalancePaise: 0, reconciles: true })
   })
 
   it('aging asOf before the payment date shows the bill outstanding (Repro B); same-day payment counts', async () => {
@@ -739,5 +769,129 @@ describe('FIN-02 as-of snapshot contract (B3): entries by doc_date, payments/all
     const e20 = ledger20.body.entries as Array<Record<string, any>>
     expect(e20.find((e) => e.id === bill)).toMatchObject({ outstandingPaise: 0, allocatedPaise: 100000 })
     expect(e20.find((e) => e.id === bill)!.allocations).toHaveLength(1)
+
+    // Dashboard dues at asOf 12-10 follow the same historical snapshot (bill still 100000 due).
+    const dash10 = await request(h.app).get('/api/reports/dashboard?date=2026-12-10').set(authHeaders(accountant))
+    expect(dash10.status).toBe(200)
+    expect(dash10.body.customerDues).toMatchObject({ asOf: '2026-12-10', totalPaise: 100000, grossOutstandingPaise: 100000, unappliedPaymentsPaise: 0, unappliedCreditsPaise: 0, reconciles: true })
+  })
+
+  it('only allocates a payment to bills dated on/before its business date (auto and explicit)', async () => {
+    const h = makeHarness()
+    cleanups.push(h.close)
+    const ids = seedLookup(h.db)
+    const owner = await login(h.app, ...DEMO.owner)
+    const accountant = await login(h.app, ...DEMO.accountant)
+
+    const billEarly = insertLedgerEntry(h.db, { storeId: ids.storeId, partyType: 'customer', partyId: ids.customer1Id, entryType: 'sale', docType: 'sale', docNo: 'B3-EARLY', docDate: '2026-12-01', amountPaise: 10000 })
+    const billLate = insertLedgerEntry(h.db, { storeId: ids.storeId, partyType: 'customer', partyId: ids.customer1Id, entryType: 'sale', docType: 'sale', docNo: 'B3-LATE', docDate: '2026-12-22', amountPaise: 50000 })
+
+    // Payment dated 2026-12-10: auto-allocation may only settle the 12-01 bill; the 12-22 bill is not eligible and
+    // the 50000 remainder stays unapplied.
+    const pay = await request(h.app)
+      .post('/api/payments')
+      .set(authHeaders(owner))
+      .send({ partyType: 'customer', partyId: ids.customer1Id, amountPaise: 60000, mode: 'bank', businessDate: '2026-12-10', idempotencyKey: 'b3-bill-date-pay-1' })
+    expect(pay.status).toBe(200)
+    expect(pay.body.allocations).toEqual([{ entryId: billEarly, amountPaise: 10000 }])
+    expect(pay.body.unappliedPaise).toBe(50000)
+    expect(pay.body.payment).toMatchObject({ allocatedPaise: 10000, unappliedPaise: 50000 })
+
+    // Explicit allocation to a bill dated after the payment business date is rejected (create and top-up paths).
+    const explicitLate = await request(h.app)
+      .post('/api/payments')
+      .set(authHeaders(owner))
+      .send({ partyType: 'customer', partyId: ids.customer1Id, amountPaise: 5000, mode: 'bank', businessDate: '2026-12-10', allocations: [{ entryId: billLate, amountPaise: 5000 }], idempotencyKey: 'b3-late-explicit-1' })
+    expect(explicitLate.status).toBe(400)
+    expect(explicitLate.body.error.code).toBe('BILL_AFTER_PAYMENT_DATE')
+    expect(explicitLate.body.error.details).toMatchObject({ entryId: billLate, billDocDate: '2026-12-22', paymentBusinessDate: '2026-12-10' })
+
+    const topUpLate = await request(h.app)
+      .post(`/api/payments/${pay.body.payment.id}/allocations`)
+      .set(authHeaders(owner))
+      .send({ allocations: [{ entryId: billLate, amountPaise: 1000 }] })
+    expect(topUpLate.status).toBe(400)
+    expect(topUpLate.body.error.code).toBe('BILL_AFTER_PAYMENT_DATE')
+    expect(Number((h.db.prepare('SELECT COUNT(*) AS c FROM allocations WHERE payment_id = ?').get(pay.body.payment.id) as { c: number }).c)).toBe(1)
+    expect(Number((h.db.prepare('SELECT COUNT(*) AS c FROM payments').get() as { c: number }).c)).toBe(1)
+
+    // Snapshot at 12-22: early bill settled, late bill 50000 outstanding, 50000 payment unapplied -> balance 0, reconciles.
+    const ledger22 = await request(h.app).get(`/api/ledger/customer/${ids.customer1Id}?asOf=2026-12-22`).set(authHeaders(accountant))
+    expect(ledger22.body.totalBalancePaise).toBe(0)
+    expect(ledger22.body.totalOutstandingPaise).toBe(50000)
+    expect(ledger22.body.totalUnappliedPaymentsPaise).toBe(50000)
+    expect(ledger22.body.totalUnappliedCreditsPaise).toBe(0)
+    expect(ledger22.body.reconciles).toBe(true)
+    const e22 = ledger22.body.entries as Array<Record<string, any>>
+    expect(e22.find((e) => e.id === billEarly)).toMatchObject({ outstandingPaise: 0, allocatedPaise: 10000 })
+    expect(e22.find((e) => e.id === billLate)).toMatchObject({ outstandingPaise: 50000, allocatedPaise: 0 })
+    expect(ledger22.body.unappliedPayments).toHaveLength(1)
+    expect(ledger22.body.unappliedPayments[0]).toMatchObject({ entryId: pay.body.entryId, amountPaise: 60000, unappliedPaise: 50000 })
+
+    // Snapshot at 12-02: only the early bill exists (payment dated 12-10 and the 12-22 bill are excluded), reconciles.
+    const ledger02 = await request(h.app).get(`/api/ledger/customer/${ids.customer1Id}?asOf=2026-12-02`).set(authHeaders(accountant))
+    expect(ledger02.body.totalBalancePaise).toBe(10000)
+    expect(ledger02.body.totalOutstandingPaise).toBe(10000)
+    expect(ledger02.body.totalUnappliedPaise).toBe(0)
+    expect(ledger02.body.totalEntries).toBe(1)
+    expect(ledger02.body.reconciles).toBe(true)
+    const aging02 = await request(h.app).get('/api/ledger/aging?partyType=customer&asOf=2026-12-02').set(authHeaders(accountant))
+    expect(aging02.body.totals).toEqual({ '0-30': 10000, '31-60': 0, '61-90': 0, '90+': 0 })
+  })
+
+  it('supports an optional idempotency key on payment allocations: an exact retry replays instead of 409 duplicate', async () => {
+    const h = makeHarness()
+    cleanups.push(h.close)
+    const ids = seedLookup(h.db)
+    const owner = await login(h.app, ...DEMO.owner)
+
+    const bill1 = insertLedgerEntry(h.db, { storeId: ids.storeId, partyType: 'customer', partyId: ids.customer1Id, entryType: 'sale', docType: 'sale', docNo: 'ALLOC-IDEM-1', docDate: '2026-12-01', amountPaise: 10000 })
+    const bill2 = insertLedgerEntry(h.db, { storeId: ids.storeId, partyType: 'customer', partyId: ids.customer1Id, entryType: 'sale', docType: 'sale', docNo: 'ALLOC-IDEM-2', docDate: '2026-12-02', amountPaise: 10000 })
+    const bill3 = insertLedgerEntry(h.db, { storeId: ids.storeId, partyType: 'customer', partyId: ids.customer1Id, entryType: 'sale', docType: 'sale', docNo: 'ALLOC-IDEM-3', docDate: '2026-12-03', amountPaise: 10000 })
+
+    const pay = await request(h.app)
+      .post('/api/payments')
+      .set(authHeaders(owner))
+      .send({ partyType: 'customer', partyId: ids.customer1Id, amountPaise: 20000, mode: 'bank', allocations: [{ entryId: bill1, amountPaise: 5000 }], idempotencyKey: 'alloc-idem-pay-1' })
+    expect(pay.status).toBe(200)
+    const paymentId = pay.body.payment.id as string
+    expect(pay.body.unappliedPaise).toBe(15000)
+
+    const allocBody = { allocations: [{ entryId: bill2, amountPaise: 5000 }], idempotencyKey: 'alloc-idem-1' }
+    const first = await request(h.app).post(`/api/payments/${paymentId}/allocations`).set(authHeaders(owner)).send(allocBody)
+    expect(first.status).toBe(200)
+    expect(first.body.unappliedPaise).toBe(10000)
+    expect(first.body.allocations).toHaveLength(2)
+
+    // Exact retry with the same key returns the original body and posts no second allocation.
+    const replay = await request(h.app).post(`/api/payments/${paymentId}/allocations`).set(authHeaders(owner)).send(allocBody)
+    expect(replay.status).toBe(200)
+    expect(replay.body.unappliedPaise).toBe(10000)
+    expect(replay.body.allocations).toHaveLength(2)
+    expect(Number((h.db.prepare('SELECT COUNT(*) AS c FROM allocations WHERE payment_id = ?').get(paymentId) as { c: number }).c)).toBe(2)
+
+    // Same key with a different payload conflicts; a retry without a key is still state-safe 409 DUPLICATE.
+    const conflict = await request(h.app).post(`/api/payments/${paymentId}/allocations`).set(authHeaders(owner)).send({ allocations: [{ entryId: bill2, amountPaise: 1000 }], idempotencyKey: 'alloc-idem-1' })
+    expect(conflict.status).toBe(409)
+    expect(conflict.body.error.code).toBe('IDEMPOTENCY_CONFLICT')
+    const duplicateNoKey = await request(h.app).post(`/api/payments/${paymentId}/allocations`).set(authHeaders(owner)).send({ allocations: [{ entryId: bill2, amountPaise: 5000 }] })
+    expect(duplicateNoKey.status).toBe(409)
+    expect(duplicateNoKey.body.error.code).toBe('DUPLICATE_ALLOCATION')
+
+    // Header key also works (new bill: a bill can only be allocated once per payment).
+    const viaHeader = await request(h.app)
+      .post(`/api/payments/${paymentId}/allocations`)
+      .set({ ...authHeaders(owner), 'Idempotency-Key': 'alloc-idem-header-1' })
+      .send({ allocations: [{ entryId: bill3, amountPaise: 1000 }] })
+    expect(viaHeader.status).toBe(200)
+    expect(viaHeader.body.unappliedPaise).toBe(9000)
+    const viaHeaderReplay = await request(h.app)
+      .post(`/api/payments/${paymentId}/allocations`)
+      .set({ ...authHeaders(owner), 'Idempotency-Key': 'alloc-idem-header-1' })
+      .send({ allocations: [{ entryId: bill3, amountPaise: 1000 }] })
+    expect(viaHeaderReplay.status).toBe(200)
+    expect(viaHeaderReplay.body.unappliedPaise).toBe(9000)
+    expect(viaHeaderReplay.body.allocations).toHaveLength(3)
+    expect(Number((h.db.prepare('SELECT COUNT(*) AS c FROM allocations WHERE payment_id = ?').get(paymentId) as { c: number }).c)).toBe(3)
   })
 })

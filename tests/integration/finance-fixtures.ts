@@ -278,6 +278,8 @@ export interface SaleFixtureInput {
   notes?: string | null
   createdBy: string
   createdAt?: string
+  /** Header-level invoice round-off adjustment (signed paise); total = SUM(line totals) + roundoff. Default 0. */
+  roundoffPaise?: number
   tenders?: Array<{ mode: 'cash' | 'upi' | 'card' | 'credit'; amountPaise: number; status?: 'confirmed' | 'pending' | 'failed' | 'refunded'; reference?: string | null }>
   lines: SaleLineFixture[]
 }
@@ -298,7 +300,8 @@ export function insertSale(db: Db, input: SaleFixtureInput): InsertedSale {
   const cgst = lines.reduce((s, l) => s + (l.cgstPaise ?? 0), 0)
   const sgst = lines.reduce((s, l) => s + (l.sgstPaise ?? 0), 0)
   const igst = lines.reduce((s, l) => s + (l.igstPaise ?? 0), 0)
-  const total = lines.reduce((s, l) => s + l.lineTotalPaise, 0)
+  const roundoff = input.roundoffPaise ?? 0
+  const total = lines.reduce((s, l) => s + l.lineTotalPaise, 0) + roundoff
   const cogs = lines.reduce((s, l) => s + (l.cogsPaise ?? 0), 0)
   const invoiceNumber = input.invoiceNumber ?? Number(input.invoiceNo.replace(/\D/g, '') || 1)
   const store = get<{ name: string; gstin: string | null; state_code: string | null }>(db, 'SELECT name, gstin, state_code FROM stores WHERE id = ?', input.storeId)
@@ -307,7 +310,7 @@ export function insertSale(db: Db, input: SaleFixtureInput): InsertedSale {
     `INSERT INTO sales(id, store_id, invoice_series, invoice_number, invoice_no, status, business_date, sold_at, customer_id, customer_snapshot_json,
         seller_snapshot_json, shift_id, gross_paise, discount_paise, taxable_paise, cgst_paise, sgst_paise, igst_paise, roundoff_paise, total_paise,
         cogs_paise, notes, created_by, created_at)
-     VALUES (?, ?, 'FIX', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, 'FIX', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     saleId,
     input.storeId,
@@ -326,6 +329,7 @@ export function insertSale(db: Db, input: SaleFixtureInput): InsertedSale {
     cgst,
     sgst,
     igst,
+    roundoff,
     total,
     cogs,
     input.notes ?? null,
@@ -410,6 +414,8 @@ export interface ReturnFixtureInput {
   refundMode?: 'cash' | 'credit' | 'original'
   createdBy: string
   createdAt?: string
+  /** Header refund total. Defaults to SUM(line totals); set it to include a round-off reversal. */
+  refundTotalPaise?: number
   lines: ReturnLineFixture[]
 }
 
@@ -420,7 +426,7 @@ export function insertReturn(db: Db, input: ReturnFixtureInput): { returnId: str
   const cgst = input.lines.reduce((s, l) => s + (l.cgstReversedPaise ?? 0), 0)
   const sgst = input.lines.reduce((s, l) => s + (l.sgstReversedPaise ?? 0), 0)
   const igst = input.lines.reduce((s, l) => s + (l.igstReversedPaise ?? 0), 0)
-  const total = input.lines.reduce((s, l) => s + l.totalReversedPaise, 0)
+  const total = input.refundTotalPaise ?? input.lines.reduce((s, l) => s + l.totalReversedPaise, 0)
   const cogs = input.lines.reduce((s, l) => s + (l.cogsReversedPaise ?? 0), 0)
   db.prepare(
     `INSERT INTO sale_returns(id, store_id, return_no, sale_id, business_date, reason, refund_mode, refund_total_paise, taxable_reversed_paise, tax_reversed_paise, cogs_reversed_paise, created_by, created_at)

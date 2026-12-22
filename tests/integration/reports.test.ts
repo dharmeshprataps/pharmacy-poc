@@ -181,6 +181,9 @@ describe('RPT-01 owner dashboard', () => {
     expect(b.openShift).toMatchObject({ id: shiftId, openedBy: ids.cashierId, openingCashPaise: 200000, expectedCashPaise: 215000, cashMovementsCount: 1 })
 
     // Permission-aware drill-downs: every link must be a callable route at this head, not just a string.
+    // #92 ops is merged, so shortages/expiry/claims point at the canonical ops routes (valid filters only;
+    // supplier-returns has no status=open alias, so openClaims.byStatus carries per-status links). pendingDigital
+    // uses the bounded read-only tender list in /api/reports/tenders (sales #96 not merged yet).
     expect(b.drillDowns).toEqual({
       sales: '/api/reports/sales?from=2026-12-22&to=2026-12-22',
       salesRegister: '/api/reports/tax?from=2026-12-22&to=2026-12-22',
@@ -188,9 +191,9 @@ describe('RPT-01 owner dashboard', () => {
       pendingDigital: '/api/reports/tenders?date=2026-12-22&status=pending&modes=upi,card',
       supplierDues: '/api/ledger/aging?partyType=supplier&asOf=2026-12-22',
       customerDues: '/api/ledger/aging?partyType=customer&asOf=2026-12-22',
-      openShortages: '/api/reports/shortages?status=open',
-      expiry: '/api/reports/expiry-actions?asOf=2026-12-22',
-      openClaims: '/api/reports/claims?status=open',
+      openShortages: '/api/shortages?status=open',
+      expiry: '/api/expiry/queue?days=all',
+      openClaims: '/api/supplier-returns',
       openShift: `/api/shifts/${shiftId}/summary`,
       audit: '/api/reports/audit?from=2026-12-22&to=2026-12-22',
     })
@@ -202,24 +205,43 @@ describe('RPT-01 owner dashboard', () => {
     }
     // Drill-down payloads carry the source rows behind the dashboard numbers.
     const pendingTenders = await request(h.app).get((b.drillDowns as Record<string, string>).pendingDigital).set(authHeaders(accountant))
+    expect(pendingTenders.status).toBe(200)
     expect(pendingTenders.body.total).toBe(1)
     expect(pendingTenders.body.summary.pendingDigital).toEqual({ count: 1, amountPaise: 10000 })
     expect(pendingTenders.body.items[0]).toMatchObject({ invoiceNo: 'FIX-2001', mode: 'upi', status: 'pending', amountPaise: 10000, reference: 'UPI-PENDING-DASH' })
+    // The pending list is date-scoped and excludes confirmed/other-day tenders.
+    const allTenders = await request(h.app).get('/api/reports/tenders?date=2026-12-22').set(authHeaders(accountant))
+    expect(allTenders.body.total).toBe(5)
+    expect((await request(h.app).get('/api/reports/tenders?date=2026-12-21').set(authHeaders(accountant))).body.total).toBe(0)
+    expect((await request(h.app).get('/api/reports/tenders?date=2026-12-22&status=bogus').set(authHeaders(accountant))).status).toBe(400)
 
+    // #92 shortages route: the open shortage row behind openShortages.count/qtyBase.
     const openShortagesDrill = await request(h.app).get((b.drillDowns as Record<string, string>).openShortages).set(authHeaders(accountant))
     expect(openShortagesDrill.body.total).toBe(1)
-    expect(openShortagesDrill.body.items[0]).toMatchObject({ productId: shortProduct, skuCode: 'DASH-SHORT', qtyBase: 4, valuePaise: 2000, status: 'open' })
+    expect(openShortagesDrill.body.items[0]).toMatchObject({ productId: shortProduct, skuCode: 'DASH-SHORT', qtyBase: 4, status: 'open' })
 
-    const expiring30 = await request(h.app).get('/api/reports/expiry-actions?asOf=2026-12-22&bucket=within30').set(authHeaders(accountant))
-    expect(expiring30.body.total).toBe(1)
-    expect(expiring30.body.items[0]).toMatchObject({ batchNo: 'EXP-30', expiryDate: '2027-01-21', qtyBase: 25, costValuePaise: 38, returnWindow: 'returnWindowClosed' })
+    // #92 expiry queue: EXP-30 is the only lot within 30 days; days=all lists all 12 saleable lots.
+    const expiring30 = await request(h.app).get('/api/expiry/queue?days=30').set(authHeaders(accountant))
+    expect(expiring30.status).toBe(200)
+    expect(expiring30.body.items).toHaveLength(1)
+    expect(expiring30.body.items[0]).toMatchObject({ batchNo: 'EXP-30', expiryDate: '2027-01-21', qtyBase: 25, daysToExpiry: 30, bucket: '<=30', saleableQty: 25, termUnknown: false, returnEligible: false, deadlinePassed: true, returnDeadline: '2026-12-07' })
     const expiryAll = await request(h.app).get((b.drillDowns as Record<string, string>).expiry).set(authHeaders(accountant))
-    expect(expiryAll.body.total).toBe(12)
-    expect(expiryAll.body.bucketCounts.expiringWithin30).toEqual({ lots: 1, qtyBase: 25, valuePaise: 38 })
-    expect(expiryAll.body.bucketCounts.returnable).toEqual({ lots: 10, qtyBase: 674, valuePaise: 1954 })
-    expect(expiryAll.body.bucketCounts.termsUnverified).toEqual({ lots: 1, qtyBase: 10, valuePaise: 5000 })
+    expect(expiryAll.status).toBe(200)
+    expect(expiryAll.body.items).toHaveLength(12)
+    expect(expiryAll.body.totals).toMatchObject({ lotCount: 12, qtyBase: 709, valuePaise: 6992 })
+    const expiryByBatch = new Map((expiryAll.body.items as Array<Record<string, any>>).map((i) => [i.batchNo, i]))
+    expect(expiryByBatch.get('DP500-A')).toMatchObject({ returnEligible: true, returnDeadline: '2027-01-14', deadlinePassed: false, bucket: '<=90' })
+    expect(expiryByBatch.get('DASH-LOT-1')).toMatchObject({ termUnknown: true, returnDeadline: null, returnEligible: false, bucket: '>90' })
 
-    const openClaimsDrill = await request(h.app).get((b.drillDowns as Record<string, string>).openClaims).set(authHeaders(accountant))
+    // #92 supplier returns: no status=open alias, so the overall link lists all claims and byStatus carries
+    // per-status links with valid filters (draft|dispatched|partially_settled|settled|rejected|cancelled).
+    expect(b.openClaims.drillDown).toBe('/api/supplier-returns')
+    expect(b.openClaims.byStatus).toEqual([{ status: 'dispatched', count: 1, expectedValuePaise: 5000, drillDown: '/api/supplier-returns?status=dispatched' }])
+    const allClaims = await request(h.app).get((b.drillDowns as Record<string, string>).openClaims).set(authHeaders(accountant))
+    expect(allClaims.status).toBe(200)
+    expect(allClaims.body.total).toBe(2)
+    const openClaimsDrill = await request(h.app).get(b.openClaims.byStatus[0].drillDown).set(authHeaders(accountant))
+    expect(openClaimsDrill.status).toBe(200)
     expect(openClaimsDrill.body.total).toBe(1)
     expect(openClaimsDrill.body.items[0]).toMatchObject({ returnNo: 'SR-DASH-1', supplierName: 'Demo Distributors', status: 'dispatched', expectedValuePaise: 5000, qtyBase: 5 })
 
@@ -227,73 +249,78 @@ describe('RPT-01 owner dashboard', () => {
       expect(typeof b.definitions[key]).toBe('string')
     }
     expect(typeof b.definitions.fieldProtection).toBe('string')
+    expect(typeof b.definitions.scopes).toBe('string')
     expect(typeof b.definitions.drillDowns).toBe('string')
-    expect(b.redaction).toEqual({ financialFieldsRedacted: false })
+    expect(b.redaction).toEqual({ financialFieldsRedacted: false, financialsRedacted: false, requiredPermission: 'report.financial', omitted: [], note: 'Full dashboard; caller holds report.financial.' })
+    expect(b.financialsRedacted).toBe(false)
+    expect(b.redactedFields).toEqual([])
+    // Dues are an as-of-date snapshot at the dashboard date (same helper as listLedger/ledgerAging); actionable
+    // queues are explicitly current, sales/collections/expiry are date-scoped.
+    expect(b.customerDues).toMatchObject({ asOf: '2026-12-22', scope: 'as-of-date', totalPaise: 35000, reconciles: true })
+    expect(b.supplierDues).toMatchObject({ asOf: '2026-12-22', scope: 'as-of-date', totalPaise: 85000, reconciles: true })
+    expect(b.scopes).toMatchObject({
+      collections: 'date',
+      pendingDigital: 'date',
+      openShortages: expect.stringMatching(/^current/),
+      openClaims: expect.stringMatching(/^current/),
+      openShift: expect.stringMatching(/^current/),
+    })
+    expect(b.scopes.customerDues).toMatch(/as-of-date/)
+    expect(b.openShortages.scope).toBe('current')
+    expect(b.openClaims.scope).toBe('current')
+    expect(b.openShift.scope).toBe('current')
 
     // Permissions: cashier/accountant have report.dashboard; stock clerk does not.
     expect((await request(h.app).get('/api/reports/dashboard').set(authHeaders(cashier))).status).toBe(200)
     expect((await request(h.app).get('/api/reports/dashboard').set(authHeaders(owner))).status).toBe(200)
     expect((await request(h.app).get('/api/reports/dashboard').set(authHeaders(stock))).status).toBe(403)
     expect((await request(h.app).get('/api/reports/dashboard')).status).toBe(401)
+    expect((await request(h.app).get('/api/reports/tenders?date=2026-12-22').set(authHeaders(stock))).status).toBe(403)
 
-    // ---- B1 RPT-01 field-level protection: cashier/pharmacist get a redacted safe subset (not zeros) ----
+    // ---- B1/Q4 RPT-01 field-level protection: cashier/pharmacist get a redacted safe subset (not zeros) ----
     const pharmacist = await login(h.app, ...DEMO.pharmacist)
     for (const session of [cashier, pharmacist]) {
       const safe = await request(h.app).get('/api/reports/dashboard').set(authHeaders(session))
       expect(safe.status).toBe(200)
-      expect(safe.body.redaction).toMatchObject({ financialFieldsRedacted: true, requiredPermission: 'report.financial' })
-      expect(safe.body.sales.cogsPaise).toBeUndefined()
-      expect(safe.body.salesCogsPaise).toBeUndefined()
-      expect(safe.body.supplierDues).toBeUndefined()
-      expect(safe.body.customerDues).toBeUndefined()
-      expect(safe.body.dues).toBeUndefined()
-      expect('supplierDuesPaise' in safe.body).toBe(false)
-      expect('customerDuesPaise' in safe.body).toBe(false)
+      expect(safe.body.financialsRedacted).toBe(true)
+      expect(safe.body.redaction).toMatchObject({ financialFieldsRedacted: true, financialsRedacted: true, requiredPermission: 'report.financial' })
+      expect(Array.isArray(safe.body.redactedFields)).toBe(true)
+      expect(safe.body.redactedFields).toEqual(expect.arrayContaining(['sales (entire block) and salesCount/grossSalesPaise/taxableSalesPaise/salesTaxPaise/salesTotalPaise/salesCogsPaise', 'dues', 'openClaims.expectedValuePaise']))
+      // Owner/accountant-only financial aggregates are absent, not zero.
+      for (const key of ['sales', 'salesCount', 'grossSalesPaise', 'taxableSalesPaise', 'salesTaxPaise', 'salesTotalPaise', 'salesCogsPaise', 'supplierDues', 'customerDues', 'dues', 'supplierDuesPaise', 'customerDuesPaise', 'openShortageValuePaise', 'openClaimValuePaise']) {
+        expect(key in safe.body, `redacted key ${key}`).toBe(false)
+      }
       expect(safe.body.openClaims.expectedValuePaise).toBeUndefined()
       expect(safe.body.openClaims.byStatus[0].expectedValuePaise).toBeUndefined()
-      expect(safe.body.openClaimValuePaise).toBeUndefined()
-      expect(safe.body.openShortages).toMatchObject({ count: 1, qtyBase: 4, valueRedacted: true })
+      expect(safe.body.openClaims.byStatus[0].drillDown).toBe('/api/supplier-returns?status=dispatched')
+      expect(safe.body.openShortages).toMatchObject({ count: 1, qtyBase: 4, valueRedacted: true, scope: 'current' })
       expect(safe.body.openShortages.valuePaise).toBeUndefined()
-      expect(safe.body.openShortageValuePaise).toBeUndefined()
       expect(safe.body.expiryActions.expiringWithin30).toEqual({ lots: 1, qtyBase: 25 })
       expect(safe.body.expiryActions.returnable.valuePaise).toBeUndefined()
-      expect(safe.body.openShift).toMatchObject({ id: shiftId, cashDetailsRedacted: true })
+      expect(safe.body.expiryActions.saleableLots).toEqual({ lots: 12, qtyBase: 709 })
+      expect(safe.body.openShift).toMatchObject({ id: shiftId, cashDetailsRedacted: true, scope: 'current' })
       expect(safe.body.openShift.expectedCashPaise).toBeUndefined()
       expect(safe.body.openShift.openingCashPaise).toBeUndefined()
-      // Safe operational subset still present (not fake zeros).
-      expect(safe.body.sales).toMatchObject({ count: 2, totalPaise: 80000, taxPaise: 8571, taxablePaise: 71429 })
+      // Safe operational subset still present (not fake zeros): collections, tenders, pending digital, quantities.
       expect(safe.body.collectionsPaise).toBe(75000)
       expect(safe.body.pendingDigitalPaise).toBe(10000)
-      // Redacted financial links are absent; every remaining link is callable by this role.
-      expect(safe.body.drillDowns.supplierDues).toBeUndefined()
-      expect(safe.body.drillDowns.customerDues).toBeUndefined()
-      expect(safe.body.drillDowns.salesRegister).toBeUndefined()
-      expect(safe.body.drillDowns.audit).toBeUndefined()
-      expect(safe.body.drillDowns.sales).toBe('/api/reports/tenders?date=2026-12-22')
+      expect(safe.body.tenders.byStatus).toEqual(expect.arrayContaining([{ status: 'pending', count: 1, amountPaise: 10000 }]))
+      expect(safe.body.openClaimCount).toBe(1)
+      expect(safe.body.openShortageCount).toBe(1)
+      // Financial drill-down links are absent; every remaining link is callable by this role (2xx + source rows).
+      expect(safe.body.drillDowns).toEqual({
+        collections: '/api/payments?from=2026-12-22&to=2026-12-22',
+        pendingDigital: '/api/reports/tenders?date=2026-12-22&status=pending&modes=upi,card',
+        openShortages: '/api/shortages?status=open',
+        expiry: '/api/expiry/queue?days=all',
+        openClaims: '/api/supplier-returns',
+        openShift: `/api/shifts/${shiftId}/summary`,
+      })
       for (const [metric, url] of Object.entries(safe.body.drillDowns as Record<string, string>)) {
         const drill = await request(h.app).get(url).set(authHeaders(session))
         expect(drill.status, `${metric} -> ${url}`).toBe(200)
       }
     }
-    // Drill-down endpoints redact cost/value fields for cashier/pharmacist, keeping rows/quantities.
-    const cashierShortages = await request(h.app).get('/api/reports/shortages?status=open').set(authHeaders(cashier))
-    expect(cashierShortages.status).toBe(200)
-    expect(cashierShortages.body.items[0].valuePaise).toBeUndefined()
-    const cashierExpiry = await request(h.app).get('/api/reports/expiry-actions?asOf=2026-12-22&bucket=within30').set(authHeaders(cashier))
-    expect(cashierExpiry.body.items[0].costValuePaise).toBeUndefined()
-    expect(cashierExpiry.body.items[0]).toMatchObject({ batchNo: 'EXP-30', qtyBase: 25 })
-    const cashierClaims = await request(h.app).get('/api/reports/claims?status=open').set(authHeaders(cashier))
-    expect(cashierClaims.body.items[0].expectedValuePaise).toBeUndefined()
-    // Stock clerk has no report.dashboard -> dashboard drill-down targets are denied; the expiry-actions
-    // drill-down is also an inventory/expiry read model, so stock_clerk (report.inventory + expiry.read) may call it.
-    for (const url of ['/api/reports/tenders', '/api/reports/shortages', '/api/reports/claims']) {
-      expect((await request(h.app).get(url).set(authHeaders(stock))).status, url).toBe(403)
-    }
-    const stockExpiry = await request(h.app).get('/api/reports/expiry-actions?asOf=2026-12-22&bucket=within30').set(authHeaders(stock))
-    expect(stockExpiry.status).toBe(200)
-    // stock_clerk has report.inventory but not report.financial -> cost values are redacted.
-    expect(stockExpiry.body.items[0].costValuePaise).toBeUndefined()
-    expect(stockExpiry.body.valuesRedacted).toBe(true)
 
     // A different date only looks at that day's posted sales.
     const yesterday = await request(h.app).get('/api/reports/dashboard?date=2026-12-21').set(authHeaders(accountant))
@@ -301,6 +328,9 @@ describe('RPT-01 owner dashboard', () => {
     expect(yesterday.body.sales).toMatchObject({ count: 1, totalPaise: 10000 })
     expect(yesterday.body.collectionsPaise).toBe(0)
     expect(yesterday.body.pendingDigitalPaise).toBe(0)
+    // Dues are an AS-OF-DATE snapshot at the dashboard date: the 12-22 payments are excluded on 12-21.
+    expect(yesterday.body.customerDues).toMatchObject({ asOf: '2026-12-21', totalPaise: 50000, grossOutstandingPaise: 50000, unappliedPaymentsPaise: 0, unappliedCreditsPaise: 0, ledgerBalancePaise: 50000, reconciles: true })
+    expect(yesterday.body.supplierDues).toMatchObject({ asOf: '2026-12-21', totalPaise: 95000, grossOutstandingPaise: 100000, unappliedPaymentsPaise: 0, unappliedCreditsPaise: 5000, ledgerBalancePaise: 95000, reconciles: true })
     // The seed opening movements are dated 2026-12-22, so the as-of 2026-12-21 view has no saleable lots yet.
     expect(yesterday.body.expiryActions.expiringWithin30).toEqual({ lots: 0, qtyBase: 0, valuePaise: 0 })
     expect(yesterday.body.expiryActions.expiringWithin60.lots).toBe(0)
@@ -309,6 +339,9 @@ describe('RPT-01 owner dashboard', () => {
     const nextDay = await request(h.app).get('/api/reports/dashboard?date=2026-12-23').set(authHeaders(accountant))
     expect(nextDay.status).toBe(200)
     expect(nextDay.body.sales.count).toBe(0)
+    // On 12-23 the 12-22 payments are in the snapshot again: dues return to 85000 / 35000.
+    expect(nextDay.body.supplierDues).toMatchObject({ asOf: '2026-12-23', totalPaise: 85000, reconciles: true })
+    expect(nextDay.body.customerDues).toMatchObject({ asOf: '2026-12-23', totalPaise: 35000, reconciles: true })
     expect(nextDay.body.expiryActions.expiringWithin30).toEqual({ lots: 1, qtyBase: 25, valuePaise: 38 })
     expect(nextDay.body.expiryActions.expiringWithin60).toEqual({ lots: 1, qtyBase: 25, valuePaise: 38 })
     expect(nextDay.body.expiryActions.expiringWithin90).toEqual({ lots: 2, qtyBase: 145, valuePaise: 254 })
@@ -578,6 +611,7 @@ describe('FIN-04 GST tax register', () => {
     expect(returnRows).toHaveLength(1)
     expect(returnRows[0]).toMatchObject({
       register: 'sales_returns',
+      refundMode: 'cash',
       documentType: 'credit_note',
       documentNo: 'CN-4001',
       documentDate: '2026-12-22',
@@ -605,7 +639,11 @@ describe('FIN-04 GST tax register', () => {
     expect(b.reconciliation.returns).toMatchObject({ documentCount: 1, lineCount: 1, reconciles: true })
     expect(b.reconciliation.returns.differences).toEqual({ taxablePaise: 0, taxPaise: 0, totalPaise: 0 })
     expect(b.reconciliation.reconciles).toBe(true)
+    expect(Array.isArray(b.limitations)).toBe(true)
+    expect(b.limitations.join(' ')).toMatch(/current masters/i)
+    expect(b.limitations.join(' ')).toMatch(/debit notes/i)
     expect(b.csvColumns).toContain('register')
+    expect(b.csvColumns).toContain('refundMode')
     expect(b.csvColumns).toContain('hsn')
 
     // ---- historic snapshots: editing masters must not change an issued register ----
@@ -631,12 +669,18 @@ describe('FIN-04 GST tax register', () => {
     const lines = csvLines(csvRes.text)
     expect(lines).toHaveLength(8)
     expect(lines[0]).toBe((afterEdit.body.csvColumns as string[]).join(','))
-    expect(lines[1]).toBe('sales,sale_invoice,FIX-4001,2026-12-20,,27ABCDE1234F1Z5,Demo Customer,,27,27,30049099,Demo Para 500,1200,26786,1607,1607,0,3214,30000')
+    expect(lines[0]).toBe(`${(afterEdit.body.csvColumns as string[]).join(',')}`)
+    expect(lines[0]).toMatch(/,refundMode$/)
+    expect(lines[1]).toBe('sales,sale_invoice,FIX-4001,2026-12-20,,27ABCDE1234F1Z5,Demo Customer,,27,27,30049099,Demo Para 500,1200,26786,1607,1607,0,3214,30000,')
     // Purchase rows use the current store/supplier master (purchases have no GSTIN snapshot columns); the store GSTIN
     // was edited above, so the exported purchase row reflects the current store GSTIN.
     expect(lines.some((l) => l.startsWith(`purchases,purchase_invoice,PINV-2,2026-12-21,,${afterEdit.body.store.gstin},Interstate Demo Distributors,29AAACD1234E1Z5,29,27,30042020,Demo Azith 250,1200,5000,0,0,600,600,5600`))).toBe(true)
     // Credit notes keep the seller/customer snapshot from the original sale.
-    expect(lines.some((l) => l.startsWith('sales_returns,credit_note,CN-4001,2026-12-22,FIX-4001,27ABCDE1234F1Z5,Demo Customer,,27,27,30045090'))).toBe(true)
+    const returnCsvRow = lines.find((l) => l.startsWith('sales_returns,credit_note,CN-4001,2026-12-22,FIX-4001,27ABCDE1234F1Z5,Demo Customer,,27,27,30045090'))!
+    expect(returnCsvRow).toBeTruthy()
+    expect(returnCsvRow.endsWith(',cash')).toBe(true)
+    // Sale/purchase invoice rows leave refundMode empty.
+    expect(lines[1].endsWith(',')).toBe(true)
 
     const exports = h.db.prepare("SELECT * FROM audit_events WHERE action = 'report.exported' AND entity_id = 'tax'").all() as Array<Record<string, any>>
     expect(exports).toHaveLength(1)
@@ -651,6 +695,71 @@ describe('FIN-04 GST tax register', () => {
     expect((await request(h.app).get('/api/reports/tax?from=2026-12-21&to=2026-12-20').set(authHeaders(accountant))).status).toBe(400)
     expect((await request(h.app).get('/api/reports/tax?from=bad&to=2026-12-22').set(authHeaders(accountant))).status).toBe(400)
     expect((await request(h.app).get('/api/reports/tax?from=2026-12-20&to=2026-12-22&format=pdf').set(authHeaders(accountant))).status).toBe(400)
+  })
+
+  it('reconciles credit notes whose refund includes an invoice round-off reversal (line total 299 + round-off 1 = refund 300)', async () => {
+    const h = makeHarness()
+    cleanups.push(h.close)
+    const ids = seedLookup(h.db)
+    const accountant = await login(h.app, ...DEMO.accountant)
+
+    // Sale 299 line total + header round-off 1 = invoice total 300. Full return: refund_total 300, line reversed 299.
+    const sale = insertSale(h.db, {
+      storeId: ids.storeId,
+      invoiceNo: 'FIX-4301',
+      businessDate: '2026-12-22',
+      createdBy: ids.cashierId,
+      customerSnapshot: { name: 'Demo Customer', stateCode: '27' },
+      sellerSnapshot: SELLER_SNAPSHOT,
+      roundoffPaise: 1,
+      lines: [{ productId: ids.productIds['DEMO-PARA-500'], productSnapshot: { name: 'Demo Para 500' }, hsn: '30049099', taxRateBp: 1200, qtyBase: 1, qtyUnits: 1, unitPricePaise: 299, grossPaise: 299, taxablePaise: 267, cgstPaise: 16, sgstPaise: 16, lineTotalPaise: 299, cogsPaise: 100 }],
+    })
+    insertReturn(h.db, {
+      storeId: ids.storeId,
+      returnNo: 'CN-4301',
+      saleId: sale.saleId,
+      businessDate: '2026-12-22',
+      createdBy: ids.ownerId,
+      refundTotalPaise: 300,
+      lines: [{ saleLineId: sale.lineIds[0], productId: ids.productIds['DEMO-PARA-500'], qtyBase: 1, qtyUnits: 1, unitPricePaise: 299, grossReversedPaise: 299, taxableReversedPaise: 267, cgstReversedPaise: 16, sgstReversedPaise: 16, totalReversedPaise: 299, cogsReversedPaise: 100, taxRateBp: 1200 }],
+    })
+
+    const res = await request(h.app).get('/api/reports/tax?from=2026-12-22&to=2026-12-22').set(authHeaders(accountant))
+    expect(res.status).toBe(200)
+    const b = res.body
+    // Sales: line 299 + header round-off 1 = header total 300; taxable 267 + tax 32 = 299.
+    expect(b.reconciliation.sales).toMatchObject({ documentCount: 1, lineCount: 1, reconciles: true })
+    expect(b.reconciliation.sales.header).toMatchObject({ taxablePaise: 267, taxPaise: 32, roundoffPaise: 1, totalPaise: 300 })
+    expect(b.reconciliation.sales.differences).toEqual({ taxablePaise: 0, taxPaise: 0, totalPaise: 0 })
+    // Returns: line total 299 vs refund 300 is NOT a strict equality; the 1-paise round-off reversal is derived
+    // (refund_total_paise - SUM(line totals)) and reconciles because it is a plausible round-off (|x| <= 100).
+    expect(b.reconciliation.returns).toMatchObject({ documentCount: 1, lineCount: 1, roundoffPlausible: true, reconciles: true })
+    expect(b.reconciliation.returns.lines.totalPaise).toBe(299)
+    expect(b.reconciliation.returns.header).toMatchObject({ refundTotalPaise: 300, roundoffReversedPaise: 1, roundoffDerived: true })
+    expect(b.reconciliation.returns.differences).toEqual({ taxablePaise: 0, taxPaise: 0, totalPaise: 0 })
+    expect(b.reconciliation.reconciles).toBe(true)
+    const returnRow = b.registers.returns.rows[0]
+    expect(returnRow).toMatchObject({ totalPaise: 299, refundMode: 'cash', originalInvoiceNo: 'FIX-4301' })
+
+    // An implausible derived round-off (refund 400 for a 100 line -> 300 derived) fails reconciliation instead of
+    // being silently accepted: lines 299+100=399, refunds 300+400=700, derived round-off 301 > 100.
+    insertReturn(h.db, {
+      storeId: ids.storeId,
+      returnNo: 'CN-4302',
+      saleId: sale.saleId,
+      businessDate: '2026-12-22',
+      createdBy: ids.ownerId,
+      refundTotalPaise: 400,
+      lines: [{ saleLineId: sale.lineIds[0], productId: ids.productIds['DEMO-PARA-500'], qtyBase: 1, qtyUnits: 1, unitPricePaise: 100, grossReversedPaise: 100, taxableReversedPaise: 90, cgstReversedPaise: 5, sgstReversedPaise: 5, totalReversedPaise: 100, cogsReversedPaise: 50, taxRateBp: 1200 }],
+    })
+    const mismatched = await request(h.app).get('/api/reports/tax?from=2026-12-22&to=2026-12-22').set(authHeaders(accountant))
+    expect(mismatched.status).toBe(200)
+    expect(mismatched.body.reconciliation.returns.header.roundoffReversedPaise).toBe(301)
+    expect(mismatched.body.reconciliation.returns.roundoffPlausible).toBe(false)
+    expect(mismatched.body.reconciliation.returns.reconciles).toBe(false)
+    expect(mismatched.body.reconciliation.reconciles).toBe(false)
+    // Tax/taxable still reconcile; only the implausible round-off makes the return register fail.
+    expect(mismatched.body.reconciliation.returns.differences).toEqual({ taxablePaise: 0, taxPaise: 0, totalPaise: 0 })
   })
 })
 
@@ -812,7 +921,11 @@ describe('FIN-05 COGS and gross profit', () => {
     expect(res.body.missingCostLineCount).toBe(1)
     expect(res.body.missingCost).toMatchObject({ flag: true, lineCount: 1 })
     expect(res.body.missingCostTreatment).toBe('included_at_zero_cost_flagged')
+    expect(res.body.cogsComplete).toBe(false)
+    expect(res.body.missingCostAffectedPaise).toBe(1000)
     expect(typeof res.body.definitions.missingCost).toBe('string')
+    expect(res.body.definitions.missingCost).toMatch(/INCLUDED in revenue, COGS and gross profit at zero cost/)
+    expect(res.body.definitions.missingCost).toMatch(/cogsComplete = false/)
     expect(res.body.missingCost.lines[0]).toMatchObject({ invoiceNo: 'FIX-5101', productId: ids.productIds['DEMO-PARA-500'], qtyBase: 2, taxablePaise: 1000 })
     expect(res.body.byProduct[0]).toMatchObject({ qtyNetBase: 2, cogsPaise: 0, missingCost: true })
     // Non-zero COGS invoices are not flagged.
@@ -1069,7 +1182,7 @@ describe('RPT-03 operator audit, reprints, voids and closing report', () => {
     const seedShiftId = ids.openShiftId as string
 
     // Real audited operations: close seeded shift, open new shift, add expense, update store.
-    expect((await request(h.app).post(`/api/shifts/${seedShiftId}/close`).set(authHeaders(cashier)).send({ countedCashPaise: 200000 })).status).toBe(200)
+    expect((await request(h.app).post(`/api/shifts/${seedShiftId}/close`).set(authHeaders(cashier)).send({ countedCashPaise: 200000, idempotencyKey: 'audit-seed-close-1' })).status).toBe(200)
     const opened = await request(h.app).post('/api/shifts/open').set(authHeaders(owner)).send({ openingCashPaise: 100000 })
     expect(opened.status).toBe(200)
     const expense = await request(h.app).post('/api/expenses').set(authHeaders(owner)).send({ category: 'Cleaning', amountPaise: 5000, note: 'Evening cleaning', idempotencyKey: 'audit-exp-cleaning-1' })
@@ -1411,6 +1524,13 @@ describe('RPT-03 operator audit, reprints, voids and closing report', () => {
     expect(csv.some((l) => l.startsWith('shift,shift.opened,'))).toBe(true)
     expect(csv.some((l) => l.startsWith('sale_void,sale.voided,'))).toBe(true)
     expect(csv.some((l) => l.startsWith('print,print.reprint,'))).toBe(true)
+
+    // Shared csvEscape also protects product names in the inventory CSV (same helper used by tax/profit/inventory).
+    h.db.prepare('UPDATE products SET name = ? WHERE id = ?').run('=SUM(A1:A2)', ids.productIds['DEMO-PARA-500'])
+    const invCsv = await request(h.app).get('/api/reports/inventory?asOf=2026-12-22&format=csv').set(authHeaders(owner))
+    expect(invCsv.status).toBe(200)
+    expect(invCsv.text).toContain("'=SUM(A1:A2)")
+    expect(invCsv.text).not.toMatch(/,=SUM\(A1:A2\)/)
   })
 })
 
@@ -1540,17 +1660,17 @@ describe('RPT-04 ABC analysis, dead stock and demand trend', () => {
     cleanups.push(h2.close)
     const ids2 = seedLookup(h2.db)
     const accountant2 = await login(h2.app, ...DEMO.accountant)
-    const sale2 = (invoiceNo: string, sku: string, taxablePaise: number, businessDate: string) =>
+    const sale2 = (invoiceNo: string, sku: string, taxablePaise: number, businessDate: string, cogsPaise: number) =>
       insertSale(h2.db, {
         storeId: ids2.storeId,
         invoiceNo,
         businessDate,
         createdBy: ids2.cashierId,
         customerSnapshot: {},
-        lines: [{ productId: ids2.productIds[sku], productSnapshot: { name: sku }, taxRateBp: 0, qtyBase: 1, qtyUnits: 1, unitPricePaise: taxablePaise, grossPaise: taxablePaise, taxablePaise, cgstPaise: 0, sgstPaise: 0, lineTotalPaise: taxablePaise, cogsPaise: 0 }],
+        lines: [{ productId: ids2.productIds[sku], productSnapshot: { name: sku }, taxRateBp: 0, qtyBase: 1, qtyUnits: 1, unitPricePaise: taxablePaise, grossPaise: taxablePaise, taxablePaise, cgstPaise: 0, sgstPaise: 0, lineTotalPaise: taxablePaise, cogsPaise }],
       })
-    sale2('FIX-7201', 'DEMO-PARA-500', 9000, '2026-12-22')
-    sale2('FIX-7202', 'DEMO-PARA-650', 1000, '2026-12-23')
+    sale2('FIX-7201', 'DEMO-PARA-500', 9000, '2026-12-22', 3000)
+    sale2('FIX-7202', 'DEMO-PARA-650', 1000, '2026-12-23', 0)
 
     const single = await request(h2.app).get('/api/reports/abc?from=2026-12-22&to=2026-12-22').set(authHeaders(accountant2))
     expect(single.status).toBe(200)
@@ -1562,8 +1682,22 @@ describe('RPT-04 ABC analysis, dead stock and demand trend', () => {
     expect(skewed.status).toBe(200)
     const sItems = skewed.body.items as Array<Record<string, any>>
     expect(sItems.map((i) => i.skuCode)).toEqual(['DEMO-PARA-500', 'DEMO-PARA-650'])
-    // 9000/1000 = 9000 bp then 10000 bp; item 2 starts exactly at the 9000 bp B threshold -> C.
+    // 9000/1000 = 9000 bp then 10000 bp; item 2 starts exactly at the inclusive 9000 bp B threshold -> B.
     expect(sItems.map((i) => i.cumulativeShareBeforeBp)).toEqual([0, 9000])
-    expect(sItems.map((i) => i.class)).toEqual(['A', 'C'])
+    expect(sItems.map((i) => i.class)).toEqual(['A', 'B'])
+    // A single product is A for value and for cogs (largest item is always A).
+    expect((single.body.items as Array<Record<string, any>>)[0].class).toBe('A')
+    const singleCogs = await request(h2.app).get('/api/reports/abc?from=2026-12-22&to=2026-12-22&by=cogs').set(authHeaders(accountant2))
+    expect(singleCogs.body.items[0]).toMatchObject({ skuCode: 'DEMO-PARA-500', metricValue: 3000, cumulativeShareBeforeBp: 0, class: 'A' })
+    // Zero-metric items are C and last, excluded from the cumulative share (P2 has cogs 0).
+    const skewedCogs = await request(h2.app).get('/api/reports/abc?from=2026-12-22&to=2026-12-23&by=cogs').set(authHeaders(accountant2))
+    expect(skewedCogs.status).toBe(200)
+    const scItems = skewedCogs.body.items as Array<Record<string, any>>
+    expect(scItems.map((i) => i.skuCode)).toEqual(['DEMO-PARA-500', 'DEMO-PARA-650'])
+    expect(scItems.map((i) => i.metricValue)).toEqual([3000, 0])
+    expect(scItems.map((i) => i.shareBp)).toEqual([10000, 0])
+    expect(scItems.map((i) => i.cumulativeShareBeforeBp)).toEqual([0, 10000])
+    expect(scItems.map((i) => i.cumulativeShareBp)).toEqual([10000, 10000])
+    expect(scItems.map((i) => i.class)).toEqual(['A', 'C'])
   })
 })

@@ -27,6 +27,7 @@ const CreatePaymentInput = z.object({
 
 const AllocationsInput = z.object({
   allocations: z.array(AllocationInput).min(1).max(500),
+  idempotencyKey: z.string().min(1).max(200).optional(),
 })
 
 function optionalInt(value: unknown): number | undefined {
@@ -129,7 +130,14 @@ export function ledgerRouter(): Router {
   router.post(
     '/payments/:id/allocations',
     requireAuth,
-    writeRoute((req) => applyPaymentAllocations(ctxOf(req), param(req, 'id'), parse(AllocationsInput, req.body))),
+    writeRoute((req) => {
+      const body = { ...(req.body ?? {}) } as Record<string, unknown>
+      if (body.idempotencyKey === undefined) {
+        const headerKey = req.header('idempotency-key')
+        if (headerKey) body.idempotencyKey = headerKey
+      }
+      return applyPaymentAllocations(ctxOf(req), param(req, 'id'), parse(AllocationsInput, body))
+    }),
   )
 
   return router

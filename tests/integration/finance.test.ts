@@ -20,12 +20,22 @@ describe('FIN-01 / FIN-03 shift open, expenses and daily close', () => {
     expect(ids.openShiftId).toBeTruthy()
     const seedShiftId = ids.openShiftId as string
 
-    // The seeded shift opens at ₹2000 with no movements; cashier closes it with no variance.
-    const seedClose = await request(h.app).post(`/api/shifts/${seedShiftId}/close`).set(authHeaders(cashier)).send({ countedCashPaise: 200000 })
+    // The seeded shift opens at ₹2000 with no movements; cashier closes it with no variance (idempotency key required).
+    const seedCloseBody = { countedCashPaise: 200000, idempotencyKey: 'seed-close-1' }
+    const seedClose = await request(h.app).post(`/api/shifts/${seedShiftId}/close`).set(authHeaders(cashier)).send(seedCloseBody)
     expect(seedClose.status).toBe(200)
     expect(seedClose.body.variancePaise).toBe(0)
     expect(seedClose.body.shift.status).toBe('closed')
     expect(seedClose.body.expectedCashPaise).toBe(200000)
+    expect(seedClose.body.sales.cogsPaise).toBeUndefined() // cashier lacks report.financial/report.profit
+    expect(seedClose.body.cogsRedacted).toBe(true)
+
+    // Replaying the same close key returns the original response and writes no second close/audit.
+    const seedCloseReplay = await request(h.app).post(`/api/shifts/${seedShiftId}/close`).set(authHeaders(cashier)).send(seedCloseBody)
+    expect(seedCloseReplay.status).toBe(200)
+    expect(seedCloseReplay.body.shift).toMatchObject({ id: seedShiftId, status: 'closed', closedAt: seedClose.body.shift.closedAt })
+    expect(seedCloseReplay.body.variancePaise).toBe(0)
+    expect(Number((h.db.prepare("SELECT COUNT(*) AS c FROM audit_events WHERE action = 'shift.closed' AND entity_id = ?").get(seedShiftId) as { c: number }).c)).toBe(1)
 
     // Current shift is now null.
     const none = await request(h.app).get('/api/shifts/current').set(authHeaders(cashier))
@@ -33,10 +43,13 @@ describe('FIN-01 / FIN-03 shift open, expenses and daily close', () => {
     expect(none.body.shift).toBeNull()
     expect(none.body.expectedCashPaise).toBeNull()
 
-    // Double close rejected.
-    const doubleSeedClose = await request(h.app).post(`/api/shifts/${seedShiftId}/close`).set(authHeaders(cashier)).send({ countedCashPaise: 200000 })
+    // Double close with a different key is rejected; the same key with a different payload is an idempotency conflict.
+    const doubleSeedClose = await request(h.app).post(`/api/shifts/${seedShiftId}/close`).set(authHeaders(cashier)).send({ countedCashPaise: 200000, idempotencyKey: 'seed-close-2' })
     expect(doubleSeedClose.status).toBe(409)
     expect(doubleSeedClose.body.error.code).toBe('SHIFT_ALREADY_CLOSED')
+    const conflictingSeedClose = await request(h.app).post(`/api/shifts/${seedShiftId}/close`).set(authHeaders(cashier)).send({ countedCashPaise: 199000, idempotencyKey: 'seed-close-1' })
+    expect(conflictingSeedClose.status).toBe(409)
+    expect(conflictingSeedClose.body.error.code).toBe('IDEMPOTENCY_CONFLICT')
 
     // Open a fresh shift with ₹1000.
     const opened = await request(h.app).post('/api/shifts/open').set(authHeaders(owner)).send({ openingCashPaise: 100000, notes: 'Main counter morning' })
@@ -148,6 +161,9 @@ describe('FIN-01 / FIN-03 shift open, expenses and daily close', () => {
     expect(summary.body.cashMovements).toHaveLength(4)
     expect(summary.body.totalSalesPaise).toBe(80000)
     expect(summary.body.salesCount).toBe(2)
+    // Owner holds report.financial/report.profit: COGS is present; cashier/pharmacist do not get it (tested below).
+    expect(summary.body.sales.cogsPaise).toBe(35000)
+    expect(summary.body.cogsRedacted).toBeUndefined()
     expect(summary.body.pendingDigital).toMatchObject({ count: 1, amountPaise: 50000, excludedFromCash: true })
     expect(summary.body.pendingDigitalPaise).toBe(50000)
     expect(summary.body.pendingDigitalCount).toBe(1)
@@ -163,16 +179,17 @@ describe('FIN-01 / FIN-03 shift open, expenses and daily close', () => {
     h.setNow(new Date('2026-12-22T18:00:00.000Z'))
 
     // Closing with a variance but no reason is rejected and leaves the shift open.
-    const noReason = await request(h.app).post(`/api/shifts/${shiftId}/close`).set(authHeaders(owner)).send({ countedCashPaise: 114000 })
+    const noReason = await request(h.app).post(`/api/shifts/${shiftId}/close`).set(authHeaders(owner)).send({ countedCashPaise: 114000, idempotencyKey: 'close-noreason-1' })
     expect(noReason.status).toBe(400)
     expect(noReason.body.error.code).toBe('VARIANCE_REASON_REQUIRED')
     expect(noReason.body.error.details).toMatchObject({ expectedCashPaise: 115000, countedCashPaise: 114000, variancePaise: -1000 })
-    const blankReason = await request(h.app).post(`/api/shifts/${shiftId}/close`).set(authHeaders(owner)).send({ countedCashPaise: 114000, varianceReason: '   ' })
+    const blankReason = await request(h.app).post(`/api/shifts/${shiftId}/close`).set(authHeaders(owner)).send({ countedCashPaise: 114000, varianceReason: '   ', idempotencyKey: 'close-blankreason-1' })
     expect(blankReason.status).toBe(400)
     expect((await request(h.app).get('/api/shifts/current').set(authHeaders(owner))).body.shift.id).toBe(shiftId)
 
     // Closing with a reason succeeds: counted 1140 vs expected 1150 -> variance -10.
-    const closed = await request(h.app).post(`/api/shifts/${shiftId}/close`).set(authHeaders(owner)).send({ countedCashPaise: 114000, varianceReason: 'Short by ten rupees', notes: 'Evening close' })
+    const closeBody = { countedCashPaise: 114000, varianceReason: 'Short by ten rupees', notes: 'Evening close', idempotencyKey: 'close-main-1' }
+    const closed = await request(h.app).post(`/api/shifts/${shiftId}/close`).set(authHeaders(owner)).send(closeBody)
     expect(closed.status).toBe(200)
     expect(closed.body.shift.status).toBe('closed')
     expect(closed.body.shift.closedBy).toBe(ids.ownerId)
@@ -182,8 +199,21 @@ describe('FIN-01 / FIN-03 shift open, expenses and daily close', () => {
     expect(closed.body.variancePaise).toBe(-1000)
     expect(closed.body.computedVariancePaise).toBe(-1000)
 
-    // Second close rejected.
-    const secondClose = await request(h.app).post(`/api/shifts/${shiftId}/close`).set(authHeaders(owner)).send({ countedCashPaise: 115000, varianceReason: 'Oops' })
+    // Retry with the same key + payload replays the original close (no second close, no extra audit).
+    const closeReplay = await request(h.app).post(`/api/shifts/${shiftId}/close`).set(authHeaders(owner)).send(closeBody)
+    expect(closeReplay.status).toBe(200)
+    expect(closeReplay.body.shift).toMatchObject({ id: shiftId, status: 'closed', closedAt: closed.body.shift.closedAt, variancePaise: -1000 })
+    expect(closeReplay.body.variancePaise).toBe(-1000)
+    expect(closeReplay.body.expectedCashPaise).toBe(115000)
+    expect(Number((h.db.prepare("SELECT COUNT(*) AS c FROM audit_events WHERE action = 'shift.closed' AND entity_id = ?").get(shiftId) as { c: number }).c)).toBe(1)
+
+    // Same key with a different payload is an idempotency conflict (checked before the already-closed check).
+    const closeConflict = await request(h.app).post(`/api/shifts/${shiftId}/close`).set(authHeaders(owner)).send({ ...closeBody, countedCashPaise: 115000, varianceReason: 'Oops' })
+    expect(closeConflict.status).toBe(409)
+    expect(closeConflict.body.error.code).toBe('IDEMPOTENCY_CONFLICT')
+
+    // Second close with a different key rejected.
+    const secondClose = await request(h.app).post(`/api/shifts/${shiftId}/close`).set(authHeaders(owner)).send({ countedCashPaise: 115000, varianceReason: 'Oops', idempotencyKey: 'close-main-2' })
     expect(secondClose.status).toBe(409)
     expect(secondClose.body.error.code).toBe('SHIFT_ALREADY_CLOSED')
 
@@ -198,16 +228,19 @@ describe('FIN-01 / FIN-03 shift open, expenses and daily close', () => {
     expect(postClosePayment.status).toBe(409)
     expect(postClosePayment.body.error.code).toBe('SHIFT_CLOSED')
 
-    // A cash movement inserted outside the service is detected by the closing report.
-    insertCashMovement(h.db, { storeId: ids.storeId, shiftId, type: 'receipt', amountPaise: 1000, note: 'Injected after close', createdAt: '2026-12-22T20:00:00.000Z' })
-    const drifted = await request(h.app).get(`/api/shifts/${shiftId}/summary`).set(authHeaders(owner))
-    expect(drifted.status).toBe(200)
-    expect(drifted.body.expectedCashPaise).toBe(115000) // persisted close snapshot
-    expect(drifted.body.computedExpectedCashPaise).toBe(116000)
-    expect(drifted.body.computedVariancePaise).toBe(-2000)
-    expect(drifted.body.variancePaise).toBe(-1000)
-    expect(drifted.body.reconciliation.postCloseChangeDetected).toBe(true)
-    expect(drifted.body.reconciliation.postCloseCashMovements).toBe(1)
+    // Migration v3 DB guard: a direct cash movement into the closed shift is rejected at the database layer,
+    // so no post-close drift can be written even outside the service (the summary's drift detector stays as a
+    // safety net for legacy rows written before the migration).
+    expect(() => insertCashMovement(h.db, { storeId: ids.storeId, shiftId, type: 'receipt', amountPaise: 1000, note: 'Injected after close', createdAt: '2026-12-22T20:00:00.000Z' })).toThrow(/SHIFT_CLOSED/)
+    const afterBlocked = await request(h.app).get(`/api/shifts/${shiftId}/summary`).set(authHeaders(owner))
+    expect(afterBlocked.status).toBe(200)
+    expect(afterBlocked.body.expectedCashPaise).toBe(115000) // persisted close snapshot
+    expect(afterBlocked.body.computedExpectedCashPaise).toBe(115000)
+    expect(afterBlocked.body.computedVariancePaise).toBe(-1000)
+    expect(afterBlocked.body.variancePaise).toBe(-1000)
+    expect(afterBlocked.body.reconciliation.postCloseChangeDetected).toBe(false)
+    expect(afterBlocked.body.reconciliation.postCloseCashMovements).toBe(0)
+    expect(Number((h.db.prepare("SELECT COUNT(*) AS c FROM cash_movements WHERE shift_id = ? AND created_at > ?").get(shiftId, closed.body.shift.closedAt) as { c: number }).c)).toBe(0)
 
     // No current shift after close; lists expose both closed shifts to permitted roles.
     expect((await request(h.app).get('/api/shifts/current').set(authHeaders(owner))).body.shift).toBeNull()
@@ -287,8 +320,19 @@ describe('FIN-01 / FIN-03 shift open, expenses and daily close', () => {
     expect((await request(h.app).get(`/api/shifts/${shiftId}/summary`).set(authHeaders(stock))).status).toBe(403)
     // Pharmacist role holds shift.open/shift.close in the canonical permission matrix.
     expect((await request(h.app).get(`/api/shifts/${shiftId}/summary`).set(authHeaders(pharmacist))).status).toBe(200)
-    expect((await request(h.app).get(`/api/shifts/${shiftId}/summary`).set(authHeaders(cashier))).status).toBe(200)
+    // COGS gate on the shift summary: cashier (shift.close only) must not see sales.cogsPaise; report.profit /
+    // report.financial holders do (pharmacist has report.profit, accountant has report.financial).
+    const cashierSummary = await request(h.app).get(`/api/shifts/${shiftId}/summary`).set(authHeaders(cashier))
+    expect(cashierSummary.status).toBe(200)
+    expect(cashierSummary.body.sales.cogsPaise).toBeUndefined()
+    expect(cashierSummary.body.cogsRedacted).toBe(true)
+    expect(cashierSummary.body.salesCount).toBe(0)
+    expect(cashierSummary.body.expectedCashPaise).toBe(50000 - 12345)
+    const ownerSummary = await request(h.app).get(`/api/shifts/${shiftId}/summary`).set(authHeaders(owner))
+    expect(ownerSummary.body.sales.cogsPaise).toBe(0)
+    expect(ownerSummary.body.cogsRedacted).toBeUndefined()
     expect((await request(h.app).get(`/api/shifts/${shiftId}/summary`).set(authHeaders(accountant))).status).toBe(200)
+    expect((await request(h.app).get(`/api/shifts/${shiftId}/summary`).set(authHeaders(pharmacist))).body.sales.cogsPaise).toBe(0)
     expect((await request(h.app).get('/api/shifts/00000000-0000-0000-0000-000000000000/summary').set(authHeaders(owner))).status).toBe(404)
 
     // Listing shifts: stock clerk has no shift/report permissions; the other roles can list.
@@ -321,9 +365,9 @@ describe('FIN-01 / FIN-03 shift open, expenses and daily close', () => {
     const zeroShiftId = zeroOpen.body.shift.id as string
 
     // Negative count rejected.
-    expect((await request(h.app).post(`/api/shifts/${zeroShiftId}/close`).set(authHeaders(owner)).send({ countedCashPaise: -1 })).status).toBe(400)
+    expect((await request(h.app).post(`/api/shifts/${zeroShiftId}/close`).set(authHeaders(owner)).send({ countedCashPaise: -1, idempotencyKey: 'zero-close-neg' })).status).toBe(400)
     // Zero variance with no reason succeeds.
-    const zeroClose = await request(h.app).post(`/api/shifts/${zeroShiftId}/close`).set(authHeaders(owner)).send({ countedCashPaise: 0 })
+    const zeroClose = await request(h.app).post(`/api/shifts/${zeroShiftId}/close`).set(authHeaders(owner)).send({ countedCashPaise: 0, idempotencyKey: 'zero-close-1' })
     expect(zeroClose.status).toBe(200)
     expect(zeroClose.body.variancePaise).toBe(0)
     expect(zeroClose.body.shift.varianceReason).toBeNull()
@@ -331,15 +375,15 @@ describe('FIN-01 / FIN-03 shift open, expenses and daily close', () => {
     // Variance with a reason on the next shift.
     const open2 = await request(h.app).post('/api/shifts/open').set(authHeaders(owner)).send({ openingCashPaise: 50000 })
     const shift2 = open2.body.shift.id as string
-    const mismatchNoReason = await request(h.app).post(`/api/shifts/${shift2}/close`).set(authHeaders(owner)).send({ countedCashPaise: 49999 })
+    const mismatchNoReason = await request(h.app).post(`/api/shifts/${shift2}/close`).set(authHeaders(owner)).send({ countedCashPaise: 49999, idempotencyKey: 'mismatch-noreason-1' })
     expect(mismatchNoReason.status).toBe(400)
-    const mismatch = await request(h.app).post(`/api/shifts/${shift2}/close`).set(authHeaders(owner)).send({ countedCashPaise: 49999, varianceReason: 'One rupee short' })
+    const mismatch = await request(h.app).post(`/api/shifts/${shift2}/close`).set(authHeaders(owner)).send({ countedCashPaise: 49999, varianceReason: 'One rupee short', idempotencyKey: 'mismatch-reason-1' })
     expect(mismatch.status).toBe(200)
     expect(mismatch.body.variancePaise).toBe(-1)
     expect(mismatch.body.shift.varianceReason).toBe('One rupee short')
 
     // Unknown shift close.
-    expect((await request(h.app).post('/api/shifts/unknown-shift/close').set(authHeaders(owner)).send({ countedCashPaise: 0 })).status).toBe(404)
+    expect((await request(h.app).post('/api/shifts/unknown-shift/close').set(authHeaders(owner)).send({ countedCashPaise: 0, idempotencyKey: 'unknown-close-1' })).status).toBe(404)
     // Invalid opening body.
     expect((await request(h.app).post('/api/shifts/open').set(authHeaders(owner)).send({})).status).toBe(400)
 
@@ -410,5 +454,82 @@ describe('FIN-01 / FIN-03 shift open, expenses and daily close', () => {
     expect(count('SELECT COUNT(*) AS c FROM cash_movements WHERE shift_id = ? AND type = ?', seedShiftId, 'expense')).toBe(2)
     const listed = await request(h.app).get('/api/expenses').set(authHeaders(owner))
     expect(listed.body.total).toBe(2)
+  })
+
+  it('requires an idempotency key to close, supports header keys and open-shift retry keys, and enforces DB null/closed-shift guards', async () => {
+    const h = makeHarness()
+    cleanups.push(h.close)
+    const ids = seedLookup(h.db)
+    const owner = await login(h.app, ...DEMO.owner)
+    const seedShiftId = ids.openShiftId as string
+    const count = (sql: string, ...params: unknown[]) => Number((h.db.prepare(sql).get(...(params as never[])) as { c: number }).c)
+
+    // A close without an idempotency key is rejected before anything is written.
+    const noKeyClose = await request(h.app).post(`/api/shifts/${seedShiftId}/close`).set(authHeaders(owner)).send({ countedCashPaise: 200000 })
+    expect(noKeyClose.status).toBe(400)
+    expect(noKeyClose.body.error.code).toBe('VALIDATION_ERROR')
+    expect((await request(h.app).get('/api/shifts/current').set(authHeaders(owner))).body.shift.id).toBe(seedShiftId)
+
+    // Idempotency-Key header works for close; replay returns the same response, no second audit.
+    const closeViaHeader = await request(h.app)
+      .post(`/api/shifts/${seedShiftId}/close`)
+      .set({ ...authHeaders(owner), 'Idempotency-Key': 'close-header-1' })
+      .send({ countedCashPaise: 200000 })
+    expect(closeViaHeader.status).toBe(200)
+    const headerReplay = await request(h.app)
+      .post(`/api/shifts/${seedShiftId}/close`)
+      .set({ ...authHeaders(owner), 'Idempotency-Key': 'close-header-1' })
+      .send({ countedCashPaise: 200000 })
+    expect(headerReplay.status).toBe(200)
+    expect(headerReplay.body.shift).toMatchObject({ id: seedShiftId, status: 'closed', closedAt: closeViaHeader.body.shift.closedAt })
+    expect(count("SELECT COUNT(*) AS c FROM audit_events WHERE action = 'shift.closed' AND entity_id = ?", seedShiftId)).toBe(1)
+
+    // Open supports an optional retry key: replay returns the original shift, a different payload conflicts.
+    const openBody = { openingCashPaise: 5000, notes: 'Open retry test', idempotencyKey: 'open-idem-1' }
+    const opened = await request(h.app).post('/api/shifts/open').set(authHeaders(owner)).send(openBody)
+    expect(opened.status).toBe(200)
+    const openedId = opened.body.shift.id as string
+    const openReplay = await request(h.app).post('/api/shifts/open').set(authHeaders(owner)).send(openBody)
+    expect(openReplay.status).toBe(200)
+    expect(openReplay.body.shift.id).toBe(openedId)
+    expect(count('SELECT COUNT(*) AS c FROM shifts')).toBe(2)
+    const openConflict = await request(h.app).post('/api/shifts/open').set(authHeaders(owner)).send({ ...openBody, openingCashPaise: 6000 })
+    expect(openConflict.status).toBe(409)
+    expect(openConflict.body.error.code).toBe('IDEMPOTENCY_CONFLICT')
+    // A different open without a key still hits the single-open-shift guard.
+    const secondOpen = await request(h.app).post('/api/shifts/open').set(authHeaders(owner)).send({ openingCashPaise: 7000 })
+    expect(secondOpen.status).toBe(409)
+    expect(secondOpen.body.error.code).toBe('SHIFT_ALREADY_OPEN')
+
+    // ---- migration v3 DB guards: null-shift and closed-shift writes are rejected even outside the services ----
+    const cashBefore = count('SELECT COUNT(*) AS c FROM cash_movements WHERE shift_id = ?', seedShiftId)
+    expect(() => insertCashMovement(h.db, { storeId: ids.storeId, shiftId: seedShiftId, type: 'receipt', amountPaise: 100, createdAt: '2026-12-22T20:00:00.000Z' })).toThrow(/SHIFT_CLOSED/)
+    expect(() =>
+      h.db
+        .prepare('INSERT INTO expenses(id, store_id, shift_id, category, amount_paise, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run('guard-exp-closed', ids.storeId, seedShiftId, 'Guard', 100, ids.ownerId, '2026-12-22T20:00:00.000Z'),
+    ).toThrow(/SHIFT_CLOSED/)
+    expect(() => h.db.prepare('UPDATE shifts SET opening_cash_paise = ? WHERE id = ?').run(1, seedShiftId)).toThrow(/SHIFT_CLOSED/)
+    expect(count('SELECT COUNT(*) AS c FROM cash_movements WHERE shift_id = ?', seedShiftId)).toBe(cashBefore)
+    expect(count('SELECT COUNT(*) AS c FROM expenses')).toBe(0)
+
+    expect(() =>
+      insertCashMovement(h.db, { storeId: ids.storeId, shiftId: null as unknown as string, type: 'receipt', amountPaise: 100, createdAt: '2026-12-22T20:00:00.000Z' }),
+    ).toThrow(/NO_OPEN_SHIFT/)
+    expect(() =>
+      h.db
+        .prepare('INSERT INTO expenses(id, store_id, shift_id, category, amount_paise, created_by, created_at) VALUES (?, ?, NULL, ?, ?, ?, ?)')
+        .run('guard-exp-null', ids.storeId, 'Guard', 100, ids.ownerId, '2026-12-22T20:00:00.000Z'),
+    ).toThrow(/NO_OPEN_SHIFT/)
+    expect(count('SELECT COUNT(*) AS c FROM expenses')).toBe(0)
+
+    // The open shift accepts normal movements and closes with a key (replay still works).
+    const closeOpenBody = { countedCashPaise: 5000, idempotencyKey: 'close-open-idem-1' }
+    const closeOpen = await request(h.app).post(`/api/shifts/${openedId}/close`).set(authHeaders(owner)).send(closeOpenBody)
+    expect(closeOpen.status).toBe(200)
+    expect(closeOpen.body.variancePaise).toBe(0)
+    const closeOpenReplay = await request(h.app).post(`/api/shifts/${openedId}/close`).set(authHeaders(owner)).send(closeOpenBody)
+    expect(closeOpenReplay.status).toBe(200)
+    expect(closeOpenReplay.body.shift.closedAt).toBe(closeOpen.body.shift.closedAt)
   })
 })
