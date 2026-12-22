@@ -122,6 +122,8 @@ export interface ImportFileInput {
   dataset: ImportDataset | string
   filename: string
   contentBase64: string
+  /** ON-03 guided migration: canonical field -> source header label overrides for this file. */
+  columnMap?: Record<string, string> | null
 }
 
 export interface StagedFile {
@@ -607,7 +609,17 @@ interface ParsedFile {
  * insensitively against the dataset template. Rows keep source row numbers and
  * canonical-keyed raw values so preview evidence is traceable to the file.
  */
-export function parseImportFile(dataset: ImportDataset, filename: string, bytes: Buffer): ParsedFile {
+interface ReadSheetResult {
+  format: 'csv' | 'xlsx'
+  rows: unknown[][]
+}
+
+/**
+ * Read the first sheet of a local CSV/XLSX file (size/extension/magic checks
+ * included). Shared by the ON-02 parser and the ON-03 migration file
+ * inspection so legacy ERP exports are validated exactly like templates.
+ */
+export function readImportSheetRows(filename: string, bytes: Buffer, dataset?: ImportDataset): ReadSheetResult {
   const lower = String(filename ?? '').toLowerCase()
   const format: 'csv' | 'xlsx' = lower.endsWith('.xlsx') || lower.endsWith('.xls') ? 'xlsx' : lower.endsWith('.csv') || lower.endsWith('.txt') ? 'csv' : (() => {
     throw unprocessable('UNSUPPORTED_IMPORT_FORMAT', 'Only CSV and XLSX/.XLS template files are supported for opening import', { filename })
@@ -650,10 +662,49 @@ export function parseImportFile(dataset: ImportDataset, filename: string, bytes:
   }
   if (rows.length === 0) throw unprocessable('MALFORMED_IMPORT_FILE', 'The selected file has no rows', { filename, dataset })
 
+  return { format, rows }
+}
+
+export function inspectImportFile(filename: string, bytes: Buffer): { format: 'csv' | 'xlsx'; headerRow: number; headers: string[]; dataRowCount: number } {
+  const { format, rows } = readImportSheetRows(filename, bytes)
+  let headerRowIndex = -1
+  let headers: string[] = []
+  for (let i = 0; i < Math.min(rows.length, 15); i++) {
+    const cells = (rows[i] ?? []).map((cell) => String(cell ?? '').trim()).filter((cell) => cell !== '')
+    if (cells.length > 0) {
+      headerRowIndex = i
+      headers = cells
+      break
+    }
+  }
+  if (headerRowIndex < 0) throw unprocessable('MALFORMED_IMPORT_FILE', 'The selected file has no recognizable header row', { filename })
+  let dataRowCount = 0
+  for (let i = headerRowIndex + 1; i < rows.length; i++) {
+    if ((rows[i] ?? []).some((cell) => cell !== undefined && cell !== null && String(cell).trim() !== '')) dataRowCount += 1
+  }
+  return { format, headerRow: headerRowIndex + 1, headers, dataRowCount }
+}
+
+export function parseImportFile(dataset: ImportDataset, filename: string, bytes: Buffer, columnMap?: Record<string, string> | null): ParsedFile {
+  const { format, rows } = readImportSheetRows(filename, bytes, dataset)
   const lookup = headerLookupFor(dataset)
+  // ON-03 legacy ERP exports: an explicit canonical field -> source header
+  // mapping overrides the default aliases. Keys must be known canonical fields
+  // for this dataset; the original ON-02 auto-detection still works when no
+  // columnMap is supplied.
+  if (columnMap) {
+    const knownKeys = new Set(IMPORT_TEMPLATES[dataset].columns.map((c) => c.key))
+    for (const [key, label] of Object.entries(columnMap)) {
+      if (!knownKeys.has(key)) throw badRequest('INVALID_COLUMN_MAPPING', `Unknown ${dataset} field "${key}" in column mapping`, { dataset, field: key })
+      const sourceLabel = String(label ?? '').trim()
+      if (!sourceLabel) throw badRequest('INVALID_COLUMN_MAPPING', `Column mapping for ${dataset}.${key} needs a source header label`, { dataset, field: key })
+      lookup.set(normalizeImportHeader(sourceLabel), key)
+    }
+  }
   let headerRowIndex = -1
   let headers: Record<string, string> = {}
   let columnIndex: Record<string, number> = {}
+  let detectedRawHeaders: string[] = []
   for (let i = 0; i < Math.min(rows.length, 15); i++) {
     const row = rows[i] ?? []
     const found: Record<string, string> = {}
@@ -670,6 +721,7 @@ export function parseImportFile(dataset: ImportDataset, filename: string, bytes:
       headerRowIndex = i
       headers = found
       columnIndex = indexes
+      detectedRawHeaders = row.map((cell) => String(cell ?? '').trim()).filter((cell) => cell !== '')
       break
     }
   }
@@ -681,9 +733,11 @@ export function parseImportFile(dataset: ImportDataset, filename: string, bytes:
       dataset,
       filename,
       missingColumns: missing.map((c) => c.label),
+      missingFields: missing.map((c) => c.key),
       requiredColumns: required.map((c) => c.label),
       detectedColumns: Object.values(headers),
-      hint: 'Download the current template from the Opening import screen and keep its column headings (extra columns are ignored).',
+      detectedRawHeaders,
+      hint: 'Map the legacy source columns to canonical fields (ERP migration wizard) or keep the Opening import template column headings (extra columns are ignored).',
     })
   }
 
@@ -1993,7 +2047,7 @@ export function createImportBatch(ctx: ServiceContext, input: CreateImportBatchI
       const filename = String(file?.filename ?? '').trim()
       if (!filename) throw badRequest('VALIDATION_ERROR', 'filename is required for every uploaded file')
       const bytes = decodeBase64Strict(file?.contentBase64)
-      const parsed = parseImportFile(dataset, filename, bytes)
+      const parsed = parseImportFile(dataset, filename, bytes, file?.columnMap ?? null)
       stagedFiles.push({ dataset, filename, format: parsed.format, sha256: parsed.sha256, sizeBytes: parsed.sizeBytes, rowCount: parsed.rows.length })
       for (const row of parsed.rows) rowsToInsert.push({ dataset, sourceRow: row.sourceRow, sourceId: row.sourceId, raw: row.raw, filename })
     }

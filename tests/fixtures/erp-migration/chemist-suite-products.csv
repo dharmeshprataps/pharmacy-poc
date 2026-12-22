@@ -1,0 +1,2 @@
+LegacyProductId,ProductCode,ProductName,Potency,DosageForm,PackSize,PackDescription,BaseUnit,HSNCode,GSTRate,DrugSchedule,ClassificationVerified,ClassificationSource
+CSP-001,SUITE-A-10,Suite Demo A 10mg,10 mg,Tablet,10,Strip of 10 tablets,tablet,30049099,12,otc,Yes,synthetic legacy suite fixture

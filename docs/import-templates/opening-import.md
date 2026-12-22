@@ -1,5 +1,7 @@
 # Opening import (ON-02) — catalogue, parties, lots and opening dues
 
+> For guided legacy ERP exports with arbitrary headers/aliases, presets, side-by-side reconciliation, required pre-migration backup and an immutable cutover report, see [Legacy ERP migration and reconciliation (ON-03)](./erp-migration.md). ON-02 remains the underlying import/posting path.
+
 Local, offline migration of the opening catalogue and balances from CSV/XLSX
 templates. The screen is **Opening import** (`/imports`, permission
 `purchase.import`); approval is owner-only (`store.manage`). All synthetic

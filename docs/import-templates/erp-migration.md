@@ -1,0 +1,313 @@
+# Legacy ERP migration and reconciliation (ON-03 / #3)
+
+Guided, offline cutover from legacy ERP exports (CSV/XLSX) into the canonical
+opening catalogue, parties, lots and opening ledger dues. The screen is
+**Legacy ERP migration** (`/migrations`, permission `purchase.import`); the
+pre-migration backup and cutover approval are owner-only (`backup.manage` +
+`store.manage`). Presets and fixtures are **synthetic example layouts** — no
+vendor credentials, vendor connector, cloud call or internet access are used.
+
+ON-03 is a guided wrapper over the ON-02 opening import (#116):
+
+- **ON-02** remains the only posting path — products, suppliers, customers,
+  opening lots (`inventory-core.createLot` + opening stock movement) and dated
+  opening `ledger_entries` (`entry_type/doc_type = opening`) are created by the
+  ON-02 `approveImportBatch` inside one transaction, with its content-hash,
+  applied-key, duplicate-reference and idempotency guards intact.
+- **ON-03** adds source presets + editable per-file field mapping, the source
+  fingerprint + duplicate-source-document policy, expected-vs-actual opening
+  totals reconciliation (`openingStockValuePaise`, `customerDuesPaise`,
+  `supplierDuesPaise` plus optional stock-quantity/advance controls), explicit
+  discrepancy resolutions, bill-level liabilities, cutover as-of date, the
+  required encrypted pre-migration backup, an immutable approved cutover report
+  (JSON + CSV) and the no-undo policy.
+- **INV-01** supplies the authoritative opening lot/movement valuation and
+  base-unit conversion used by the actual totals; **FIN-02** supplies the
+  party ledger references shown as bill-level liabilities. No new stock/ledger
+  posting path is introduced.
+
+The existing ON-02 screen (`/imports`) and its API/tests are unchanged; its
+parser only gained an optional per-file `columnMap` and an `inspectImportFile`
+helper used by the ON-03 wizard.
+
+## Guided workflow (screen + API)
+
+All `/api/migrations` routes require authentication; writes need the session
+CSRF header, mirroring the rest of the app.
+
+1. **Choose a source preset, as-of date and files** — `GET /api/migrations/presets`.
+   Two synthetic presets ship: `legacy-erp-export` (e.g. `Item ID`, `Item Code`,
+   `Vendor ID`, `Party ID`, `Lot Key`, `Doc Key`) and `legacy-chemist-suite`
+   (concatenated names such as `LegacyProductId`, `ProductCode`, `VendorCode`,
+   `PartyCode`, `LotId`, `DocId`). `custom`/no preset uses canonical template
+   headers/aliases. Upload up to 10 files (one per dataset is the normal path;
+   multiple files per dataset are accepted); CSV/XLSX, 5 MB/file, existing ON-02
+   row limits apply.
+2. **Inspect per-file field mapping** — `POST /api/migrations/inspect`
+   (`{presetId, files:[{dataset, filename, contentBase64, columnMap?}]}`) returns
+   the raw source headers, suggested canonical→source mapping, missing required
+   fields and unmapped source headers for every file. The wizard renders one
+   editable select per canonical field; the user can override any suggested
+   mapping. Nothing is persisted by inspect.
+3. **Stage migration & dry run** — `POST /api/migrations` with the edited
+   `files[].columnMap`, `asOfDate`, `sourceLabel`, `notes` and optional
+   `expected`. The server maps every file to the canonical dataset through the
+   ON-02 parser, creates an ON-02 staged batch (which stores original file
+   SHA-256/bytes and the ON-02 content hash) and records the migration run.
+   Required columns that remain unmapped fail with
+   `MIGRATION_COLUMN_MAPPING_INCOMPLETE` before any batch/run row persists.
+   **Nothing posts while staged**: preview is ON-02's rolled-back transaction.
+4. **Reconcile opening totals side-by-side** — `GET /api/migrations/:id` returns
+   the ON-02 preview plus `reconciliation.rows`:
+   | Control | Expected (legacy cutover) | Actual (ON-02 dry run) | Required |
+   | --- | --- | --- | --- |
+   | `openingStockValuePaise` — Opening stock valuation | paise (₹ input /100) | `preview.reconciliation.openingLots.valuationPaise` | yes |
+   | `customerDuesPaise` — Customer dues (receivable) | paise | `customerReceivablePaise` (positive customer opening balances) | yes |
+   | `supplierDuesPaise` — Supplier dues (payable) | paise | `supplierPayablePaise` (positive supplier opening balances) | yes |
+   | `openingStockBaseQty` — Opening stock base quantity | whole base units | `openingLots.qtyBase` | optional |
+   | `supplierAdvancesPaise` — Supplier advances | paise | `supplierAdvancePaise` (absolute negative supplier balances) | optional |
+   | `customerAdvancesPaise` — Customer advances | paise | `customerAdvancePaise` (absolute negative customer balances) | optional |
+   `difference = actual − expected`. Status is `matched` (0), `discrepancy`
+   (non-zero), `incomplete` (required expected total absent) or `not_checked`
+   (optional total absent). Save expected totals / resolutions / as-of date with
+   `PATCH /api/migrations/:id/reconciliation` (`expected`, `resolutions`,
+   `asOfDate`; amounts are integer paise, quantities integer base units; `null`
+   clears an expected total; `''`/`null` clears a resolution). Expected amounts
+   are entered in rupees in the UI and converted to exact integer paise.
+   The response also contains `billLevelLiabilities` — one row per opening
+   balance ledger reference (party, document/bill, doc date, signed amount,
+   direction, reference) sorted by party/document — and the stock valuation
+   summary. **Bill-level liabilities are informational + report evidence; no
+   payment, allocation, credit note, cash movement or adjustment is created.**
+   Unresolved source rows (unmatched product/party, duplicate reference,
+   invalid values) are listed with their row-level reason and mapping select.
+5. **Map unmatched legacy IDs** — `PATCH /api/migrations/:id/mapping` proxies
+   ON-02 `updateImportMapping` (`{mapping:{products:{sourceId:target},
+   suppliers:{...}, customers:{...}}}`) and recalculates the preview /
+   reconciliation. Mapping reuses existing internal masters without overwriting
+   them; targets are scoped to the current store. Mapping reveals secondary
+   unmatched references (e.g. a lot's legacy supplier alias) — resolve all
+   until `preview.summary.blockingRows = 0`.
+6. **Pre-migration backup** — `POST /api/migrations/:id/backup` (`backup.manage`,
+   owner; optional `{passphrase}` if no stored backup key). Uses the existing
+   encrypted local backup (`createManualBackup` from SYS-14) and records the
+   verified run reference (`runId`, filename, SHA-256, archive path, status) on
+   the migration. It runs **outside** a DB transaction because the backup
+   snapshot uses `VACUUM INTO`. It can only be created while the migration is
+   staged. Approval is blocked with `PRE_MIGRATION_BACKUP_REQUIRED` until a
+   verified backup is recorded; a missing/not-complete backup run yields
+   `PRE_MIGRATION_BACKUP_INVALID`.
+7. **Owner approval / cutover** — `POST /api/migrations/:id/approve` with
+   `idempotencyKey` (body or `Idempotency-Key` header; `store.manage` only).
+   The service re-runs the migration gate, then calls the ON-02
+   `approveImportBatch` inside the same outer transaction. On success it stores
+   an immutable `report_json` snapshot and writes `migration.approved` (after
+   `import.approved`, product/supplier/customer/lot/opening-ledger audit events).
+   `GET /api/migrations/:id/report` returns `{report}`; `?format=csv` downloads
+   the same evidence as CSV. Staged migrations have a **DRAFT — NOT APPROVED**
+   report (dry-run); approved migrations have the stored immutable report.
+8. **Cancel before cutover** — `POST /api/migrations/:id/cancel` (`purchase.import`)
+   cancels the underlying ON-02 batch and the migration run. Nothing is posted;
+   the source fingerprint is not consumed, so corrected files can be staged as a
+   new migration. Repeating cancel is idempotent.
+
+## Reconciliation, duplicate and conflict policy
+
+Blocking issues are returned in `blockingIssues` and block approval; the owner
+can only approve when `canApprove = true` (which implies `blockingIssues = []`).
+
+| Code | Meaning / handling |
+| --- | --- |
+| `UNRESOLVED_IMPORT_ROWS` | ON-02 preview has invalid / duplicate / unmatched rows (row-level issue codes are shown, e.g. `UNMATCHED_PRODUCT`, `UNKNOWN_SUPPLIER`, `UNMATCHED_PARTY`, `DUPLICATE_OPENING_REFERENCE`). Fix the source file or map source IDs. |
+| `RECONCILIATION_INCOMPLETE` | One or more required expected totals are missing → **incomplete balances**; approval blocked. Details include `missingKeys`/`missingLabels`. |
+| `RECONCILIATION_DISCREPANCY_UNRESOLVED` | Expected ≠ actual and no explicit resolution note for that metric → **inconsistent / unreconciled balances**; approval blocked. Each discrepancy needs its own written resolution (non-empty, ≤500 chars), stored on the migration and in the audit/report. |
+| `BALANCE_AS_OF_AFTER_CUTOVER` | At least one opening-balance bill has `docDate` after the migration as-of date. Move as-of date later (not after the store business date) or correct the bill date. |
+| `DUPLICATE_SOURCE_DOCUMENT` | The exact source files (same ON-02 content hash / source fingerprint) were already cut over by another migration or an approved ON-02 batch. Re-upload is rejected at create with 409; a staged duplicate that loses the race is blocked at approval. |
+| `PRE_MIGRATION_BACKUP_REQUIRED` / `PRE_MIGRATION_BACKUP_INVALID` | Required verified backup is absent or its run is missing/not completed. |
+| `MIGRATION_CANCELLED`, `MIGRATION_NOT_EDITABLE`, `MIGRATION_ALREADY_APPROVED`, `MIGRATION_NOT_READY` | State/conflict errors (409/400) for cancelled/approved/blocked migrations. |
+
+Additional guards inherited from ON-02: duplicate balance reference for the same
+party (`DUPLICATE_OPENING_REFERENCE`), duplicate SKU/supplier/customer codes,
+duplicate opening lot keys, re-approval with a different idempotency key
+(`BATCH_ALREADY_APPROVED`), and idempotency key reuse on another batch
+(`IDEMPOTENCY_CONFLICT`). Unknown preset → `UNKNOWN_MIGRATION_PRESET`; unknown
+canonical field in a column map → `INVALID_COLUMN_MAPPING`; invalid expected
+values → `INVALID_EXPECTED_TOTAL` / `INVALID_EXPECTED_FIELD`; future/invalid
+as-of date → `INVALID_AS_OF_DATE`; missing/empty files → `MALFORMED_IMPORT_FILE`
+or `UNSUPPORTED_IMPORT_FORMAT`; malformed file → ON-02 `MALFORMED_IMPORT_FILE`.
+
+**Duplicate source document** semantics: the source fingerprint is the ON-02
+content hash of the original file bytes by dataset (not the mapped/normalized
+values). Re-uploading the same export with different column mappings is still
+the same source document and is rejected. Staging the same files twice before
+either is approved is allowed, but the second preview shows
+`reconciliation.duplicateSourceDocument.otherStagedMigrationId`; after the first
+is approved the second gains `DUPLICATE_SOURCE_DOCUMENT` and cannot be approved.
+A DB partial unique index on `(store_id, source_fingerprint) WHERE status =
+'approved'` backs the check.
+
+**Explicit discrepancy resolution**: the resolution note is free text stored
+per metric (not just a boolean acknowledgement), appears in the draft/approved
+report JSON + CSV and in the `migration.reconciliation_updated` /
+`migration.approved` audit events. Changing expected totals or resolutions on
+an approved cutover is rejected (`MIGRATION_NOT_EDITABLE`).
+
+## No-undo, failure, restart and pre-migration backup restore
+
+**No-undo policy:** an approved cutover is immutable and cannot be cancelled,
+re-mapped, re-reconciled, re-backed-up or deleted from the migration screen.
+Corrections use the existing audited workflows (cycle counts and approved
+adjustments, quarantine/recall, supplier credits/claims, ledger corrections).
+The approved report is a stored snapshot (`report_json`) and all posted rows
+have normal opening provenance (`import batch id` = `doc_id` for opening ledger
+entries; `source_type='import_opening'`, `source_id=<import batch id>` for
+opening stock movements).
+
+**Approval is atomic.** The ON-02 posting and the migration report/status update
+run in one outer transaction. If the process or a constraint interrupts cutover
+at any point (including after ON-02 rows are written), everything rolls back:
+no opening rows, applied keys, idempotency key, `import.approved` or
+`migration.approved` audit event survives; the migration and ON-02 batch remain
+`staged`, and the recorded pre-migration backup remains intact. Retry with the
+**same idempotency key**; after success, replaying the same key returns the same
+stored result/audit id without posting again. A different key on an approved
+migration is rejected (`BATCH_ALREADY_APPROVED`).
+
+**Recovery after an operator-level inconsistency (criterion 3):**
+
+1. Before cutover, the owner creates the required pre-migration backup from
+   Step 3 (or `POST /api/migrations/:id/backup`). The archive is an encrypted
+   `.phb` local backup in the configured backup destination.
+2. If a cutover fails atomically, the live DB is already unchanged — simply fix
+   the cause and retry. If an inconsistent/undesired state was committed
+   (including an approved wrong cutover, or dirty rows added after the backup),
+   restore that pre-migration archive through the normal local restore workflow
+   (`POST /api/restore/preflight` → `POST /api/restore/activate` with
+   `confirmation: 'RESTORE'` → restart applies `applyPendingRestore`, or
+   Settings → Backup & restore).
+3. After restore, the database is the pre-cutover snapshot. The snapshot
+   predates the backup's own metadata row (a backup archive cannot contain the
+   `backups`/`pre_backup_json` record created after the archive), so the
+   restored migration is `staged` and requires a **fresh pre-migration backup**
+   before its retry. This is expected and is enforced by the same gate.
+4. Create the fresh backup, then retry `POST /api/migrations/:id/approve` with
+   an idempotency key. The retry posts exactly once; the previously restored
+   dirty rows are gone and the new report references the fresh backup run.
+
+The integration test `tests/integration/erp-migration.test.ts` exercises this
+whole path: interrupted cutover (injected trigger) → rollback → dirty post-backup
+product → preflight/activate/apply restore → restore verified → fresh backup →
+retry same key → exactly-once posting and replay. Existing SYS-14 backup/restore
+tests remain the authority for the restore engine itself.
+
+## Data, provenance and audit
+
+Branch-local schema (ON-03): **migration version 9 placeholder
+`on03_erp_migration`** in `src/server/migrations.ts`, creating
+`migration_runs` (`id`, `store_id`, `import_batch_id` unique per store, `status
+staged|approved|cancelled`, `preset_id/name`, `source_label`, `as_of_date`,
+`source_fingerprint`, `files_json` with per-file SHA-256/size/row count/field
+mapping, `expected_json` with expected totals + resolutions, `pre_backup_json`,
+`report_json`, `notes`, created/approved/cancelled actor+timestamps). Main ends
+at migration version 8; **merge order assigns the final version number**.
+
+The linked ON-02 `import_batches` row stores the original files (bytes replay),
+mapping, content hash, row preview and result; `migration_runs` stores the
+guided metadata/report. No master, stock or ledger table is written directly by
+ON-03; business writes still go through ON-02/domain services.
+
+| Action | Audit event | Entity |
+| --- | --- | --- |
+| Stage migration | `migration.created` (files, mapping, preset, asOf, fingerprint, expected) | migration_run |
+| Map source IDs | `migration.mapping_updated` (before/after mapping) + ON-02 `import.mapping_updated` | migration_run |
+| Save expected/resolutions/as-of | `migration.reconciliation_updated` (before/after) | migration_run |
+| Create backup | `migration.pre_migration_backup_created` (+ existing `backup.created`) | migration_run |
+| Approve cutover | `migration.approved` (expected, resolutions, reconciliation rows, valuation, bills, counts, applied records, backup, no-undo) + ON-02 `import.approved` and master/lot/open-stock audits; report stores both audit event ids and backup run id | migration_run |
+| Cancel | `migration.cancelled` + ON-02 `import.cancelled` | migration_run |
+
+**RBAC** (enforced at service boundary, plus tenant `store_id` scoping):
+
+| Action | Permission |
+| --- | --- |
+| presets, inspect, list/get, report, create/stage, mapping, reconciliation, cancel | `purchase.import` (owner, stock clerk) |
+| create pre-migration backup | `backup.manage` (owner) |
+| approve cutover | `store.manage` (owner) |
+
+Cross-store migration IDs return 404; mapping targets are resolved only inside
+the current store; the other store's run is untouched. Cashier/pharmacist/
+accountant receive 403 on migration routes.
+
+## Fixtures and exact expected results
+
+Committed synthetic fixtures live in `tests/fixtures/erp-migration/` (see its
+README): `legacy-erp-{products,suppliers,customers,lots,balances}.csv`
+(`legacy-erp-export` preset), `chemist-suite-products.csv`,
+`custom-products.csv` and `expected-totals.json`.
+
+Legacy ERP fixture expected cutover controls (from `expected-totals.json`):
+
+| Control | Expected | Actual after mapping aliases |
+| --- | --- | --- |
+| Opening stock valuation | **₹2,415.00** (241500 paise) | ₹2,415.00 |
+| Customer dues (receivable) | **₹2,700.00** (270000 paise) | ₹2,700.00 |
+| Supplier dues (payable) | **₹13,300.00** (1330000 paise) | ₹13,300.00 |
+| Opening stock base quantity (optional) | 410 | 410 |
+| Supplier advances (optional) | ₹0.00 (0) | ₹0.00 |
+| Customer advances (optional) | ₹100.00 (10000) | ₹100.00 |
+
+Unmatched/alias rows in the fixture: product `ERP-P-EXIST` → existing SKU
+`DEMO-PARA-500`; supplier party `ERP-V-EXIST` → existing `SUP-01` (also the
+vendor ref on `LEG-LOT-5`); customer party `ERP-C-EXIST` → existing Demo
+Customer `9000000101`. Before mapping the preview has 14 rows: 11 valid, 3
+unmatched; actual totals are lower (stock ₹2,295.00, customer ₹2,400.00,
+supplier ₹12,500.00, base qty 390) and four discrepancies show side-by-side.
+After mapping: 14 valid, 0 unmatched; all six expected controls matched;
+opening valuation / bill-level references post as 5 lots, 410 base units,
+₹2,415.00 valuation and 5 dated opening ledger bills (supplier payable
+₹13,300.00, customer receivable ₹2,700.00, customer advance ₹100.00).
+
+## Tests and commands
+
+```bash
+npm run typecheck
+npm run build
+npx vitest run tests/unit/erp-migration.test.ts tests/integration/erp-migration.test.ts
+npx vitest run          # full unit/integration suite
+npx playwright test tests/e2e/ui-erp-migration.spec.ts --reporter=line
+npx playwright test --reporter=line   # full e2e suite on rebuilt dist
+```
+
+- `tests/unit/erp-migration.test.ts` — presets/field-map completeness and
+  uniqueness, strict expected/resolution parsing, metric definitions, report CSV
+  escaping/metadata.
+- `tests/integration/erp-migration.test.ts` — inspection/presets/custom field
+  mapping; happy-path alias/unmatched-ID mapping + side-by-side totals + backup
+  gate + approval/report/CSV/provenance/audit + idempotent replay + duplicate
+  re-upload; incomplete expected totals, inconsistent totals + explicit
+  resolutions, as-of-after-cutover rejection; duplicate opening reference and
+  staged/post-cutover duplicate source document; interrupted cutover rollback →
+  backup restore → fresh backup → retry exactly once; RBAC/cancel/tenant
+  isolation.
+- `tests/e2e/ui-erp-migration.spec.ts` — real browser wizard: inspect mapping →
+  dry run → expected values → map aliases → matched side-by-side totals →
+  pre-migration backup → owner approval → immutable report/CSV → duplicate
+  source rejection.
+- Existing ON-02 tests (`tests/unit/imports.test.ts`,
+  `tests/integration/imports.test.ts`) continue to pass unchanged.
+
+## Scope limits / gaps
+
+- Presets are synthetic example column maps, not certified connectors for any
+  named commercial ERP; arbitrary exports use editable per-file field mapping.
+  Multi-file per dataset is supported by API; the wizard uploads one file per
+  dataset (combine exports before upload if needed).
+- No automatic OCR/PDF/legacy-DB ingestion: CSV/XLSX only (same as ON-02).
+- Discrepancy resolution is an explicit written note per metric with
+  owner approval; it does not auto-adjust expected totals or post adjustment
+  journals. The actual posted opening valuation/dues always come from the
+  ON-02 rows.
+- No undo of an approved cutover; recovery relies on the pre-migration backup +
+  existing audited stock/ledger correction workflows.
+- No Windows/Android hardware benchmark for this feature; the migration is local
+  SQLite + browser and measured only by the automated test timings in the PR.
+  Browser captures are macOS Chromium at 1366×768 and 1024×768.

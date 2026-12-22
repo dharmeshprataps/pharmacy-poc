@@ -125,17 +125,22 @@ describe('database migration list', () => {
       [6, 'backup_settings_and_run_diagnostics'],
       [7, 'reservation_lifecycle_links'],
       [8, 'shift_variance_acknowledgement_and_corrections'],
+      [9, 'on03_erp_migration'],
     ])
-    // Existing migration rows are untouched; only v6, v7 and v8 are new.
+    // Existing migration rows are untouched; only v6–v9 are new.
     for (const row of rows.slice(0, 5)) expect(row.applied_at).toBe(originalAppliedAt)
     expect(Number.isNaN(Date.parse(rows[5].applied_at))).toBe(false)
     expect(Number.isNaN(Date.parse(rows[6].applied_at))).toBe(false)
     expect(Number.isNaN(Date.parse(rows[7].applied_at))).toBe(false)
+    expect(Number.isNaN(Date.parse(rows[8].applied_at))).toBe(false)
 
     // v6 added the extended backups columns and the per-store backup_settings table.
     expect(db.prepare('SELECT archive_path, error_code, error_message, manifest_json, trigger_source, started_at, finished_at FROM backups LIMIT 1').all()).toEqual([])
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'backup_settings'").get()).toBeTruthy()
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_backups_kind_started'").get()).toBeTruthy()
+    // v9 (ON-03 branch-local placeholder) adds migration_runs + its approved-fingerprint unique index.
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'migration_runs'").get()).toBeTruthy()
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'uq_migration_runs_approved_fingerprint'").get()).toBeTruthy()
     // v8 added the FIN-01 follow-up tables + their append-only/flow triggers on the upgraded database.
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'shift_variance_acknowledgements'").get()).toBeTruthy()
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'shift_corrections'").get()).toBeTruthy()

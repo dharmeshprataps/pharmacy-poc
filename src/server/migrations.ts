@@ -1316,6 +1316,44 @@ BEGIN SELECT RAISE(ABORT, 'shift_corrections is append-only'); END;
 `
 
 
+
+const v9 = `
+-- v9: ON-03 guided legacy ERP migration runs. BRANCH-LOCAL PLACEHOLDER version
+-- (main ends at v8); merge order assigns the final migration number.
+-- A migration run is a guided wrapper around an ON-02 import batch: it records
+-- the source preset/field mappings, original-file fingerprint, cutover as-of
+-- date, expected reconciliation totals + discrepancy resolutions, the required
+-- pre-migration backup and the immutable approved cutover report. Business
+-- rows still post only through the ON-02 approval path (same transaction).
+CREATE TABLE migration_runs (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  import_batch_id TEXT NOT NULL REFERENCES import_batches(id) ON DELETE RESTRICT,
+  status TEXT NOT NULL DEFAULT 'staged' CHECK (status IN ('staged','approved','cancelled')),
+  preset_id TEXT,
+  preset_name TEXT,
+  source_label TEXT,
+  as_of_date TEXT NOT NULL,
+  source_fingerprint TEXT NOT NULL,
+  files_json TEXT NOT NULL DEFAULT '[]',
+  expected_json TEXT NOT NULL DEFAULT '{}',
+  pre_backup_json TEXT,
+  report_json TEXT,
+  notes TEXT,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  approved_by TEXT,
+  approved_at TEXT,
+  cancelled_by TEXT,
+  cancelled_at TEXT,
+  UNIQUE (store_id, import_batch_id)
+);
+CREATE INDEX idx_migration_runs_store_created ON migration_runs(store_id, created_at);
+-- A source document fingerprint can be cut over only once per store.
+CREATE UNIQUE INDEX uq_migration_runs_approved_fingerprint ON migration_runs(store_id, source_fingerprint) WHERE status = 'approved';
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'initial_schema', sql: v1 },
   { version: 2, name: 'ledger_non_negative_and_single_open_shift', sql: v2 },
@@ -1325,4 +1363,5 @@ export const MIGRATIONS: Migration[] = [
   { version: 6, name: 'backup_settings_and_run_diagnostics', sql: v6 },
   { version: 7, name: 'reservation_lifecycle_links', sql: v7 },
   { version: 8, name: 'shift_variance_acknowledgement_and_corrections', sql: v8 },
+  { version: 9, name: 'on03_erp_migration', sql: v9 },
 ]

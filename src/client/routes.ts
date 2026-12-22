@@ -221,6 +221,23 @@ export const MODULES: ModuleDefinition[] = [
     ],
   },
   {
+    path: '/migrations',
+    navLabel: 'ERP migration',
+    title: 'Legacy ERP migration',
+    kicker: 'ON-03 · ON-02 · INV-01 · FIN-02',
+    icon: 'imports',
+    permissions: ['purchase.import'],
+    implemented: true,
+    summary: 'Guided cutover from local legacy ERP exports: synthetic source presets, per-file field mapping, side-by-side opening-totals reconciliation with explicit discrepancy resolution, required pre-migration backup and an immutable owner-approved cutover report.',
+    requirements: ['ON-03', 'ON-02', 'INV-01', 'FIN-02'],
+    capabilities: [
+      'Synthetic legacy ERP source presets and editable per-file canonical field mapping without vendor credentials',
+      'Dry-run preview of opening stock valuation, customer dues, supplier dues, bill-level liabilities and unresolved rows as of an explicit cutover date',
+      'Explicit per-discrepancy resolution notes, incomplete-balance blocking and duplicate source-document / duplicate bill-reference rejection',
+      'Required encrypted pre-migration backup, owner-only atomic cutover with idempotent retry, immutable approved report (JSON/CSV) and no-undo policy',
+    ],
+  },
+  {
     path: '/closing',
     navLabel: 'Daily close',
     title: 'Daily close',
