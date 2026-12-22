@@ -53,7 +53,7 @@ export function createApp(options: AppOptions): express.Express {
     app.use((req: Request, res: Response, next: NextFunction) => {
       if (req.method !== 'GET' || req.path.startsWith('/api')) return next()
       const indexFile = join(publicDir, 'index.html')
-      if (existsSync(indexFile)) return res.sendFile(indexFile)
+      if (existsSync(indexFile)) return res.sendFile(indexFile, { dotfiles: 'allow' })
       next()
     })
   }
