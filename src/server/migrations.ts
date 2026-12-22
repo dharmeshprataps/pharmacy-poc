@@ -1,0 +1,1037 @@
+/**
+ * Ordered schema migrations. Never edit a released migration: add a new
+ * version. Every table that belongs to a store carries store_id; deployment is
+ * single-store today but store scoping is enforced in every service.
+ */
+export interface Migration {
+  version: number
+  name: string
+  sql: string
+}
+
+const v1 = `
+CREATE TABLE stores (
+  id TEXT PRIMARY KEY,
+  code TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  legal_name TEXT,
+  address TEXT,
+  city TEXT,
+  state TEXT,
+  state_code TEXT,
+  pincode TEXT,
+  phone TEXT,
+  email TEXT,
+  gstin TEXT,
+  gst_mode TEXT NOT NULL DEFAULT 'regular' CHECK (gst_mode IN ('regular','composition','unregistered')),
+  drug_licence_no TEXT,
+  drug_licence_expiry TEXT,
+  fiscal_year_start TEXT NOT NULL,
+  fiscal_year_end TEXT NOT NULL,
+  business_date TEXT NOT NULL,
+  receipt_printer TEXT,
+  receipt_width TEXT NOT NULL DEFAULT '80mm',
+  setup_complete INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE store_settings (
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  key TEXT NOT NULL,
+  value_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (store_id, key)
+);
+
+CREATE TABLE invoice_series (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  code TEXT NOT NULL,
+  prefix TEXT NOT NULL,
+  next_number INTEGER NOT NULL DEFAULT 1 CHECK (next_number >= 1),
+  fiscal_year TEXT NOT NULL,
+  is_default INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  UNIQUE (store_id, code, fiscal_year)
+);
+
+CREATE TABLE users (
+  id TEXT PRIMARY KEY,
+  username TEXT NOT NULL UNIQUE,
+  display_name TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1,
+  failed_attempts INTEGER NOT NULL DEFAULT 0,
+  locked_until TEXT,
+  must_change_password INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE user_stores (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, store_id)
+);
+
+CREATE TABLE user_roles (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  role TEXT NOT NULL CHECK (role IN ('owner','pharmacist','cashier','stock_clerk','accountant')),
+  PRIMARY KEY (user_id, store_id, role)
+);
+
+CREATE TABLE sessions (
+  id TEXT PRIMARY KEY,
+  token_hash TEXT NOT NULL UNIQUE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  csrf_token TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL,
+  locked_at TEXT,
+  revoked_at TEXT
+);
+CREATE INDEX idx_sessions_user ON sessions(user_id);
+
+CREATE TABLE audit_events (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  actor_user_id TEXT,
+  action TEXT NOT NULL,
+  entity_type TEXT NOT NULL,
+  entity_id TEXT,
+  reason TEXT,
+  before_json TEXT,
+  after_json TEXT,
+  metadata_json TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_audit_store_created ON audit_events(store_id, created_at);
+CREATE INDEX idx_audit_entity ON audit_events(store_id, entity_type, entity_id);
+CREATE TRIGGER audit_events_no_update BEFORE UPDATE ON audit_events
+BEGIN SELECT RAISE(ABORT, 'audit_events is append-only'); END;
+CREATE TRIGGER audit_events_no_delete BEFORE DELETE ON audit_events
+BEGIN SELECT RAISE(ABORT, 'audit_events is append-only'); END;
+
+CREATE TABLE idempotency_keys (
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  key TEXT NOT NULL,
+  operation_type TEXT NOT NULL,
+  request_hash TEXT NOT NULL,
+  response_status INTEGER NOT NULL,
+  response_body TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (store_id, key)
+);
+
+CREATE TABLE attachments (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  kind TEXT NOT NULL,
+  ref_type TEXT,
+  ref_id TEXT,
+  original_name TEXT,
+  mime TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  sha256 TEXT NOT NULL,
+  storage_path TEXT NOT NULL,
+  iv TEXT NOT NULL,
+  auth_tag TEXT NOT NULL,
+  retention_until TEXT,
+  uploaded_by TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_attachments_ref ON attachments(store_id, ref_type, ref_id);
+
+CREATE TABLE outbox (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  kind TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','sent','failed','cancelled')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at TEXT,
+  last_error TEXT,
+  external_ref TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (store_id, idempotency_key)
+);
+
+CREATE TABLE products (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  sku_code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  brand TEXT,
+  generic_name TEXT,
+  strength TEXT,
+  dosage_form TEXT,
+  route TEXT,
+  release_type TEXT,
+  manufacturer TEXT,
+  pack_size_base INTEGER NOT NULL CHECK (pack_size_base >= 1),
+  pack_label TEXT NOT NULL,
+  base_unit_label TEXT NOT NULL,
+  boxes_per_case INTEGER,
+  barcode TEXT,
+  category TEXT,
+  default_rack TEXT,
+  splittable INTEGER NOT NULL DEFAULT 1,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','archived')),
+  composition_json TEXT NOT NULL DEFAULT '[]',
+  provenance_json TEXT NOT NULL DEFAULT '{}',
+  notes TEXT,
+  version INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (store_id, sku_code)
+);
+CREATE INDEX idx_products_name ON products(store_id, name);
+CREATE INDEX idx_products_barcode ON products(store_id, barcode);
+
+CREATE TABLE product_units (
+  id TEXT PRIMARY KEY,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  code TEXT NOT NULL,
+  label TEXT NOT NULL,
+  factor_to_base INTEGER NOT NULL CHECK (factor_to_base >= 1),
+  can_sell INTEGER NOT NULL DEFAULT 1,
+  can_purchase INTEGER NOT NULL DEFAULT 1,
+  is_default_sale INTEGER NOT NULL DEFAULT 0,
+  is_default_purchase INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  UNIQUE (product_id, code)
+);
+
+CREATE TABLE product_aliases (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  alias TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'name' CHECK (kind IN ('name','barcode','supplier_code')),
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_product_aliases_lookup ON product_aliases(store_id, alias);
+
+CREATE TABLE product_rules (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  effective_from TEXT NOT NULL,
+  effective_to TEXT,
+  hsn TEXT NOT NULL,
+  gst_rate_bp INTEGER NOT NULL CHECK (gst_rate_bp >= 0 AND gst_rate_bp <= 10000),
+  tax_inclusive INTEGER NOT NULL DEFAULT 1,
+  schedule TEXT NOT NULL CHECK (schedule IN ('otc','h','h1','x','ndps','unverified')),
+  prescription_required INTEGER NOT NULL DEFAULT 0,
+  classification_verified INTEGER NOT NULL DEFAULT 0,
+  storage_class TEXT,
+  source TEXT,
+  verified_at TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_product_rules_effective ON product_rules(product_id, effective_from);
+
+CREATE TABLE stock_policies (
+  product_id TEXT PRIMARY KEY REFERENCES products(id) ON DELETE CASCADE,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  min_stock_base INTEGER NOT NULL DEFAULT 0,
+  target_stock_base INTEGER NOT NULL DEFAULT 0,
+  safety_stock_base INTEGER NOT NULL DEFAULT 0,
+  default_supplier_id TEXT,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE suppliers (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  gstin TEXT,
+  drug_licence_no TEXT,
+  drug_licence_expiry TEXT,
+  contact_person TEXT,
+  phone TEXT,
+  email TEXT,
+  address TEXT,
+  city TEXT,
+  state TEXT,
+  state_code TEXT,
+  payment_terms_days INTEGER NOT NULL DEFAULT 0,
+  credit_limit_paise INTEGER NOT NULL DEFAULT 0,
+  lead_time_days INTEGER NOT NULL DEFAULT 0,
+  return_window_days INTEGER NOT NULL DEFAULT 30,
+  return_terms_verified INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1,
+  notes TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (store_id, code)
+);
+CREATE INDEX idx_suppliers_name ON suppliers(store_id, name);
+
+CREATE TABLE supplier_products (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  supplier_id TEXT NOT NULL REFERENCES suppliers(id) ON DELETE CASCADE,
+  supplier_code TEXT NOT NULL,
+  supplier_name TEXT,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  unit_code TEXT NOT NULL,
+  pack_description TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (supplier_id, supplier_code)
+);
+
+CREATE TABLE customers (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  name TEXT NOT NULL,
+  phone TEXT,
+  gstin TEXT,
+  customer_type TEXT NOT NULL DEFAULT 'individual' CHECK (customer_type IN ('individual','business')),
+  state_code TEXT,
+  address TEXT,
+  credit_limit_paise INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1,
+  consent_reminders INTEGER NOT NULL DEFAULT 0,
+  notes TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX idx_customers_lookup ON customers(store_id, name);
+CREATE INDEX idx_customers_phone ON customers(store_id, phone);
+
+CREATE TABLE lots (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  supplier_id TEXT REFERENCES suppliers(id) ON DELETE RESTRICT,
+  purchase_id TEXT,
+  purchase_line_id TEXT,
+  batch_no TEXT NOT NULL,
+  expiry_date TEXT NOT NULL,
+  expiry_precision TEXT NOT NULL DEFAULT 'day' CHECK (expiry_precision IN ('day','month')),
+  mrp_paise INTEGER NOT NULL CHECK (mrp_paise >= 0),
+  pack_size_base INTEGER NOT NULL CHECK (pack_size_base >= 1),
+  rack TEXT,
+  landed_cost_micros INTEGER NOT NULL DEFAULT 0 CHECK (landed_cost_micros >= 0),
+  received_base_qty INTEGER NOT NULL DEFAULT 0 CHECK (received_base_qty >= 0),
+  is_opening INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_lots_product_expiry ON lots(store_id, product_id, expiry_date);
+CREATE INDEX idx_lots_batch ON lots(store_id, batch_no);
+CREATE INDEX idx_lots_rack ON lots(store_id, rack);
+
+CREATE TABLE stock_movements (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  lot_id TEXT NOT NULL REFERENCES lots(id) ON DELETE RESTRICT,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  movement_group_id TEXT NOT NULL,
+  type TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('saleable','reserved','quarantined','expired','recalled','returned','disposed','in_transit')),
+  qty_delta INTEGER NOT NULL,
+  source_type TEXT NOT NULL,
+  source_id TEXT,
+  reason TEXT,
+  actor_user_id TEXT,
+  business_date TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_movements_lot_state ON stock_movements(lot_id, state);
+CREATE INDEX idx_movements_product_state ON stock_movements(store_id, product_id, state);
+CREATE INDEX idx_movements_source ON stock_movements(store_id, source_type, source_id);
+CREATE INDEX idx_movements_date ON stock_movements(store_id, business_date);
+CREATE TRIGGER stock_movements_no_update BEFORE UPDATE ON stock_movements
+BEGIN SELECT RAISE(ABORT, 'stock_movements is append-only'); END;
+CREATE TRIGGER stock_movements_no_delete BEFORE DELETE ON stock_movements
+BEGIN SELECT RAISE(ABORT, 'stock_movements is append-only'); END;
+
+CREATE TABLE reservations (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  lot_id TEXT NOT NULL REFERENCES lots(id) ON DELETE RESTRICT,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  qty_base INTEGER NOT NULL CHECK (qty_base > 0),
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','released','consumed','expired')),
+  source_type TEXT NOT NULL,
+  source_id TEXT,
+  expires_at TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  released_at TEXT,
+  consumed_at TEXT
+);
+CREATE INDEX idx_reservations_lot ON reservations(lot_id, status);
+
+CREATE TABLE recalls (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  batch_no TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  source TEXT,
+  recalled_at TEXT NOT NULL,
+  recalled_by TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','lifted')),
+  notes TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_recalls_batch ON recalls(store_id, product_id, batch_no, status);
+
+CREATE TABLE stock_counts (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','submitted','approved','cancelled')),
+  scope_type TEXT NOT NULL CHECK (scope_type IN ('product','rack','lot')),
+  rack TEXT,
+  product_id TEXT,
+  lot_id TEXT,
+  note TEXT,
+  reason TEXT,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  submitted_by TEXT,
+  submitted_at TEXT,
+  approved_by TEXT,
+  approved_at TEXT
+);
+CREATE TABLE stock_count_lines (
+  id TEXT PRIMARY KEY,
+  count_id TEXT NOT NULL REFERENCES stock_counts(id) ON DELETE CASCADE,
+  lot_id TEXT NOT NULL REFERENCES lots(id) ON DELETE RESTRICT,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  expected_base INTEGER NOT NULL,
+  observed_base INTEGER NOT NULL CHECK (observed_base >= 0),
+  variance_base INTEGER NOT NULL,
+  note TEXT,
+  UNIQUE (count_id, lot_id)
+);
+
+CREATE TABLE purchases (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  supplier_id TEXT NOT NULL REFERENCES suppliers(id) ON DELETE RESTRICT,
+  invoice_no TEXT NOT NULL,
+  invoice_no_normalized TEXT,
+  invoice_date TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','posted','cancelled')),
+  source TEXT NOT NULL DEFAULT 'manual',
+  source_scan_id TEXT,
+  source_filename TEXT,
+  source_fingerprint TEXT,
+  notes TEXT,
+  payment_mode TEXT NOT NULL DEFAULT 'credit' CHECK (payment_mode IN ('credit','cash')),
+  payment_amount_paise INTEGER NOT NULL DEFAULT 0,
+  subtotal_paise INTEGER NOT NULL DEFAULT 0,
+  discount_paise INTEGER NOT NULL DEFAULT 0,
+  taxable_paise INTEGER NOT NULL DEFAULT 0,
+  tax_paise INTEGER NOT NULL DEFAULT 0,
+  shipping_paise INTEGER NOT NULL DEFAULT 0,
+  roundoff_paise INTEGER NOT NULL DEFAULT 0,
+  total_paise INTEGER NOT NULL DEFAULT 0,
+  declared_total_paise INTEGER,
+  reconciliation_note TEXT,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  posted_by TEXT,
+  posted_at TEXT
+);
+CREATE INDEX idx_purchases_supplier ON purchases(store_id, supplier_id, invoice_date);
+CREATE UNIQUE INDEX uq_purchases_posted_invoice ON purchases(store_id, supplier_id, invoice_no_normalized)
+  WHERE status = 'posted' AND invoice_no_normalized IS NOT NULL AND invoice_no_normalized <> '';
+CREATE UNIQUE INDEX uq_purchases_posted_fingerprint ON purchases(store_id, source_fingerprint)
+  WHERE status = 'posted' AND source_fingerprint IS NOT NULL;
+
+CREATE TABLE purchase_lines (
+  id TEXT PRIMARY KEY,
+  purchase_id TEXT NOT NULL REFERENCES purchases(id) ON DELETE CASCADE,
+  line_no INTEGER NOT NULL,
+  product_id TEXT REFERENCES products(id) ON DELETE RESTRICT,
+  product_name_text TEXT,
+  batch_no TEXT,
+  expiry_date TEXT,
+  expiry_precision TEXT NOT NULL DEFAULT 'day' CHECK (expiry_precision IN ('day','month')),
+  qty_units INTEGER NOT NULL DEFAULT 0,
+  free_units INTEGER NOT NULL DEFAULT 0,
+  accepted_units INTEGER NOT NULL DEFAULT 0,
+  rejected_units INTEGER NOT NULL DEFAULT 0,
+  short_units INTEGER NOT NULL DEFAULT 0,
+  unit_code TEXT,
+  unit_factor INTEGER NOT NULL DEFAULT 1,
+  qty_base INTEGER NOT NULL DEFAULT 0,
+  free_base INTEGER NOT NULL DEFAULT 0,
+  accepted_base INTEGER NOT NULL DEFAULT 0,
+  rejected_base INTEGER NOT NULL DEFAULT 0,
+  short_base INTEGER NOT NULL DEFAULT 0,
+  ptr_paise INTEGER NOT NULL DEFAULT 0,
+  mrp_paise INTEGER NOT NULL DEFAULT 0,
+  discount_paise INTEGER NOT NULL DEFAULT 0,
+  tax_rate_bp INTEGER NOT NULL DEFAULT 0,
+  hsn TEXT,
+  taxable_paise INTEGER NOT NULL DEFAULT 0,
+  tax_paise INTEGER NOT NULL DEFAULT 0,
+  line_total_paise INTEGER NOT NULL DEFAULT 0,
+  computed_total_paise INTEGER NOT NULL DEFAULT 0,
+  effective_unit_cost_micros INTEGER NOT NULL DEFAULT 0,
+  validation_errors_json TEXT NOT NULL DEFAULT '[]',
+  source_row_json TEXT,
+  purchase_order_line_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX idx_purchase_lines_purchase ON purchase_lines(purchase_id);
+
+CREATE TABLE ocr_scans (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  scan_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'received' CHECK (status IN ('received','parsed','draft_created','rejected')),
+  source_channel TEXT NOT NULL DEFAULT 'lan' CHECK (source_channel IN ('lan','usb')),
+  supplier_guess TEXT,
+  layout_id TEXT,
+  source_attachment_id TEXT,
+  payload_json TEXT NOT NULL,
+  parsed_json TEXT,
+  issues_json TEXT NOT NULL DEFAULT '[]',
+  device_id TEXT,
+  received_at TEXT NOT NULL,
+  draft_purchase_id TEXT,
+  updated_at TEXT NOT NULL,
+  UNIQUE (store_id, scan_id)
+);
+
+CREATE TABLE devices (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  name TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  authorized_at TEXT NOT NULL,
+  revoked_at TEXT,
+  last_seen_at TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE pairing_challenges (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  code_hash TEXT NOT NULL UNIQUE,
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  device_id TEXT,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE sales (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  invoice_series TEXT NOT NULL,
+  invoice_number INTEGER NOT NULL,
+  invoice_no TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'posted' CHECK (status IN ('posted','voided')),
+  business_date TEXT NOT NULL,
+  sold_at TEXT NOT NULL,
+  customer_id TEXT REFERENCES customers(id) ON DELETE RESTRICT,
+  customer_snapshot_json TEXT NOT NULL DEFAULT '{}',
+  seller_snapshot_json TEXT NOT NULL DEFAULT '{}',
+  shift_id TEXT,
+  prescription_id TEXT,
+  gross_paise INTEGER NOT NULL DEFAULT 0,
+  discount_paise INTEGER NOT NULL DEFAULT 0,
+  taxable_paise INTEGER NOT NULL DEFAULT 0,
+  cgst_paise INTEGER NOT NULL DEFAULT 0,
+  sgst_paise INTEGER NOT NULL DEFAULT 0,
+  igst_paise INTEGER NOT NULL DEFAULT 0,
+  roundoff_paise INTEGER NOT NULL DEFAULT 0,
+  total_paise INTEGER NOT NULL DEFAULT 0,
+  cogs_paise INTEGER NOT NULL DEFAULT 0,
+  notes TEXT,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  voided_at TEXT,
+  void_reason TEXT,
+  voided_by TEXT,
+  idempotency_key TEXT,
+  source_draft_id TEXT,
+  UNIQUE (store_id, invoice_no),
+  UNIQUE (store_id, invoice_series, invoice_number)
+);
+CREATE INDEX idx_sales_date ON sales(store_id, business_date);
+CREATE INDEX idx_sales_customer ON sales(store_id, customer_id);
+
+CREATE TABLE sale_lines (
+  id TEXT PRIMARY KEY,
+  sale_id TEXT NOT NULL REFERENCES sales(id) ON DELETE RESTRICT,
+  line_no INTEGER NOT NULL,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  product_snapshot_json TEXT NOT NULL,
+  unit_code TEXT NOT NULL,
+  qty_units INTEGER NOT NULL CHECK (qty_units > 0),
+  qty_base INTEGER NOT NULL CHECK (qty_base > 0),
+  unit_mrp_paise INTEGER NOT NULL DEFAULT 0,
+  unit_price_paise INTEGER NOT NULL DEFAULT 0,
+  gross_paise INTEGER NOT NULL DEFAULT 0,
+  discount_paise INTEGER NOT NULL DEFAULT 0,
+  taxable_paise INTEGER NOT NULL DEFAULT 0,
+  tax_rate_bp INTEGER NOT NULL DEFAULT 0,
+  tax_inclusive INTEGER NOT NULL DEFAULT 1,
+  cgst_paise INTEGER NOT NULL DEFAULT 0,
+  sgst_paise INTEGER NOT NULL DEFAULT 0,
+  igst_paise INTEGER NOT NULL DEFAULT 0,
+  line_total_paise INTEGER NOT NULL DEFAULT 0,
+  cogs_paise INTEGER NOT NULL DEFAULT 0,
+  hsn TEXT,
+  schedule TEXT,
+  prescription_line_id TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_sale_lines_sale ON sale_lines(sale_id);
+
+CREATE TABLE sale_line_lots (
+  id TEXT PRIMARY KEY,
+  sale_line_id TEXT NOT NULL REFERENCES sale_lines(id) ON DELETE RESTRICT,
+  sale_id TEXT NOT NULL REFERENCES sales(id) ON DELETE RESTRICT,
+  lot_id TEXT NOT NULL REFERENCES lots(id) ON DELETE RESTRICT,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  qty_base INTEGER NOT NULL CHECK (qty_base > 0),
+  unit_cost_micros INTEGER NOT NULL DEFAULT 0,
+  cogs_paise INTEGER NOT NULL DEFAULT 0,
+  mrp_snapshot_paise INTEGER NOT NULL DEFAULT 0,
+  expiry_snapshot TEXT,
+  batch_snapshot TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_sale_line_lots_sale ON sale_line_lots(sale_id, lot_id);
+CREATE INDEX idx_sale_line_lots_lot ON sale_line_lots(lot_id);
+
+CREATE TABLE tenders (
+  id TEXT PRIMARY KEY,
+  sale_id TEXT NOT NULL REFERENCES sales(id) ON DELETE RESTRICT,
+  mode TEXT NOT NULL CHECK (mode IN ('cash','upi','card','credit')),
+  amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
+  tendered_paise INTEGER NOT NULL DEFAULT 0,
+  change_paise INTEGER NOT NULL DEFAULT 0,
+  reference TEXT,
+  status TEXT NOT NULL DEFAULT 'confirmed' CHECK (status IN ('confirmed','pending','failed','refunded')),
+  provider_status TEXT,
+  manually_confirmed_by TEXT,
+  confirmed_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_tenders_sale ON tenders(sale_id);
+
+CREATE TABLE tender_events (
+  id TEXT PRIMARY KEY,
+  tender_id TEXT NOT NULL REFERENCES tenders(id) ON DELETE RESTRICT,
+  action TEXT NOT NULL,
+  actor_user_id TEXT,
+  note TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE sale_drafts (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  label TEXT,
+  customer_id TEXT,
+  customer_json TEXT NOT NULL DEFAULT '{}',
+  payload_json TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'held' CHECK (status IN ('held','posted','cancelled')),
+  version INTEGER NOT NULL DEFAULT 1,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  sale_id TEXT
+);
+CREATE INDEX idx_sale_drafts_store ON sale_drafts(store_id, status);
+
+CREATE TABLE sale_returns (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  return_no TEXT NOT NULL,
+  sale_id TEXT NOT NULL REFERENCES sales(id) ON DELETE RESTRICT,
+  business_date TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  notes TEXT,
+  refund_mode TEXT NOT NULL DEFAULT 'cash' CHECK (refund_mode IN ('cash','credit','original')),
+  refund_total_paise INTEGER NOT NULL DEFAULT 0,
+  taxable_reversed_paise INTEGER NOT NULL DEFAULT 0,
+  tax_reversed_paise INTEGER NOT NULL DEFAULT 0,
+  cogs_reversed_paise INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE (store_id, return_no)
+);
+CREATE INDEX idx_sale_returns_sale ON sale_returns(sale_id);
+
+CREATE TABLE sale_return_lines (
+  id TEXT PRIMARY KEY,
+  return_id TEXT NOT NULL REFERENCES sale_returns(id) ON DELETE CASCADE,
+  sale_line_id TEXT NOT NULL REFERENCES sale_lines(id) ON DELETE RESTRICT,
+  sale_id TEXT NOT NULL REFERENCES sales(id) ON DELETE RESTRICT,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  unit_code TEXT NOT NULL,
+  qty_units INTEGER NOT NULL CHECK (qty_units > 0),
+  qty_base INTEGER NOT NULL CHECK (qty_base > 0),
+  unit_price_paise INTEGER NOT NULL DEFAULT 0,
+  gross_reversed_paise INTEGER NOT NULL DEFAULT 0,
+  discount_reversed_paise INTEGER NOT NULL DEFAULT 0,
+  taxable_reversed_paise INTEGER NOT NULL DEFAULT 0,
+  cgst_reversed_paise INTEGER NOT NULL DEFAULT 0,
+  sgst_reversed_paise INTEGER NOT NULL DEFAULT 0,
+  igst_reversed_paise INTEGER NOT NULL DEFAULT 0,
+  total_reversed_paise INTEGER NOT NULL DEFAULT 0,
+  cogs_reversed_paise INTEGER NOT NULL DEFAULT 0,
+  tax_rate_bp INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_sale_return_lines_return ON sale_return_lines(return_id);
+CREATE INDEX idx_sale_return_lines_line ON sale_return_lines(sale_line_id);
+
+CREATE TABLE sale_return_lots (
+  id TEXT PRIMARY KEY,
+  return_line_id TEXT NOT NULL REFERENCES sale_return_lines(id) ON DELETE CASCADE,
+  return_id TEXT NOT NULL REFERENCES sale_returns(id) ON DELETE CASCADE,
+  sale_id TEXT NOT NULL REFERENCES sales(id) ON DELETE RESTRICT,
+  sale_line_lot_id TEXT NOT NULL REFERENCES sale_line_lots(id) ON DELETE RESTRICT,
+  lot_id TEXT NOT NULL REFERENCES lots(id) ON DELETE RESTRICT,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  qty_base INTEGER NOT NULL CHECK (qty_base > 0),
+  cogs_reversed_paise INTEGER NOT NULL DEFAULT 0,
+  disposition TEXT NOT NULL DEFAULT 'quarantined' CHECK (disposition IN ('quarantined','saleable','disposed','supplier_return')),
+  disposition_by TEXT,
+  disposition_at TEXT,
+  disposition_reason TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_sale_return_lots_line ON sale_return_lots(return_line_id);
+CREATE INDEX idx_sale_return_lots_original ON sale_return_lots(sale_line_lot_id);
+
+CREATE TABLE sale_voids (
+  id TEXT PRIMARY KEY,
+  sale_id TEXT NOT NULL UNIQUE REFERENCES sales(id) ON DELETE RESTRICT,
+  void_no TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  refund_total_paise INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE prescriptions (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  patient_name TEXT NOT NULL,
+  patient_age INTEGER,
+  patient_gender TEXT,
+  patient_phone TEXT,
+  patient_address TEXT,
+  prescriber_name TEXT NOT NULL,
+  prescriber_reg_no TEXT,
+  prescriber_address TEXT,
+  rx_date TEXT NOT NULL,
+  reference TEXT,
+  attachment_id TEXT,
+  status TEXT NOT NULL DEFAULT 'captured' CHECK (status IN ('captured','verified','partially_fulfilled','fulfilled','rejected')),
+  verified_by TEXT,
+  verified_at TEXT,
+  notes TEXT,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX idx_prescriptions_store ON prescriptions(store_id, rx_date);
+
+CREATE TABLE prescription_lines (
+  id TEXT PRIMARY KEY,
+  prescription_id TEXT NOT NULL REFERENCES prescriptions(id) ON DELETE CASCADE,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  prescribed_text TEXT,
+  authorized_qty_base INTEGER NOT NULL CHECK (authorized_qty_base > 0),
+  fulfilled_qty_base INTEGER NOT NULL DEFAULT 0,
+  refills_allowed INTEGER NOT NULL DEFAULT 0,
+  refills_used INTEGER NOT NULL DEFAULT 0,
+  match_status TEXT NOT NULL DEFAULT 'matched' CHECK (match_status IN ('matched','mismatch','unverified')),
+  verified_by TEXT,
+  verified_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_prescription_lines_rx ON prescription_lines(prescription_id);
+
+CREATE TABLE h1_register (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  sale_id TEXT NOT NULL REFERENCES sales(id) ON DELETE RESTRICT,
+  sale_line_id TEXT NOT NULL UNIQUE REFERENCES sale_lines(id) ON DELETE RESTRICT,
+  entry_date TEXT NOT NULL,
+  patient_name TEXT NOT NULL,
+  patient_address TEXT,
+  prescriber_name TEXT NOT NULL,
+  prescriber_address TEXT,
+  drug_name TEXT NOT NULL,
+  strength TEXT,
+  quantity_base INTEGER NOT NULL,
+  batch_no TEXT,
+  invoice_no TEXT NOT NULL,
+  prescription_ref TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_h1_date ON h1_register(store_id, entry_date);
+CREATE TRIGGER h1_register_no_update BEFORE UPDATE ON h1_register
+BEGIN SELECT RAISE(ABORT, 'h1_register is append-only'); END;
+CREATE TRIGGER h1_register_no_delete BEFORE DELETE ON h1_register
+BEGIN SELECT RAISE(ABORT, 'h1_register is append-only'); END;
+
+CREATE TABLE print_events (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  sale_id TEXT,
+  kind TEXT NOT NULL,
+  format TEXT NOT NULL,
+  action TEXT NOT NULL,
+  actor_user_id TEXT,
+  note TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_print_events_sale ON print_events(store_id, sale_id);
+
+CREATE TABLE shifts (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','closed')),
+  opened_by TEXT NOT NULL,
+  opened_at TEXT NOT NULL,
+  opening_cash_paise INTEGER NOT NULL DEFAULT 0 CHECK (opening_cash_paise >= 0),
+  closed_by TEXT,
+  closed_at TEXT,
+  counted_cash_paise INTEGER,
+  expected_cash_paise INTEGER,
+  variance_paise INTEGER,
+  variance_reason TEXT,
+  notes TEXT
+);
+CREATE INDEX idx_shifts_store ON shifts(store_id, status);
+
+CREATE TABLE cash_movements (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  shift_id TEXT REFERENCES shifts(id) ON DELETE RESTRICT,
+  type TEXT NOT NULL,
+  amount_paise INTEGER NOT NULL,
+  reference_type TEXT,
+  reference_id TEXT,
+  note TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_cash_movements_shift ON cash_movements(shift_id);
+
+CREATE TABLE expenses (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  shift_id TEXT REFERENCES shifts(id) ON DELETE RESTRICT,
+  category TEXT NOT NULL,
+  amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
+  note TEXT,
+  paid_to TEXT,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE ledger_entries (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  party_type TEXT NOT NULL CHECK (party_type IN ('customer','supplier')),
+  party_id TEXT NOT NULL,
+  entry_type TEXT NOT NULL,
+  doc_type TEXT NOT NULL,
+  doc_id TEXT,
+  doc_no TEXT,
+  doc_date TEXT NOT NULL,
+  amount_paise INTEGER NOT NULL,
+  description TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_ledger_party ON ledger_entries(store_id, party_type, party_id);
+CREATE INDEX idx_ledger_doc ON ledger_entries(store_id, doc_type, doc_id);
+CREATE TRIGGER ledger_entries_no_update BEFORE UPDATE ON ledger_entries
+BEGIN SELECT RAISE(ABORT, 'ledger_entries is append-only'); END;
+CREATE TRIGGER ledger_entries_no_delete BEFORE DELETE ON ledger_entries
+BEGIN SELECT RAISE(ABORT, 'ledger_entries is append-only'); END;
+
+CREATE TABLE payments (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  party_type TEXT NOT NULL CHECK (party_type IN ('customer','supplier')),
+  party_id TEXT NOT NULL,
+  entry_id TEXT NOT NULL REFERENCES ledger_entries(id) ON DELETE RESTRICT,
+  amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
+  mode TEXT NOT NULL CHECK (mode IN ('cash','upi','card','bank','adjustment')),
+  reference TEXT,
+  status TEXT NOT NULL DEFAULT 'confirmed' CHECK (status IN ('pending','confirmed','failed')),
+  business_date TEXT NOT NULL,
+  shift_id TEXT,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_payments_party ON payments(store_id, party_type, party_id);
+
+CREATE TABLE allocations (
+  id TEXT PRIMARY KEY,
+  payment_id TEXT NOT NULL REFERENCES payments(id) ON DELETE RESTRICT,
+  entry_id TEXT NOT NULL REFERENCES ledger_entries(id) ON DELETE RESTRICT,
+  amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
+  created_at TEXT NOT NULL,
+  UNIQUE (payment_id, entry_id)
+);
+CREATE INDEX idx_allocations_entry ON allocations(entry_id);
+
+CREATE TABLE shortages (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  qty_base INTEGER NOT NULL CHECK (qty_base > 0),
+  reason TEXT,
+  source TEXT NOT NULL DEFAULT 'manual' CHECK (source IN ('lookup','manual','low_stock')),
+  customer_request_id TEXT,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','ordered','fulfilled','cancelled')),
+  notes TEXT,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX idx_shortages_product ON shortages(store_id, product_id, status);
+
+CREATE TABLE purchase_orders (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  supplier_id TEXT NOT NULL REFERENCES suppliers(id) ON DELETE RESTRICT,
+  order_no TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','placed','partial','received','cancelled')),
+  order_date TEXT NOT NULL,
+  expected_date TEXT,
+  notes TEXT,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  placed_at TEXT,
+  cancelled_at TEXT,
+  cancel_reason TEXT,
+  UNIQUE (store_id, order_no)
+);
+CREATE INDEX idx_purchase_orders_supplier ON purchase_orders(store_id, supplier_id, status);
+
+CREATE TABLE purchase_order_lines (
+  id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL REFERENCES purchase_orders(id) ON DELETE CASCADE,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  qty_base INTEGER NOT NULL CHECK (qty_base > 0),
+  unit_code TEXT NOT NULL DEFAULT 'unit',
+  qty_units INTEGER NOT NULL DEFAULT 1,
+  unit_cost_paise INTEGER NOT NULL DEFAULT 0,
+  expected_total_paise INTEGER NOT NULL DEFAULT 0,
+  received_base_qty INTEGER NOT NULL DEFAULT 0,
+  source_shortage_ids_json TEXT NOT NULL DEFAULT '[]',
+  notes TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_po_lines_order ON purchase_order_lines(order_id);
+
+CREATE TABLE supplier_returns (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  return_no TEXT NOT NULL,
+  supplier_id TEXT NOT NULL REFERENCES suppliers(id) ON DELETE RESTRICT,
+  purchase_id TEXT NOT NULL REFERENCES purchases(id) ON DELETE RESTRICT,
+  purchase_line_id TEXT,
+  lot_id TEXT NOT NULL REFERENCES lots(id) ON DELETE RESTRICT,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  qty_base INTEGER NOT NULL CHECK (qty_base > 0),
+  expected_value_paise INTEGER NOT NULL DEFAULT 0,
+  reason TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','dispatched','partially_settled','settled','rejected','cancelled')),
+  notes TEXT,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  dispatched_at TEXT,
+  dispatched_by TEXT,
+  UNIQUE (store_id, return_no)
+);
+CREATE INDEX idx_supplier_returns_supplier ON supplier_returns(store_id, supplier_id, status);
+
+CREATE TABLE supplier_return_events (
+  id TEXT PRIMARY KEY,
+  return_id TEXT NOT NULL REFERENCES supplier_returns(id) ON DELETE CASCADE,
+  type TEXT NOT NULL CHECK (type IN ('acknowledged','accepted','rejected','credit_note','replacement','write_off','disposition')),
+  qty_base INTEGER NOT NULL DEFAULT 0,
+  amount_paise INTEGER NOT NULL DEFAULT 0,
+  reference TEXT,
+  note TEXT,
+  purchase_id TEXT,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_supplier_return_events_return ON supplier_return_events(return_id);
+
+CREATE TABLE customer_requests (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  customer_id TEXT,
+  customer_name TEXT,
+  customer_phone TEXT,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  qty_base INTEGER NOT NULL CHECK (qty_base > 0),
+  status TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting','partially_ready','ready','completed','cancelled')),
+  source TEXT NOT NULL DEFAULT 'counter',
+  shortage_id TEXT,
+  reservation_id TEXT,
+  notes TEXT,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  completed_sale_id TEXT
+);
+CREATE INDEX idx_customer_requests_store ON customer_requests(store_id, status);
+
+CREATE TABLE backups (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  kind TEXT NOT NULL DEFAULT 'manual',
+  filename TEXT NOT NULL,
+  sha256 TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'completed' CHECK (status IN ('completed','failed','verified')),
+  notes TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  verified_at TEXT
+);
+
+CREATE TABLE update_log (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  version TEXT NOT NULL,
+  package_sha256 TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('applied','rejected','failed')),
+  backup_id TEXT,
+  applied_by TEXT,
+  notes TEXT,
+  created_at TEXT NOT NULL
+);
+`
+
+export const MIGRATIONS: Migration[] = [{ version: 1, name: 'initial_schema', sql: v1 }]
