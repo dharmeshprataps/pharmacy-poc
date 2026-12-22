@@ -400,7 +400,7 @@ try {
       `Receive stock — keyboard-opened purchase draft form (${width === 1093 ? '125% equivalent 1093×614' : `${width}×${height}`})`,
       '/receiving',
       `${width}x${height}`,
-      'The New purchase draft form opened from the keyboard: the Supplier select is autofocused, native type-ahead selects the supplier, Tab moves to the supplier invoice number (that field is focused and accepts keyboard input — verified in E2E). The line lookup and existing draft validation/posting flows are unchanged; a complete keyboard-only purchase entry/post journey is not yet automated (see PR gaps).',
+      'The purchase draft opened from the keyboard with New purchase draft (now PR111’s keyboard-first purchase grid): the Supplier select is autofocused, native type-ahead selects the supplier, Tab moves to the supplier invoice number (that field is focused and accepts keyboard input — verified in E2E). PR111 covers the full grid keyboard journey (Enter/Shift+Enter cell moves, inline medicine lookup, Ctrl+Enter save & validate, two-step post) in ui-supply E2E and docs/agent-ops/screens/pr-111; this capture records the shell/autofocus hand-off at 1366, 1024 and 125%.',
     )
   }
 
