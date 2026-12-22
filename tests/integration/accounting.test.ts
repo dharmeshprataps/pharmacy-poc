@@ -893,6 +893,12 @@ describe('FIN-06 accounting journals — balanced double-entry, trial balance an
     // Mapped Cleaning expense recorded at 00:30 IST → business_date 23 Dec (not UTC 22 Dec).
     await createExpense(h, owner, { category: 'Cleaning', amountPaise: 1200, paidTo: 'Demo Vendor', note: 'B3 late-night cleaning' })
 
+    // Pending UPI sale whose failure lands at 00:30 IST (UTC 22 Dec): the tender_failed reclassification
+    // must be dated 23 Dec with the sale, never 22 Dec before it; 1060 source uses the same clamp.
+    const upiSale = await createSale(h, owner, { qtyUnits: 1, tender: (total) => [{ mode: 'upi', amountPaise: total, status: 'pending', reference: 'B3-UPI-FAIL' }] })
+    const failedTender = await request(h.app).post(`/api/tenders/${upiSale.tenders[0].id}/fail`).set(authHeaders(owner)).send({ note: 'B3 UPI timeout at 00:30 IST' })
+    expect(failedTender.status, JSON.stringify(failedTender.body)).toBe(200)
+
     // Close the seeded shift ₹10 short at 00:30 IST (closed business date 23 Dec), then open a fresh shift.
     const current = await request(h.app).get('/api/shifts/current').set(authHeaders(owner))
     const seedShiftId = current.body.shift.id as string
@@ -944,13 +950,14 @@ describe('FIN-06 accounting journals — balanced double-entry, trial balance an
 
     const posted = await postJournals(h, owner, '2026-12-23')
     expect(posted.status, JSON.stringify(posted.body)).toBe(200)
-    expect(posted.body.postedBySourceType).toMatchObject({ shift_opening: 2, opening_inventory: 1, purchase: 1, supplier_credit_note: 1, stock_count_adjustment: 1, expense: 1, shift_variance: 1, shift_correction: 2 })
-    expect(posted.body.postedEntries).toBe(10)
+    expect(posted.body.postedBySourceType).toMatchObject({ shift_opening: 2, opening_inventory: 1, purchase: 1, supplier_credit_note: 1, stock_count_adjustment: 1, expense: 1, shift_variance: 1, shift_correction: 2, sale: 1, tender_failed: 1 })
+    expect(posted.body.postedEntries).toBe(12)
 
     const state = await overview(h, owner, '2026-12-23')
     const entries = state.body.journals.items as Array<Record<string, any>>
     const entryFor = (type: string, ref?: (entry: Record<string, any>) => boolean) => entries.find((entry) => entry.sourceType === type && (!ref || ref(entry)))!
     expect(entryFor('supplier_credit_note').entryDate).toBe('2026-12-23')
+    expect(entryFor('tender_failed').entryDate).toBe('2026-12-23') // not UTC 22 Dec, before its sale
     expect(entryFor('stock_count_adjustment').entryDate).toBe('2026-12-23')
     expect(entryFor('shift_variance').entryDate).toBe('2026-12-23')
     expect(entryFor('expense').entryDate).toBe('2026-12-23')

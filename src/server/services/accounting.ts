@@ -44,6 +44,7 @@ import {
   expenseAccountingDate,
   loadCashMovementAccountingDates,
   loadShiftAccountingDates,
+  maxAccountingDate,
   returnAccountingDate,
   shiftOpeningAccountingDate,
   shiftVarianceAccountingDate,
@@ -705,9 +706,9 @@ function buildJournalDrafts(ctx: ServiceContext, asOf: string): BuildResult {
   }
 
   /* 6. Failed digital tenders on posted sales: reclassify Bank & Digital Clearing → Digital Payment Shortfall. */
-  for (const row of all<{ tender_id: string; amount_paise: number; mode: string; invoice_no: string; failed_at: string }>(
+  for (const row of all<{ tender_id: string; amount_paise: number; mode: string; invoice_no: string; failed_at: string; sale_business_date: string }>(
     db,
-    `SELECT t.id AS tender_id, t.amount_paise AS amount_paise, t.mode AS mode, s.invoice_no AS invoice_no,
+    `SELECT t.id AS tender_id, t.amount_paise AS amount_paise, t.mode AS mode, s.invoice_no AS invoice_no, s.business_date AS sale_business_date,
             (SELECT MIN(e.created_at) FROM tender_events e WHERE e.tender_id = t.id AND e.action = 'failed') AS failed_at
      FROM tenders t JOIN sales s ON s.id = t.sale_id
      WHERE s.store_id = ? AND s.status = 'posted' AND t.mode IN ('upi', 'card')
@@ -717,7 +718,10 @@ function buildJournalDrafts(ctx: ServiceContext, asOf: string): BuildResult {
   )) {
     const amount = num(row.amount_paise)
     if (amount <= 0) continue
-    const draft = makeDraft('tender_failed', row.tender_id, utcDate(row.failed_at), `Failed digital tender on invoice ${row.invoice_no} (${row.mode}) — moved from clearing to shortfall`, { sourceRef: row.invoice_no })
+    // A failed-tender reclassification belongs to the sale it reclassifies: never date it before the sale
+    // (e.g. the failure event lands just after midnight UTC while the sale's business date is the next day).
+    const failureDate = maxAccountingDate(row.sale_business_date, utcDate(row.failed_at))
+    const draft = makeDraft('tender_failed', row.tender_id, failureDate, `Failed digital tender on invoice ${row.invoice_no} (${row.mode}) — moved from clearing to shortfall`, { sourceRef: row.invoice_no })
     addLine(draft, '1060', amount, 0)
     addLine(draft, '1010', 0, amount)
     pushDraft(balanceDraft(draft, null))
@@ -1538,7 +1542,7 @@ function reconciliationCore(ctx: ServiceContext, asOf: string): Record<string, u
       db,
       `SELECT COALESCE(SUM(t.amount_paise),0) AS v FROM tenders t JOIN sales s ON s.id = t.sale_id
        WHERE s.store_id = ? AND s.status = 'posted' AND t.mode IN ('upi','card')
-         AND EXISTS (SELECT 1 FROM tender_events e WHERE e.tender_id = t.id AND e.action = 'failed' AND substr(e.created_at, 1, 10) <= ?)`,
+         AND EXISTS (SELECT 1 FROM tender_events e WHERE e.tender_id = t.id AND e.action = 'failed' AND MAX(s.business_date, substr(e.created_at, 1, 10)) <= ?)`,
       storeId,
       asOf,
     )?.v,
@@ -1557,7 +1561,7 @@ function reconciliationCore(ctx: ServiceContext, asOf: string): Record<string, u
     reconCheck('outputIgst', 'Output IGST Payable (2120)', -balanceOf(balances, ['2120']), outputIgstSource, 'GL 2120 credit balance vs sales register IGST − sales-credit-note IGST (FIN-04)'),
     reconCheck('revenue', 'Sales Revenue net of returns (4000 − 4010)', -balanceOf(balances, ['4000']) - balanceOf(balances, ['4010']), revenueSource, 'GL 4000 − GL 4010 vs FIN-05 profit report revenueExTaxPaise (posted sales − returns)'),
     reconCheck('cogs', 'Cost of Goods Sold (5000)', balanceOf(balances, ['5000']), cogsSource, 'GL 5000 vs FIN-05 profit report cogsPaise (sales COGS − return COGS)'),
-    reconCheck('digitalShortfall', 'Digital Payment Shortfall (1060)', balanceOf(balances, ['1060']), failedDigitalSource, 'GL 1060 vs failed UPI/card tenders on posted sales (tender_events action=failed ≤ asOf)'),
+    reconCheck('digitalShortfall', 'Digital Payment Shortfall (1060)', balanceOf(balances, ['1060']), failedDigitalSource, 'GL 1060 vs failed UPI/card tenders on posted sales (tender_events action=failed; date = max(sale business date, failure UTC date) ≤ asOf)'),
   ]
   const unreconciled = checks.filter((check) => !check.reconciles).map((check) => check.key)
   return {

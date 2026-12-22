@@ -56,12 +56,13 @@ One shared resolver (`services/accounting-dates.ts`) supplies **one accounting d
 | Expense | `expenses.business_date` (written from `businessDate(ctx)` at create; fallback UTC `created_at`) |
 | Approved stock count | `stock_counts.approved_business_date` (written at approval; fallback UTC `approved_at`) |
 | Supplier credit-note event | `supplier_return_events.business_date` (written at event; fallback UTC `created_at`; legacy credit notes prefer the linked ledger `doc_date`) |
+| Failed digital tender | `max(sales.business_date, UTC date of the failed tender event)`; the 1060 source uses the same clamp, so a failure at 00:30 IST cannot be dated before its sale |
 | FIN-01 post-close correction | `shift_corrections.business_date` (written at correction; ledger corrections also use it as the ledger `doc_date`); fallback linked ledger `doc_date`, then UTC `created_at` |
 | Payment cash movements, cash purchases, opening cash movement | payment `business_date` / store business date at cash purchase; `cash_movements.business_date` written for every new row |
 
 - Migration backfill: existing rows get deterministic dates (`substr(created_at, 1, 10)` or linked document/payment/ledger date); services write the real business date from then on. Legacy/fixture rows with NULL still resolve through the same linked-document fallbacks.
 - **Dependency-first insert:** journal drafts are sorted by `(entry_date, dependency_depth, source_order, source_id)` where sale returns/voids have depth 1 and sales depth 0, so a linked reversal is always inserted after the sale entry it references (`reverses_entry_id` FK) even on the same accounting date. A sale void is linked to the original sale entry and may sit in the next period (e.g. sale 31 Dec, void 1 Jan) — the original entry stays, the reversal is dated in January.
-- The cash reconciliation uses the same persisted dates/resolver (shift openings/variance, cash movements) — no UTC `substr(created_at)` cut-offs remain.
+- The cash reconciliation uses the same persisted dates/resolver (shift openings/variance, cash movements) — no UTC `substr(created_at)` cut-offs remain. The 1060 digital-shortfall source applies the same sale-date clamp to failed UPI/card tenders.
 - Tests: unit `tests/unit/accounting-dates.test.ts`; integration `B1/B3` (sale+void at 00:30 IST where UTC is the previous day, backdated return before a sale, sale 31 Dec → void 1 Jan, cash/GL boundary checks) and `B3` (expense, stock count, shift variance, cash/ledger correction and supplier credit note all recorded at 00:30 IST stay on 23 Dec; 22 Dec cut-off excludes them and reconciles).
 
 ## Journals: table shape, idempotency, immutability
