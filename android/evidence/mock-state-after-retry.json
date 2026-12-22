@@ -1,0 +1,60 @@
+{
+  "startedAt": "2026-12-22T17:23:59.420Z",
+  "codes": [
+    {
+      "code": "PAIR2026",
+      "used": true,
+      "expired": false,
+      "expiresAt": "2026-12-22T17:28:59.420Z"
+    },
+    {
+      "code": "EXPIRED1",
+      "used": false,
+      "expired": true,
+      "expiresAt": "2026-12-22T17:23:58.420Z"
+    },
+    {
+      "code": "USED0001",
+      "used": true,
+      "expired": false,
+      "expiresAt": "2026-12-22T17:28:59.420Z"
+    }
+  ],
+  "devices": [
+    {
+      "deviceId": "dev_677b9e8855",
+      "name": "Pharmacy Scanner (sdk_gphone64_arm64)",
+      "storeId": "store_mock_1",
+      "revoked": true,
+      "authorizedAt": "2026-12-22T17:26:01.117Z"
+    }
+  ],
+  "scans": [
+    {
+      "scanId": "066b6f16-0719-45d1-8aee-481653028511",
+      "payloadHash": "a9e7c349e8f921d2b3ccc1d5fd5014b54069c9fb4b5397ac86925ab0eecee11c",
+      "receivedAt": "2026-12-22T17:26:13.861Z",
+      "deviceId": "dev_677b9e8855",
+      "deviceName": "Pharmacy Scanner (sdk_gphone64_arm64)",
+      "blocks": 33,
+      "rows": 10,
+      "firstRows": [
+        "SUNRISE PHARMA DISTRIBUTORS",
+        "GSTIN: 27ABCDE1234F125 Invoice No: INV-2026-0042 | Date: 22-12-2026",
+        "Supplier: Sunrise Pharma Distributors, Mumbai",
+        "Buyer: Shree Medical Store, Pune",
+        "Medicine | Batch | Exp | Qty | Rate | Amount",
+        "1 | Paracetamol 500mg | PC-2401 | 08/2027 | 10 | 25.50 | 255.00",
+        "2 | Amoxicillin 250mg | AM-1187 | 03/2027 | 5 | 62.00 | 310.00",
+        "3 | Cetirizine 10mg | CT-5520 | 11/2026 | 8 | 18.75 | 150.00"
+      ],
+      "imageBytes": 80924,
+      "imageSha256": "06816aadf3412fd0bb7c5954ae58cc78ba78cb27f2a1209989991c7e2f5f154f",
+      "sourceChannel": "android",
+      "capturedAt": "2026-12-22T17:24:26.777Z",
+      "qualityWarnings": []
+    }
+  ],
+  "rejectRemaining": 0,
+  "uploadsOk": 1
+}
