@@ -5,6 +5,10 @@
   "mergeMethod": "squash",
   "deleteBranchOnMerge": true,
   "requiredChecks": ["verify", "pr-policy"],
+  "requiredCheckWorkflows": {
+    "verify": "CI",
+    "pr-policy": "PR policy"
+  },
   "reviewLabel": "review:approved",
   "mergeLabel": "merge:approved",
   "architectureRequiredLabel": "architecture:required",
