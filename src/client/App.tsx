@@ -4,14 +4,20 @@ import Shell, { BrandMark } from './components/Shell'
 import { Icon } from './components/Icons'
 import { Spinner } from './components/Ui'
 import { MODULES, canAccess } from './routes'
+import CataloguePage from './pages/CataloguePage'
+import CustomersPage from './pages/CustomersPage'
 import DashboardPage from './pages/DashboardPage'
+import ExpiryPage from './pages/ExpiryPage'
+import InventoryPage from './pages/InventoryPage'
 import LockPage from './pages/LockPage'
 import LoginPage from './pages/LoginPage'
 import ModulePage from './pages/ModulePage'
 import ReceivingPage from './pages/ReceivingPage'
+import ReorderPage from './pages/ReorderPage'
 import ScannerPage from './pages/ScannerPage'
 import SettingsPage from './pages/SettingsPage'
 import SetupPage from './pages/SetupPage'
+import SuppliersPage from './pages/SuppliersPage'
 
 interface AuthSession extends SessionInfo {
   authenticated: true
@@ -213,6 +219,18 @@ export default function App() {
       page = <ReceivingPage user={auth.user} navigate={navigate} businessDate={auth.store.businessDate} />
     } else if (module.path === '/scanner') {
       page = <ScannerPage user={auth.user} navigate={navigate} businessDate={auth.store.businessDate} />
+    } else if (path === '/catalogue') {
+      page = <CataloguePage user={auth.user} />
+    } else if (path === '/inventory') {
+      page = <InventoryPage user={auth.user} />
+    } else if (path === '/customers') {
+      page = <CustomersPage user={auth.user} />
+    } else if (path === '/reorder') {
+      page = <ReorderPage user={auth.user} />
+    } else if (path === '/expiry') {
+      page = <ExpiryPage user={auth.user} />
+    } else if (path === '/suppliers') {
+      page = <SuppliersPage />
     } else {
       page = <ModulePage module={module} />
     }
