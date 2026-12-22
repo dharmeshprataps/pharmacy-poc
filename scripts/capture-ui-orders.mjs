@@ -340,7 +340,6 @@ try {
     allowExpectedConflict = true
     await dispatchButton.click()
     await page.getByText(/RX_REQUIRED/).first().waitFor({ timeout: 15000 })
-    allowExpectedConflict = false
   }
   await scrollToSelector('#order-detail', -70)
   await shot(
@@ -360,6 +359,9 @@ try {
     'The same blocked Rx gate state at 1024×768: the warning banner, quota/ready table and action group reflow without horizontal overflow.',
   )
   await page.setViewportSize({ width: 1366, height: 768 })
+  // The intentional 409 console resource error can arrive a tick after the UI alert
+  // renders; keep suppressing it until both Rx-gate captures are done.
+  allowExpectedConflict = false
 
   /* ── 5. Verified Rx → dispatched delivery (gate open) ── */
   await openOrder(rxVerifiedOrder.orderNo)
