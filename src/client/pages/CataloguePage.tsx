@@ -432,7 +432,7 @@ export default function CataloguePage({ user }: { user: User }) {
         )}
 
         <div className="ops-toolbar">
-          <SearchForm label="Search medicines" value={queryInput} onChange={setQueryInput} onSubmit={() => setQuery(queryInput)} onClear={clearSearch} placeholder="Name, SKU, barcode or alias…" />
+          <SearchForm label="Search medicines" value={queryInput} onChange={setQueryInput} onSubmit={() => setQuery(queryInput)} onClear={clearSearch} placeholder="Name, SKU, barcode or alias…" autoFocus />
           <SelectField
             label="Status"
             name="status"

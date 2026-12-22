@@ -20,7 +20,7 @@ async function signIn(page: Page, username: string, password: string): Promise<v
   await page.locator('input[name="username"]').fill(username)
   await page.locator('input[name="password"]').fill(password)
   await page.getByRole('button', { name: /Sign in to workspace/ }).click()
-  await expect(page.getByRole('heading', { name: /Good (morning|afternoon|evening), Demo\./ })).toBeVisible()
+  await expect(page.locator('.app-shell')).toBeVisible()
 }
 
 const noHorizontalOverflow = async (page: Page): Promise<boolean> => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)

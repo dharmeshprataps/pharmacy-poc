@@ -4,6 +4,7 @@ import { ApiError, api, errorCode, errorMessage, formatBusinessDate, formatDateT
 import { Icon } from '../components/Icons'
 import { Alert, Field, PageHeader, Spinner, StatusPill } from '../components/Ui'
 import { formatPaise, formatVariancePaise, newIdempotencyKey, parseRupeesToPaise } from '../format'
+import { focusFirstInvalid } from '../keyboard'
 import ShiftSummaryView from './closing/ShiftSummaryView'
 import type { CurrentShiftResponse, ShiftListResponse, ShiftSummaryResponse, ShiftView } from './closing/types'
 
@@ -17,6 +18,12 @@ interface Notice {
   tone: 'success' | 'info' | 'warning'
   title: string
   message: string
+}
+
+interface ServerVariance {
+  expectedCashPaise: number
+  countedCashPaise: number
+  variancePaise: number
 }
 
 type StatusFilter = '' | 'open' | 'closed'
@@ -78,10 +85,11 @@ export default function ClosingPage({ user, businessDate, navigate }: ClosingPag
   /* ---------------- closing the shift ---------------- */
   const [countedCash, setCountedCash] = useState('')
   const [varianceReason, setVarianceReason] = useState('')
-  const [closeNotes, setCloseNotes] = useState('')
   const [closeErrors, setCloseErrors] = useState<Record<string, string>>({})
   const [closeFormError, setCloseFormError] = useState('')
   const [closingBusy, setClosingBusy] = useState(false)
+  const [serverVariance, setServerVariance] = useState<ServerVariance | null>(null)
+  const [drawerRefreshedAt, setDrawerRefreshedAt] = useState<string | null>(null)
   const closeKey = useRef<{ sig: string; key: string } | null>(null)
 
   const openShiftId = current?.shift?.id ?? null
@@ -101,6 +109,8 @@ export default function ClosingPage({ user, businessDate, navigate }: ClosingPag
         setSummary(nextSummary)
         setShifts(list.items)
         setShiftTotal(list.total)
+        setServerVariance(null)
+        setDrawerRefreshedAt(new Date().toISOString())
         setLoadState('ready')
       } catch (error) {
         if (error instanceof ApiError && error.status === 403) {
@@ -152,8 +162,9 @@ export default function ClosingPage({ user, businessDate, navigate }: ClosingPag
   }, [selectedId, openShiftId, detailReloadKey])
 
   const countedPaise = useMemo(() => parseRupeesToPaise(countedCash), [countedCash])
-  const expectedForClose = summary?.expectedCashPaise ?? null
-  const variancePreview = countedPaise !== null && expectedForClose !== null ? countedPaise - expectedForClose : null
+  // If the drawer changed after this page loaded, the server's expected amount wins. Keep the counted value.
+  const effectiveExpected = serverVariance?.expectedCashPaise ?? summary?.expectedCashPaise ?? null
+  const variancePreview = countedPaise !== null && effectiveExpected !== null ? countedPaise - effectiveExpected : null
 
   const clearNotice = () => setNotice(null)
 
@@ -167,8 +178,10 @@ export default function ClosingPage({ user, businessDate, navigate }: ClosingPag
     const paise = parseRupeesToPaise(openCash)
     if (paise === null) errors.openingCash = 'Enter the opening cash amount in rupees, for example 2000 or 2000.50.'
     setOpenErrors(errors)
-    if (Object.keys(errors).length > 0) return
-    if (paise === null) return
+    if (Object.keys(errors).length > 0 || paise === null) {
+      window.setTimeout(() => focusFirstInvalid(), 30)
+      return
+    }
     setOpeningBusy(true)
     try {
       const notes = openNotes.trim() || null
@@ -204,7 +217,10 @@ export default function ClosingPage({ user, businessDate, navigate }: ClosingPag
     if (!category) errors.category = 'Enter an expense category, for example Cleaning or Transport.'
     if (paise === null || paise <= 0) errors.amount = 'Enter an expense amount greater than zero, in rupees (for example 100 or 100.50).'
     setExpenseErrors(errors)
-    if (Object.keys(errors).length > 0 || paise === null) return
+    if (Object.keys(errors).length > 0 || paise === null) {
+      window.setTimeout(() => focusFirstInvalid(), 30)
+      return
+    }
     setExpenseBusy(true)
     try {
       const paidTo = expensePaidTo.trim() || null
@@ -227,8 +243,16 @@ export default function ClosingPage({ user, businessDate, navigate }: ClosingPag
       })
       await refresh(true)
     } catch (error) {
+      const code = errorCode(error)
       setExpenseFormError(errorMessage(error))
-      if (error instanceof ApiError && error.code === 'NO_OPEN_SHIFT') await refresh(true)
+      if (code === 'NO_OPEN_SHIFT' || code === 'SHIFT_CLOSED' || code === 'SHIFT_ALREADY_CLOSED') {
+        setNotice({
+          tone: 'info',
+          title: 'The cash drawer was refreshed',
+          message: 'The open shift changed on the server (closed or moved), so this expense could not post to it. Review the refreshed drawer and re-enter the expense only if a shift is still open — your typed values are kept until then.',
+        })
+        await refresh(true)
+      }
     } finally {
       setExpenseBusy(false)
     }
@@ -242,27 +266,30 @@ export default function ClosingPage({ user, businessDate, navigate }: ClosingPag
     const paise = parseRupeesToPaise(countedCash)
     const errors: Record<string, string> = {}
     if (paise === null) errors.countedCash = 'Enter the counted cash amount in rupees, for example 1900 or 1900.50.'
-    const variance = paise === null ? null : paise - summary.expectedCashPaise
+    const expectedNow = serverVariance?.expectedCashPaise ?? summary.expectedCashPaise
+    const variance = paise === null ? null : paise - expectedNow
     const reason = varianceReason.trim()
     if (variance !== null && variance !== 0 && !reason) {
       errors.varianceReason = 'Add a short reason for the variance. The server requires one when counted cash differs from expected cash.'
     }
     setCloseErrors(errors)
-    if (Object.keys(errors).length > 0 || paise === null) return
+    if (Object.keys(errors).length > 0 || paise === null) {
+      window.setTimeout(() => focusFirstInvalid(), 30)
+      return
+    }
     setClosingBusy(true)
     try {
-      const notes = closeNotes.trim() || null
       const varianceReasonValue = variance === 0 ? null : reason
-      const key = idempotencyFor(closeKey, JSON.stringify({ shiftId: openShiftId, countedCashPaise: paise, varianceReason: varianceReasonValue, notes }), 'shift-close')
+      const key = idempotencyFor(closeKey, JSON.stringify({ shiftId: openShiftId, countedCashPaise: paise, varianceReason: varianceReasonValue }), 'shift-close')
       const closed = await api<ShiftSummaryResponse>(`/shifts/${openShiftId}/close`, {
         method: 'POST',
-        body: { countedCashPaise: paise, varianceReason: varianceReasonValue, notes, idempotencyKey: key },
+        body: { countedCashPaise: paise, varianceReason: varianceReasonValue, idempotencyKey: key },
       })
       closeKey.current = null
       setCountedCash('')
       setVarianceReason('')
-      setCloseNotes('')
       setCloseErrors({})
+      setServerVariance(null)
       setSelectedId(openShiftId)
       setDetail(closed)
       setNotice({
@@ -273,11 +300,37 @@ export default function ClosingPage({ user, businessDate, navigate }: ClosingPag
       await refresh(true)
     } catch (error) {
       const code = errorCode(error)
-      if (code === 'VARIANCE_REASON_REQUIRED' && variance !== null) {
-        setCloseErrors({ varianceReason: `Add a short reason for the variance of ${formatVariancePaise(variance)}. The server rejected the close without one.` })
+      const details = error instanceof ApiError && error.details && typeof error.details === 'object' ? (error.details as Record<string, unknown>) : null
+      if (code === 'VARIANCE_REASON_REQUIRED' || code === 'IDEMPOTENCY_CONFLICT') {
+        // The drawer changed after this page loaded: the server's expected/variance wins. The counted
+        // value and the (always-visible) reason field are kept so the user can add a reason and retry.
+        const serverExpected = Number(details?.expectedCashPaise)
+        const serverCounted = Number(details?.countedCashPaise)
+        const serverVariancePaise = Number(details?.variancePaise)
+        if (Number.isFinite(serverExpected) && Number.isFinite(serverCounted) && Number.isFinite(serverVariancePaise)) {
+          setServerVariance({ expectedCashPaise: serverExpected, countedCashPaise: serverCounted, variancePaise: serverVariancePaise })
+          setCloseErrors({
+            varianceReason: `The drawer changed since this page loaded. The server expected ${formatPaise(serverExpected)} against counted ${formatPaise(serverCounted)} (variance ${formatVariancePaise(serverVariancePaise)}). Add a short reason and close again — your counted amount is kept.`,
+          })
+        } else if (variance !== null && variance !== 0) {
+          setCloseErrors({ varianceReason: `Add a short reason for the variance of ${formatVariancePaise(variance)}. The server rejected the close without one.` })
+        }
+        setCloseFormError(errorMessage(error))
+        await refresh(true)
+        window.setTimeout(() => focusFirstInvalid(), 60)
+      } else if (code === 'SHIFT_ALREADY_CLOSED' || code === 'SHIFT_CLOSED' || code === 'NO_OPEN_SHIFT') {
+        setNotice({
+          tone: 'info',
+          title: 'The shift was already closed by another action',
+          message: 'The drawer has been refreshed from the server and the close form is no longer open. The closed shift summary is shown below if it is still in the recent-shifts list.',
+        })
+        closeKey.current = null
+        setServerVariance(null)
+        setSelectedId(openShiftId)
+        await refresh(true)
+      } else {
+        setCloseFormError(errorMessage(error))
       }
-      setCloseFormError(errorMessage(error))
-      if (code === 'SHIFT_ALREADY_CLOSED' || code === 'SHIFT_CLOSED') await refresh(true)
     } finally {
       setClosingBusy(false)
     }
@@ -375,12 +428,108 @@ export default function ClosingPage({ user, businessDate, navigate }: ClosingPag
 
           {current?.shift && summary ? (
             <section className="panel fin-panel" aria-label="Current shift" data-testid="current-shift">
+              {canClose && (
+                <form className="fin-close-bar" onSubmit={submitClose} noValidate aria-label="Close shift" data-testid="close-shift-bar">
+                  <div className="fin-close-head">
+                    <div className="fin-form-head">
+                      <span className="fin-form-icon">
+                        <Icon name="lock" size={18} />
+                      </span>
+                      <div>
+                        <span className="eyebrow">End of shift · guided close</span>
+                        <h3>Count the drawer and close</h3>
+                      </div>
+                    </div>
+                    <div className="fin-close-readout">
+                      <span className="fin-kpi-label">Expected cash now</span>
+                      <strong data-testid="close-expected">{formatPaise(effectiveExpected)}</strong>
+                      <span className="fin-muted fin-small">
+                        {drawerRefreshedAt ? `Refreshed ${formatDateTime(drawerRefreshedAt)}` : 'Live from the server'}
+                        <button type="button" className="text-button fin-close-refresh" onClick={() => void refresh(true)} disabled={closingBusy}>
+                          Refresh amount
+                        </button>
+                      </span>
+                    </div>
+                  </div>
+                  {closeFormError && (
+                    <Alert tone="error" title="Shift was not closed">
+                      {closeFormError}
+                    </Alert>
+                  )}
+                  {serverVariance && (
+                    <Alert tone="warning" title="The drawer changed since this page loaded">
+                      The server expected {formatPaise(serverVariance.expectedCashPaise)} against counted {formatPaise(serverVariance.countedCashPaise)} — variance{' '}
+                      {formatVariancePaise(serverVariance.variancePaise)}. The expected amount and variance preview are updated from the server response; your counted amount is kept. Add a reason and close
+                      again.
+                    </Alert>
+                  )}
+                  <div className="fin-close-grid">
+                    <Field
+                      label="Counted cash (₹)"
+                      name="countedCash"
+                      value={countedCash}
+                      onChange={(value) => {
+                        setCountedCash(value)
+                        setCloseErrors((current) => ({ ...current, countedCash: '' }))
+                        setCloseFormError('')
+                      }}
+                      placeholder={`Expected ${formatPaise(effectiveExpected)}`}
+                      inputMode="decimal"
+                      hint={`Count the physical cash in the drawer. Expected now: ${formatPaise(effectiveExpected)}.`}
+                      error={closeErrors.countedCash}
+                      required
+                      autoFocus
+                    />
+                    <Field
+                      label="Variance reason"
+                      name="varianceReason"
+                      value={varianceReason}
+                      onChange={(value) => {
+                        setVarianceReason(value)
+                        setCloseErrors((current) => ({ ...current, varianceReason: '' }))
+                        setCloseFormError('')
+                      }}
+                      placeholder="e.g. ₹10 short — change given without recording"
+                      hint="Always shown. Required when counted cash differs from the server’s expected amount."
+                      error={closeErrors.varianceReason}
+                    />
+                    <div className={`fin-close-action ${variancePreview !== null && variancePreview !== 0 ? 'fin-close-action-warn' : ''}`}>
+                      <div className="fin-close-variance" aria-live="polite">
+                        <span className="fin-kpi-label">Variance preview</span>
+                        <strong data-testid="variance-preview">{variancePreview === null ? 'Enter counted cash' : formatVariancePaise(variancePreview)}</strong>
+                        <span className="fin-muted fin-small">
+                          {variancePreview === null
+                            ? `Expected ${formatPaise(effectiveExpected)} · counted cash not entered yet`
+                            : variancePreview === 0
+                              ? 'Counted matches the expected drawer.'
+                              : `Counted ${formatPaise(countedPaise)} vs expected ${formatPaise(effectiveExpected)} — a reason is required.`}
+                        </span>
+                      </div>
+                      <button type="submit" className="btn btn-primary" disabled={closingBusy}>
+                        {closingBusy ? (
+                          <>
+                            <Spinner size={16} /> Closing shift…
+                          </>
+                        ) : (
+                          <>
+                            <Icon name="check" size={16} /> Close shift &amp; reconcile
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                  <p className="fin-muted fin-small fin-close-note">
+                    A closed shift is immutable. If the drawer changed after this page loaded, the server’s expected amount wins: the variance preview is refreshed and a reason is required before the close is
+                    accepted. Press <kbd>Enter</kbd> in counted cash to submit; errors move focus to the field that needs attention.
+                  </p>
+                </form>
+              )}
+
               <ShiftSummaryView summary={summary} variant="current" />
 
-              {(canExpense || canClose) && (
-                <div className="fin-forms-grid">
-                  {canExpense && (
-                    <form className="fin-form-card" onSubmit={submitExpense} noValidate aria-label="Record expense">
+              {canExpense && (
+                <div className="fin-forms-grid fin-forms-single">
+                  <form className="fin-form-card" onSubmit={submitExpense} noValidate aria-label="Record expense">
                       <div className="fin-form-head">
                         <span className="fin-form-icon">
                           <Icon name="invoices" size={18} />
@@ -457,97 +606,6 @@ export default function ClosingPage({ user, businessDate, navigate }: ClosingPag
                         </button>
                       </div>
                     </form>
-                  )}
-
-                  {canClose && (
-                    <form className="fin-form-card" onSubmit={submitClose} noValidate aria-label="Close shift">
-                      <div className="fin-form-head">
-                        <span className="fin-form-icon">
-                          <Icon name="lock" size={18} />
-                        </span>
-                        <div>
-                          <span className="eyebrow">End of shift</span>
-                          <h3>Count the drawer and close</h3>
-                          <p className="fin-muted fin-small">Count the physical cash, enter it here and reconcile against the expected amount. A closed shift is immutable.</p>
-                        </div>
-                      </div>
-                      {closeFormError && (
-                        <Alert tone="error" title="Shift was not closed">
-                          {closeFormError}
-                        </Alert>
-                      )}
-                      <div className="form-grid">
-                        <Field
-                          label="Counted cash (₹)"
-                          name="countedCash"
-                          value={countedCash}
-                          onChange={(value) => {
-                            setCountedCash(value)
-                            setCloseErrors((current) => ({ ...current, countedCash: '' }))
-                            setCloseFormError('')
-                          }}
-                          placeholder={`Expected ${formatPaise(summary.expectedCashPaise)}`}
-                          inputMode="decimal"
-                          hint={`Expected in the drawer: ${formatPaise(summary.expectedCashPaise)}.`}
-                          error={closeErrors.countedCash}
-                          required
-                        />
-                        <Field
-                          label="Closing note (optional)"
-                          name="closeNotes"
-                          value={closeNotes}
-                          onChange={setCloseNotes}
-                          placeholder="e.g. Counter closed after evening rush"
-                          maxLength={1000}
-                        />
-                      </div>
-
-                      <div className={`fin-variance-preview ${variancePreview !== null && variancePreview !== 0 ? 'fin-variance-preview-warn' : ''}`} aria-live="polite">
-                        <div>
-                          <span className="fin-kpi-label">Variance preview</span>
-                          <strong data-testid="variance-preview">{variancePreview === null ? 'Enter counted cash to see the variance' : formatVariancePaise(variancePreview)}</strong>
-                        </div>
-                        <span className="fin-muted">
-                          {variancePreview === null
-                            ? `Expected ${formatPaise(summary.expectedCashPaise)}`
-                            : variancePreview === 0
-                              ? 'Counted cash matches the expected drawer.'
-                              : `Counted ${formatPaise(countedPaise)} vs expected ${formatPaise(summary.expectedCashPaise)} — a reason is required.`}
-                        </span>
-                      </div>
-
-                      {variancePreview !== null && variancePreview !== 0 && (
-                        <Field
-                          label="Variance reason"
-                          name="varianceReason"
-                          value={varianceReason}
-                          onChange={(value) => {
-                            setVarianceReason(value)
-                            setCloseErrors((current) => ({ ...current, varianceReason: '' }))
-                            setCloseFormError('')
-                          }}
-                          placeholder="e.g. ₹10 short — change given without recording"
-                          hint="Required because counted cash differs from expected cash."
-                          error={closeErrors.varianceReason}
-                          required
-                        />
-                      )}
-
-                      <div className="form-actions">
-                        <button type="submit" className="btn btn-primary" disabled={closingBusy}>
-                          {closingBusy ? (
-                            <>
-                              <Spinner size={16} /> Closing shift…
-                            </>
-                          ) : (
-                            <>
-                              <Icon name="check" size={16} /> Close shift &amp; reconcile
-                            </>
-                          )}
-                        </button>
-                      </div>
-                    </form>
-                  )}
                 </div>
               )}
 

@@ -197,8 +197,7 @@ export default function InventoryPage({ user }: { user: User }) {
               setQueryInput('')
               setQuery('')
             }}
-            placeholder="Medicine, SKU, batch or rack…"
-          />
+            placeholder="Medicine, SKU, batch or rack…" autoFocus />
           <SelectField
             label="Medicine"
             name="productId"

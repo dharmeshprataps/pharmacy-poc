@@ -85,8 +85,7 @@ export default function SuppliersPage() {
               setQueryInput('')
               setQuery('')
             }}
-            placeholder="Name, code, GSTIN or phone…"
-          />
+            placeholder="Name, code, GSTIN or phone…" autoFocus />
           <SelectField
             label="Status"
             name="supplierStatus"
