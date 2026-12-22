@@ -1,0 +1,284 @@
+{
+  "screens": [
+    {
+      "id": "catalogue-1366",
+      "title": "Catalogue — product master with live stock context",
+      "route": "/catalogue",
+      "viewport": "1366x768",
+      "image": "catalogue-1366.png",
+      "capturedAt": "2026-12-22T18:41:39.675Z",
+      "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
+      "notes": "Seeded demo medicines with real saleable quantities, lot counts, nearest expiry, classification and GST. The unverified-classification notice comes from the catalogue API."
+    },
+    {
+      "id": "catalogue-detail-1366",
+      "title": "Catalogue — medicine record with classification and lot stock",
+      "route": "/catalogue",
+      "viewport": "1366x768",
+      "image": "catalogue-detail-1366.png",
+      "capturedAt": "2026-12-22T18:41:40.095Z",
+      "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
+      "notes": "Product detail opened from the list: classification rule, stock summary and the two real lots (DP500-A, DP500-B)."
+    },
+    {
+      "id": "catalogue-create-1366",
+      "title": "Catalogue — add medicine form (filled, not submitted)",
+      "route": "/catalogue",
+      "viewport": "1366x768",
+      "image": "catalogue-create-1366.png",
+      "capturedAt": "2026-12-22T18:41:40.550Z",
+      "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
+      "notes": "Minimal product-master create form: SKU, name, pack hierarchy, HSN/GST and classification schedule. Synthetic values shown; the capture does not submit it."
+    },
+    {
+      "id": "catalogue-empty-1366",
+      "title": "Catalogue — honest empty search state",
+      "route": "/catalogue",
+      "viewport": "1366x768",
+      "image": "catalogue-empty-1366.png",
+      "capturedAt": "2026-12-22T18:41:41.041Z",
+      "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
+      "notes": "A real empty result from /api/products for a term that matches nothing; no fabricated fallback rows."
+    },
+    {
+      "id": "inventory-1366",
+      "title": "Inventory — ledger totals, state filter and lot balances",
+      "route": "/inventory",
+      "viewport": "1366x768",
+      "image": "inventory-1366.png",
+      "capturedAt": "2026-12-22T18:41:41.996Z",
+      "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
+      "notes": "Summary cards from /api/inventory/summary and lot rows from /api/inventory/lots with state chips, expiry countdown against the business date, rack and value."
+    },
+    {
+      "id": "customers-1366",
+      "title": "Customers — customer book with credit context",
+      "route": "/customers",
+      "viewport": "1366x768",
+      "image": "customers-1366.png",
+      "capturedAt": "2026-12-22T18:41:42.893Z",
+      "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
+      "notes": "Seeded demo customers plus the synthetic capture customer created through /api/customers. Credit limit and outstanding come from the customer ledger."
+    },
+    {
+      "id": "customers-add-1366",
+      "title": "Customers — add customer form (filled, not submitted)",
+      "route": "/customers",
+      "viewport": "1366x768",
+      "image": "customers-add-1366.png",
+      "capturedAt": "2026-12-22T18:41:43.289Z",
+      "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
+      "notes": "Customer add form with inline validation and duplicate-phone protection on the server. Synthetic values shown; not submitted."
+    },
+    {
+      "id": "customer-requests-1366",
+      "title": "Customers — request queue linked to the shortage book",
+      "route": "/customers",
+      "viewport": "1366x768",
+      "image": "customer-requests-1366.png",
+      "capturedAt": "2026-12-22T18:41:43.707Z",
+      "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
+      "notes": "The synthetic request created through /api/customer-requests (status waiting, 10 tablets of Demo Para 500) also opened a linked shortage in the same transaction."
+    },
+    {
+      "id": "customer-request-add-1366",
+      "title": "Customers — record request form (filled, not submitted)",
+      "route": "/customers",
+      "viewport": "1366x768",
+      "image": "customer-request-add-1366.png",
+      "capturedAt": "2026-12-22T18:41:44.114Z",
+      "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
+      "notes": "Request form: optional saved customer, medicine picker from the catalogue API, base-unit quantity, notes and the “add to shortage book” toggle. Not submitted."
+    },
+    {
+      "id": "reorder-shortages-1366",
+      "title": "Reorder — shortage book grouped by medicine with source entries",
+      "route": "/reorder",
+      "viewport": "1366x768",
+      "image": "reorder-shortages-1366.png",
+      "capturedAt": "2026-12-22T18:41:45.019Z",
+      "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
+      "notes": "Synthetic capture data: one shortage created by the customer request (10 tablets Demo Para 500, linked to the waiting request) and one manual shortage (3 tablets Demo Azith 500)."
+    },
+    {
+      "id": "reorder-proposals-1366",
+      "title": "Reorder — transparent replenishment proposals",
+      "route": "/reorder",
+      "viewport": "1366x768",
+      "image": "reorder-proposals-1366.png",
+      "capturedAt": "2026-12-22T18:41:45.436Z",
+      "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
+      "notes": "Proposals calculated from the last 30 days of demand, saleable stock, inbound orders, lead time, safety stock and policy target. Open shortages are shown separately as a demand signal."
+    },
+    {
+      "id": "reorder-purchase-orders-1366",
+      "title": "Reorder — purchase order list (read-only)",
+      "route": "/reorder",
+      "viewport": "1366x768",
+      "image": "reorder-purchase-orders-1366.png",
+      "capturedAt": "2026-12-22T18:41:45.835Z",
+      "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
+      "notes": "Read-only in this slice. The synthetic draft order was created through the real /api/purchase-orders endpoint by the capture script; no purchase-order create UI is claimed."
+    },
+    {
+      "id": "reorder-purchase-order-detail-1366",
+      "title": "Reorder — purchase order detail with lines and totals (read-only)",
+      "route": "/reorder",
+      "viewport": "1366x768",
+      "image": "reorder-purchase-order-detail-1366.png",
+      "capturedAt": "2026-12-22T18:41:46.254Z",
+      "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
+      "notes": "Order ORDER-0001: Demo Distributors, 24 bottles of Demo Cough Syrup at ₹6.50, expected value ₹156.00, status draft."
+    },
+    {
+      "id": "expiry-queue-1366",
+      "title": "Expiry — 90-day action queue with buckets, return deadlines and values",
+      "route": "/expiry",
+      "viewport": "1366x768",
+      "image": "expiry-queue-1366.png",
+      "capturedAt": "2026-12-22T18:41:47.119Z",
+      "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
+      "notes": "Two lots in the default 90-day window: the 30-day lot past its supplier return deadline, and the 68-day Demo Para 500 lot still inside the 45-day return window. Days are counted from the store business date 22 Dec 2026."
+    },
+    {
+      "id": "expiry-queue-rows-1366",
+      "title": "Expiry — action queue rows with return deadlines and recoverable value",
+      "route": "/expiry",
+      "viewport": "1366x768",
+      "image": "expiry-queue-rows-1366.png",
+      "capturedAt": "2026-12-22T18:41:47.459Z",
+      "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
+      "notes": "The same 90-day queue scrolled to the action table: the 30-day lot is past its return deadline (no recoverable value) and Demo Para 500 is inside its supplier return window (₹2.16 recoverable)."
+    },
+    {
+      "id": "expiry-returns-1366",
+      "title": "Expiry — supplier returns & claims read-only empty state",
+      "route": "/expiry",
+      "viewport": "1366x768",
+      "image": "expiry-returns-1366.png",
+      "capturedAt": "2026-12-22T18:41:47.845Z",
+      "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
+      "notes": "Honest empty state: the seeded lots are opening stock with no posted source purchase, and supplier returns require one. Return/claim creation is outside this read-only slice."
+    },
+    {
+      "id": "suppliers-1366",
+      "title": "Suppliers — supplier master with terms and return-window verification",
+      "route": "/suppliers",
+      "viewport": "1366x768",
+      "image": "suppliers-1366.png",
+      "capturedAt": "2026-12-22T18:41:48.740Z",
+      "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
+      "notes": "Read-only supplier list from /api/suppliers: licence details, payment terms, lead time, return window and verified/unverified return terms."
+    },
+    {
+      "id": "cashier-catalogue-1366",
+      "title": "Catalogue — cashier read-only view",
+      "route": "/catalogue",
+      "viewport": "1366x768",
+      "image": "cashier-catalogue-1366.png",
+      "capturedAt": "2026-12-22T18:41:50.354Z",
+      "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
+      "notes": "Cashier has catalog.read but not catalog.manage: the add-medicine action is absent and an explicit read-only note is shown."
+    },
+    {
+      "id": "cashier-reorder-1366",
+      "title": "Reorder — cashier sees the shortage book only",
+      "route": "/reorder",
+      "viewport": "1366x768",
+      "image": "cashier-reorder-1366.png",
+      "capturedAt": "2026-12-22T18:41:51.236Z",
+      "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
+      "notes": "Cashier holds shortage.manage only: the shortage book and add-shortage action are available, while reorder proposals and purchase orders are hidden with an honest explanation."
+    },
+    {
+      "id": "catalogue-error-1366",
+      "title": "Catalogue — honest API error with retry",
+      "route": "/catalogue",
+      "viewport": "1366x768",
+      "image": "catalogue-error-1366.png",
+      "capturedAt": "2026-12-22T18:41:52.865Z",
+      "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
+      "notes": "The catalogue request was failed once by the capture harness (HTTP 500 with a real error envelope): the screen shows the server message and a Try again action, and renders no stale or fake rows. Automated E2E covers the successful retry."
+    },
+    {
+      "id": "catalogue-1024",
+      "title": "Catalogue at 1024×768",
+      "route": "/catalogue",
+      "viewport": "1024x768",
+      "image": "catalogue-1024.png",
+      "capturedAt": "2026-12-22T18:41:54.570Z",
+      "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
+      "notes": "1024×768 layout check: header, toolbar, stat/table regions stay within the viewport; the table scrolls inside its own wrapper."
+    },
+    {
+      "id": "inventory-1024",
+      "title": "Inventory at 1024×768",
+      "route": "/inventory",
+      "viewport": "1024x768",
+      "image": "inventory-1024.png",
+      "capturedAt": "2026-12-22T18:41:55.454Z",
+      "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
+      "notes": "1024×768 layout check: summary cards wrap to two columns; filters and lot table remain usable."
+    },
+    {
+      "id": "customers-1024",
+      "title": "Customers at 1024×768",
+      "route": "/customers",
+      "viewport": "1024x768",
+      "image": "customers-1024.png",
+      "capturedAt": "2026-12-22T18:41:56.367Z",
+      "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
+      "notes": "1024×768 layout check."
+    },
+    {
+      "id": "customer-requests-1024",
+      "title": "Customers — request queue at 1024×768",
+      "route": "/customers",
+      "viewport": "1024x768",
+      "image": "customer-requests-1024.png",
+      "capturedAt": "2026-12-22T18:41:56.746Z",
+      "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
+      "notes": "1024×768 layout check: tabs, search and request table."
+    },
+    {
+      "id": "reorder-shortages-1024",
+      "title": "Reorder — shortage book at 1024×768",
+      "route": "/reorder",
+      "viewport": "1024x768",
+      "image": "reorder-shortages-1024.png",
+      "capturedAt": "2026-12-22T18:41:57.625Z",
+      "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
+      "notes": "1024×768 layout check: tabs, summary strip and both shortage tables."
+    },
+    {
+      "id": "reorder-proposals-1024",
+      "title": "Reorder — proposals at 1024×768",
+      "route": "/reorder",
+      "viewport": "1024x768",
+      "image": "reorder-proposals-1024.png",
+      "capturedAt": "2026-12-22T18:41:58.020Z",
+      "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
+      "notes": "1024×768 layout check: the wide proposal table scrolls inside its wrapper without page overflow."
+    },
+    {
+      "id": "expiry-queue-1024",
+      "title": "Expiry — action queue at 1024×768",
+      "route": "/expiry",
+      "viewport": "1024x768",
+      "image": "expiry-queue-1024.png",
+      "capturedAt": "2026-12-22T18:41:58.893Z",
+      "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
+      "notes": "1024×768 layout check: window chips, summary cards and bucket strip."
+    },
+    {
+      "id": "suppliers-1024",
+      "title": "Suppliers at 1024×768",
+      "route": "/suppliers",
+      "viewport": "1024x768",
+      "image": "suppliers-1024.png",
+      "capturedAt": "2026-12-22T18:41:59.767Z",
+      "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
+      "notes": "1024×768 layout check."
+    }
+  ]
+}
