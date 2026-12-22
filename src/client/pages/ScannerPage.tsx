@@ -3,6 +3,7 @@ import { ApiError, api, errorCode, errorMessage, formatBusinessDate, formatDateT
 import { Icon } from '../components/Icons'
 import { Alert, Field, PageHeader, Spinner, StatusPill } from '../components/Ui'
 import { canAccess } from '../routes'
+import OcrReviewWorkspace from './OcrReviewWorkspace'
 import {
   channelLabel,
   countdownLabel,
@@ -17,7 +18,7 @@ import {
   type EvidenceValue,
 } from './supply-helpers'
 
-interface ScanIssue {
+export interface ScanIssue {
   code: string
   message: string
   rowNo?: number
@@ -25,14 +26,14 @@ interface ScanIssue {
   scope?: string
 }
 
-interface ParsedRowSource {
+export interface ParsedRowSource {
   pageIndex: number
   yCenter: number
   tolerance: number
   blocks: Array<{ text: string; bbox: { x: number; y: number; w: number; h: number }; confidence?: number; column: string | null }>
 }
 
-interface ParsedOcrRow {
+export interface ParsedOcrRow {
   rowNo: number
   productText: string
   supplierCode: string | null
@@ -51,7 +52,7 @@ interface ParsedOcrRow {
   source?: ParsedRowSource
 }
 
-interface ParsedOcrScan {
+export interface ParsedOcrScan {
   layoutId: string
   supplierName: string | null
   invoiceNo: string | null
@@ -62,7 +63,7 @@ interface ParsedOcrScan {
   pageCount: number
 }
 
-interface ScanSummary {
+export interface ScanSummary {
   id: string
   scanId: string
   status: 'received' | 'parsed' | 'draft_created' | 'rejected'
@@ -135,7 +136,7 @@ interface PairingChallenge {
   ttlSeconds: number
 }
 
-interface SupplierLite {
+export interface SupplierLite {
   id: string
   code: string
   name: string
@@ -146,7 +147,7 @@ interface SupplierListResponse {
   items: SupplierLite[]
 }
 
-interface MappingRow {
+export interface MappingRow {
   rowNo: number
   productText: string
   outcome: string
@@ -164,7 +165,7 @@ interface CreatedPurchaseLite {
   }
 }
 
-interface CreateDraftResult {
+export interface CreateDraftResult {
   scan: ScanSummary
   purchase: CreatedPurchaseLite
   mapping: { rows: MappingRow[]; issues: ScanIssue[] }
@@ -190,7 +191,7 @@ function numericOrDash(value: number | null | undefined): string {
   return String(value)
 }
 
-export default function ScannerPage({ user, navigate }: ScannerPageProps) {
+export default function ScannerPage({ user, navigate, businessDate }: ScannerPageProps) {
   const canManageDevices = canAccess(user.permissions, ['device.manage'])
   const canManagePurchases = canAccess(user.permissions, ['purchase.manage'])
   const canReadPurchases = canAccess(user.permissions, ['purchase.read'])
@@ -225,6 +226,8 @@ export default function ScannerPage({ user, navigate }: ScannerPageProps) {
   const [drafting, setDrafting] = useState(false)
   const [draftResult, setDraftResult] = useState<CreateDraftResult | null>(null)
   const [draftNotice, setDraftNotice] = useState('')
+  // Editable OCR review workspace (owner/stock clerk): keeps the success/mapping state after the scan flips to draft_created.
+  const [reviewCompleted, setReviewCompleted] = useState<CreateDraftResult | null>(null)
 
   // ---- devices & pairing --------------------------------------------------
   const [devices, setDevices] = useState<Device[]>([])
@@ -298,6 +301,7 @@ export default function ScannerPage({ user, navigate }: ScannerPageProps) {
           setDraftResult(null)
           setDraftError(null)
           setDraftNotice('')
+          setReviewCompleted(null)
         }
       })
       .catch((err) => {
@@ -387,6 +391,7 @@ export default function ScannerPage({ user, navigate }: ScannerPageProps) {
     setDraftResult(null)
     setDraftNotice('')
     setDraftError(null)
+    setReviewCompleted(null)
     window.scrollTo({ top: 0, behavior: 'auto' })
   }
 
@@ -396,12 +401,19 @@ export default function ScannerPage({ user, navigate }: ScannerPageProps) {
     setDraftResult(null)
     setDraftNotice('')
     setDraftError(null)
+    setReviewCompleted(null)
     setScansTick((tick) => tick + 1)
   }
 
   const openPurchase = (purchaseId: string) => {
     sessionStorage.setItem('pharmacy:focus-purchase', purchaseId)
     navigate('/receiving')
+  }
+
+  const onDraftCreatedFromReview = (result: CreateDraftResult) => {
+    setReviewCompleted(result)
+    setScanDetail((current) => (current ? { ...current, scan: { ...result.scan, payloadMeta: current.scan.payloadMeta } } : current))
+    setScansTick((tick) => tick + 1)
   }
 
   const generatePairing = async () => {
@@ -823,7 +835,7 @@ export default function ScannerPage({ user, navigate }: ScannerPageProps) {
           )}
         </section>
 
-        {scan.status === 'draft_created' && !draftNotice && (
+        {scan.status === 'draft_created' && !draftNotice && !reviewCompleted && (
           <Alert tone="success" title="A purchase draft was already created from this scan">
             A scan can create at most one draft.{' '}
             {canReadPurchases
@@ -844,6 +856,17 @@ export default function ScannerPage({ user, navigate }: ScannerPageProps) {
           </Alert>
         )}
 
+        {canManagePurchases && (scan.status === 'parsed' || reviewCompleted) ? (
+          <OcrReviewWorkspace
+            scan={scan}
+            parsed={parsed}
+            businessDate={businessDate}
+            createdResult={reviewCompleted}
+            onDraftCreated={onDraftCreatedFromReview}
+            onOpenPurchase={openPurchase}
+          />
+        ) : (
+          <>
         <section className="panel" aria-label="Parsed OCR rows">
           <div className="panel-heading">
             <div>
@@ -971,6 +994,8 @@ export default function ScannerPage({ user, navigate }: ScannerPageProps) {
 
         {renderDraftCreation()}
         {renderAttachmentPanel()}
+          </>
+        )}
       </>
     )
   }
