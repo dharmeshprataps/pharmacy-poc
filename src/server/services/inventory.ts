@@ -664,6 +664,9 @@ export function createRecall(
       after: { recall: { productId: product.id, batchNo, reason, source, notes }, movedLots, totalMovedBase: movedLots.reduce((a, b) => a + b.qtyBase, 0) },
       now,
     })
+    // A new recall immediately expires active holds on this batch and moves the held
+    // units to `recalled` (never saleable); customer-request readiness is reconciled.
+    expireStaleReservations(ctx, { now, reason: 'Lot batch recalled' })
     const remaining = (
       ctx.db
         .prepare(
@@ -1660,7 +1663,8 @@ export function expireStaleReservations(
     const bd = businessDate(ctx)
     const candidates = db
       .prepare(
-        `SELECT r.*, l.expiry_date AS lot_expiry, l.batch_no AS lot_batch, l.rack AS lot_rack, p.default_rack AS product_rack
+        `SELECT r.*, l.expiry_date AS lot_expiry, l.batch_no AS lot_batch, l.rack AS lot_rack, p.default_rack AS product_rack,
+           EXISTS (SELECT 1 FROM recalls rc WHERE rc.store_id = r.store_id AND rc.product_id = r.product_id AND rc.batch_no = l.batch_no AND rc.status = 'active') AS recall_active
          FROM reservations r
          JOIN lots l ON l.id = r.lot_id
          JOIN products p ON p.id = r.product_id AND p.store_id = r.store_id
@@ -1671,14 +1675,16 @@ export function expireStaleReservations(
          )
          ORDER BY r.created_at ASC, r.rowid ASC`,
       )
-      .all(storeId, nowStr, bd) as unknown as Array<ReservationRow & { lot_expiry: string; lot_batch: string; lot_rack: string | null; product_rack: string | null }>
+      .all(storeId, nowStr, bd) as unknown as Array<ReservationRow & { lot_expiry: string; lot_batch: string; lot_rack: string | null; product_rack: string | null; recall_active: number }>
     const result: ReservationSweepResult = { sweptAt: nowStr, expiredIds: [], expired: [], releasedQtyBase: 0, customerRequestsUpdated: [] }
     if (candidates.length === 0) return result
     const touchedRequests = new Map<string, string[]>()
     for (const row of candidates) {
       const reservedBalance = stockStateBalance(db, row.lot_id, 'reserved')
       const releaseQty = Math.max(0, Math.min(Number(row.qty_base), reservedBalance))
-      const sweepReason = row.expires_at && row.expires_at <= nowStr ? 'expires_at_elapsed' : row.lot_expiry < bd ? 'lot_expired' : 'lot_recalled'
+      // A recalled batch takes precedence over elapsed/lot-expired triggers: any
+      // released hold on that batch must stay out of saleable stock as `recalled`.
+      const sweepReason = row.recall_active ? 'lot_recalled' : row.expires_at && row.expires_at <= nowStr ? 'expires_at_elapsed' : 'lot_expired'
       // Reserved units of a recalled batch must stay out of saleable stock. Only
       // elapsed or lot-expired holds are released back to saleable; a hold removed
       // because its batch was recalled moves to `recalled` (same as createRecall).
@@ -1778,6 +1784,8 @@ export interface ResolveSaleReservationsInput {
   customerRequestId?: string | null
   reservationIds?: string[]
   productIds: string[]
+  /** Products whose sale item explicitly selected lots; auto-holds must not disturb them. */
+  explicitLotProductIds?: string[]
 }
 
 /**
@@ -1807,6 +1815,7 @@ export function resolveSaleReservations(
   expireStaleReservations(ctx, { now })
   const productIds = [...new Set(input.productIds)]
   const productSet = new Set(productIds)
+  const explicitLotProducts = new Set(input.explicitLotProductIds ?? [])
   const explicitIds = [...new Set(input.reservationIds ?? [])]
   if (productIds.length === 0) return { linkedRequest: null, candidates: [] }
 
@@ -1833,7 +1842,8 @@ export function resolveSaleReservations(
     const rows = db
       .prepare("SELECT id, customer_id, product_id, qty_base, status FROM customer_requests WHERE store_id = ? AND customer_id = ? AND status IN ('ready','partially_ready') ORDER BY created_at ASC, rowid ASC")
       .all(storeId, input.customerId) as Array<{ id: string; customer_id: string | null; product_id: string; qty_base: number; status: string }>
-    const matches = rows.filter((r) => productSet.has(r.product_id))
+    // Explicit-lot sale items are allocated by the caller's chosen lots; do not auto-link or auto-consume a hold for them.
+    const matches = rows.filter((r) => productSet.has(r.product_id) && !explicitLotProducts.has(r.product_id))
     // Exactly one open ready request for this customer + product => unambiguous auto-link.
     if (matches.length === 1) {
       const r = matches[0]
@@ -1893,7 +1903,17 @@ export function resolveSaleReservations(
     const rows = db
       .prepare("SELECT * FROM reservations WHERE store_id = ? AND source_type = 'customer' AND source_id = ? AND status = 'active' AND (expires_at IS NULL OR expires_at > ?) ORDER BY created_at ASC, rowid ASC")
       .all(storeId, input.customerId, nowStr) as unknown as ReservationRow[]
-    for (const row of rows) if (productSet.has(row.product_id)) addReservation(row)
+    for (const row of rows) if (productSet.has(row.product_id) && !explicitLotProducts.has(row.product_id)) addReservation(row)
+  }
+
+  // Explicit customer-request/reservation holds plus explicit item lots for the same product are
+  // ambiguous: the explicit lot allocation would over-subscribe the reserved units. Reject clearly.
+  const explicitOverlap = candidates.filter((c) => explicitLotProducts.has(c.reservation.product_id))
+  if (explicitOverlap.length > 0) {
+    throw conflict('RESERVATION_EXPLICIT_LOT_CONFLICT', 'Explicit lot selection cannot be combined with a linked customer request or reservation for the same product; remove the explicit lots or unlink the reservation', {
+      productIds: [...new Set(explicitOverlap.map((c) => c.reservation.product_id))],
+      reservationIds: explicitOverlap.map((c) => c.reservation.id),
+    })
   }
 
   candidates.sort(

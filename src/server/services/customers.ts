@@ -1367,6 +1367,15 @@ export function updateCustomerRequest(ctx: ServiceContext, id: string, input: Up
     if (expiresAtIso <= nowDate.toISOString()) {
       throw badRequest('INVALID_EXPIRY', 'expiresAt must be in the future so the hold is not immediately stale', { expiresAt: expiresAtIso, now: nowDate.toISOString() })
     }
+  } else if (input.expiresAt === undefined) {
+    // Re-reserving a ready request (e.g. quantity edit or status touch) must not
+    // silently drop an existing hold deadline. Only an explicit expiresAt value
+    // (including null) changes the deadline.
+    const existingExpiries = activeReservationsForRequest(db, storeId, id)
+      .map((r) => r.expires_at)
+      .filter((value): value is string => Boolean(value))
+      .sort()
+    if (existingExpiries.length > 0) expiresAtIso = existingExpiries[0]
   }
   const wantsReady = input.status === 'partially_ready' || input.status === 'ready' || explicitReady || expiringHolds
   const wantsWaiting = input.status === 'waiting'
@@ -1385,8 +1394,10 @@ export function updateCustomerRequest(ctx: ServiceContext, id: string, input: Up
     nextStatus = 'waiting'
   } else if (wantsReady) {
     let desired: number
+    const expiryOnlyUpdate = input.expiresAt !== undefined && input.readyQtyBase === undefined && input.status === undefined && oldReserved > 0
     if (input.readyQtyBase !== undefined) desired = input.readyQtyBase
     else if (input.status === 'ready') desired = requestedQty
+    else if (expiryOnlyUpdate) desired = oldReserved
     else {
       const available = availableSaleableBase(db, storeId, row.product_id, businessDate(ctx))
       // Current reservation units are released and re-reserved, so both newly available stock and

@@ -662,6 +662,7 @@ function prepareSale(
     customerRequestId: input.customerRequestId,
     reservationIds: input.reservationIds,
     productIds: input.items.map((item) => item.productId),
+    explicitLotProductIds: input.items.filter((item) => item.lots && item.lots.length > 0).map((item) => item.productId),
   })
   const reservationPools = new Map<string, Array<{ reservationId: string; lot: LotRow; remainingBase: number }>>()
   for (const candidate of reservationPlan.candidates) {

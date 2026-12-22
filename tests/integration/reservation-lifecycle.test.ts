@@ -208,16 +208,14 @@ describe('CRM-02 reservation expiry sweep', () => {
     expect(stateQty(h.db, lotId, 'reserved')).toBe(10)
     const recalled = await request(h.app).post('/api/inventory/recalls').set(authHeaders(s.owner)).send({ productId: para.productId, batchNo, reason: 'Synthetic safety recall (reservation sweep)' })
     expect(recalled.status, JSON.stringify(recalled.body)).toBe(200)
-    expect(stateQty(h.db, lotId, 'saleable')).toBe(0)
-    expect(stateQty(h.db, lotId, 'recalled')).toBe(110)
-    expect(stateQty(h.db, lotId, 'reserved')).toBe(10)
-    const sweep = await request(h.app).post('/api/reservations/expire').set(authHeaders(s.owner)).send({ reason: 'Recall sweep' })
-    expect(sweep.status).toBe(200)
-    expect(sweep.body.expiredIds).toContain(held.body.reservation.id)
-    // The held 10 units join the recall, not saleable stock.
+    // createRecall now sweeps the batch's active holds immediately: the held 10 units join the
+    // recall (recalled 120), never saleable stock; the hold is expired and reconciled.
     expect(stateQty(h.db, lotId, 'saleable')).toBe(0)
     expect(stateQty(h.db, lotId, 'recalled')).toBe(120)
     expect(stateQty(h.db, lotId, 'reserved')).toBe(0)
+    const swept = await request(h.app).post('/api/reservations/expire').set(authHeaders(s.owner)).send({ reason: 'Recall sweep' })
+    expect(swept.status).toBe(200)
+    expect(swept.body.expiredIds).toEqual([])
     const expired = reservationRow(h, held.body.reservation.id)
     expect(expired.status).toBe('expired')
     const audits = auditRows(h, 'inventory.reservation.expired', held.body.reservation.id)
@@ -226,6 +224,84 @@ describe('CRM-02 reservation expiry sweep', () => {
     // A second explicit sweep is idempotent.
     const again = await request(h.app).post('/api/reservations/expire').set(authHeaders(s.owner)).send({})
     expect(again.body.expiredIds).toEqual([])
+  })
+
+  it('prefers an active recall over elapsed expiry when both triggers apply to a hold', async () => {
+    const h = harness()
+    const s = await sessions(h, ['owner'])
+    const para = para80(h.db)
+    const lotId = para.lotIds[0]
+    const batchNo = (h.db.prepare('SELECT batch_no FROM lots WHERE id = ?').get(lotId) as { batch_no: string }).batch_no
+    const held = await request(h.app).post('/api/reservations').set(authHeaders(s.owner)).send({ lotId, qtyBase: 10, sourceType: 'manual', sourceId: 'recall-precedence', expiresAt: '2026-12-22T10:00:00.000Z' })
+    expect(held.status, JSON.stringify(held.body)).toBe(200)
+    // Advance past the hold's deadline, then recall the batch. Both triggers now apply.
+    h.setNow(new Date('2026-12-22T11:00:00.000Z'))
+    const recalled = await request(h.app).post('/api/inventory/recalls').set(authHeaders(s.owner)).send({ productId: para.productId, batchNo, reason: 'Recall precedence synthetic' })
+    expect(recalled.status, JSON.stringify(recalled.body)).toBe(200)
+    expect(reservationRow(h, held.body.reservation.id).status).toBe('expired')
+    // Recall takes precedence: reserved units go to recalled, not saleable.
+    expect(stateQty(h.db, lotId, 'saleable')).toBe(0)
+    expect(stateQty(h.db, lotId, 'recalled')).toBe(120)
+    expect(stateQty(h.db, lotId, 'reserved')).toBe(0)
+    const audits = auditRows(h, 'inventory.reservation.expired', held.body.reservation.id)
+    expect(audits).toHaveLength(1)
+    expect(JSON.parse(audits[0].after_json)).toMatchObject({ sweepReason: 'lot_recalled', releasedQtyBase: 10 })
+  })
+
+  it('preserves an existing hold deadline when re-reserving without expiresAt, and expiry-only edits keep the same quantity', async () => {
+    const h = harness()
+    const s = await sessions(h, ['owner', 'cashier'])
+    const para = para80(h.db)
+    const customer = createCustomer(h.db, { name: 'Synthetic Expiry Preserve Customer' })
+    const ready = await createReadyRequest(h, s.cashier, { customerId: customer, productId: para.productId, qtyBase: 8, expiresAt: '2026-12-22T12:00:00.000Z' })
+    // Reduce the hold without expiresAt: the deadline (and the 5-unit quantity) must survive.
+    const partial = await request(h.app).patch(`/api/customer-requests/${ready.request.id}`).set(authHeaders(s.cashier)).send({ readyQtyBase: 5 })
+    expect(partial.status, JSON.stringify(partial.body)).toBe(200)
+    let active = requestReservationRows(h, ready.request.id).filter((r) => r.status === 'active')
+    expect(active).toHaveLength(1)
+    expect(active[0]).toMatchObject({ qty_base: 5, expires_at: '2026-12-22T12:00:00.000Z' })
+    // An expiry-only PATCH must not grow the hold back to the requested quantity (8).
+    const moved = await request(h.app).patch(`/api/customer-requests/${ready.request.id}`).set(authHeaders(s.cashier)).send({ expiresAt: '2026-12-22T13:00:00.000Z' })
+    expect(moved.status, JSON.stringify(moved.body)).toBe(200)
+    active = requestReservationRows(h, ready.request.id).filter((r) => r.status === 'active')
+    expect(active).toHaveLength(1)
+    expect(active[0]).toMatchObject({ qty_base: 5, expires_at: '2026-12-22T13:00:00.000Z' })
+    // Explicit null still clears the deadline (only an explicit value changes it).
+    const cleared = await request(h.app).patch(`/api/customer-requests/${ready.request.id}`).set(authHeaders(s.cashier)).send({ expiresAt: null })
+    expect(cleared.status, JSON.stringify(cleared.body)).toBe(200)
+    active = requestReservationRows(h, ready.request.id).filter((r) => r.status === 'active')
+    expect(active).toHaveLength(1)
+    expect(active[0]).toMatchObject({ qty_base: 5, expires_at: null })
+  })
+
+  it('does not auto-link or consume holds when the sale item explicitly selects lots; explicit links plus explicit lots are rejected clearly', async () => {
+    const h = harness()
+    const s = await sessions(h, ['owner', 'cashier'])
+    const para = para80(h.db)
+    const lotId = para.lotIds[0]
+    const customer = createCustomer(h.db, { name: 'Synthetic Explicit Lots Customer' })
+    const ready = await createReadyRequest(h, s.cashier, { customerId: customer, productId: para.productId, qtyBase: 2, expiresAt: '2026-12-22T12:30:00.000Z' })
+    const explicitItem = { productId: para.productId, unitCode: 'tablet', qtyUnits: 5, lots: [{ lotId, qtyBase: 5 }] }
+    // Auto-link must skip a product whose item explicitly selected lots: the sale bills saleable stock,
+    // the ready request/hold stay untouched (no ALLOCATION_MISMATCH).
+    const skip = await request(h.app).post('/api/sales').set(authHeaders(s.cashier)).send({
+      idempotencyKey: 'crm02-explicit-lots-skip', customerId: customer, items: [explicitItem], tenders: [{ mode: 'cash', amountPaise: 4000, tenderedPaise: 4000 }],
+    })
+    expect(skip.status, JSON.stringify(skip.body)).toBe(200)
+    expect(saleMoveRows(h, skip.body.sale.id)).toEqual([{ state: 'saleable', qty_delta: -5 }])
+    expect(reservationRow(h, ready.reservationIds[0])).toMatchObject({ status: 'active', qty_base: 2 })
+    expect(requestRow(h, ready.request.id).status).toBe('ready')
+    // Explicit link + explicit lots for the same product is ambiguous: reject with a clear 409, no writes.
+    const before = totalMovementCount(h)
+    const conflictRes = await request(h.app).post('/api/sales').set(authHeaders(s.cashier)).send({
+      idempotencyKey: 'crm02-explicit-lots-conflict', customerId: customer, customerRequestId: ready.request.id, items: [explicitItem],
+      tenders: [{ mode: 'cash', amountPaise: 4000, tenderedPaise: 4000 }],
+    })
+    expect(conflictRes.status).toBe(409)
+    expect(conflictRes.body.error.code).toBe('RESERVATION_EXPLICIT_LOT_CONFLICT')
+    expect(totalMovementCount(h)).toBe(before)
+    expect(reservationRow(h, ready.reservationIds[0])).toMatchObject({ status: 'active', qty_base: 2 })
+    expect(requestRow(h, ready.request.id).status).toBe('ready')
   })
 
   it('releases an elapsed-valid hold back to saleable when its lot has expired by the business date', async () => {
