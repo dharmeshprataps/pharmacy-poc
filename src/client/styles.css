@@ -11546,3 +11546,22 @@ kbd {
   .mig-mapping-row { grid-template-columns: 1fr; }
   .mig-new-btn { margin-left: 0; }
 }
+
+/* ON-03 compact reconciliation table at the 1024×768 low-resolution baseline:
+   hide the long per-control basis notes and tighten columns so Expected, Actual,
+   Difference, Status and the explicit resolution stay in view without scrolling. */
+@media (max-width: 1100px) {
+  .mig-recon-table .mig-basis { display: none; }
+  .mig-recon-table th, .mig-recon-table td { padding-left: 8px; padding-right: 8px; }
+  .mig-recon-table td:nth-child(2), .mig-recon-table td:nth-child(3), .mig-recon-table td:nth-child(4) { white-space: normal; }
+  .mig-expected-input { width: 72px; }
+  .mig-expected-wrap { padding: 0 4px; }
+  .mig-resolution-input { min-width: 130px; }
+  .mig-recon-table { table-layout: fixed; width: 100%; }
+  .mig-recon-table th:nth-child(1), .mig-recon-table td:nth-child(1) { width: 21%; }
+  .mig-recon-table th:nth-child(2), .mig-recon-table td:nth-child(2) { width: 15%; }
+  .mig-recon-table th:nth-child(3), .mig-recon-table td:nth-child(3) { width: 14%; }
+  .mig-recon-table th:nth-child(4), .mig-recon-table td:nth-child(4) { width: 12%; }
+  .mig-recon-table th:nth-child(5), .mig-recon-table td:nth-child(5) { width: 13%; }
+  .mig-recon-table th:nth-child(6), .mig-recon-table td:nth-child(6) { width: 25%; }
+}

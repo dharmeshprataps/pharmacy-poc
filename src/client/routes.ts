@@ -291,7 +291,7 @@ export function canAccess(permissions: string[], required?: string[]): boolean {
 export function visibleNav(permissions: string[]): NavSection[] {
   const sections: Array<{ label: string; paths: string[] }> = [
     { label: 'Workspace', paths: ['/', '/billing', '/invoices'] },
-    { label: 'Stock', paths: ['/catalogue', '/inventory', '/receiving', '/imports', '/scanner'] },
+    { label: 'Stock', paths: ['/catalogue', '/inventory', '/receiving', '/imports', '/migrations', '/scanner'] },
     { label: 'Operations', paths: ['/reorder', '/expiry', '/customers', '/prescriptions', '/suppliers'] },
     { label: 'Finance', paths: ['/closing', '/reports'] },
     { label: 'Administration', paths: ['/settings'] },

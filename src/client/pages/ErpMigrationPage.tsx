@@ -670,12 +670,12 @@ export default function ErpMigrationPage({ user, navigate }: { user: User; navig
       <table className="data-table ops-table mig-recon-table" aria-label={tableLabel} data-testid="mig-recon-table">
         <thead>
           <tr>
-            <th scope="col">Control (legacy cutover → actual)</th>
+            <th scope="col">Control</th>
             <th scope="col">Expected</th>
             <th scope="col">Actual</th>
             <th scope="col">Difference</th>
             <th scope="col">Status</th>
-            <th scope="col">Explicit discrepancy resolution</th>
+            <th scope="col">Explicit resolution</th>
           </tr>
         </thead>
         <tbody>

@@ -275,6 +275,7 @@ npx vitest run tests/unit/erp-migration.test.ts tests/integration/erp-migration.
 npx vitest run          # full unit/integration suite
 npx playwright test tests/e2e/ui-zz-erp-migration.spec.ts --reporter=line
 npx playwright test --reporter=line   # full e2e suite on rebuilt dist
+npx vitest run --maxWorkers=1          # stable full unit/integration run on shared hosts
 ```
 
 - `tests/unit/erp-migration.test.ts` — presets/field-map completeness and
@@ -296,6 +297,11 @@ npx playwright test --reporter=line   # full e2e suite on rebuilt dist
   stock/parties that earlier journeys assert on.
 - Existing ON-02 tests (`tests/unit/imports.test.ts`,
   `tests/integration/imports.test.ts`) continue to pass unchanged.
+
+**Screenshots:** `scripts/capture-ui-erp-migration.mjs` drives the real wizard
+against a freshly seeded demo server and writes real 1366×768 / 1024×768
+captures + `screens.json`; the conductor-approved manifest lives at
+`docs/agent-ops/screens/pr-<PR>/manifest.json` (see the PR).
 
 ## Scope limits / gaps
 
