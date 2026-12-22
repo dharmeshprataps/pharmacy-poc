@@ -21,7 +21,7 @@ technical detail hidden behind an optional diagnostics area.
   (build output is git-ignored; rebuild with the command below).
 - Evidence: [`evidence/`](evidence/) — real emulator screenshots (20), logcat,
   exported package, mock receipts, run state.
-- Screen manifest for this PR: `docs/agent-ops/screens/pr-<PR>/` (see the PR body).
+- Screen manifest for this PR: `docs/agent-ops/screens/pr-108/` (see the PR body).
 - Host contract: agreed with task-5 / #95 — see “Payload contract” below.
 
 > **Evidence scope:** everything marked “verified” below was run on the **headless
