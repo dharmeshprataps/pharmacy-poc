@@ -1,0 +1,105 @@
+name: Blocker / incident
+description: Record a delivery blocker or incident for the conductor and user. Use BLOCK-xxx ids and keep docs/agent-ops/BLOCKERS.md + board.json blockers in step.
+title: "[BLOCKER] <short summary>"
+labels: ["incident:blocker"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form when an agent cannot proceed or a user decision/access grant is needed.
+        The conductor is the only role that records `BLOCK-xxx` ids; it mirrors the blocker in
+        `docs/agent-ops/board.json` (`blockers`) and `docs/agent-ops/BLOCKERS.md`. Existing example:
+        `BLOCK-001` (GitHub Project scope missing) — do not reuse ids.
+
+        The live channel remains the DSH shared Team task board. This issue is the durable record
+        for user-action blockers and incidents.
+
+  - type: input
+    id: blocker-id
+    attributes:
+      label: Blocker id
+      description: Allocate the next BLOCK-xxx id (see docs/agent-ops/blockers in board.json / BLOCKERS.md).
+      placeholder: BLOCK-002
+    validations:
+      required: true
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      options:
+        - Blocker (delivery cannot proceed)
+        - Incident (something failed or was violated; fix + record)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      options:
+        - S1 — security / data loss / gate bypass
+        - S2 — blocks current round or an issue
+        - S3 — workaround available, needs follow-up
+        - S4 — informational
+    validations:
+      required: true
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: What is blocked or what happened
+      description: Concrete condition, not a vague concern. Include the issue/PR numbers affected.
+      placeholder: "Issue #N cannot ... because ..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: Commands + actual output, links, logs, screenshot paths, commit/PR head SHAs.
+      placeholder: |
+        $ <command>
+        <actual output>
+    validations:
+      required: true
+
+  - type: textarea
+    id: impact
+    attributes:
+      label: Impact
+      description: Which issues/PRs/rounds are affected; what is NOT affected.
+    validations:
+      required: true
+
+  - type: textarea
+    id: workaround
+    attributes:
+      label: Workaround in use
+      description: What the conductor is doing meanwhile; canonical fallback (e.g. labels + board.json).
+    validations:
+      required: true
+
+  - type: textarea
+    id: next-action
+    attributes:
+      label: Next action and owner
+      description: The single next step, who owns it (user / conductor / coder), and what "resolved" means.
+    validations:
+      required: true
+
+  - type: input
+    id: affected
+    attributes:
+      label: Affected issue / PR numbers
+      placeholder: "#71, #12, PR #34 (or 'project-wide')"
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Recording checklist
+      options:
+        - label: "I added / updated the matching `BLOCK-xxx` record in docs/agent-ops/board.json (`blockers`) and docs/agent-ops/BLOCKERS.md (or the conductor will)."
+        - label: "I reported this to the user/conductor with the required next action."
+        - label: "I did NOT claim the GitHub Project was updated (BLOCK-001: project sync is unavailable)."

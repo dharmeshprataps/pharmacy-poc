@@ -82,6 +82,9 @@ export function withImmediate<T>(db: Db, fn: () => T): T {
   activeTransactions.add(db)
   try {
     const result = fn()
+    if (result && typeof (result as { then?: unknown }).then === 'function') {
+      throw new Error('withImmediate callbacks must be synchronous; an async callback would commit before it finishes')
+    }
     db.exec('COMMIT')
     return result
   } catch (error) {

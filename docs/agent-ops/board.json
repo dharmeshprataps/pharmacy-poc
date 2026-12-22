@@ -1,0 +1,2624 @@
+{
+  "schemaVersion": 1,
+  "project": "pharmacy-poc",
+  "source": "ISSUE_INDEX.md",
+  "generatedAt": "2026-12-22T16:54:36.584Z",
+  "sourceIssueCount": 88,
+  "statusModel": {
+    "open": "No status label. Not claimed; may or may not have satisfied prerequisites (eligibility is computed in `next`).",
+    "in-progress": "status:in-progress — claimed by a coder; DSH task active.",
+    "in-review": "status:in-review — PR open, reviewer/gate evidence being collected.",
+    "blocked": "status:blocked — blockedBy lists active BLOCK-* ids; see board.blockers and docs/agent-ops/BLOCKERS.md.",
+    "done": "status:done — PR merged, issue closed, evidence recorded."
+  },
+  "projectSync": {
+    "target": "https://github.com/users/dharmeshprataps/projects/1",
+    "status": "blocked",
+    "blocker": "BLOCK-001",
+    "mode": "labels+board.json",
+    "updated": false,
+    "note": "GitHub Project v2 cannot be read or updated with the current gh token (no read:project scope). Issue labels + this board are canonical. Never claim the Project was updated."
+  },
+  "next": [
+    71,
+    76,
+    79
+  ],
+  "blockers": [
+    {
+      "id": "BLOCK-001",
+      "title": "GitHub Project v2 inaccessible: gh token lacks read:project scope",
+      "status": "open",
+      "scope": "project",
+      "area": "github-project-sync",
+      "detectedAt": "2026-12-22",
+      "detectedBy": "conductor",
+      "description": "The authenticated gh account dharmeshprataps has repo + workflow scopes but no read:project scope, so https://github.com/users/dharmeshprataps/projects/1 cannot be read or updated by the agent. Issue labels + docs/agent-ops/board.json are the canonical work board until the user grants the scope.",
+      "evidence": [
+        "gh auth status: token scopes are 'gist', 'read:org', 'repo', 'workflow' (no read:project)",
+        "gh project view 1 --owner dharmeshprataps -> error: your authentication token is missing required scopes [read:project]",
+        "gh project list --owner dharmeshprataps -> error: your authentication token is missing required scopes [read:project]"
+      ],
+      "impact": "The private GitHub Project board cannot be used as the live work board or kept in sync automatically; it may drift from labels + board.json.",
+      "workaround": "Use GitHub issue status labels, DSH shared Team task board and docs/agent-ops/board.json as canonical. Do not claim the GitHub Project was updated.",
+      "resolution": "User runs `gh auth refresh -s read:project,project`; then implement/re-run the project sync in agent-board.mjs and reconcile the Project with board.json.",
+      "owner": "user",
+      "nextAction": "Grant read:project (and project write) when convenient. No issue work is blocked by BLOCK-001.",
+      "affects": [],
+      "affectedPrs": [],
+      "resolvedAt": null
+    }
+  ],
+  "issues": [
+    {
+      "issue": 71,
+      "requirementId": "SYS-01",
+      "title": "Local roles, permissions and store isolation",
+      "priority": "P0",
+      "milestone": "A — Foundation",
+      "order": 1,
+      "dependsOn": [],
+      "prerequisiteIds": [],
+      "prerequisiteNote": "Foundation",
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 1,
+      "requirementId": "ON-01",
+      "title": "Store setup, fiscal and licence configuration",
+      "priority": "P0",
+      "milestone": "A — Foundation",
+      "order": 2,
+      "dependsOn": [
+        71
+      ],
+      "prerequisiteIds": [
+        "SYS-01"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 4,
+      "requirementId": "MD-01",
+      "title": "Canonical medicine and retail product variants",
+      "priority": "P0",
+      "milestone": "A — Foundation",
+      "order": 3,
+      "dependsOn": [
+        71
+      ],
+      "prerequisiteIds": [
+        "SYS-01"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 5,
+      "requirementId": "MD-02",
+      "title": "Effective-dated tax, schedule and storage classification",
+      "priority": "P0",
+      "milestone": "A — Foundation",
+      "order": 4,
+      "dependsOn": [
+        4,
+        71
+      ],
+      "prerequisiteIds": [
+        "MD-01",
+        "SYS-01"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 6,
+      "requirementId": "MD-03",
+      "title": "Exact pack hierarchy and loose unit conversion",
+      "priority": "P0",
+      "milestone": "A — Foundation",
+      "order": 5,
+      "dependsOn": [
+        4
+      ],
+      "prerequisiteIds": [
+        "MD-01"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 13,
+      "requirementId": "INV-04",
+      "title": "Rack and shelf location management",
+      "priority": "P0",
+      "milestone": "A — Foundation",
+      "order": 6,
+      "dependsOn": [
+        4
+      ],
+      "prerequisiteIds": [
+        "MD-01"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 7,
+      "requirementId": "MD-04",
+      "title": "Keyboard medicine lookup with distinct variants",
+      "priority": "P0",
+      "milestone": "A — Foundation",
+      "order": 7,
+      "dependsOn": [
+        4,
+        6,
+        13
+      ],
+      "prerequisiteIds": [
+        "MD-01",
+        "MD-03",
+        "INV-04"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 34,
+      "requirementId": "PUR-01",
+      "title": "Supplier master and terms management",
+      "priority": "P0",
+      "milestone": "A — Foundation",
+      "order": 8,
+      "dependsOn": [
+        71
+      ],
+      "prerequisiteIds": [
+        "SYS-01"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 74,
+      "requirementId": "SYS-04",
+      "title": "Audit trail, transaction evidence and secure change history",
+      "priority": "P0",
+      "milestone": "A — Foundation",
+      "order": 9,
+      "dependsOn": [
+        71
+      ],
+      "prerequisiteIds": [
+        "SYS-01"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 10,
+      "requirementId": "INV-01",
+      "title": "Authoritative batch/receipt-layer stock ledger",
+      "priority": "P0",
+      "milestone": "A — Foundation",
+      "order": 10,
+      "dependsOn": [
+        4,
+        6,
+        74
+      ],
+      "prerequisiteIds": [
+        "MD-01",
+        "MD-03",
+        "SYS-04"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 2,
+      "requirementId": "ON-02",
+      "title": "Opening catalogue, lot inventory and balances import",
+      "priority": "P0",
+      "milestone": "A — Foundation",
+      "order": 11,
+      "dependsOn": [
+        1,
+        4,
+        6,
+        10,
+        34
+      ],
+      "prerequisiteIds": [
+        "ON-01",
+        "MD-01",
+        "MD-03",
+        "INV-01",
+        "PUR-01"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 11,
+      "requirementId": "INV-02",
+      "title": "Stock state transitions and hard availability gates",
+      "priority": "P0",
+      "milestone": "A — Foundation",
+      "order": 12,
+      "dependsOn": [
+        10,
+        5
+      ],
+      "prerequisiteIds": [
+        "INV-01",
+        "MD-02"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 75,
+      "requirementId": "SYS-05",
+      "title": "Patient data minimization and protected attachments",
+      "priority": "P0",
+      "milestone": "A — Foundation",
+      "order": 13,
+      "dependsOn": [
+        71
+      ],
+      "prerequisiteIds": [
+        "SYS-01"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 76,
+      "requirementId": "SYS-06",
+      "title": "Idempotent posting and concurrency safety",
+      "priority": "P0",
+      "milestone": "A — Foundation",
+      "order": 14,
+      "dependsOn": [],
+      "prerequisiteIds": [],
+      "prerequisiteNote": "Foundation",
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 79,
+      "requirementId": "SYS-09",
+      "title": "Self-contained offline Windows installer and first run",
+      "priority": "P0",
+      "milestone": "A — Foundation",
+      "order": 15,
+      "dependsOn": [],
+      "prerequisiteIds": [],
+      "prerequisiteNote": "Foundation",
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 80,
+      "requirementId": "SYS-10",
+      "title": "Low-end Windows performance benchmark and resource budgets",
+      "priority": "P0",
+      "milestone": "A — Foundation",
+      "order": 16,
+      "dependsOn": [
+        79
+      ],
+      "prerequisiteIds": [
+        "SYS-09"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 81,
+      "requirementId": "SYS-11",
+      "title": "Indexed local medicine lookup and version freshness",
+      "priority": "P0",
+      "milestone": "A — Foundation",
+      "order": 17,
+      "dependsOn": [
+        4,
+        5,
+        79
+      ],
+      "prerequisiteIds": [
+        "MD-01",
+        "MD-02",
+        "SYS-09"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 83,
+      "requirementId": "SYS-13",
+      "title": "Crash, power interruption and low-disk recovery",
+      "priority": "P0",
+      "milestone": "A — Foundation",
+      "order": 18,
+      "dependsOn": [
+        76,
+        79
+      ],
+      "prerequisiteIds": [
+        "SYS-06",
+        "SYS-09"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 87,
+      "requirementId": "SYS-17",
+      "title": "Local authentication and user switching",
+      "priority": "P0",
+      "milestone": "A — Foundation",
+      "order": 19,
+      "dependsOn": [
+        71,
+        79
+      ],
+      "prerequisiteIds": [
+        "SYS-01",
+        "SYS-09"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 12,
+      "requirementId": "INV-03",
+      "title": "FEFO lot selection and actual picked lot confirmation",
+      "priority": "P0",
+      "milestone": "B — Stock to cash and Android OCR",
+      "order": 20,
+      "dependsOn": [
+        10,
+        11,
+        6
+      ],
+      "prerequisiteIds": [
+        "INV-01",
+        "INV-02",
+        "MD-03"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 20,
+      "requirementId": "POS-03",
+      "title": "Quantity, discount and safe pricing controls",
+      "priority": "P0",
+      "milestone": "B — Stock to cash and Android OCR",
+      "order": 21,
+      "dependsOn": [
+        6,
+        10,
+        5
+      ],
+      "prerequisiteIds": [
+        "MD-03",
+        "INV-01",
+        "MD-02"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 21,
+      "requirementId": "POS-04",
+      "title": "Lot-specific MRP and deterministic GST calculation",
+      "priority": "P0",
+      "milestone": "B — Stock to cash and Android OCR",
+      "order": 22,
+      "dependsOn": [
+        5,
+        6,
+        10
+      ],
+      "prerequisiteIds": [
+        "MD-02",
+        "MD-03",
+        "INV-01"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 18,
+      "requirementId": "POS-01",
+      "title": "Keyboard-first counter billing workspace",
+      "priority": "P0",
+      "milestone": "B — Stock to cash and Android OCR",
+      "order": 23,
+      "dependsOn": [
+        7,
+        12,
+        6,
+        21
+      ],
+      "prerequisiteIds": [
+        "MD-04",
+        "INV-03",
+        "MD-03",
+        "POS-04"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 19,
+      "requirementId": "POS-02",
+      "title": "Hold, resume and cancel independent sales drafts",
+      "priority": "P0",
+      "milestone": "B — Stock to cash and Android OCR",
+      "order": 24,
+      "dependsOn": [
+        18,
+        11
+      ],
+      "prerequisiteIds": [
+        "POS-01",
+        "INV-02"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 27,
+      "requirementId": "POS-10",
+      "title": "Pharmacist-approved disposition of returned medicines",
+      "priority": "P0",
+      "milestone": "B — Stock to cash and Android OCR",
+      "order": 25,
+      "dependsOn": [
+        11,
+        71
+      ],
+      "prerequisiteIds": [
+        "INV-02",
+        "SYS-01"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 29,
+      "requirementId": "RX-01",
+      "title": "Prescription record capture and line-level pharmacist review",
+      "priority": "P0",
+      "milestone": "B — Stock to cash and Android OCR",
+      "order": 26,
+      "dependsOn": [
+        4,
+        5,
+        75,
+        71
+      ],
+      "prerequisiteIds": [
+        "MD-01",
+        "MD-02",
+        "SYS-05",
+        "SYS-01"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 22,
+      "requirementId": "POS-05",
+      "title": "Walk-in, customer and applicable B2B billing profiles",
+      "priority": "P0",
+      "milestone": "B — Stock to cash and Android OCR",
+      "order": 27,
+      "dependsOn": [
+        18,
+        29
+      ],
+      "prerequisiteIds": [
+        "POS-01",
+        "RX-01"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 30,
+      "requirementId": "RX-02",
+      "title": "Prescription/schedule dispensing gates",
+      "priority": "P0",
+      "milestone": "B — Stock to cash and Android OCR",
+      "order": 28,
+      "dependsOn": [
+        29,
+        5,
+        71
+      ],
+      "prerequisiteIds": [
+        "RX-01",
+        "MD-02",
+        "SYS-01"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 31,
+      "requirementId": "RX-03",
+      "title": "Schedule H1 register and inspection export",
+      "priority": "P0",
+      "milestone": "B — Stock to cash and Android OCR",
+      "order": 29,
+      "dependsOn": [
+        29,
+        30,
+        75
+      ],
+      "prerequisiteIds": [
+        "RX-01",
+        "RX-02",
+        "SYS-05"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 32,
+      "requirementId": "RX-04",
+      "title": "Partial fulfillment and unsupported controlled-drug gate",
+      "priority": "P0",
+      "milestone": "B — Stock to cash and Android OCR",
+      "order": 30,
+      "dependsOn": [
+        29,
+        30
+      ],
+      "prerequisiteIds": [
+        "RX-01",
+        "RX-02"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 35,
+      "requirementId": "PUR-02",
+      "title": "Manual distributor invoice receiving workflow",
+      "priority": "P0",
+      "milestone": "B — Stock to cash and Android OCR",
+      "order": 31,
+      "dependsOn": [
+        34,
+        4,
+        6
+      ],
+      "prerequisiteIds": [
+        "PUR-01",
+        "MD-01",
+        "MD-03"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 36,
+      "requirementId": "PUR-03",
+      "title": "Offline CSV/XLSX invoice import and supplier mappings",
+      "priority": "P0",
+      "milestone": "B — Stock to cash and Android OCR",
+      "order": 32,
+      "dependsOn": [
+        34,
+        35,
+        4
+      ],
+      "prerequisiteIds": [
+        "PUR-01",
+        "PUR-02",
+        "MD-01"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 37,
+      "requirementId": "PUR-04",
+      "title": "Purchase validation, duplicate prevention and physical receipt checks",
+      "priority": "P0",
+      "milestone": "B — Stock to cash and Android OCR",
+      "order": 33,
+      "dependsOn": [
+        35,
+        6,
+        11
+      ],
+      "prerequisiteIds": [
+        "PUR-02",
+        "MD-03",
+        "INV-02"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 40,
+      "requirementId": "PUR-07",
+      "title": "Atomic purchase posting and payable creation",
+      "priority": "P0",
+      "milestone": "B — Stock to cash and Android OCR",
+      "order": 34,
+      "dependsOn": [
+        35,
+        37,
+        10,
+        76
+      ],
+      "prerequisiteIds": [
+        "PUR-02",
+        "PUR-04",
+        "INV-01",
+        "SYS-06"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 38,
+      "requirementId": "PUR-05",
+      "title": "Purchase deal history and effective cost comparison",
+      "priority": "P0",
+      "milestone": "B — Stock to cash and Android OCR",
+      "order": 35,
+      "dependsOn": [
+        35,
+        40,
+        6
+      ],
+      "prerequisiteIds": [
+        "PUR-02",
+        "PUR-07",
+        "MD-03"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 43,
+      "requirementId": "PUR-10",
+      "title": "Android offline capture and bundled on-device invoice OCR",
+      "priority": "P0",
+      "milestone": "B — Stock to cash and Android OCR",
+      "order": 36,
+      "dependsOn": [
+        80
+      ],
+      "prerequisiteIds": [
+        "SYS-10"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 44,
+      "requirementId": "PUR-11",
+      "title": "Secure offline Android-to-Windows pairing and transfer",
+      "priority": "P0",
+      "milestone": "B — Stock to cash and Android OCR",
+      "order": 37,
+      "dependsOn": [
+        43,
+        71,
+        87
+      ],
+      "prerequisiteIds": [
+        "PUR-10",
+        "SYS-01",
+        "SYS-17"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 45,
+      "requirementId": "PUR-12",
+      "title": "Windows supplier-table reconstruction and reviewed purchase draft",
+      "priority": "P0",
+      "milestone": "B — Stock to cash and Android OCR",
+      "order": 38,
+      "dependsOn": [
+        37,
+        43,
+        44,
+        4
+      ],
+      "prerequisiteIds": [
+        "PUR-04",
+        "PUR-10",
+        "PUR-11",
+        "MD-01"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 82,
+      "requirementId": "SYS-12",
+      "title": "Local Windows printer and scanner integration",
+      "priority": "P0",
+      "milestone": "B — Stock to cash and Android OCR",
+      "order": 39,
+      "dependsOn": [
+        79
+      ],
+      "prerequisiteIds": [
+        "SYS-09"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 14,
+      "requirementId": "INV-05",
+      "title": "Physical cycle count and approved adjustments",
+      "priority": "P0",
+      "milestone": "C — Inventory and daily operations",
+      "order": 40,
+      "dependsOn": [
+        10,
+        11,
+        71
+      ],
+      "prerequisiteIds": [
+        "INV-01",
+        "INV-02",
+        "SYS-01"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 46,
+      "requirementId": "ORD-01",
+      "title": "Digital shortage book and unmet demand capture",
+      "priority": "P0",
+      "milestone": "C — Inventory and daily operations",
+      "order": 41,
+      "dependsOn": [
+        7,
+        11
+      ],
+      "prerequisiteIds": [
+        "MD-04",
+        "INV-02"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 47,
+      "requirementId": "ORD-02",
+      "title": "Explainable min/max and demand-based reorder proposal",
+      "priority": "P0",
+      "milestone": "C — Inventory and daily operations",
+      "order": 42,
+      "dependsOn": [
+        46,
+        11,
+        34
+      ],
+      "prerequisiteIds": [
+        "ORD-01",
+        "INV-02",
+        "PUR-01"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 48,
+      "requirementId": "ORD-03",
+      "title": "Supplier-grouped reorder and purchase order drafts",
+      "priority": "P0",
+      "milestone": "C — Inventory and daily operations",
+      "order": 43,
+      "dependsOn": [
+        46,
+        47,
+        34
+      ],
+      "prerequisiteIds": [
+        "ORD-01",
+        "ORD-02",
+        "PUR-01"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 39,
+      "requirementId": "PUR-06",
+      "title": "Partial PO receipt and damaged/short/excess goods",
+      "priority": "P0",
+      "milestone": "B — Stock to cash and Android OCR",
+      "order": 44,
+      "dependsOn": [
+        35,
+        48,
+        11
+      ],
+      "prerequisiteIds": [
+        "PUR-02",
+        "ORD-03",
+        "INV-02"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 49,
+      "requirementId": "ORD-04",
+      "title": "Purchase order lifecycle and partial receipt status",
+      "priority": "P0",
+      "milestone": "C — Inventory and daily operations",
+      "order": 45,
+      "dependsOn": [
+        48,
+        40
+      ],
+      "prerequisiteIds": [
+        "ORD-03",
+        "PUR-07"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 51,
+      "requirementId": "EXP-01",
+      "title": "Batch expiry and return-deadline action queue",
+      "priority": "P0",
+      "milestone": "C — Inventory and daily operations",
+      "order": 46,
+      "dependsOn": [
+        10,
+        11,
+        34
+      ],
+      "prerequisiteIds": [
+        "INV-01",
+        "INV-02",
+        "PUR-01"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 52,
+      "requirementId": "EXP-02",
+      "title": "Quarantine and initiate supplier purchase returns",
+      "priority": "P0",
+      "milestone": "C — Inventory and daily operations",
+      "order": 47,
+      "dependsOn": [
+        11,
+        51,
+        40
+      ],
+      "prerequisiteIds": [
+        "INV-02",
+        "EXP-01",
+        "PUR-07"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 53,
+      "requirementId": "EXP-03",
+      "title": "Track supplier return claims and replacements",
+      "priority": "P0",
+      "milestone": "C — Inventory and daily operations",
+      "order": 48,
+      "dependsOn": [
+        52,
+        34
+      ],
+      "prerequisiteIds": [
+        "EXP-02",
+        "PUR-01"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 57,
+      "requirementId": "CRM-02",
+      "title": "Customer request through shortage, receipt and fulfillment",
+      "priority": "P0",
+      "milestone": "C — Inventory and daily operations",
+      "order": 49,
+      "dependsOn": [
+        46,
+        49
+      ],
+      "prerequisiteIds": [
+        "ORD-01",
+        "ORD-04"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 72,
+      "requirementId": "SYS-02",
+      "title": "Low-resolution keyboard-first Windows UI",
+      "priority": "P0",
+      "milestone": "D — Reliability, usability and reporting",
+      "order": 50,
+      "dependsOn": [
+        79
+      ],
+      "prerequisiteIds": [
+        "SYS-09"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 84,
+      "requirementId": "SYS-14",
+      "title": "Consistent encrypted backup and guided restore",
+      "priority": "P0",
+      "milestone": "D — Reliability, usability and reporting",
+      "order": 51,
+      "dependsOn": [
+        74,
+        79,
+        83
+      ],
+      "prerequisiteIds": [
+        "SYS-04",
+        "SYS-09",
+        "SYS-13"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 85,
+      "requirementId": "SYS-15",
+      "title": "Signed, versioned offline updates and safe migrations",
+      "priority": "P0",
+      "milestone": "D — Reliability, usability and reporting",
+      "order": 52,
+      "dependsOn": [
+        79,
+        84
+      ],
+      "prerequisiteIds": [
+        "SYS-09",
+        "SYS-14"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 86,
+      "requirementId": "SYS-16",
+      "title": "Offline external-service degradation and retry contracts",
+      "priority": "P0",
+      "milestone": "D — Reliability, usability and reporting",
+      "order": 53,
+      "dependsOn": [
+        76,
+        79
+      ],
+      "prerequisiteIds": [
+        "SYS-06",
+        "SYS-09"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 23,
+      "requirementId": "POS-06",
+      "title": "Cash, UPI, card, credit and mixed tender",
+      "priority": "P0",
+      "milestone": "B — Stock to cash and Android OCR",
+      "order": 54,
+      "dependsOn": [
+        18,
+        86
+      ],
+      "prerequisiteIds": [
+        "POS-01",
+        "SYS-16"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 24,
+      "requirementId": "POS-07",
+      "title": "Atomic sale posting, invoice numbering and receipt",
+      "priority": "P0",
+      "milestone": "B — Stock to cash and Android OCR",
+      "order": 55,
+      "dependsOn": [
+        10,
+        11,
+        20,
+        21,
+        23,
+        30,
+        76,
+        82
+      ],
+      "prerequisiteIds": [
+        "INV-01",
+        "INV-02",
+        "POS-03",
+        "POS-04",
+        "POS-06",
+        "RX-02",
+        "SYS-06",
+        "SYS-12"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 25,
+      "requirementId": "POS-08",
+      "title": "Immutable invoice history, reprint and reversal",
+      "priority": "P0",
+      "milestone": "B — Stock to cash and Android OCR",
+      "order": 56,
+      "dependsOn": [
+        24,
+        74
+      ],
+      "prerequisiteIds": [
+        "POS-07",
+        "SYS-04"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 26,
+      "requirementId": "POS-09",
+      "title": "Full and partial invoice-linked sales returns",
+      "priority": "P0",
+      "milestone": "B — Stock to cash and Android OCR",
+      "order": 57,
+      "dependsOn": [
+        24,
+        11,
+        27
+      ],
+      "prerequisiteIds": [
+        "POS-07",
+        "INV-02",
+        "POS-10"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 15,
+      "requirementId": "INV-06",
+      "title": "Batch recall, quarantine and trace-back report",
+      "priority": "P0",
+      "milestone": "C — Inventory and daily operations",
+      "order": 58,
+      "dependsOn": [
+        10,
+        11,
+        24
+      ],
+      "prerequisiteIds": [
+        "INV-01",
+        "INV-02",
+        "POS-07"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 60,
+      "requirementId": "FIN-01",
+      "title": "Cash shift opening, expenses and daily close",
+      "priority": "P0",
+      "milestone": "C — Inventory and daily operations",
+      "order": 59,
+      "dependsOn": [
+        23,
+        74
+      ],
+      "prerequisiteIds": [
+        "POS-06",
+        "SYS-04"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 61,
+      "requirementId": "FIN-02",
+      "title": "Bill-wise supplier/customer outstanding ledger",
+      "priority": "P0",
+      "milestone": "C — Inventory and daily operations",
+      "order": 60,
+      "dependsOn": [
+        24,
+        40,
+        76
+      ],
+      "prerequisiteIds": [
+        "POS-07",
+        "PUR-07",
+        "SYS-06"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 54,
+      "requirementId": "EXP-04",
+      "title": "Supplier credit note and replacement settlement",
+      "priority": "P0",
+      "milestone": "C — Inventory and daily operations",
+      "order": 61,
+      "dependsOn": [
+        53,
+        61,
+        40
+      ],
+      "prerequisiteIds": [
+        "EXP-03",
+        "FIN-02",
+        "PUR-07"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 56,
+      "requirementId": "CRM-01",
+      "title": "Minimal customer profiles and purchase/credit history",
+      "priority": "P0",
+      "milestone": "C — Inventory and daily operations",
+      "order": 62,
+      "dependsOn": [
+        22,
+        61,
+        75
+      ],
+      "prerequisiteIds": [
+        "POS-05",
+        "FIN-02",
+        "SYS-05"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 62,
+      "requirementId": "FIN-03",
+      "title": "Tender reconciliation and pending payment states",
+      "priority": "P0",
+      "milestone": "C — Inventory and daily operations",
+      "order": 63,
+      "dependsOn": [
+        23,
+        60
+      ],
+      "prerequisiteIds": [
+        "POS-06",
+        "FIN-01"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 63,
+      "requirementId": "FIN-04",
+      "title": "GST invoice, tax register and linked note export",
+      "priority": "P0",
+      "milestone": "C — Inventory and daily operations",
+      "order": 64,
+      "dependsOn": [
+        21,
+        24,
+        40,
+        26
+      ],
+      "prerequisiteIds": [
+        "POS-04",
+        "POS-07",
+        "PUR-07",
+        "POS-09"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 64,
+      "requirementId": "FIN-05",
+      "title": "Lot-specific COGS, revenue and gross profit",
+      "priority": "P0",
+      "milestone": "C — Inventory and daily operations",
+      "order": 65,
+      "dependsOn": [
+        10,
+        24,
+        26,
+        40
+      ],
+      "prerequisiteIds": [
+        "INV-01",
+        "POS-07",
+        "POS-09",
+        "PUR-07"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 67,
+      "requirementId": "RPT-01",
+      "title": "Actionable owner dashboard and drill-downs",
+      "priority": "P0",
+      "milestone": "D — Reliability, usability and reporting",
+      "order": 66,
+      "dependsOn": [
+        60,
+        61,
+        46,
+        51,
+        64
+      ],
+      "prerequisiteIds": [
+        "FIN-01",
+        "FIN-02",
+        "ORD-01",
+        "EXP-01",
+        "FIN-05"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 68,
+      "requirementId": "RPT-02",
+      "title": "Inventory valuation, availability and movement reports",
+      "priority": "P0",
+      "milestone": "D — Reliability, usability and reporting",
+      "order": 67,
+      "dependsOn": [
+        10,
+        11,
+        40,
+        24
+      ],
+      "prerequisiteIds": [
+        "INV-01",
+        "INV-02",
+        "PUR-07",
+        "POS-07"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 69,
+      "requirementId": "RPT-03",
+      "title": "Operator audit, reprints, voids and closing reports",
+      "priority": "P0",
+      "milestone": "D — Reliability, usability and reporting",
+      "order": 68,
+      "dependsOn": [
+        74,
+        25,
+        60
+      ],
+      "prerequisiteIds": [
+        "SYS-04",
+        "POS-08",
+        "FIN-01"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 73,
+      "requirementId": "SYS-03",
+      "title": "End-to-end offline-first store operation",
+      "priority": "P0",
+      "milestone": "D — Reliability, usability and reporting",
+      "order": 69,
+      "dependsOn": [
+        79,
+        87,
+        24,
+        40,
+        60
+      ],
+      "prerequisiteIds": [
+        "SYS-09",
+        "SYS-17",
+        "POS-07",
+        "PUR-07",
+        "FIN-01"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 3,
+      "requirementId": "ON-03",
+      "title": "Guided legacy ERP migration and reconciliation",
+      "priority": "P1",
+      "milestone": "E — Pilot extensions",
+      "order": 70,
+      "dependsOn": [
+        2,
+        61,
+        10
+      ],
+      "prerequisiteIds": [
+        "ON-02",
+        "FIN-02",
+        "INV-01"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 8,
+      "requirementId": "MD-05",
+      "title": "Verified catalogue provenance and versioned updates",
+      "priority": "P1",
+      "milestone": "E — Pilot extensions",
+      "order": 71,
+      "dependsOn": [
+        4,
+        5,
+        85
+      ],
+      "prerequisiteIds": [
+        "MD-01",
+        "MD-02",
+        "SYS-15"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 9,
+      "requirementId": "MD-06",
+      "title": "Composition reference lookup with prescriber authorization",
+      "priority": "P1",
+      "milestone": "E — Pilot extensions",
+      "order": 72,
+      "dependsOn": [
+        4,
+        5,
+        29
+      ],
+      "prerequisiteIds": [
+        "MD-01",
+        "MD-02",
+        "RX-01"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 16,
+      "requirementId": "INV-07",
+      "title": "Local SKU and lot barcode/QR label printing",
+      "priority": "P1",
+      "milestone": "E — Pilot extensions",
+      "order": 73,
+      "dependsOn": [
+        4,
+        10,
+        82
+      ],
+      "prerequisiteIds": [
+        "MD-01",
+        "INV-01",
+        "SYS-12"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 17,
+      "requirementId": "INV-08",
+      "title": "Cold storage log and excursion quarantine",
+      "priority": "P1",
+      "milestone": "E — Pilot extensions",
+      "order": 74,
+      "dependsOn": [
+        11,
+        5
+      ],
+      "prerequisiteIds": [
+        "INV-02",
+        "MD-02"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 28,
+      "requirementId": "POS-11",
+      "title": "Customer discounts, offers and institutional quotations",
+      "priority": "P1",
+      "milestone": "E — Pilot extensions",
+      "order": 75,
+      "dependsOn": [
+        20,
+        22
+      ],
+      "prerequisiteIds": [
+        "POS-03",
+        "POS-05"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 33,
+      "requirementId": "RX-05",
+      "title": "Prescription image-to-draft extraction",
+      "priority": "P1",
+      "milestone": "E — Pilot extensions",
+      "order": 76,
+      "dependsOn": [
+        29,
+        4,
+        75
+      ],
+      "prerequisiteIds": [
+        "RX-01",
+        "MD-01",
+        "SYS-05"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 41,
+      "requirementId": "PUR-08",
+      "title": "Desktop OCR and PDF text extraction fallback",
+      "priority": "P1",
+      "milestone": "E — Pilot extensions",
+      "order": 77,
+      "dependsOn": [
+        35,
+        45,
+        80
+      ],
+      "prerequisiteIds": [
+        "PUR-02",
+        "PUR-12",
+        "SYS-10"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 50,
+      "requirementId": "ORD-05",
+      "title": "Budget-aware supplier selection",
+      "priority": "P1",
+      "milestone": "E — Pilot extensions",
+      "order": 78,
+      "dependsOn": [
+        47,
+        48,
+        61,
+        38
+      ],
+      "prerequisiteIds": [
+        "ORD-02",
+        "ORD-03",
+        "FIN-02",
+        "PUR-05"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 55,
+      "requirementId": "EXP-05",
+      "title": "Expiry exposure, aging and realized recovery reports",
+      "priority": "P1",
+      "milestone": "E — Pilot extensions",
+      "order": 79,
+      "dependsOn": [
+        51,
+        53,
+        54
+      ],
+      "prerequisiteIds": [
+        "EXP-01",
+        "EXP-03",
+        "EXP-04"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 58,
+      "requirementId": "CRM-03",
+      "title": "Consented refill reminders and family grouping",
+      "priority": "P1",
+      "milestone": "E — Pilot extensions",
+      "order": 80,
+      "dependsOn": [
+        56,
+        57,
+        75,
+        86
+      ],
+      "prerequisiteIds": [
+        "CRM-01",
+        "CRM-02",
+        "SYS-05",
+        "SYS-16"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 59,
+      "requirementId": "CRM-04",
+      "title": "Staff-entered phone/messaging orders and pickup/delivery",
+      "priority": "P1",
+      "milestone": "E — Pilot extensions",
+      "order": 81,
+      "dependsOn": [
+        57,
+        30,
+        24
+      ],
+      "prerequisiteIds": [
+        "CRM-02",
+        "RX-02",
+        "POS-07"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 65,
+      "requirementId": "FIN-06",
+      "title": "Balanced accounting journals and accountant export",
+      "priority": "P1",
+      "milestone": "E — Pilot extensions",
+      "order": 82,
+      "dependsOn": [
+        61,
+        63,
+        64
+      ],
+      "prerequisiteIds": [
+        "FIN-02",
+        "FIN-04",
+        "FIN-05"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 70,
+      "requirementId": "RPT-04",
+      "title": "ABC, dead stock and demand trend analytics",
+      "priority": "P1",
+      "milestone": "E — Pilot extensions",
+      "order": 83,
+      "dependsOn": [
+        68,
+        64,
+        46
+      ],
+      "prerequisiteIds": [
+        "RPT-02",
+        "FIN-05",
+        "ORD-01"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 88,
+      "requirementId": "SYS-18",
+      "title": "Optional encrypted cloud backup and resumable owner snapshot sync",
+      "priority": "P1",
+      "milestone": "E — Pilot extensions",
+      "order": 84,
+      "dependsOn": [
+        84,
+        86
+      ],
+      "prerequisiteIds": [
+        "SYS-14",
+        "SYS-16"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 77,
+      "requirementId": "SYS-07",
+      "title": "Optional mobile owner reports and sync status",
+      "priority": "P1",
+      "milestone": "E — Pilot extensions",
+      "order": 85,
+      "dependsOn": [
+        67,
+        71,
+        88
+      ],
+      "prerequisiteIds": [
+        "RPT-01",
+        "SYS-01",
+        "SYS-18"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 42,
+      "requirementId": "PUR-09",
+      "title": "Authorized distributor connector and electronic ordering",
+      "priority": "P2",
+      "milestone": "F — Later integrations / expansion",
+      "order": 86,
+      "dependsOn": [
+        36,
+        48,
+        86
+      ],
+      "prerequisiteIds": [
+        "PUR-03",
+        "ORD-03",
+        "SYS-16"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 66,
+      "requirementId": "FIN-07",
+      "title": "Authorized online bank, PSP and applicable statutory filing",
+      "priority": "P2",
+      "milestone": "F — Later integrations / expansion",
+      "order": 87,
+      "dependsOn": [
+        62,
+        63,
+        86
+      ],
+      "prerequisiteIds": [
+        "FIN-03",
+        "FIN-04",
+        "SYS-16"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 78,
+      "requirementId": "SYS-08",
+      "title": "Multi-store and warehouse stock transfer expansion",
+      "priority": "P2",
+      "milestone": "F — Later integrations / expansion",
+      "order": 88,
+      "dependsOn": [
+        10,
+        71,
+        61
+      ],
+      "prerequisiteIds": [
+        "INV-01",
+        "SYS-01",
+        "FIN-02"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    }
+  ]
+}

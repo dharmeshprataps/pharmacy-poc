@@ -1,0 +1,96 @@
+name: CI
+
+# Required check: "verify" (job name). The merge gate requires this check and
+# "pr-policy" to be SUCCESS for the exact PR head SHA.
+#
+# The agent-ops self-tests always run. Application checks are a skeleton that
+# activates automatically once a root package.json exists: install with the
+# detected package manager, then run whichever of typecheck / lint / test /
+# build scripts the package defines. Adjust/extend this workflow when the app
+# stack is chosen (e.g. add a Windows runner for Windows-only evidence).
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # The app needs Node >=24 (node:sqlite). Playwright browsers are not
+      # needed for the CI test/build baseline; skip the npm-ci download.
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Agent-ops self-tests (always)
+        run: node --test scripts/agent-*.test.mjs
+
+      - name: Detect application package
+        id: detect
+        shell: bash
+        run: |
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const hasApp = fs.existsSync('package.json');
+          let scripts = [];
+          if (hasApp) {
+            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+            scripts = ['typecheck', 'lint', 'test', 'build'].filter((name) => pkg.scripts && pkg.scripts[name]);
+          }
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `has_app=${hasApp}\nscripts=${scripts.join(',')}\n`);
+          console.log(hasApp
+            ? `package.json found; app scripts: ${scripts.join(', ') || '(none)'}`
+            : 'No root package.json yet — app checks skipped (CI skeleton).');
+          NODE
+
+      - name: Install application dependencies
+        if: steps.detect.outputs.has_app == 'true'
+        shell: bash
+        run: |
+          if [ -f pnpm-lock.yaml ]; then
+            corepack enable
+            pnpm install --frozen-lockfile
+          elif [ -f yarn.lock ]; then
+            corepack enable
+            yarn install --immutable
+          elif [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Typecheck
+        if: contains(steps.detect.outputs.scripts, 'typecheck')
+        run: npm run typecheck
+
+      - name: Lint
+        if: contains(steps.detect.outputs.scripts, 'lint')
+        run: npm run lint
+
+      - name: Test
+        if: contains(steps.detect.outputs.scripts, 'test')
+        run: npm run test
+
+      - name: Build
+        if: contains(steps.detect.outputs.scripts, 'build')
+        run: npm run build

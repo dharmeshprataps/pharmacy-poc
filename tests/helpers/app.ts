@@ -40,7 +40,14 @@ export function makeHarness(options: { seed?: boolean; now?: Date; dataDir?: str
   }
 }
 
-export async function login(app: Express, username: string, password: string): Promise<{ cookie: string; csrf: string; body: Record<string, unknown> }> {
+export interface LoginBody {
+  user: { id: string; username: string; storeId: string; roles: string[]; permissions: string[] }
+  csrfToken: string
+  store: { id: string; name: string; businessDate: string }
+  [key: string]: unknown
+}
+
+export async function login(app: Express, username: string, password: string): Promise<{ cookie: string; csrf: string; body: LoginBody }> {
   const res = await request(app).post('/api/auth/login').send({ username, password })
   if (res.status !== 200) throw new Error(`login failed for ${username}: ${res.status} ${JSON.stringify(res.body)}`)
   const cookie = String(res.headers['set-cookie']?.[0] ?? '').split(';')[0]
