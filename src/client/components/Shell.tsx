@@ -1,8 +1,12 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { User } from '../api'
 import { formatBusinessDate, initials, roleLabel } from '../api'
 import { Icon } from './Icons'
-import { visibleNav } from '../routes'
+import { MODULES, canAccess, visibleNav } from '../routes'
+import { GUIDE_COMBO, NAV_SHORTCUTS, NAV_TOGGLE_COMBO, focusPrimarySearch, isTypingTarget, moveTableRowFocus } from '../keyboard'
+import ShortcutGuide, { type ShortcutGroup } from './ShortcutGuide'
+
+const NAV_COLLAPSE_KEY = 'pharmacy.nav.collapsed'
 
 interface ShellProps {
   user: User
@@ -34,9 +38,116 @@ export default function Shell({ user, storeName, businessDate, path, navigate, o
   const [menuOpen, setMenuOpen] = useState(false)
   const [mobileNav, setMobileNav] = useState(false)
   const [busy, setBusy] = useState<'lock' | 'logout' | null>(null)
+  const [navCollapsed, setNavCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(NAV_COLLAPSE_KEY) === '1'
+    } catch {
+      return false
+    }
+  })
+  const [guideOpen, setGuideOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
   const sections = visibleNav(user.permissions)
   const primaryRole = user.roles.includes('owner') ? 'owner' : user.roles[0] ?? ''
+
+  const navShortcuts = useMemo(
+    () =>
+      NAV_SHORTCUTS.filter((shortcut) => {
+        if (shortcut.path === '/') return true
+        const target = MODULES.find((item) => item.path === shortcut.path)
+        return Boolean(target && canAccess(user.permissions, target.permissions))
+      }),
+    [user.permissions],
+  )
+
+  const shortcutGroups = useMemo<ShortcutGroup[]>(
+    () => [
+      {
+        title: 'Go to',
+        hint: 'Alt+Shift combinations work even while a field is focused and never override browser or OS shortcuts.',
+        items: [
+          ...navShortcuts.map((shortcut) => ({ combo: shortcut.combo, label: shortcut.label })),
+          { combo: NAV_TOGGLE_COMBO, label: 'Collapse or expand the navigation sidebar' },
+          { combo: GUIDE_COMBO, label: 'Show this keyboard shortcut guide' },
+        ],
+      },
+      {
+        title: 'On every screen',
+        items: [
+          { combo: '/', label: 'Jump to the primary search box (when the screen has one)' },
+          { combo: '↑ / ↓', label: 'Move between the buttons and links of table rows' },
+          { combo: 'Home / End', label: 'Jump to the first or last selectable table row' },
+          { combo: '?', label: 'Show this guide (when not typing in a field)' },
+          { combo: 'Esc', label: 'Close a dialog or menu' },
+        ],
+      },
+      {
+        title: 'Counter billing',
+        items: [
+          { combo: '/', label: 'Focus the medicine search' },
+          { combo: '↑ / ↓', label: 'Choose a medicine search result' },
+          { combo: 'Enter', label: 'Add the highlighted result to the bill' },
+          { combo: 'Ctrl+Enter', label: 'Post the sale (⌘+Enter on macOS). The button disables while posting, so a repeated press cannot double-post.' },
+          { combo: 'Esc', label: 'Clear the current search and results' },
+        ],
+      },
+      {
+        title: 'Daily close',
+        items: [
+          { combo: 'Enter', label: 'In counted cash, submit the close. A variance reason is always shown and required when counted cash differs from expected.' },
+          { combo: 'Tab', label: 'Move through counted cash → variance reason → Close shift & reconcile' },
+        ],
+      },
+    ],
+    [navShortcuts],
+  )
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(NAV_COLLAPSE_KEY, navCollapsed ? '1' : '0')
+    } catch {
+      /* private mode or storage disabled — the toggle still works for this session */
+    }
+  }, [navCollapsed])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || guideOpen) return
+      if (event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey) {
+        const key = event.key.toLowerCase()
+        if (key === 'k') {
+          event.preventDefault()
+          setGuideOpen(true)
+          return
+        }
+        if (key === 'm') {
+          event.preventDefault()
+          setNavCollapsed((value) => !value)
+          return
+        }
+        const shortcut = navShortcuts.find((item) => item.key === key)
+        if (shortcut) {
+          event.preventDefault()
+          navigate(shortcut.path)
+        }
+        return
+      }
+      if (isTypingTarget(event.target)) return
+      // Some keyboard layouts/automation emit Shift+/ as key "/" with shiftKey; treat both as "?".
+      if (event.key === '?' || (event.key === '/' && event.shiftKey)) {
+        event.preventDefault()
+        setGuideOpen(true)
+        return
+      }
+      if (event.key === '/') {
+        if (focusPrimarySearch()) event.preventDefault()
+        return
+      }
+      moveTableRowFocus(event)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [guideOpen, navShortcuts, navigate])
 
   useEffect(() => {
     const update = () => setOnline(navigator.onLine)
@@ -51,6 +162,7 @@ export default function Shell({ user, storeName, businessDate, path, navigate, o
   useEffect(() => {
     setMenuOpen(false)
     setMobileNav(false)
+    setGuideOpen(false)
   }, [path])
 
   useEffect(() => {
@@ -87,11 +199,11 @@ export default function Shell({ user, storeName, businessDate, path, navigate, o
   }
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${navCollapsed ? 'shell-compact' : ''}`}>
       <a className="skip-link" href="#main-content">
         Skip to main content
       </a>
-      <aside className={`sidebar ${mobileNav ? 'sidebar-open' : ''}`} aria-label="Workspace navigation">
+      <aside id="workspace-sidebar" className={`sidebar ${mobileNav ? 'sidebar-open' : ''} ${navCollapsed ? 'sidebar-collapsed' : ''}`} aria-label="Workspace navigation">
         <div className="sidebar-brand">
           <BrandMark />
           <div className="sidebar-brand-text">
@@ -116,6 +228,7 @@ export default function Shell({ user, storeName, businessDate, path, navigate, o
                       href={item.path}
                       className={`nav-item ${active ? 'nav-item-active' : ''}`}
                       aria-current={active ? 'page' : undefined}
+                      title={navCollapsed ? item.label : undefined}
                       onClick={link(item.path)}
                     >
                       <Icon name={item.icon} size={19} />
@@ -153,6 +266,17 @@ export default function Shell({ user, storeName, businessDate, path, navigate, o
             <button className="icon-button mobile-menu-button" type="button" onClick={() => setMobileNav(true)} aria-label="Open navigation">
               <Icon name="menu" size={21} />
             </button>
+            <button
+              type="button"
+              className="icon-button nav-collapse-button"
+              aria-label={navCollapsed ? 'Expand navigation' : 'Collapse navigation'}
+              aria-pressed={navCollapsed}
+              aria-controls="workspace-sidebar"
+              title={`${navCollapsed ? 'Expand' : 'Collapse'} navigation (${NAV_TOGGLE_COMBO})`}
+              onClick={() => setNavCollapsed((value) => !value)}
+            >
+              <Icon name="sidebar" size={19} />
+            </button>
             <div className="topbar-store">
               <span className="topbar-eyebrow">Workspace</span>
               <span className="topbar-store-name">{storeName}</span>
@@ -166,6 +290,16 @@ export default function Shell({ user, storeName, businessDate, path, navigate, o
           </div>
 
           <div className="topbar-right">
+            <button
+              type="button"
+              className="icon-button shortcut-guide-button"
+              onClick={() => setGuideOpen(true)}
+              aria-label="Keyboard shortcuts"
+              aria-haspopup="dialog"
+              title={`Keyboard shortcuts (?) · ${GUIDE_COMBO}`}
+            >
+              <Icon name="keyboard" size={18} />
+            </button>
             <span className={`connectivity-pill ${online ? 'connectivity-online' : 'connectivity-offline'}`} title="Core workflows run from this PC; internet is optional.">
               <Icon name={online ? 'shield' : 'wifiOff'} size={14} />
               {online ? 'Offline-ready' : 'Local mode'}
@@ -230,6 +364,8 @@ export default function Shell({ user, storeName, businessDate, path, navigate, o
           <div className="page-container">{children}</div>
         </main>
       </div>
+
+      <ShortcutGuide open={guideOpen} onClose={() => setGuideOpen(false)} groups={shortcutGroups} />
     </div>
   )
 }

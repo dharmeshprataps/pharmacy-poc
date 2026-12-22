@@ -23,29 +23,35 @@ This is process tooling — no application code or app architecture lives here
 | [labels.json](labels.json) | Machine-readable label taxonomy (`agent-labels.mjs ensure`) |
 | [screens/](screens/README.md) | Manifest/approval/registry schemas, illustrative example (not evidence), durable registry |
 
-## Current state (post-merge acceptance audit refresh, 22 Dec 2026)
+## Current state (owner UX acceptance update record, 22 Dec 2026)
 
 - **88 issues** from [ISSUE_INDEX.md](../../ISSUE_INDEX.md) with dependency IDs;
-  `board.next = [71, 79]` (SYS-01, SYS-09; SYS-06 #76 is now Done). After the
-  refresh at main `f5b964e`: **6 Done (INV-05 #14, SYS-06 #76, PUR-04 #37,
-  PUR-07 #40, RX-02 #30, RX-04 #32) · 56 In Progress · 26 Todo**. The other
-  audited issues remain In Progress/Todo with per-issue reasons — see
-  [audits/2026-12-22-post-merge-refresh.md](audits/2026-12-22-post-merge-refresh.md).
+  `board.next = [71, 79]` (SYS-01, SYS-09; SYS-06 #76 is Done). Counts after
+  the audit refresh at main `f5b964e`: **6 Done (INV-05 #14, SYS-06 #76,
+  PUR-04 #37, PUR-07 #40, RX-02 #30, RX-04 #32) · 56 In Progress · 26 Todo**.
+  The UI phase 2 slices and the owner UX acceptance update did **not** change
+  any status — **no new Done**. See
+  [audits/2026-12-22-post-merge-refresh.md](audits/2026-12-22-post-merge-refresh.md)
+  and [audits/2026-12-22-owner-ux-acceptance-update.md](audits/2026-12-22-owner-ux-acceptance-update.md).
 - **GitHub Project sync active (BLOCK-001 resolved):** the user granted the
   `project` scope; the Project is readable/writable. `board.json.projectSync`
-  is `active`/`updated: true`; the post-merge audit read all 88 items and wrote
+  is `active`/`updated: true`; the post-merge audits read all 88 items and wrote
   Project Statuses. Issue labels + `board.json` remain the durable mirror;
   **never claim a GitHub Project update without an actual verified write**.
   See [BLOCKERS.md](BLOCKERS.md).
-- **All code slices are merged** on main `f5b964e` (= code `cc1bee1` + docs-only
-  `f5b964e`): agent-ops #90/#97/#99, foundation #89, catalog/inventory #91,
-  ops #92, finance #93, UI phase 1 #94, purchasing/OCR #95, sales/Rx #96,
-  platform #98. The only open PR is #100 `chore/demo-docs` (demo launcher +
-  README). **UI phase 2** operational screens (catalogue, inventory, customers,
-  reorder, expiry) are in progress on `feat/ui-operations` with **no PR yet**;
-  the operational UI is still the phase-1 placeholder state. Hardware/benchmark
-  gaps remain (real Windows/phone, physical printer/scanner, 25k P95, low-end
-  4 GB/HHD).
+- **All code and UI slices are merged** on main `7e75c50`: agent-ops
+  #90/#97/#99, foundation #89, catalog/inventory #91, ops #92, finance #93,
+  UI phase 1 #94, purchasing/OCR #95, sales/Rx #96, platform #98, demo #100,
+  audit refresh #101, integration tests #102, UI phase 2a #103, UI phase 2b
+  #104, UI phase 2c #106, UI phase 2d #105. **No open PRs** at this record.
+- **Owner-directed chemist UX acceptance update (19:00Z 22 Dec 2026):**
+  mandatory criteria were added to **17 requirements** (#7, #13, #18, #19, #23,
+  #24, #35, #43, #44, #45, #46, #48, #51, #60, #67, #72, #80; #72 is the
+  cross-module contract). **PRs #103/#104/#105/#106 are accepted as partial
+  slices only** — all 17 requirements remain In Progress; follow-up tasks
+  **50–53** cover Android UX, receiving grid + OCR review, #72 shell/keyboard/
+  overview, and POS keyboard/holds/recovery. Hardware/benchmark gaps remain
+  (real Windows/phone, physical printer/scanner, 25k P95, low-end 4 GB/HHD).
 - Under user-delegated merge authority the **reviewer** owns merge after
   acceptance; the conductor approves screenshots and may precheck the gate but
   does not merge by default.

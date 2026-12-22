@@ -118,10 +118,22 @@ function expiryDaysLabel(days: number): string {
   return `in ${days} day${days === 1 ? '' : 's'}`
 }
 
+function expiryQuery(): { tab: 'queue' | 'returns'; days: ExpiryQueueResponse['days'] } {
+  try {
+    const params = new URLSearchParams(window.location.search)
+    const rawDays = params.get('window') ?? params.get('days')
+    const days = DAY_WINDOWS.find((item) => item.id === rawDays)?.id ?? '90'
+    return { tab: params.get('tab') === 'returns' ? 'returns' : 'queue', days }
+  } catch {
+    return { tab: 'queue', days: '90' }
+  }
+}
+
 export default function ExpiryPage({ user }: { user: User }) {
   const canManage = user.permissions.includes('expiry.manage')
-  const [activeTab, setActiveTab] = useState<'queue' | 'returns'>('queue')
-  const [days, setDays] = useState<ExpiryQueueResponse['days']>('90')
+  const initialQuery = useMemo(expiryQuery, [])
+  const [activeTab, setActiveTab] = useState<'queue' | 'returns'>(initialQuery.tab)
+  const [days, setDays] = useState<ExpiryQueueResponse['days']>(initialQuery.days)
 
   const queue = useApi<ExpiryQueueResponse>(`/expiry/queue?days=${days}`)
   const returns = useApi<SupplierReturnListResponse>(activeTab === 'returns' ? '/supplier-returns?limit=100' : null)

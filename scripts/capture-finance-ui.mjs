@@ -366,7 +366,7 @@ try {
   // Sales summary.
   await page.getByRole('tab', { name: /Sales summary/ }).click()
   await page.waitForSelector('[data-testid="report-sales"]')
-  await page.getByText('Net sales value', { exact: true }).waitFor({ timeout: 15000 })
+  await page.getByText('Sales less returns (incl. GST)', { exact: true }).waitFor({ timeout: 15000 })
   await page.evaluate(() => window.scrollTo(0, 0))
   await page.waitForTimeout(300)
   await shot(

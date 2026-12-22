@@ -198,9 +198,10 @@ interface SelectFieldProps {
   required?: boolean
   disabled?: boolean
   className?: string
+  autoFocus?: boolean
 }
 
-export function SelectField({ label, name, value, onChange, options, hint, error, required, disabled, className }: SelectFieldProps) {
+export function SelectField({ label, name, value, onChange, options, hint, error, required, disabled, className, autoFocus }: SelectFieldProps) {
   const id = useId()
   const hintId = hint ? `${id}-hint` : undefined
   const errorId = error ? `${id}-error` : undefined
@@ -222,6 +223,7 @@ export function SelectField({ label, name, value, onChange, options, hint, error
         onChange={(event) => onChange(event.target.value)}
         required={required}
         disabled={disabled}
+        autoFocus={autoFocus}
         aria-invalid={error ? true : undefined}
         aria-describedby={[hintId, errorId].filter(Boolean).join(' ') || undefined}
       >
@@ -303,6 +305,34 @@ export function CheckboxField({ label, name, checked, onChange, hint }: { label:
 
 export function SearchForm({ label, value, onChange, onSubmit, placeholder, submitLabel = 'Search', onClear, autoFocus }: { label: string; value: string; onChange: (value: string) => void; onSubmit: () => void; placeholder?: string; submitLabel?: string; onClear?: () => void; autoFocus?: boolean }) {
   const id = useId()
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  // Primary search autofocus on entering the workflow (after the panel has mounted).
+  useEffect(() => {
+    if (!autoFocus) return
+    const timer = window.setTimeout(() => {
+      inputRef.current?.focus()
+      inputRef.current?.select?.()
+    }, 40)
+    return () => window.clearTimeout(timer)
+  }, [autoFocus])
+
+  // `/` jumps to the primary search from anywhere on the screen (the shared Shell shortcut also covers type=search inputs).
+  useEffect(() => {
+    if (!autoFocus) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== '/' || event.defaultPrevented) return
+      const target = event.target as HTMLElement | null
+      const tag = target?.tagName ?? ''
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return
+      event.preventDefault()
+      inputRef.current?.focus()
+      inputRef.current?.select?.()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [autoFocus])
+
   return (
     <form
       className="ops-search"
@@ -319,7 +349,35 @@ export function SearchForm({ label, value, onChange, onSubmit, placeholder, subm
       <span className="ops-search-icon">
         <Icon name="search" size={16} />
       </span>
-      <input id={id} name="q" type="search" value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} autoFocus={autoFocus} autoComplete="off" />
+      <input
+        ref={inputRef}
+        id={id}
+        name="q"
+        type="search"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder={placeholder}
+        autoFocus={autoFocus}
+        autoComplete="off"
+        data-ux-search={autoFocus ? 'primary' : undefined}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            event.preventDefault()
+            if (value !== '' && onClear) onClear()
+            else inputRef.current?.blur()
+            return
+          }
+          if (event.key === 'ArrowDown') {
+            // Keyboard-selectable result rows: from the search box straight into the first row action.
+            const panel = inputRef.current?.closest('.panel') ?? inputRef.current?.closest('section')
+            const target = panel?.querySelector<HTMLElement>('tbody button:not([disabled]), tbody a[href], tbody [tabindex="0"]')
+            if (target) {
+              event.preventDefault()
+              target.focus()
+            }
+          }
+        }}
+      />
       {onClear && value !== '' && (
         <button type="button" className="ops-search-clear" onClick={onClear} aria-label="Clear search">
           <Icon name="close" size={14} />

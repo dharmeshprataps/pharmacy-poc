@@ -17,7 +17,7 @@ const noHorizontalOverflow = async (page: Page): Promise<boolean> =>
   page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)
 
 test.describe('UI phase 1 — local workspace shell', () => {
-  test('unauthenticated visitor sees login; owner signs in and sees real workspace readiness', async ({ page }) => {
+  test('unauthenticated visitor sees login; owner signs in and sees the live actionable overview', async ({ page }) => {
     await page.goto('/login')
     await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible()
     await expect(page.getByRole('button', { name: /Sign in to workspace/ })).toBeVisible()
@@ -29,13 +29,20 @@ test.describe('UI phase 1 — local workspace shell', () => {
 
     await expect(page).toHaveURL(/\/$/)
     await expect(page.getByRole('heading', { name: /Good (morning|afternoon|evening), Demo\./ })).toBeVisible()
-    await expect(page.getByText('Workspace readiness')).toBeVisible()
-    const cards = page.locator('.stat-card')
-    await expect(cards).toHaveCount(4)
-    await expect(cards.nth(0)).toContainText('Connected')
-    await expect(cards.nth(1)).toContainText('Configured')
-    await expect(cards.nth(2)).toContainText('1 active')
-    await expect(cards.nth(3)).toContainText('Owner')
+    // The oversized readiness banner / readiness cards were replaced by the compact actionable overview (#72 owner update).
+    await expect(page.getByRole('heading', { name: 'Today at the counter' })).toBeVisible()
+    await expect(page.getByText('Workspace readiness')).toHaveCount(0)
+    await expect(page.getByText('is running on this PC.')).toHaveCount(0)
+    await expect(page.getByText('Live from the local ledger')).toBeVisible()
+    const cards = page.locator('.ov-card')
+    await expect(cards).toHaveCount(8)
+    await expect(page.getByTestId('ov-card-sales')).toContainText('Sales billed (incl. GST)')
+    await expect(page.getByTestId('ov-card-collections')).toContainText('Collections')
+    await expect(page.getByTestId('ov-card-pending-digital')).toContainText('Pending digital')
+    await expect(page.getByTestId('ov-card-shortages')).toContainText('Open shortages')
+    await expect(page.getByTestId('ov-card-expiring')).toContainText('Expiring in 30 days')
+    await expect(page.getByTestId('ov-card-supplier-dues')).toContainText('Supplier dues')
+    await expect(page.getByTestId('ov-quick-billing')).toContainText('New bill')
     await expect(page.getByText('Demo Chemist & Wellness').first()).toBeVisible()
     expect(await noHorizontalOverflow(page)).toBe(true)
   })
@@ -108,7 +115,9 @@ test.describe('UI phase 1 — local workspace shell', () => {
     await page.locator('input[name="username"]').fill('cashier')
     await page.locator('input[name="password"]').fill('Cashier#2026')
     await page.getByRole('button', { name: /Sign in to workspace/ }).click()
-    await expect(page.getByRole('heading', { name: /Good (morning|afternoon|evening), Demo\./ })).toBeVisible()
+    // Cashiers start in the permitted counter workspace (owner update); Overview remains reachable from the sidebar.
+    await expect(page.getByRole('heading', { name: 'Counter billing', exact: true })).toBeVisible()
+    await expect(page.getByLabel('Search products')).toBeVisible()
 
     const sidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
     await expect(sidebar.getByRole('link', { name: 'Counter billing' })).toBeVisible()
@@ -162,7 +171,7 @@ test.describe('UI phase 1 — local workspace shell', () => {
     await page.locator('input[name="username"]').fill('cashier')
     await page.locator('input[name="password"]').fill('Cashier#2026')
     await page.getByRole('button', { name: /Sign in to workspace/ }).click()
-    await expect(page.getByRole('heading', { name: /Good (morning|afternoon|evening), Demo\./ })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Counter billing', exact: true })).toBeVisible()
   })
 
   test('user menu signs out; the login form returns', async ({ page }) => {
@@ -178,7 +187,7 @@ test.describe('UI phase 1 — local workspace shell', () => {
   test('navigation works at 1024×768 and the connected counter billing screen renders', async ({ page }) => {
     await page.setViewportSize({ width: 1024, height: 768 })
     await signInOwner(page, '/login')
-    await expect(page.getByRole('heading', { name: 'Workspace readiness' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Today at the counter' })).toBeVisible()
     expect(await noHorizontalOverflow(page)).toBe(true)
 
     // Billing is a connected screen from this PR on: the phase-1 placeholder assertion is intentionally retired.

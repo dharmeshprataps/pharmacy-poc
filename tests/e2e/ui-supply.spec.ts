@@ -19,7 +19,7 @@ async function signIn(page: Page, username: string, password: string): Promise<v
   await page.locator('input[name="username"]').fill(username)
   await page.locator('input[name="password"]').fill(password)
   await page.getByRole('button', { name: /Sign in to workspace/ }).click()
-  await expect(page.getByRole('heading', { name: /Good (morning|afternoon|evening), / })).toBeVisible()
+  await expect(page.locator('.app-shell')).toBeVisible()
 }
 
 /** Call a JSON API as the currently signed-in browser session (CSRF included). */

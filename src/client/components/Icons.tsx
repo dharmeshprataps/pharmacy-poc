@@ -19,6 +19,8 @@ export type IconName =
   | 'lock'
   | 'logout'
   | 'menu'
+  | 'keyboard'
+  | 'sidebar'
   | 'close'
   | 'plus'
   | 'search'
@@ -149,6 +151,18 @@ const paths: Record<IconName, React.ReactNode> = {
     </>
   ),
   menu: <path d="M4 7h16M4 12h16M4 17h16" />,
+  keyboard: (
+    <>
+      <rect x="2.5" y="5.5" width="19" height="13" rx="2.4" />
+      <path d="M6 9.5h1M9 9.5h1M12 9.5h1M15 9.5h1M18 9.5h.5M7 12.5h1M10 12.5h1M13 12.5h1M16 12.5h1M8 15.5h8" />
+    </>
+  ),
+  sidebar: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2.2" />
+      <path d="M9 4v16M5.6 8h1.2M5.6 11h1.2M5.6 14h1.2" />
+    </>
+  ),
   close: <path d="m6 6 12 12M18 6 6 18" />,
   plus: <path d="M12 5v14M5 12h14" />,
   search: (

@@ -45,13 +45,18 @@ function usePath(): [string, (to: string, replace?: boolean) => void] {
     return () => window.removeEventListener('popstate', onChange)
   }, [])
   const navigate = useCallback((to: string, replace = false) => {
-    const next = normalizePath(to)
-    if (next !== normalizePath(window.location.pathname)) {
-      if (replace) window.history.replaceState(null, '', next)
-      else window.history.pushState(null, '', next)
+    const url = new URL(to, window.location.origin)
+    const next = normalizePath(url.pathname)
+    const target = `${next}${url.search}${url.hash}`
+    const current = `${window.location.pathname}${window.location.search}${window.location.hash}`
+    if (target !== current) {
+      if (replace) window.history.replaceState(null, '', target)
+      else window.history.pushState(null, '', target)
     }
     setPath(next)
     window.scrollTo({ top: 0, behavior: 'auto' })
+    // Query changes on the same pathname do not re-render this component's path state; let the page react.
+    window.dispatchEvent(new CustomEvent('pharmacy:navigate', { detail: { path: next, search: url.search } }))
   }, [])
   return [path, navigate]
 }
@@ -153,8 +158,17 @@ export default function App() {
 
   useEffect(() => {
     if (!session?.authenticated) return
-    if (path === '/login' || path === '/setup') navigate('/', true)
-  }, [session?.authenticated, path, navigate])
+    if (path === '/login' || path === '/setup') {
+      // Owner update (#72): start a cashier in the permitted counter workspace; everyone else lands
+      // on the actionable overview. A pure cashier (cashier role without owner/pharmacist/accountant)
+      // keeps counter access; additive clinical/commercial roles land on the overview. The sidebar
+      // still links Overview, so this only decides the post-sign-in landing.
+      const roles = session.user?.roles ?? []
+      const permissions = session.user?.permissions ?? []
+      const cashierLanding = roles.includes('cashier') && !roles.some((role) => ['owner', 'pharmacist', 'accountant'].includes(role)) && permissions.includes('sale.create')
+      navigate(cashierLanding ? '/billing' : '/', true)
+    }
+  }, [session?.authenticated, session?.user, path, navigate])
 
   useEffect(() => {
     const module = MODULES.find((item) => item.path === path)

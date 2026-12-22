@@ -64,7 +64,8 @@ test('first-run setup creates a local store and signs the owner in', async ({ pa
 
     await expect(page.getByRole('heading', { name: /Good (morning|afternoon|evening), Synthetic\./ })).toBeVisible({ timeout: 15000 })
     await expect(page.getByText('Sahyadri Demo Chemist').first()).toBeVisible()
-    await expect(page.getByText('Workspace readiness')).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Today at the counter' })).toBeVisible()
+    await expect(page.getByText('Workspace readiness')).toHaveCount(0)
 
     const status = await (await fetch(`${BASE}/api/setup/status`)).json()
     expect(status.needsSetup).toBe(false)

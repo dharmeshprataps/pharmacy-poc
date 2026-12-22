@@ -1,5 +1,12 @@
 # Post-merge acceptance audit refresh — 22 Dec 2026 (main `f5b964e`)
 
+> **Later state:** after this refresh, UI phase 2a–2d (#103/#106/#105/#104)
+> merged and the owner added mandatory chemist UX criteria to 17 requirements.
+> Those slices are accepted as **partial slices only**; no requirement was
+> marked Done and counts stayed 6/56/26. See the
+> [owner UX acceptance update record](2026-12-22-owner-ux-acceptance-update.md)
+> (main `7e75c50`).
+
 Second acceptance/status pass after **#93 finance**, **#95 purchasing/OCR**,
 **#96 sales/Rx** and **#98 platform** merged. Builds on the
 [first post-merge audit](2026-12-22-post-merge.md) (snapshot `71f2e7c`, which
