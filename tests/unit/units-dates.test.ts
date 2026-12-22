@@ -44,6 +44,8 @@ describe('dates and expiry precision', () => {
   it('normalizes month-only expiry to the conservative month end', () => {
     expect(normalizeExpiry('2027-02', 'month')).toBe('2027-02-28')
     expect(normalizeExpiry('02/2028', 'month')).toBe('2028-02-29')
+    expect(normalizeExpiry('2027-02-15', 'month')).toBe('2027-02-28')
+    expect(normalizeExpiry('2027-02-28', 'month')).toBe('2027-02-28')
     expect(normalizeExpiry('2027-02-15', 'day')).toBe('2027-02-15')
     expect(() => normalizeExpiry('2027-02-30', 'day')).toThrow()
   })
