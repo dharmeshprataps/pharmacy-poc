@@ -10,7 +10,7 @@ Operator guide: [docs/operations/OFFLINE-UPDATES.md](../operations/OFFLINE-UPDAT
 
 - macOS (Darwin, arm64), Node v26.8.1, built-in `node:sqlite`, local filesystem.
 - Synthetic demo seed + synthetic vendor Ed25519 key (`tests/fixtures/updates/synthetic-vendor-private-key.pem`, whose public key is the compiled-in POC trust anchor). No real product/patient data, no network access.
-- Base: main `9a838b4`; branch adds migration **v9 `offline_update_jobs`**, `update_jobs`, `update-trust.ts`, `update-package.ts`, `updates.ts`, routes, Settings → Offline updates UI, tests, docs.
+- Base: main `23a052f` (synced `9a838b4` + #120 SearchForm autofocus fix); branch adds migration **v9 `offline_update_jobs`**, `update_jobs`, `update-trust.ts`, `update-package.ts`, `updates.ts`, routes, Settings → Offline updates UI, tests, docs.
 
 ## Commands and results (recorded at this PR's head)
 
@@ -20,12 +20,12 @@ Operator guide: [docs/operations/OFFLINE-UPDATES.md](../operations/OFFLINE-UPDAT
 | Unit — package/signature/compatibility | `npx vitest run tests/unit/update-package.test.ts` | **13 passed** |
 | Integration — full update lifecycle | `npx vitest run tests/integration/updates.test.ts` | **6 passed** |
 | Migration integrity (v9) | `npx vitest run tests/unit/migrations.test.ts` | **6 passed** |
-| Unit + integration (full) | `npm test` | **40 files / 337 tests** (main baseline 38 files / 318 tests; this slice +2 files / +19 tests). On the shared host under parallel agent load, full runs showed 336/337 with one unrelated existing spec failing by `ETIMEDOUT` / socket hang up (`suppliers.test.ts`, then `customers.test.ts`); each passed in isolation, and CI `verify` at the PR head is the authoritative full-suite run. |
+| Unit + integration (full) | `npm test` | **41 files / 340 tests passed** after syncing main `23a052f` (main baseline 39 files / 321 tests; this slice +2 files / +19 tests). Earlier full runs on the shared host under heavy parallel agent load showed 336/337 with one unrelated existing spec failing by `ETIMEDOUT` / socket hang up (`suppliers.test.ts`, then `customers.test.ts`); each passed in isolation, and CI `verify` at the PR head is the authoritative full-suite run. |
 | Build | `npm run build` | Vite client + `dist/server.mjs` built |
 | Backup/restore regression | (covered by `npm test`; backup suites unchanged) | existing SYS-14 suites pass with the `pre-update` kind + schema-range restore changes |
 | Playwright — updates UI | `PHARMACY_E2E_PORT=4361 npx playwright test tests/e2e/ui-updates.spec.ts` | **2 passed** |
-| Playwright — full | `PHARMACY_E2E_PORT=4365 npx playwright test` | see PR/comment for the run at the frozen head (71 tests across 10 spec files; existing SYS-14/SYS-15 specs included) |
-| Screenshot capture | `node scripts/capture-ui-updates.mjs …` + `node scripts/agent-screens.mjs manifest --pr 121` | **9 real captures** at code head; manifest validates at the frozen head; conductor approval pending |
+| Playwright — full | `PHARMACY_E2E_PORT=4367 npx playwright test` | **72 passed** (1.5m) after syncing main `23a052f`; includes the 2 SYS-15 journeys, both SYS-14 journeys and the existing UI/UX suites |
+| Screenshot capture | `node scripts/capture-ui-updates.mjs …` + `node scripts/agent-screens.mjs manifest --pr 121` | **9 real captures** at the synced code head; manifest validates at the frozen head; conductor approval pending |
 
 Environment note: the shared host also runs other agents' Playwright/vitest suites in parallel; under
 high load existing unrelated specs intermittently fail with supertest `ETIMEDOUT` / `socket hang up`.
