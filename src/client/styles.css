@@ -8121,3 +8121,486 @@ button:disabled {
 }
 
 
+
+/* ==========================================================================
+   POS owner-UX follow-up (#72 / #7 / #18 / #19 / #23 / #24) — keyboard-first
+   counter, held bills, recovery states, fixed total/action bar and shortcut
+   guide. Scoped to the billing workspace with `pos-` classes.
+   ========================================================================== */
+
+.pos-page kbd {
+  display: inline-block;
+  padding: 1px 5px;
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--ink-soft);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.pos-head-actions {
+  align-items: center;
+}
+
+.pos-head-actions .btn kbd {
+  margin-left: 2px;
+}
+
+.billing-page {
+  padding-bottom: 96px;
+}
+
+.pos-result {
+  transition: border-color 0.12s ease, background 0.12s ease, box-shadow 0.12s ease;
+}
+
+.pos-result-active {
+  border-color: #2a8f84;
+  background: linear-gradient(90deg, rgba(226, 244, 237, 0.95), rgba(250, 248, 242, 0.9));
+  box-shadow: inset 3px 0 0 #12534f, 0 0 0 1px rgba(42, 143, 132, 0.28);
+}
+
+.pos-lot-allocation {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--mint-soft);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.pos-lot-confirm-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 8px;
+}
+
+.pos-lot-confirm-row .pos-lot-hint {
+  margin: 0;
+  flex: 1;
+  min-width: 180px;
+}
+
+.pos-lot-confirmed {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: var(--success-bg);
+  color: var(--success);
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+
+.pos-resumed-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 9px;
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border: 1px solid #b7d7cf;
+  border-radius: 10px;
+  background: var(--mint-soft);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ink-soft);
+}
+
+.pos-recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.pos-confirm-error {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+  font-size: 12px;
+  color: var(--danger);
+}
+
+.pos-confirm-error p {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin: 0 0 4px;
+}
+
+.pos-pending-payments {
+  margin-top: 12px;
+}
+
+/* Held bills (sale drafts) */
+
+.pos-held-panel {
+  margin-bottom: 20px;
+  border-color: #b7d7cf;
+}
+
+.pos-held-panel:focus {
+  outline: none;
+}
+
+.pos-held-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pos-held-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.pos-held-resume {
+  flex: 1;
+  min-width: 260px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface-2);
+  text-align: left;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.pos-held-resume:hover,
+.pos-held-resume:focus-visible {
+  border-color: #2a8f84;
+  background: var(--mint-soft);
+}
+
+.pos-held-resume:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(42, 143, 132, 0.22);
+}
+
+.pos-held-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pos-held-label strong {
+  font-size: 13px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.pos-held-resume-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--brand-mid);
+  white-space: nowrap;
+}
+
+.pos-held-cancel-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pos-held-row > .btn {
+  align-self: center;
+}
+
+/* Shortcut guide dialog */
+
+.pos-guide-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 40px 20px;
+  background: rgba(7, 30, 28, 0.52);
+  backdrop-filter: blur(3px);
+  overflow-y: auto;
+}
+
+.pos-guide {
+  width: min(900px, 100%);
+  padding: 22px 24px;
+  border: 1px solid var(--line-strong);
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+}
+
+.pos-guide-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.pos-guide-head h2 {
+  margin-top: 4px;
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 28px;
+  letter-spacing: -0.015em;
+}
+
+.pos-guide-groups {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 22px;
+}
+
+.pos-guide-group h3 {
+  margin: 0 0 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.pos-guide-list {
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pos-guide-row {
+  display: grid;
+  grid-template-columns: 136px minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+  padding-bottom: 8px;
+  border-bottom: 1px dashed var(--line);
+}
+
+.pos-guide-row:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.pos-guide-row dt {
+  margin: 0;
+}
+
+.pos-guide-row dt kbd {
+  font-size: 10.5px;
+  white-space: normal;
+}
+
+.pos-guide-row dd {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.pos-guide-row dd strong {
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+/* Fixed bill total + primary actions bar (visible at 1024 and 125% scaling) */
+
+.pos-action-bar {
+  position: fixed;
+  left: var(--sidebar-width);
+  right: 0;
+  bottom: 0;
+  z-index: 22;
+  border-top: 1px solid var(--line-strong);
+  background: rgba(255, 253, 248, 0.96);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 -10px 30px -24px rgba(7, 40, 37, 0.55);
+}
+
+.pos-action-bar-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  max-width: 1450px;
+  margin: 0 auto;
+  padding: 10px 32px;
+}
+
+.pos-action-total {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pos-action-label {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.pos-action-total strong {
+  font-family: var(--font-display);
+  font-size: 25px;
+  font-weight: 600;
+  line-height: 1.1;
+  color: var(--brand);
+  font-variant-numeric: tabular-nums;
+}
+
+.pos-action-meta {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.pos-action-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.pos-action-buttons .btn {
+  min-height: 40px;
+}
+
+.pos-action-post {
+  min-height: 42px !important;
+  font-size: 13.5px;
+}
+
+.pos-held-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.pos-action-bar kbd {
+  background: rgba(255, 255, 255, 0.65);
+}
+
+@media (max-width: 1180px) {
+  .pos-action-bar-inner {
+    padding: 9px 24px;
+  }
+}
+
+@media (max-width: 1024px) {
+  .pos-action-bar-inner {
+    padding: 8px 20px;
+  }
+
+  .pos-action-total strong {
+    font-size: 22px;
+  }
+
+  .pos-action-post {
+    padding: 0 12px;
+  }
+}
+
+@media (max-width: 900px) {
+  .pos-action-meta {
+    display: none;
+  }
+
+  .pos-action-bar kbd {
+    display: none;
+  }
+
+  .pos-action-buttons .btn {
+    min-height: 38px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+
+  .pos-guide-groups {
+    grid-template-columns: 1fr;
+  }
+
+  .pos-guide-row {
+    grid-template-columns: 112px minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 840px) {
+  .pos-action-bar {
+    left: 0;
+  }
+}
+
+@media (max-width: 700px) {
+  .pos-action-bar-inner {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 8px 12px;
+  }
+
+  .pos-action-total {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .pos-action-buttons {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .pos-held-cancel-confirm {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 560px) {
+  .pos-guide {
+    padding: 16px 14px;
+  }
+
+  .pos-guide-row {
+    grid-template-columns: 1fr;
+    gap: 3px;
+  }
+}

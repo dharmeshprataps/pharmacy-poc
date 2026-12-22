@@ -92,6 +92,9 @@ test.describe('Connected POS — counter billing', () => {
 
     await page.getByLabel('Customer (optional)').selectOption(customer.id)
     await expect(page.getByTestId('bill-total')).toHaveText('₹60.00')
+    // Confirm the FEFO lot allocation shown on the line before payment.
+    await page.getByRole('button', { name: 'Confirm lots for Demo Para 500' }).click()
+    await expect(cartLine.getByTestId('lots-confirmed')).toContainText('DP500-A')
     await page.getByRole('button', { name: /Post sale/ }).click()
 
     const success = page.getByTestId('sale-success')
@@ -103,7 +106,8 @@ test.describe('Connected POS — counter billing', () => {
     await expect(success).toContainText('DP500-A')
     await expect(success).toContainText('₹60.00')
 
-    // The catalogue search refreshes after posting, so the reduced saleable stock is visible without a reload.
+    // Adding a variant clears the lookup; search again after posting to see the reduced saleable stock without a reload.
+    await page.getByLabel('Search products').fill('Para 500')
     await expect(page.getByTestId('product-result').filter({ hasText: 'Demo Para 500' })).toContainText(`Saleable ${para.totalSaleable - 20} tablet`)
 
     // First print through the receipt endpoint: printable HTML in the receipt preview and a print event in the log.
@@ -156,6 +160,7 @@ test.describe('Connected POS — counter billing', () => {
       await page.getByLabel('Search products').fill('Para 650')
       await page.getByRole('button', { name: 'Add Demo Para 650' }).click()
       await expect(page.getByTestId('bill-total')).toHaveText('₹36.00')
+      await page.getByRole('button', { name: 'Confirm lots for Demo Para 650' }).click()
 
       await page.getByRole('button', { name: /Post sale/ }).click()
       await expect(page.getByText('Cash shift required', { exact: true })).toBeVisible()
@@ -358,6 +363,9 @@ test.describe('Connected POS — prescriptions', () => {
     await expect(page.getByText('A verified prescription is required for prescription-only items in this sale')).toHaveCount(0)
     await expect(page.getByTestId('bill-total')).toHaveText('₹65.00')
     const postButton = page.getByRole('button', { name: /Post sale/ })
+    await expect(postButton).toBeDisabled()
+    await page.getByRole('button', { name: 'Confirm lots for Demo ColdCare' }).click()
+    await expect(page.getByTestId('lots-confirmed')).toContainText('CC-H1-A')
     await expect(postButton).toBeEnabled()
     await postButton.click()
 
@@ -539,6 +547,8 @@ test.describe('Connected POS — invoices & returns', () => {
     await page.getByLabel('UPI amount').fill('36.00')
     await page.getByLabel('UPI reference').fill(`UPI-E2E-${Date.now()}`)
     await expect(page.getByTestId('tender-summary')).toContainText('₹36.00')
+    await page.getByRole('button', { name: 'Confirm lots for Demo Para 650' }).click()
+    await expect(page.getByTestId('lots-confirmed')).toContainText('DP650-A')
     await page.getByRole('button', { name: /Post sale/ }).click()
 
     const success = page.getByTestId('sale-success')
