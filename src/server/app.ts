@@ -16,6 +16,9 @@ import { ocrRouter } from './routes/ocr'
 import { purchasingRouter } from './routes/purchasing'
 import { salesRouter } from './routes/sales'
 import { prescriptionsRouter } from './routes/prescriptions'
+import { financeRouter } from './routes/finance'
+import { ledgerRouter } from './routes/ledger'
+import { reportsRouter } from './routes/reports'
 
 export interface AppOptions {
   db: Db
@@ -79,6 +82,9 @@ export function createApp(options: AppOptions): express.Express {
   app.use('/api', customersRouter())
   app.use('/api', salesRouter())
   app.use('/api', prescriptionsRouter())
+  app.use('/api', financeRouter())
+  app.use('/api', ledgerRouter())
+  app.use('/api', reportsRouter())
   app.use('/api', (req: Request, res: Response) => {
     res.status(404).json({ error: { code: 'NOT_FOUND', message: `No API route for ${req.method} ${req.originalUrl}` }, requestId: req.requestId })
   })
@@ -118,6 +124,15 @@ export function createApp(options: AppOptions): express.Express {
     }
     if (/FOREIGN KEY constraint failed/i.test(message)) {
       res.status(409).json({ error: { code: 'REFERENCE_CONFLICT', message: 'A referenced record is missing or still in use', details: message }, requestId })
+      return
+    }
+    // Migration v3 closed/open-shift DB triggers (cash_movements, expenses, shifts). Map to stable 409 codes.
+    if (/SHIFT_CLOSED/.test(message)) {
+      res.status(409).json({ error: { code: 'SHIFT_CLOSED', message: 'This shift is closed and cannot accept changes' }, requestId })
+      return
+    }
+    if (/NO_OPEN_SHIFT/.test(message)) {
+      res.status(409).json({ error: { code: 'NO_OPEN_SHIFT', message: 'An open shift is required for cash-affecting postings' }, requestId })
       return
     }
     if (/would make state balance negative/i.test(message)) {

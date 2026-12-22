@@ -1052,6 +1052,52 @@ END;
 CREATE UNIQUE INDEX uq_shifts_one_open_per_store ON shifts(store_id) WHERE status = 'open';
 `
 
+const v3 = `
+-- v3: closed-shift and open-shift database guards (FIN-01 cross-module boundary).
+-- Finance validates these in its own services; these triggers make the same
+-- invariants hold for every direct writer (sales, purchasing, claims, imports).
+-- A closed shift is immutable: no cash movement or expense may target it, and
+-- the shift row itself cannot be updated after close (corrections must be
+-- append-only linked rows, never edits). Cash-affecting postings must attach to
+-- an open shift; a null-shift cash row would silently disappear from expected
+-- cash and the daily close. Services map these aborts to 409 SHIFT_CLOSED /
+-- NO_OPEN_SHIFT.
+CREATE TRIGGER cash_movements_require_open_shift
+BEFORE INSERT ON cash_movements
+WHEN NEW.shift_id IS NULL
+BEGIN
+  SELECT RAISE(ABORT, 'NO_OPEN_SHIFT: cash movement requires an open shift');
+END;
+
+CREATE TRIGGER cash_movements_closed_shift_guard
+BEFORE INSERT ON cash_movements
+WHEN NEW.shift_id IS NOT NULL AND (SELECT status FROM shifts WHERE id = NEW.shift_id) = 'closed'
+BEGIN
+  SELECT RAISE(ABORT, 'SHIFT_CLOSED: cash movement targets a closed shift');
+END;
+
+CREATE TRIGGER expenses_require_open_shift
+BEFORE INSERT ON expenses
+WHEN NEW.shift_id IS NULL
+BEGIN
+  SELECT RAISE(ABORT, 'NO_OPEN_SHIFT: expense requires an open shift');
+END;
+
+CREATE TRIGGER expenses_closed_shift_guard
+BEFORE INSERT ON expenses
+WHEN NEW.shift_id IS NOT NULL AND (SELECT status FROM shifts WHERE id = NEW.shift_id) = 'closed'
+BEGIN
+  SELECT RAISE(ABORT, 'SHIFT_CLOSED: expense targets a closed shift');
+END;
+
+CREATE TRIGGER shifts_closed_no_update
+BEFORE UPDATE ON shifts
+WHEN OLD.status = 'closed'
+BEGIN
+  SELECT RAISE(ABORT, 'SHIFT_CLOSED: closed shifts are immutable; append a linked correction');
+END;
+`
+
 const v4 = `
 -- v4: append-only print/reprint history (POS-08 audited reprint).
 -- (v3 is the finance branch's closed-shift guards; the merged migration list is
@@ -1072,5 +1118,6 @@ BEGIN SELECT RAISE(ABORT, 'print_events is append-only'); END;
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'initial_schema', sql: v1 },
   { version: 2, name: 'ledger_non_negative_and_single_open_shift', sql: v2 },
+  { version: 3, name: 'closed_shift_and_open_shift_guards', sql: v3 },
   { version: 4, name: 'print_events_append_only', sql: v4 },
 ]
