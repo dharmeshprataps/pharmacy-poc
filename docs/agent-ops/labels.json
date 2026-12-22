@@ -58,9 +58,9 @@
           "description": "Conductor approved every screen in the manifest at the exact current PR head"
         },
         {
-          "name": "merge:approved",
-          "color": "0e8a16",
-          "description": "Conductor merge approval marker present at the exact current PR head; auto-merge may run"
+      "name": "merge:approved",
+      "color": "0e8a16",
+      "description": "Reviewer merge approval (gate role conductor) at exact current PR head; auto-merge may run"
         }
       ]
     },
