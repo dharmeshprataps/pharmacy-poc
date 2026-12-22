@@ -395,7 +395,13 @@ export function createInvoiceSeries(ctx: ServiceContext, input: InvoiceSeriesInp
 
 export function listUsers(ctx: ServiceContext): unknown[] {
   assertPermission(ctx, 'users.manage')
-  const users = ctx.db.prepare('SELECT id, username, display_name, active, must_change_password, created_at, updated_at FROM users').all() as Array<{ id: string }>
+  const users = ctx.db
+    .prepare(
+      `SELECT u.id, u.username, u.display_name, u.active, u.must_change_password, u.created_at, u.updated_at
+       FROM users u JOIN user_stores us ON us.user_id = u.id AND us.store_id = ?
+       ORDER BY u.display_name, u.username`,
+    )
+    .all(ctx.actor.storeId) as Array<{ id: string }>
   return users.map((u) => {
     const roles = ctx.db.prepare('SELECT role FROM user_roles WHERE user_id = ? AND store_id = ?').all(u.id, ctx.actor.storeId) as Array<{ role: string }>
     const stores = ctx.db.prepare('SELECT store_id FROM user_stores WHERE user_id = ?').all(u.id) as Array<{ store_id: string }>
