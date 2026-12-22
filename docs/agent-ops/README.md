@@ -53,7 +53,9 @@ This is process tooling — no application code or app architecture lives here
   #108–#113, ON-02 opening import #116, SYS-14 backup/restore #117, SYS-03
   seven-day exercise #118, CRM-02 reservation lifecycle #115, FIN-01
   owner-ack/corrections #119 and the SearchForm autofocus-race fix #120.
-  **No open PRs** at this record.
+  **No open PRs from that batch** at this record; next-wave PRs #121 (SYS-15
+  offline updates) and #122 (INV-08 cold storage) opened around the snapshot
+  and are not covered by this audit.
 - **Owner-directed chemist UX acceptance update (19:00Z 22 Dec 2026):**
   mandatory criteria were added to **17 requirements** (#7, #13, #18, #19, #23,
   #24, #35, #43, #44, #45, #46, #48, #51, #60, #67, #72, #80; #72 is the

@@ -33,8 +33,14 @@ and recorded gaps.
 
 All UI PRs were conductor-approved per screen at the exact frozen heads,
 architect-signed where required, reviewer-approved and merged by the
-reviewer-owned gate with green required checks. **No open PRs** at this
-snapshot.
+reviewer-owned gate with green required checks. **No open PRs from the
+#114–#120 batch** at this snapshot.
+
+> **Next wave (NOT in this snapshot):** PRs **#121** (SYS-15 signed offline
+> updates; migration v9→v10 once #122 lands) and **#122** (INV-08 cold storage
+> + excursion quarantine; migration v9) opened at/just after this `23a052f`
+> snapshot. They are **not covered by this audit**; their merges require a
+> follow-up status/README/audit update.
 
 ## Verification at `23a052f`
 
