@@ -7,6 +7,7 @@ export type IconName =
   | 'catalogue'
   | 'inventory'
   | 'receiving'
+  | 'imports'
   | 'scanner'
   | 'reorder'
   | 'expiry'
@@ -75,6 +76,12 @@ const paths: Record<IconName, React.ReactNode> = {
     <>
       <path d="M3.8 7.2 12 3l8.2 4.2v9.6L12 21l-8.2-4.2z" />
       <path d="m3.8 7.2 8.2 4.1 8.2-4.1M12 11.3V21" />
+    </>
+  ),
+  imports: (
+    <>
+      <path d="M4 14.5v4A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5v-4" />
+      <path d="M12 3.5v11M8 11l4 4 4-4" />
     </>
   ),
   receiving: (

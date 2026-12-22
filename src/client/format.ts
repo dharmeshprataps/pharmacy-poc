@@ -79,3 +79,56 @@ export function prettyJson(value: unknown): string {
     return String(value)
   }
 }
+
+/* ── ON-02 opening import reconciliation copy ─────────────────────────── */
+
+export interface OpeningLotMathRow {
+  outcome: string
+  resolved: Record<string, unknown> | null
+}
+
+function openingUnitNoun(unitCode: string, qty: number): string {
+  const code = unitCode.trim().toLowerCase()
+  if (!code) return qty === 1 ? 'unit' : 'units'
+  if (code === 'box') return qty === 1 ? 'box' : 'boxes'
+  if (/s$/.test(code)) return code
+  return qty === 1 ? code : `${code}s`
+}
+
+/**
+ * Derive the actual unit math for the opening lots in THIS batch from the
+ * preview rows' resolved values (never from a hardcoded example). Only rows
+ * whose resolved qtyBase agrees with qtyUnits × unitFactor are shown; any
+ * inconsistent/missing row is omitted so the caller falls back to the batch
+ * total rather than displaying a misleading equation.
+ */
+export function openingLotMathLines(rows: OpeningLotMathRow[]): string[] {
+  const lines: string[] = []
+  for (const row of rows) {
+    if (row.outcome !== 'valid' || !row.resolved) continue
+    const r = row.resolved
+    const qtyUnits = Number(r.qtyUnits)
+    const unitFactor = Number(r.unitFactor)
+    const qtyBase = Number(r.qtyBase)
+    if (!Number.isFinite(qtyUnits) || !Number.isFinite(unitFactor) || !Number.isFinite(qtyBase)) continue
+    if (!Number.isInteger(qtyUnits) || !Number.isInteger(unitFactor) || !Number.isInteger(qtyBase)) continue
+    if (qtyUnits <= 0 || unitFactor <= 0 || qtyBase <= 0) continue
+    if (qtyUnits * unitFactor !== qtyBase) continue
+    lines.push(`${formatCount(qtyUnits)} ${openingUnitNoun(String(r.unitCode ?? ''), qtyUnits)} × ${formatCount(unitFactor)} = ${formatCount(qtyBase)} base units`)
+  }
+  return lines
+}
+
+/**
+ * Reconciliation card copy for the opening-stock lots in this batch. The
+ * quantity/unit math is always derived from the rows being previewed/approved;
+ * if no consistent per-row math is available it states the batch total instead
+ * of an unrelated example.
+ */
+export function openingLotReconciliationText(input: { rows: OpeningLotMathRow[]; qtyBase: number; lotCount: number; approved?: boolean }): string {
+  const prefix = `${input.approved ? 'Posted' : 'Will post'} as opening movements (type opening, is_opening=1).`
+  const lines = openingLotMathLines(input.rows)
+  if (lines.length > 0) return `${prefix} This batch: ${lines.join('; ')}.`
+  const lotWord = input.lotCount === 1 ? 'lot' : 'lots'
+  return `${prefix} ${formatCount(input.lotCount)} ${lotWord} totalling ${formatCount(input.qtyBase)} base units.`
+}

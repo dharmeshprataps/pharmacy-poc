@@ -1,0 +1,3 @@
+Source ID,Party Type,Party Source ID,Opening Balance,As Of Date,Reference,Notes
+MAP-BAL-1,supplier,ERP-SUP-01,500.00,2026-12-21,MAP-OPEN-1,Mapped opening payable
+MAP-BAL-2,customer,ERP-CUST-01,-100.00,2026-12-21,MAP-ADV-1,Mapped customer advance
