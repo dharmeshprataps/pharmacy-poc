@@ -73,7 +73,7 @@ Amounts below are in paise unless prefixed with ₹.
 
 ## CRM-02 follow-up: reservation expiry sweep and consume-on-sale
 
-**Suite:** `tests/integration/reservation-lifecycle.test.ts` (12 tests). Synthetic seeded demo store plus
+**Suite:** `tests/integration/reservation-lifecycle.test.ts` (17 tests). Synthetic seeded demo store plus
 the sales test-product fixtures; every write goes through the real HTTP routes and services. Run:
 
 ```bash
@@ -82,11 +82,14 @@ npx vitest run tests/integration/reservation-lifecycle.test.ts
 npx vitest run            # full suite
 ```
 
-What it verifies (migration v5 adds `sales.customer_request_id` and `reservations.consumed_sale_id`):
+What it verifies (migration **v7** adds `sales.customer_request_id` and `reservations.consumed_sale_id`;
+v5 is onboarding and v6 is backup after the post-fix renumber):
 
 | Flow | Seams exercised |
 | --- | --- |
 | Expiry sweep | Holds with `expires_at` elapse against the injected clock; a plain `/api/reservations` read and `POST /api/reservations/expire` mark them `expired`, move `reserved → saleable` (one `reservation_expire` group), set `released_at`, leave `consumed_*` NULL, write one `inventory.reservation.expired` audit row and never release twice. A second sweep is a no-op. Cashier (`sale.create`) may run the explicit sweep; accountant gets 403. Creating a hold with a past `expiresAt` is `400 INVALID_EXPIRY`. |
+| Recall precedence / expired-lot holds | A hold on a batch with an active recall moves `reserved → recalled` (never saleable; recall trace stays recalled-only) and `createRecall` sweeps immediately instead of waiting for a read. When an elapsed `expires_at` and an active recall both apply, the recall trigger wins (`sweepReason: 'lot_recalled'`, `reserved → recalled`). An elapsed-valid hold whose lot has expired by the business date is released `reserved → saleable` (`sweepReason: 'lot_expired'`) and the expired lot remains unsaleable through the normal eligibility gate. |
+| Deadline preservation / explicit lots | Re-reserving a ready request without `expiresAt` (quantity edit or status touch) preserves the earliest existing hold deadline; an expiry-only PATCH keeps the same held quantity. A sale item that explicitly selects lots skips auto-link and customer auto-hold consumption for that product (the explicit sale bills saleable, hold untouched); combining an explicit `customerRequestId`/request hold or explicit `reservationIds` with explicit lots for the same product is rejected with `409 RESERVATION_EXPLICIT_LOT_CONFLICT`, and the same reservation plan is visible on the quote (no consume/write). |
 | Customer-request readiness on expiry/release | Request-ready holds carry an optional `expiresAt` (PATCH `expiresAt` re-reserves with the new deadline). A two-lot FEFO hold expiring partially downgrades `ready → partially_ready` (remaining hold kept, `reservation_id` moved) and the last expiry moves `partially_ready → waiting` with `reservationId: null`. Manual `POST /api/reservations/:id/release` on a customer-request hold also reconciles readiness. Both emit `customer_request.reservation_expired|released` audit rows; repeated reads are idempotent. |
 | Full consume-on-sale | Request ready for 5; `POST /api/sales` with `customerRequestId` consumes all 5 **out of the reserved state** (no saleable movement), marks the reservation `consumed` with `consumed_sale_id`, sets `sales.customer_request_id`, completes the request (`completed_sale_id`, `fulfilledQtyBase: 5`, `remainingQtyBase: 0`), fulfils the linked shortage and audits each step. Same-idempotency-key retry returns the original sale with no extra movement/audit; a new key for the completed request is `409 REQUEST_ALREADY_COMPLETED`; `POST /customer-requests/:id/complete` on the same sale is an idempotent duplicate. Quote preview exposes the linked request/reserved slice without consuming. |
 | Partial consume-on-sale | Selling 3 of 5 held units shrinks the active row to 2 and writes a separate consumed row of 3 linked to the sale; request is `partially_ready` with `fulfilledQtyBase: 3, remainingQtyBase: 2` and no completion audit. The next sale of 2 consumes the remainder and completes the request. The two-lot FEFO case consumes lot A in full (3) and 1 of lot B's 2, keeping lot B's 1-unit remainder active and reconciling 3 + 10 − 5 = 8 on hand. |
