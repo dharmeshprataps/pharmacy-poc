@@ -8,6 +8,8 @@ import DashboardPage from './pages/DashboardPage'
 import LockPage from './pages/LockPage'
 import LoginPage from './pages/LoginPage'
 import ModulePage from './pages/ModulePage'
+import ReceivingPage from './pages/ReceivingPage'
+import ScannerPage from './pages/ScannerPage'
 import SettingsPage from './pages/SettingsPage'
 import SetupPage from './pages/SetupPage'
 
@@ -205,7 +207,15 @@ export default function App() {
   } else if (path === '/settings') {
     page = <SettingsPage session={{ user: auth.user }} />
   } else if (module) {
-    page = canAccess(auth.user.permissions, module.permissions) ? <ModulePage module={module} /> : <RestrictedPage onHome={() => navigate('/')} />
+    if (!canAccess(auth.user.permissions, module.permissions)) {
+      page = <RestrictedPage onHome={() => navigate('/')} />
+    } else if (module.path === '/receiving') {
+      page = <ReceivingPage user={auth.user} navigate={navigate} businessDate={auth.store.businessDate} />
+    } else if (module.path === '/scanner') {
+      page = <ScannerPage user={auth.user} navigate={navigate} businessDate={auth.store.businessDate} />
+    } else {
+      page = <ModulePage module={module} />
+    }
   } else {
     page = <NotFoundPage onHome={() => navigate('/')} />
   }
