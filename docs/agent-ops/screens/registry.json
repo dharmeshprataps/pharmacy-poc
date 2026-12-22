@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": null,
+  "note": "Durable export of conductor screenshot approvals recorded in PR comments. Entries are appended by `node scripts/agent-screens.mjs register --pr <N>` after a UI PR merges, then committed to main via the next housekeeping PR. Canonical approval evidence remains the head-bound `dsh:screens` PR comments + the manifest in the merged PR.",
+  "entries": []
+}

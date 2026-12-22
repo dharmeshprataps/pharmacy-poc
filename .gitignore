@@ -8,6 +8,7 @@ bin/
 obj/
 .vs/
 node_modules/
+node_modules
 dist/
 coverage/
 test-results/
@@ -31,3 +32,5 @@ android/build/
 android/local.properties
 *.apk
 *.aab
+*.zip
+*.exe

@@ -42,7 +42,10 @@ export function createApp(options: AppOptions): express.Express {
   // it shares the same request context and CSRF check.
   app.use('/api', authRouter(authOptions))
   app.use('/api', (req: Request, res: Response, next: NextFunction) => {
-    if (isCsrfExempt(req.path)) return next()
+    // req.path is mount-relative inside `app.use('/api', ...)`; the exemption
+    // list is written against the full API path, so compare originalUrl.
+    const fullPath = (req.originalUrl || req.url || '').split('?')[0]
+    if (isCsrfExempt(fullPath)) return next()
     requireCsrf(req, res, next)
   })
   app.use('/api', platformRouter())
