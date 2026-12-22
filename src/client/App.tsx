@@ -5,14 +5,20 @@ import { Icon } from './components/Icons'
 import { Spinner } from './components/Ui'
 import { MODULES, canAccess } from './routes'
 import BillingPage from './pages/BillingPage'
+import CataloguePage from './pages/CataloguePage'
+import CustomersPage from './pages/CustomersPage'
 import DashboardPage from './pages/DashboardPage'
+import ExpiryPage from './pages/ExpiryPage'
+import InventoryPage from './pages/InventoryPage'
 import InvoicesPage from './pages/InvoicesPage'
 import LockPage from './pages/LockPage'
 import LoginPage from './pages/LoginPage'
 import ModulePage from './pages/ModulePage'
 import PrescriptionsPage from './pages/PrescriptionsPage'
+import ReorderPage from './pages/ReorderPage'
 import SettingsPage from './pages/SettingsPage'
 import SetupPage from './pages/SetupPage'
+import SuppliersPage from './pages/SuppliersPage'
 
 interface AuthSession extends SessionInfo {
   authenticated: true
@@ -216,7 +222,23 @@ export default function App() {
   } else if (path === '/prescriptions') {
     page = allowed ? <PrescriptionsPage user={auth.user} /> : <RestrictedPage onHome={() => navigate('/')} />
   } else if (module) {
-    page = allowed ? <ModulePage module={module} /> : <RestrictedPage onHome={() => navigate('/')} />
+    if (!allowed) {
+      page = <RestrictedPage onHome={() => navigate('/')} />
+    } else if (path === '/catalogue') {
+      page = <CataloguePage user={auth.user} />
+    } else if (path === '/inventory') {
+      page = <InventoryPage user={auth.user} />
+    } else if (path === '/customers') {
+      page = <CustomersPage user={auth.user} />
+    } else if (path === '/reorder') {
+      page = <ReorderPage user={auth.user} />
+    } else if (path === '/expiry') {
+      page = <ExpiryPage user={auth.user} />
+    } else if (path === '/suppliers') {
+      page = <SuppliersPage />
+    } else {
+      page = <ModulePage module={module} />
+    }
   } else {
     page = <NotFoundPage onHome={() => navigate('/')} />
   }

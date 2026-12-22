@@ -5,6 +5,11 @@ ops #92, UI phase 1 #94, agent-ops #90/#97. The audit compares every audited
 issue's functional scope and acceptance scenarios with the merged evidence on
 `main` and updates the GitHub Project Status field + per-issue comments.
 
+> **Superseded counts:** this is the `71f2e7c` snapshot (1 Done). See the
+> [post-merge refresh](2026-12-22-post-merge-refresh.md) at main `f5b964e`
+> (all code slices merged; 6 Done / 56 In Progress / 26 Todo) for the current
+> state and the newly accepted issues.
+
 > **Post-audit update — 22 Dec 2026, 18:20 UTC.** This audit evidence is a
 > **snapshot of main `71f2e7c`** (recorded 18:04:44Z). After that snapshot,
 > **#98 merged at 18:02:55Z** and **#95 merged at 18:04:57Z**, so current main is
