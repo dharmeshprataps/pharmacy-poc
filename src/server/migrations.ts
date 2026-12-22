@@ -1203,7 +1203,18 @@ CREATE TABLE backup_settings (
   retain_count INTEGER NOT NULL DEFAULT 14 CHECK (retain_count BETWEEN 1 AND 365),
   updated_by TEXT,
   updated_at TEXT NOT NULL
-);
+);`
+
+const v7 = `
+-- v7: CRM-02 reservation lifecycle (authored as v5 before onboarding v5 + backup v6 landed). (expiry sweep + consume-on-sale).
+-- sales.customer_request_id links a posted invoice to the customer request whose
+-- reserved stock it consumed (NULL when the sale is not request-linked).
+-- reservations.consumed_sale_id names the sale that consumed a reservation; an
+-- expired reservation keeps released_at as its disposition timestamp.
+ALTER TABLE sales ADD COLUMN customer_request_id TEXT;
+ALTER TABLE reservations ADD COLUMN consumed_sale_id TEXT;
+CREATE INDEX idx_reservations_expiry ON reservations(store_id, status, expires_at);
+CREATE INDEX idx_sales_customer_request ON sales(store_id, customer_request_id);
 `
 
 export const MIGRATIONS: Migration[] = [
@@ -1213,4 +1224,4 @@ export const MIGRATIONS: Migration[] = [
   { version: 4, name: 'print_events_append_only', sql: v4 },
   { version: 5, name: 'onboarding_import_staging', sql: v5 },
   { version: 6, name: 'backup_settings_and_run_diagnostics', sql: v6 },
-]
+  { version: 7, name: 'reservation_lifecycle_links', sql: v7 },]

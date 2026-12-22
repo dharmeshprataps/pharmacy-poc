@@ -25,6 +25,7 @@ import {
   releaseQuarantinedLot,
   releaseReservation,
   submitStockCount,
+  sweepReservations,
   traceRecall,
   updateLotRack,
   updateStockCountLines,
@@ -283,6 +284,16 @@ export function inventoryRouter(): Router {
     writeRoute((req) => {
       const input = parse(ReservationCreateInput, req.body)
       return createReservation(ctxOf(req), input)
+    }),
+  )
+
+  // Explicit expiry sweep (CRM-02). Reads also sweep lazily; this endpoint lets
+  // a counter/supervisor role release elapsed holds immediately.
+  router.post(
+    '/reservations/expire',
+    writeRoute((req) => {
+      const body = parse(z.object({ reason: z.string().max(300).nullable().optional() }), req.body ?? {})
+      return sweepReservations(ctxOf(req), { reason: body.reason ?? null })
     }),
   )
 

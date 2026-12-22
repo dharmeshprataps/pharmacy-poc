@@ -16,12 +16,14 @@ import { roundHalfUp } from '../../shared/money'
 import { writeAudit } from '../audit'
 import {
   STOCK_STATES,
+  activeRecallForBatch,
   appendStockMovement,
   getLot,
   getProduct,
   lotBalances,
   moveStockState,
   saleableBalance,
+  stockStateBalance,
   type LotRow,
   type ProductRow,
   type StockState,
@@ -662,6 +664,9 @@ export function createRecall(
       after: { recall: { productId: product.id, batchNo, reason, source, notes }, movedLots, totalMovedBase: movedLots.reduce((a, b) => a + b.qtyBase, 0) },
       now,
     })
+    // A new recall immediately expires active holds on this batch and moves the held
+    // units to `recalled` (never saleable); customer-request readiness is reconciled.
+    expireStaleReservations(ctx, { now, reason: 'Lot batch recalled' })
     const remaining = (
       ctx.db
         .prepare(
@@ -1505,6 +1510,8 @@ export interface ReservationRow {
   created_at: string
   released_at: string | null
   consumed_at: string | null
+  /** Sale that consumed this reservation (NULL unless status = consumed via a sale). */
+  consumed_sale_id: string | null
 }
 
 export interface ReservationView {
@@ -1520,6 +1527,7 @@ export interface ReservationView {
   createdAt: string
   releasedAt: string | null
   consumedAt: string | null
+  consumedSaleId: string | null
   lot?: { batchNo: string; expiryDate: string; rackDisplay: string; mrpPaise: number } | null
   product?: { skuCode: string; name: string; strength: string | null; packLabel: string } | null
 }
@@ -1538,6 +1546,7 @@ function mapReservation(row: ReservationRow, lot?: LotRow | null, product?: Prod
     createdAt: row.created_at,
     releasedAt: row.released_at,
     consumedAt: row.consumed_at,
+    consumedSaleId: row.consumed_sale_id ?? null,
     ...(lot
       ? {
           lot: {
@@ -1565,12 +1574,463 @@ function getReservationView(ctx: ServiceContext, reservationId: string): Reserva
   return mapReservation(row, lot ?? null, product ?? null)
 }
 
+// ---------------------------------------------------------------------------
+// Reservation lifecycle: expiry sweep + sale-time consume-on-sale (CRM-02)
+// ---------------------------------------------------------------------------
+
+type CustomerRequestHoldAction = 'customer_request.reservation_expired' | 'customer_request.reservation_released'
+
+/**
+ * Recompute a customer request's persisted readiness from its remaining active holds after a
+ * hold was expired or manually released. `completed`/`cancelled` requests are never changed.
+ * ready/partially_ready -> waiting when nothing is held, -> partially_ready when less than the
+ * requested quantity is held, -> ready when the full quantity is held again. Emits one
+ * `customer_request.reservation_expired|released` audit row when the state actually changes.
+ */
+function reconcileCustomerRequestHolds(
+  ctx: ServiceContext,
+  requestIds: Iterable<string>,
+  now: Date,
+  action: CustomerRequestHoldAction,
+  detailsFor: (requestId: string) => Record<string, unknown> = () => ({}),
+): Array<{ id: string; fromStatus: string; toStatus: string; readyQtyBase: number }> {
+  const db = ctx.db
+  const storeId = ctx.actor.storeId
+  const nowStr = now.toISOString()
+  const updated: Array<{ id: string; fromStatus: string; toStatus: string; readyQtyBase: number }> = []
+  for (const requestId of new Set(requestIds)) {
+    const request = db.prepare('SELECT id, status, qty_base, reservation_id FROM customer_requests WHERE id = ? AND store_id = ?').get(requestId, storeId) as
+      | { id: string; status: string; qty_base: number; reservation_id: string | null }
+      | undefined
+    if (!request || request.status === 'completed' || request.status === 'cancelled') continue
+    const active = db
+      .prepare("SELECT id, qty_base FROM reservations WHERE store_id = ? AND source_type = 'customer_request' AND source_id = ? AND status = 'active' ORDER BY created_at ASC, rowid ASC")
+      .all(storeId, requestId) as Array<{ id: string; qty_base: number }>
+    const readyQtyBase = active.reduce((sum, r) => sum + Number(r.qty_base), 0)
+    const nextStatus = readyQtyBase <= 0 ? 'waiting' : readyQtyBase >= Number(request.qty_base) ? 'ready' : 'partially_ready'
+    const nextReservationId = active[0]?.id ?? null
+    if (nextStatus === request.status && nextReservationId === request.reservation_id) continue
+    db.prepare('UPDATE customer_requests SET status = ?, reservation_id = ?, updated_at = ? WHERE id = ? AND store_id = ?').run(nextStatus, nextReservationId, nowStr, requestId, storeId)
+    writeAudit(db, {
+      storeId,
+      actorUserId: ctx.actor.userId,
+      action,
+      entityType: 'customer_request',
+      entityId: requestId,
+      before: { status: request.status, reservationId: request.reservation_id },
+      after: { status: nextStatus, reservationId: nextReservationId, readyQtyBase, ...detailsFor(requestId) },
+      now,
+    })
+    updated.push({ id: requestId, fromStatus: request.status, toStatus: nextStatus, readyQtyBase })
+  }
+  return updated
+}
+
+export interface ReservationSweepResult {
+  sweptAt: string
+  expiredIds: string[]
+  expired: ReservationView[]
+  releasedQtyBase: number
+  customerRequestsUpdated: Array<{ id: string; fromStatus: string; toStatus: string; readyQtyBase: number }>
+}
+
+/**
+ * Expire stale active reservations and release their hold back to saleable.
+ *
+ * A reservation is stale when (a) its `expires_at` has elapsed against the
+ * injected clock, (b) the lot has passed its expiry date for the store business
+ * date, or (c) the lot's batch is under an active recall. The stock is never
+ * consumed: `reserved -> saleable` moves in the append-only ledger, the row
+ * becomes `expired` (released_at = sweep time, consumed_at stays NULL), and an
+ * `inventory.reservation.expired` audit row is written. Customer-request holds
+ * also reconcile the request state (ready/partially_ready -> waiting/ready/
+ * partially_ready) and emit `customer_request.reservation_expired` audit rows.
+ *
+ * Idempotent: only `status = 'active'` rows are considered, so a repeat sweep
+ * (or a concurrent one, serialised by BEGIN IMMEDIATE) finds nothing to do and
+ * writes no movements or audits. Called on reservation/customer-request/sale
+ * reads and commits, and exposed explicitly via POST /api/reservations/expire.
+ */
+export function expireStaleReservations(
+  ctx: ServiceContext,
+  options: { now?: Date; reason?: string } = {},
+): ReservationSweepResult {
+  const db = ctx.db
+  const storeId = ctx.actor.storeId
+  return withImmediate(db, () => {
+    const now = options.now ?? ctx.now()
+    const nowStr = now.toISOString()
+    const bd = businessDate(ctx)
+    const candidates = db
+      .prepare(
+        `SELECT r.*, l.expiry_date AS lot_expiry, l.batch_no AS lot_batch, l.rack AS lot_rack, p.default_rack AS product_rack,
+           EXISTS (SELECT 1 FROM recalls rc WHERE rc.store_id = r.store_id AND rc.product_id = r.product_id AND rc.batch_no = l.batch_no AND rc.status = 'active') AS recall_active
+         FROM reservations r
+         JOIN lots l ON l.id = r.lot_id
+         JOIN products p ON p.id = r.product_id AND p.store_id = r.store_id
+         WHERE r.store_id = ? AND r.status = 'active' AND (
+           (r.expires_at IS NOT NULL AND r.expires_at <= ?)
+           OR l.expiry_date < ?
+           OR EXISTS (SELECT 1 FROM recalls rc WHERE rc.store_id = r.store_id AND rc.product_id = r.product_id AND rc.batch_no = l.batch_no AND rc.status = 'active')
+         )
+         ORDER BY r.created_at ASC, r.rowid ASC`,
+      )
+      .all(storeId, nowStr, bd) as unknown as Array<ReservationRow & { lot_expiry: string; lot_batch: string; lot_rack: string | null; product_rack: string | null; recall_active: number }>
+    const result: ReservationSweepResult = { sweptAt: nowStr, expiredIds: [], expired: [], releasedQtyBase: 0, customerRequestsUpdated: [] }
+    if (candidates.length === 0) return result
+    const touchedRequests = new Map<string, string[]>()
+    for (const row of candidates) {
+      const reservedBalance = stockStateBalance(db, row.lot_id, 'reserved')
+      const releaseQty = Math.max(0, Math.min(Number(row.qty_base), reservedBalance))
+      // A recalled batch takes precedence over elapsed/lot-expired triggers: any
+      // released hold on that batch must stay out of saleable stock as `recalled`.
+      const sweepReason = row.recall_active ? 'lot_recalled' : row.expires_at && row.expires_at <= nowStr ? 'expires_at_elapsed' : 'lot_expired'
+      // Reserved units of a recalled batch must stay out of saleable stock. Only
+      // elapsed or lot-expired holds are released back to saleable; a hold removed
+      // because its batch was recalled moves to `recalled` (same as createRecall).
+      const targetState = sweepReason === 'lot_recalled' ? 'recalled' : 'saleable'
+      let movementGroupId: string | null = null
+      if (releaseQty > 0) {
+        movementGroupId = moveStockState(db, {
+          storeId,
+          lotId: row.lot_id,
+          productId: row.product_id,
+          type: 'reservation_expire',
+          from: 'reserved',
+          to: targetState,
+          qtyBase: releaseQty,
+          sourceType: 'reservation',
+          sourceId: row.id,
+          reason: options.reason ?? 'Reservation expired',
+          actorUserId: ctx.actor.userId,
+          businessDate: bd,
+          now,
+        })
+        result.releasedQtyBase += releaseQty
+      }
+      db.prepare("UPDATE reservations SET status = 'expired', released_at = ? WHERE id = ? AND store_id = ? AND status = 'active'").run(nowStr, row.id, storeId)
+      writeAudit(db, {
+        storeId,
+        actorUserId: ctx.actor.userId,
+        action: 'inventory.reservation.expired',
+        entityType: 'reservation',
+        entityId: row.id,
+        reason: options.reason ?? sweepReason,
+        before: { status: 'active', qtyBase: Number(row.qty_base) },
+        after: {
+          status: 'expired',
+          qtyBase: Number(row.qty_base),
+          releasedQtyBase: releaseQty,
+          unreleasedQtyBase: Number(row.qty_base) - releaseQty,
+          movementGroupId,
+          expiresAt: row.expires_at,
+          sweepReason,
+          sweptAt: nowStr,
+          sourceType: row.source_type,
+          sourceId: row.source_id,
+          lotId: row.lot_id,
+          productId: row.product_id,
+        },
+        now,
+      })
+      result.expiredIds.push(row.id)
+      result.expired.push({
+        ...mapReservation({ ...row, status: 'expired', released_at: nowStr }),
+        lot: { batchNo: row.lot_batch, expiryDate: row.lot_expiry, rackDisplay: clean(row.lot_rack) ?? clean(row.product_rack) ?? 'Unassigned', mrpPaise: 0 },
+      })
+      if (row.source_type === 'customer_request' && row.source_id) {
+        const list = touchedRequests.get(row.source_id) ?? []
+        list.push(row.id)
+        touchedRequests.set(row.source_id, list)
+      }
+    }
+    // Reconcile customer request states for requests whose holds just expired.
+    result.customerRequestsUpdated = reconcileCustomerRequestHolds(ctx, touchedRequests.keys(), now, 'customer_request.reservation_expired', (requestId) => ({
+      expiredReservationIds: touchedRequests.get(requestId) ?? [],
+    }))
+    return result
+  })
+}
+
+/**
+ * Explicit sweep endpoint (`POST /api/reservations/expire`). Housekeeping is
+ * allowed for roles that can move or sell reserved stock: inventory adjusters,
+ * quarantine staff and counter sales (cashier). Accountants/read-only roles get
+ * 403; reads still sweep lazily because they use `listReservations`/`getReservation`.
+ */
+export function sweepReservations(ctx: ServiceContext, input: { reason?: string | null } = {}): ReservationSweepResult {
+  const allowed = ['inventory.adjust', 'inventory.quarantine', 'sale.create'] as const
+  if (!allowed.some((permission) => ctx.actor.permissions.has(permission))) {
+    throw forbidden('Missing permission: one of inventory.adjust, inventory.quarantine, sale.create', { permissions: [...allowed] })
+  }
+  return expireStaleReservations(ctx, { reason: clean(input.reason) ?? undefined })
+}
+
+export interface LinkedCustomerRequestInfo {
+  id: string
+  customerId: string | null
+  productId: string
+  qtyBase: number
+  status: string
+}
+
+export interface SaleReservationCandidate {
+  reservation: ReservationRow
+  lot: LotRow
+}
+
+export interface ResolveSaleReservationsInput {
+  customerId?: string | null
+  customerRequestId?: string | null
+  reservationIds?: string[]
+  productIds: string[]
+  /** Products whose sale item explicitly selected lots; auto-holds must not disturb them. */
+  explicitLotProductIds?: string[]
+}
+
+/**
+ * Resolve which active reservations a sale should consume at commit, in FEFO
+ * order. Matching rules (documented contract):
+ *  - `customerRequestId`: all active holds for that request (product must be on
+ *    the sale; the request's customer must match the sale customer).
+ *  - no explicit request + no explicit reservationIds + `customerId`: when the
+ *    customer has exactly one ready/partially_ready request for a product on
+ *    the sale it is auto-linked; all `source_type='customer', source_id=customerId`
+ *    holds for sale products are always auto-consumed for that customer.
+ *  - `reservationIds`: explicit selection of active holds; customer-request
+ *    reservations require their request to be linked, customer holds require the
+ *    matching customer. Manual/other holds may be named explicitly.
+ * Expired/recalled lots are never returned as candidates. This function is
+ * read-only (apart from the expiry sweep it performs first).
+ */
+export function resolveSaleReservations(
+  ctx: ServiceContext,
+  input: ResolveSaleReservationsInput,
+): { linkedRequest: LinkedCustomerRequestInfo | null; candidates: SaleReservationCandidate[] } {
+  const db = ctx.db
+  const storeId = ctx.actor.storeId
+  const now = ctx.now()
+  const nowStr = now.toISOString()
+  const bd = businessDate(ctx)
+  expireStaleReservations(ctx, { now })
+  const productIds = [...new Set(input.productIds)]
+  const productSet = new Set(productIds)
+  const explicitLotProducts = new Set(input.explicitLotProductIds ?? [])
+  const explicitIds = [...new Set(input.reservationIds ?? [])]
+  if (productIds.length === 0) return { linkedRequest: null, candidates: [] }
+
+  const loadRequest = (requestId: string): LinkedCustomerRequestInfo => {
+    const request = db.prepare('SELECT id, customer_id, product_id, qty_base, status FROM customer_requests WHERE id = ? AND store_id = ?').get(requestId, storeId) as
+      | { id: string; customer_id: string | null; product_id: string; qty_base: number; status: string }
+      | undefined
+    if (!request) throw notFound('Customer request')
+    if (request.status === 'cancelled') throw conflict('REQUEST_CANCELLED', 'This customer request was cancelled and cannot be linked to a sale', { requestId })
+    if (request.status === 'completed') throw conflict('REQUEST_ALREADY_COMPLETED', 'This customer request is already completed', { requestId })
+    if (!productSet.has(request.product_id)) {
+      throw conflict('SALE_PRODUCT_MISMATCH', 'The sale does not contain the product of the linked customer request', { requestId, requestProductId: request.product_id, saleProductIds: productIds })
+    }
+    if (request.customer_id && request.customer_id !== (input.customerId ?? null)) {
+      throw conflict('SALE_CUSTOMER_MISMATCH', 'The sale customer does not match the linked customer request', { requestId, requestCustomerId: request.customer_id, saleCustomerId: input.customerId ?? null })
+    }
+    return { id: request.id, customerId: request.customer_id, productId: request.product_id, qtyBase: Number(request.qty_base), status: request.status }
+  }
+
+  let linkedRequest: LinkedCustomerRequestInfo | null = null
+  if (input.customerRequestId) {
+    linkedRequest = loadRequest(input.customerRequestId)
+  } else if (explicitIds.length === 0 && input.customerId) {
+    const rows = db
+      .prepare("SELECT id, customer_id, product_id, qty_base, status FROM customer_requests WHERE store_id = ? AND customer_id = ? AND status IN ('ready','partially_ready') ORDER BY created_at ASC, rowid ASC")
+      .all(storeId, input.customerId) as Array<{ id: string; customer_id: string | null; product_id: string; qty_base: number; status: string }>
+    // Explicit-lot sale items are allocated by the caller's chosen lots; do not auto-link or auto-consume a hold for them.
+    const matches = rows.filter((r) => productSet.has(r.product_id) && !explicitLotProducts.has(r.product_id))
+    // Exactly one open ready request for this customer + product => unambiguous auto-link.
+    if (matches.length === 1) {
+      const r = matches[0]
+      linkedRequest = { id: r.id, customerId: r.customer_id, productId: r.product_id, qtyBase: Number(r.qty_base), status: r.status }
+    }
+  }
+
+  const candidates: SaleReservationCandidate[] = []
+  const seen = new Set<string>()
+  const addReservation = (row: ReservationRow): void => {
+    if (seen.has(row.id)) return
+    seen.add(row.id)
+    const lot = getLot(db, storeId, row.lot_id)
+    // Never consume expired or recalled stock, even if a hold survived the sweep.
+    if (lot.expiry_date < bd) return
+    if (activeRecallForBatch(db, storeId, row.product_id, lot.batch_no)) return
+    candidates.push({ reservation: row, lot })
+  }
+
+  // Explicit reservations may themselves identify a customer request; bind it so the
+  // request state/fulfilment can be reconciled after the sale.
+  if (!linkedRequest && explicitIds.length > 0) {
+    const requestIds = new Set<string>()
+    for (const id of explicitIds) {
+      const row = db.prepare('SELECT source_type, source_id FROM reservations WHERE id = ? AND store_id = ?').get(id, storeId) as { source_type: string; source_id: string | null } | undefined
+      if (row?.source_type === 'customer_request' && row.source_id) requestIds.add(row.source_id)
+    }
+    if (requestIds.size > 1) throw conflict('RESERVATION_REQUEST_MISMATCH', 'Reservations from more than one customer request cannot be consumed by a single sale without customerRequestId', { requestIds: [...requestIds] })
+    if (requestIds.size === 1) linkedRequest = loadRequest([...requestIds][0])
+  }
+
+  if (linkedRequest) {
+    const rows = db
+      .prepare(
+        "SELECT * FROM reservations WHERE store_id = ? AND source_type = 'customer_request' AND source_id = ? AND product_id = ? AND status = 'active' AND (expires_at IS NULL OR expires_at > ?) ORDER BY created_at ASC, rowid ASC",
+      )
+      .all(storeId, linkedRequest.id, linkedRequest.productId, nowStr) as unknown as ReservationRow[]
+    for (const row of rows) addReservation(row)
+  }
+
+  for (const id of explicitIds) {
+    const row = db.prepare('SELECT * FROM reservations WHERE id = ? AND store_id = ?').get(id, storeId) as ReservationRow | undefined
+    if (!row) throw conflict('RESERVATION_NOT_FOUND', `Reservation ${id} was not found in this store`, { reservationId: id })
+    if (row.status !== 'active') throw conflict('RESERVATION_NOT_ACTIVE', `Reservation ${id} is ${row.status} and cannot be consumed`, { reservationId: id, status: row.status })
+    if (!productSet.has(row.product_id)) throw conflict('RESERVATION_PRODUCT_MISMATCH', 'A reservation for a different product cannot be consumed by this sale', { reservationId: id, productId: row.product_id, saleProductIds: productIds })
+    if (row.source_type === 'customer_request' && (!linkedRequest || linkedRequest.id !== row.source_id)) {
+      throw conflict('RESERVATION_REQUEST_MISMATCH', 'A customer-request reservation can only be consumed by a sale linked to that request', { reservationId: id, requestId: row.source_id })
+    }
+    if (row.source_type === 'customer' && row.source_id !== (input.customerId ?? null)) {
+      throw conflict('RESERVATION_CUSTOMER_MISMATCH', 'A customer hold can only be consumed by a sale for the same customer', { reservationId: id, reservationCustomerId: row.source_id, saleCustomerId: input.customerId ?? null })
+    }
+    addReservation(row)
+  }
+
+  // Customer-held stock (generic reservations) is auto-consumed for the same customer.
+  if (input.customerId && explicitIds.length === 0) {
+    const rows = db
+      .prepare("SELECT * FROM reservations WHERE store_id = ? AND source_type = 'customer' AND source_id = ? AND status = 'active' AND (expires_at IS NULL OR expires_at > ?) ORDER BY created_at ASC, rowid ASC")
+      .all(storeId, input.customerId, nowStr) as unknown as ReservationRow[]
+    for (const row of rows) if (productSet.has(row.product_id) && !explicitLotProducts.has(row.product_id)) addReservation(row)
+  }
+
+  // Explicit customer-request/reservation holds plus explicit item lots for the same product are
+  // ambiguous: the explicit lot allocation would over-subscribe the reserved units. Reject clearly.
+  const explicitOverlap = candidates.filter((c) => explicitLotProducts.has(c.reservation.product_id))
+  if (explicitOverlap.length > 0) {
+    throw conflict('RESERVATION_EXPLICIT_LOT_CONFLICT', 'Explicit lot selection cannot be combined with a linked customer request or reservation for the same product; remove the explicit lots or unlink the reservation', {
+      productIds: [...new Set(explicitOverlap.map((c) => c.reservation.product_id))],
+      reservationIds: explicitOverlap.map((c) => c.reservation.id),
+    })
+  }
+
+  candidates.sort(
+    (a, b) =>
+      a.lot.expiry_date.localeCompare(b.lot.expiry_date) ||
+      a.lot.created_at.localeCompare(b.lot.created_at) ||
+      a.reservation.created_at.localeCompare(b.reservation.created_at) ||
+      a.reservation.id.localeCompare(b.reservation.id),
+  )
+  return { linkedRequest, candidates }
+}
+
+export interface ReservationTake {
+  reservationId: string
+  qtyBase: number
+}
+
+export interface ReservationConsumptionRecord {
+  sourceReservationId: string
+  consumedReservationId: string
+  consumedQtyBase: number
+  remainingQtyBase: number
+  status: 'consumed' | 'active'
+  sourceType: string
+  sourceId: string | null
+  saleId: string
+}
+
+/**
+ * Apply the reservation-row side of a sale's consume-on-sale plan. The sale
+ * line loop has already written the `reserved` ledger outflows; this marks the
+ * matched rows consumed (full) or splits off a consumed row and shrinks the
+ * active remainder (partial). Must run inside the sale's BEGIN IMMEDIATE
+ * transaction so any failure rolls the whole sale (stock, rows, audit) back.
+ * A second apply for the same sale/reservation cannot succeed: the row is no
+ * longer active (or no longer has enough qty), returning RESERVATION_NOT_ACTIVE
+ * / RESERVATION_CONFLICT.
+ */
+export function applyReservationConsumption(
+  ctx: ServiceContext,
+  input: { saleId: string; takes: ReservationTake[]; now?: Date },
+): ReservationConsumptionRecord[] {
+  const db = ctx.db
+  const storeId = ctx.actor.storeId
+  const now = input.now ?? ctx.now()
+  const nowStr = now.toISOString()
+  const records: ReservationConsumptionRecord[] = []
+  for (const take of input.takes) {
+    if (!Number.isInteger(take.qtyBase) || take.qtyBase <= 0) throw badRequest('INVALID_QUANTITY', 'Reservation consumption quantity must be a positive whole number of base units')
+    const row = db.prepare('SELECT * FROM reservations WHERE id = ? AND store_id = ?').get(take.reservationId, storeId) as ReservationRow | undefined
+    if (!row) throw conflict('RESERVATION_NOT_FOUND', `Reservation ${take.reservationId} no longer exists`, { reservationId: take.reservationId })
+    if (row.status !== 'active') {
+      throw conflict('RESERVATION_NOT_ACTIVE', `Reservation ${row.id} is ${row.status} and cannot be consumed`, { reservationId: row.id, status: row.status, saleId: input.saleId })
+    }
+    const currentQty = Number(row.qty_base)
+    if (take.qtyBase > currentQty) {
+      throw conflict('RESERVATION_CONFLICT', 'Reservation quantity changed during the sale', { reservationId: row.id, requestedQtyBase: take.qtyBase, availableQtyBase: currentQty, saleId: input.saleId })
+    }
+    let consumedReservationId = row.id
+    let remainingQtyBase: number
+    if (take.qtyBase === currentQty) {
+      db.prepare("UPDATE reservations SET status = 'consumed', consumed_at = ?, consumed_sale_id = ? WHERE id = ? AND store_id = ? AND status = 'active'").run(nowStr, input.saleId, row.id, storeId)
+      remainingQtyBase = 0
+    } else {
+      remainingQtyBase = currentQty - take.qtyBase
+      db.prepare('UPDATE reservations SET qty_base = ? WHERE id = ? AND store_id = ?').run(remainingQtyBase, row.id, storeId)
+      consumedReservationId = newId()
+      db.prepare(
+        `INSERT INTO reservations(id, store_id, lot_id, product_id, qty_base, status, source_type, source_id, expires_at, created_by, created_at, consumed_at, consumed_sale_id)
+         VALUES (?, ?, ?, ?, ?, 'consumed', ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(consumedReservationId, storeId, row.lot_id, row.product_id, take.qtyBase, row.source_type, row.source_id, row.expires_at, row.created_by, row.created_at, nowStr, input.saleId)
+    }
+    writeAudit(db, {
+      storeId,
+      actorUserId: ctx.actor.userId,
+      action: 'inventory.reservation.consumed',
+      entityType: 'reservation',
+      entityId: consumedReservationId,
+      before: { status: 'active', qtyBase: currentQty, sourceReservationId: row.id },
+      after: {
+        status: remainingQtyBase > 0 ? 'active' : 'consumed',
+        qtyBase: remainingQtyBase,
+        consumedQtyBase: take.qtyBase,
+        consumedReservationId,
+        sourceReservationId: row.id,
+        saleId: input.saleId,
+        consumedSaleId: input.saleId,
+        consumedAt: nowStr,
+        sourceType: row.source_type,
+        sourceId: row.source_id,
+        lotId: row.lot_id,
+        productId: row.product_id,
+      },
+      now,
+    })
+    records.push({
+      sourceReservationId: row.id,
+      consumedReservationId,
+      consumedQtyBase: take.qtyBase,
+      remainingQtyBase,
+      status: remainingQtyBase > 0 ? 'active' : 'consumed',
+      sourceType: row.source_type,
+      sourceId: row.source_id,
+      saleId: input.saleId,
+    })
+  }
+  return records
+}
+
 export function createReservation(
   ctx: ServiceContext,
   input: { lotId: string; productId?: string | null; qtyBase: number; sourceType: string; sourceId?: string | null; expiresAt?: string | null },
 ): { reservation: ReservationView; balances: Record<StockState, number>; movementGroupId: string } {
   assertPermission(ctx, 'inventory.adjust')
   return withImmediate(ctx.db, () => {
+    // Sweep stale holds first so expired stock returns to saleable before this new hold is placed.
+    expireStaleReservations(ctx)
     const lot = getLot(ctx.db, ctx.actor.storeId, input.lotId)
     const product = getProduct(ctx.db, ctx.actor.storeId, lot.product_id)
     if (input.productId && input.productId !== lot.product_id) {
@@ -1589,6 +2049,9 @@ export function createReservation(
     }
     const now = ctx.now()
     const bd = businessDate(ctx)
+    if (expiresAt !== null && expiresAt <= now.toISOString()) {
+      throw badRequest('INVALID_EXPIRY', 'expiresAt must be in the future so the hold is not immediately stale', { expiresAt, now: now.toISOString() })
+    }
     const before = lotBalances(ctx.db, lot.id)
     const id = newId()
     ctx.db
@@ -1638,6 +2101,8 @@ export function listReservations(
   query: { status?: string; lotId?: string; productId?: string; sourceType?: string; sourceId?: string; limit?: number; offset?: number } = {},
 ): { items: ReservationView[]; total: number; limit: number; offset: number } {
   assertPermission(ctx, 'inventory.read')
+  // Sweep on read: stale holds never appear as active and their stock is available again.
+  expireStaleReservations(ctx)
   const { limit, offset } = pagination({ limit: query.limit, offset: query.offset })
   const where: string[] = ['r.store_id = ?']
   const params: unknown[] = [ctx.actor.storeId]
@@ -1688,6 +2153,8 @@ export function listReservations(
 
 export function getReservation(ctx: ServiceContext, reservationId: string): { reservation: ReservationView } {
   assertPermission(ctx, 'inventory.read')
+  // Sweep on read so an elapsed hold is reported as expired rather than active.
+  expireStaleReservations(ctx)
   return { reservation: getReservationView(ctx, reservationId) }
 }
 
@@ -1698,6 +2165,8 @@ export function releaseReservation(
 ): { reservation: ReservationView; balances: Record<StockState, number>; movementGroupId: string } {
   assertPermission(ctx, 'inventory.adjust')
   return withImmediate(ctx.db, () => {
+    // Expire elapsed holds first: they are already auto-released by the sweep and cannot be "released" again.
+    expireStaleReservations(ctx)
     const row = getReservationRow(ctx, reservationId)
     if (row.status !== 'active') {
       throw conflict('RESERVATION_NOT_ACTIVE', `Only active reservations can be released (this reservation is ${row.status})`, { reservationId, status: row.status })
@@ -1722,6 +2191,10 @@ export function releaseReservation(
       to: 'saleable',
     })
     ctx.db.prepare("UPDATE reservations SET status = 'released', released_at = ? WHERE id = ? AND store_id = ? AND status = 'active'").run(now.toISOString(), reservationId, ctx.actor.storeId)
+    // Manually releasing a customer-request hold also reconciles the request's persisted readiness.
+    if (row.source_type === 'customer_request' && row.source_id) {
+      reconcileCustomerRequestHolds(ctx, [row.source_id], now, 'customer_request.reservation_released', () => ({ releasedReservationId: reservationId }))
+    }
     const after = lotBalances(ctx.db, row.lot_id)
     writeAudit(ctx.db, {
       storeId: ctx.actor.storeId,

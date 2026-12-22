@@ -191,7 +191,7 @@ describe('SYS-14 consistent encrypted backup → guided restore on a fresh insta
     expect(summary.freshInstallation).toBe(true)
     expect(summary.store.name).toBe('Backup Restore Chemist (Synthetic)')
     expect(summary.archive.sha256).toBe(created.body.archiveSha256)
-    expect(summary.archive.schemaVersion).toBe(6)
+    expect(summary.archive.schemaVersion).toBe(7)
     // The snapshot is taken before the backup's own run row + audit event are
     // recorded, so the archive excludes exactly those two rows.
     expect(summary.counts).toEqual({ ...before.counts, backups: before.counts.backups - 1, audit_events: before.counts.audit_events - 1 })
