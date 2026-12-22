@@ -10456,3 +10456,232 @@ kbd {
   gap: 5px;
   font-weight: 650;
 }
+
+/* ---- scanner host: USB/local-file import + pairing address (task-60) ---- */
+
+.supply-import-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface-2);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+
+.supply-import-hint-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--mint-soft);
+  color: var(--brand-mid);
+}
+
+.supply-import-hint strong {
+  color: var(--ink);
+  font-size: 11.5px;
+}
+
+.supply-import-hint p {
+  margin: 2px 0 0;
+}
+
+.supply-import-hint code {
+  padding: 1px 4px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--ink);
+}
+
+.supply-address-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 14px;
+  padding: 12px 13px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--surface-2);
+}
+
+.supply-address-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.supply-address-head .eyebrow {
+  margin: 0;
+}
+
+.supply-address-loading,
+.supply-address-error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.supply-address-error {
+  color: var(--danger);
+}
+
+.supply-address-primary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 11px;
+  border: 1px solid #bfe3d6;
+  border-radius: 10px;
+  background: var(--mint-soft);
+}
+
+.supply-address-primary-warn {
+  border-color: #eed8b5;
+  background: var(--warning-bg);
+}
+
+.supply-address-label {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.supply-address-value {
+  font-family: var(--font-mono);
+  font-size: 23px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: 0.01em;
+  color: var(--brand-deep);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.supply-address-meta {
+  font-size: 10px;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.supply-address-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 10px;
+  border: 1px solid #eed8b5;
+  border-radius: 10px;
+  background: var(--warning-bg);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+
+.supply-address-warning > svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: var(--warning);
+}
+
+.supply-address-warning strong {
+  display: block;
+  color: var(--ink);
+  font-size: 11px;
+}
+
+.supply-address-warning p {
+  margin: 2px 0 0;
+}
+
+.supply-address-restart {
+  color: var(--ink-soft);
+}
+
+.supply-address-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.supply-address-list-label {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.supply-address-list ul {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.supply-address-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  font-size: 10px;
+  color: var(--ink-soft);
+}
+
+.supply-address-list code {
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.supply-address-unreachable code {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.supply-address-unreachable span {
+  color: var(--muted);
+}
+
+.supply-address-foot {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.supply-address-foot .supply-fineprint {
+  margin: 0;
+}
+
+@media (max-width: 560px) {
+  .supply-address-foot {
+    flex-direction: column;
+  }
+
+  .supply-address-value {
+    font-size: 20px;
+  }
+}

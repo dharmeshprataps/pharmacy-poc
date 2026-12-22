@@ -106,13 +106,14 @@ used. Ask the computer for a new code.”, “Can’t reach the store computer�
 Pharmacy POC on the computer, then Invoice scanner → Devices & pairing, and try
 again.”
 
-**Host-copy gaps (recorded host `/scanner` follow-up, NOT changed in this PR):**
-the host pairing screen tells the phone user to choose “Pair with store” and enter
-“a device name”, and the host never displays the PC’s LAN address. The app button
-is **Pair phone** and it sends its own device name (“Pharmacy Scanner (<model>)”)
-automatically; the app’s steps follow the host’s actual labels/path and ask the
-operator for the local address. Host copy/display fixes and a desktop list of the
-phone name are a separate host follow-up.
+**Host `/scanner` follow-up (task-60, landed after this Android slice):** the host
+now shows this PC’s reachable LAN address + port (or an honest loopback-only
+warning with `PHARMACY_HOST=0.0.0.0` guidance), has an **Import file** control for
+the saved `invoice-<date>-<shortid>.json`, and its pairing copy says **Pair phone**
+and notes that the phone sends its own device name (“Pharmacy Scanner (<model>)”)
+— no “Pair with store” / device-name entry. This app’s steps and hints still say
+to ask the operator for the local address; the operator can now read it on the
+pairing screen. Android-side copy wording can be tightened in a later Android pass.
 
 After pairing the card shows **“Connected to Shree Medical Store, Pune”** (the
 shop name is read from the computer’s public `GET /api/setup/status`; if the host
@@ -386,16 +387,14 @@ host. #43 and #44 remain open.** Specifically not verified here:
    Pairing/upload were tested against `android/tools/mock-host.mjs` (also serving
    `GET /api/setup/status` for the shop name), implementing the agreed task-5
    contract; they were **not** re-run against the merged host routes on this
-   branch. Against the actual host at `main` 7cdbc05 the app copy now matches the
-   real path/labels, but four host gaps remain and are recorded for a separate
-   host follow-up: **(a)** the scanner page has **no “Import file” control**
-   (`POST /api/ocr/import` exists server-side; `src/client` never calls it) — the
-   USB flow is export-only until that lands; **(b)** the host shows only the
-   **port**, never the PC’s LAN address, so the phone asks the operator for the
-   local address; **(c)** host copy still says the phone should “choose Pair with
-   store” and enter “a device name” while the app button is **Pair phone** and it
-   sends its own name; **(d)** there is no QR image/host discovery. Re-run the
-   driver against the merged host after the follow-up.
+   branch. Against the actual host at `main` 7cdbc05 the app copy matches the real
+   path/labels. The recorded host gaps were addressed in the task-60 host follow-up:
+   **(a)** the scanner page now has an **Import file** control wired to
+   `POST /api/ocr/import`; **(b)** the pairing screen now displays the PC’s
+   reachable LAN address + port (or an honest loopback-only warning); **(c)** host
+   copy now says **Pair phone** and explains the phone sends its own device name;
+   **(d)** there is still no QR image/host discovery. Re-run the driver against the
+   merged host when that is in scope.
 3. **Manual crop / perspective / deskew / multipage.** Not implemented. Only 90°
    rotation, automatic ink-bbox trim (`Trim edges`) and reset; one page per scan.
 4. **Pairing QR scan.** The PC can show a QR (`qrPayload`) but the phone only

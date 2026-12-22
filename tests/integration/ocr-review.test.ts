@@ -206,6 +206,49 @@ describe('PUR-12 review preview: mapping status + source vs computed totals (rea
     expect(count(h, 'SELECT COUNT(*) AS c FROM purchases')).toBe(0)
   })
 
+  it('uses the product’s dated GST rule when taxRateBp is omitted/null so preview matches create-draft (explicit 0 stays 0)', async () => {
+    const h = setup()
+    const owner = await login(h.app, ...DEMO.owner)
+    await importScan(h, owner, fixture('synthetic-a'))
+
+    // Rows with the tax cell missing from OCR: taxRateBp null. Both demo products
+    // have an effective 12% GST rule, so the preview must compute the same totals
+    // that create-draft will (it fills the rule default when taxRateBp is omitted).
+    const untaxed = parsedRowInput('ocr-demo-a-0001').map((row) => ({ ...row, taxRateBp: null, hsn: null }))
+    const preview = await request(h.app)
+      .post('/api/ocr/scans/ocr-demo-a-0001/review-preview')
+      .set(authHeaders(owner))
+      .send({ rows: untaxed, declaredTotalPaise: 86800 })
+    expect(preview.status).toBe(200)
+    expect(preview.body.rows[0]).toMatchObject({ taxRateBp: null, effectiveTaxRateBp: 1200, effectiveHsn: '30049099', computedLineTotalPaise: 67200 })
+    expect(preview.body.rows[1]).toMatchObject({ taxRateBp: null, effectiveTaxRateBp: 1200, computedLineTotalPaise: 19600 })
+    expect(preview.body.totals).toMatchObject({ computedTotalPaise: 86800, declaredTotalPaise: 86800, differencePaise: 0 })
+
+    // An explicit 0% is a real choice and must not fall back to the catalogue rule.
+    const zeroTax = untaxed.map((row) => ({ ...row, taxRateBp: 0 }))
+    const zeroPreview = await request(h.app)
+      .post('/api/ocr/scans/ocr-demo-a-0001/review-preview')
+      .set(authHeaders(owner))
+      .send({ rows: zeroTax, declaredTotalPaise: 77500 })
+    expect(zeroPreview.status).toBe(200)
+    expect(zeroPreview.body.rows[0]).toMatchObject({ taxRateBp: 0, effectiveTaxRateBp: 0, computedLineTotalPaise: 60000 })
+    expect(zeroPreview.body.rows[1]).toMatchObject({ taxRateBp: 0, effectiveTaxRateBp: 0, computedLineTotalPaise: 17500 })
+    expect(zeroPreview.body.totals.computedTotalPaise).toBe(77500)
+
+    // Creating the reviewed draft from the same tax-omitted rows applies the same rule:
+    // preview and draft agree, and the stored line tax is the effective 12% (1200 bp).
+    const reviewed = untaxed.map((row) => ({ ...row, confirmed: true }))
+    const created = await request(h.app)
+      .post('/api/ocr/scans/ocr-demo-a-0001/create-draft')
+      .set(authHeaders(owner))
+      .send({ rows: reviewed, reviewed: true, declaredTotalPaise: 86800 })
+    expect(created.status).toBe(200)
+    expect(created.body.purchase.purchase.total_paise).toBe(86800)
+    expect(created.body.purchase.validation.valid).toBe(true)
+    expect(created.body.purchase.lines[0]).toMatchObject({ tax_rate_bp: 1200, line_total_paise: 67200 })
+    expect(created.body.purchase.lines[1]).toMatchObject({ tax_rate_bp: 1200, line_total_paise: 19600 })
+  })
+
   it('marks a corrected/unmatched row and an ambiguous row with a textual outcome and candidates', async () => {
     const h = setup()
     const owner = await login(h.app, ...DEMO.owner)

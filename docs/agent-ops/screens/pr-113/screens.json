@@ -1,0 +1,164 @@
+{
+  "screens": [
+    {
+      "id": "scanner-host-empty-1366",
+      "title": "Invoice scanner — empty state with the new Import file (USB/local) control and concise USB instructions",
+      "route": "/scanner",
+      "viewport": "1366x768",
+      "image": "scanner-host-empty-1366.png",
+      "capturedAt": "2026-12-22T20:43:05.907Z",
+      "evidence": "node scripts/capture-ui-scanner-host.mjs --base-url http://127.0.0.1:4511 --loopback-base-url http://127.0.0.1:4512 --out docs/agent-ops/screens/pr-113",
+      "notes": "Synthetic demo seed data + synthetic invoice photo only; local SQLite; no remote assets. Fresh store, no scans yet. The Scan packages panel now has a primary “Import file” control (purchase.import roles only) plus a concise “No Wi-Fi? Import the phone’s invoice file” guide: save the file for USB on the phone, copy invoice-<date>-<shortid>.json to this PC, then Import file; validated/deduplicated, nothing posted until review + post. Empty-state actions offer Pair an Android device and Import from file. No PC camera/simulation is implied."
+    },
+    {
+      "id": "scanner-host-import-error-1366",
+      "title": "Invoice scanner — a non-package file is rejected with a friendly NOT_JSON error; nothing is stored",
+      "route": "/scanner",
+      "viewport": "1366x768",
+      "image": "scanner-host-import-error-1366.png",
+      "capturedAt": "2026-12-22T20:43:06.608Z",
+      "evidence": "node scripts/capture-ui-scanner-host.mjs --base-url http://127.0.0.1:4511 --loopback-base-url http://127.0.0.1:4512 --out docs/agent-ops/screens/pr-113",
+      "notes": "Synthetic demo seed data + synthetic invoice photo only; local SQLite; no remote assets. Selecting an unrelated text file through Import file shows “Scan file could not be imported / NOT_JSON” with guidance to choose the invoice-<date>-<shortid>.json saved by the phone app. No scan is created and the list stays as it was; the Import file control remains available."
+    },
+    {
+      "id": "scanner-host-imported-review-1366",
+      "title": "Invoice scanner — an imported phone export file opens straight into the reviewed-rows workspace",
+      "route": "/scanner",
+      "viewport": "1366x768",
+      "image": "scanner-host-imported-review-1366.png",
+      "capturedAt": "2026-12-22T20:43:08.946Z",
+      "evidence": "node scripts/capture-ui-scanner-host.mjs --base-url http://127.0.0.1:4511 --loopback-base-url http://127.0.0.1:4512 --out docs/agent-ops/screens/pr-113",
+      "notes": "Synthetic demo seed data + synthetic invoice photo only; local SQLite; no remote assets. The Android export invoice-20261223-host1.json (synthetic photo package) was chosen with Import file and POSTed to /api/ocr/import. The success notice names the scan, the file, 2 parsed rows and “never posts stock”; the package opens straight into the OCR review workspace (source photo, editable rows, mapping status) and is stored as channel USB / local file. No draft, lot or ledger row is created by import."
+    },
+    {
+      "id": "scanner-host-import-duplicate-1366",
+      "title": "Invoice scanner — re-importing the same file is acknowledged as a duplicate and opens the existing scan",
+      "route": "/scanner",
+      "viewport": "1366x768",
+      "image": "scanner-host-import-duplicate-1366.png",
+      "capturedAt": "2026-12-22T20:43:10.205Z",
+      "evidence": "node scripts/capture-ui-scanner-host.mjs --base-url http://127.0.0.1:4511 --loopback-base-url http://127.0.0.1:4512 --out docs/agent-ops/screens/pr-113",
+      "notes": "Synthetic demo seed data + synthetic invoice photo only; local SQLite; no remote assets. Choosing the same invoice file again returns the existing package (server content-hash dedupe): the info notice says “This scan file was already imported … nothing was duplicated”, the existing scan opens for review, and the scan total does not change. Only one scan/attachment exists for ocr-host-cap-0001."
+    },
+    {
+      "id": "scanner-host-scan-list-1366",
+      "title": "Invoice scanner — scan list showing the imported package as USB / local file alongside Import file",
+      "route": "/scanner",
+      "viewport": "1366x768",
+      "image": "scanner-host-scan-list-1366.png",
+      "capturedAt": "2026-12-22T20:43:11.251Z",
+      "evidence": "node scripts/capture-ui-scanner-host.mjs --base-url http://127.0.0.1:4511 --loopback-base-url http://127.0.0.1:4512 --out docs/agent-ops/screens/pr-113",
+      "notes": "Synthetic demo seed data + synthetic invoice photo only; local SQLite; no remote assets. After import + duplicate re-import, the list has exactly one row for ocr-host-cap-0001, labelled “USB / local file” and “Parsed · needs review”, with the Import file button, the USB instructions and the usual filters/Refresh scans. Review opens the same workspace used for Wi-Fi uploads."
+    },
+    {
+      "id": "scanner-host-pairing-lan-1366",
+      "title": "Devices & pairing — the PC’s reachable LAN address + port, honest LAN-ready state, and Android-aligned Pair phone steps",
+      "route": "/scanner",
+      "viewport": "1366x768",
+      "image": "scanner-host-pairing-lan-1366.png",
+      "capturedAt": "2026-12-22T20:43:12.401Z",
+      "evidence": "node scripts/capture-ui-scanner-host.mjs --base-url http://127.0.0.1:4511 --loopback-base-url http://127.0.0.1:4512 --out docs/agent-ops/screens/pr-113",
+      "notes": "Synthetic demo seed data + synthetic invoice photo only; local SQLite; no remote assets. LAN-bound capture server (PHARMACY_HOST=0.0.0.0). The new “This computer’s address” panel shows the reachable LAN address and port (192.168.1.5:4511), the interface/URL and “Ready for a phone on Wi-Fi”, fetched from the permissioned GET /api/devices/pairing-info. Steps say Pair phone and note the phone sends its own device name — no stale “Pair with store” / device-name entry. The panel lists the phone-accepted address forms."
+    },
+    {
+      "id": "scanner-host-pairing-code-1366",
+      "title": "Devices & pairing — one-time code with the PC address, Pair phone steps, expiry and single-use state",
+      "route": "/scanner",
+      "viewport": "1366x768",
+      "image": "scanner-host-pairing-code-1366.png",
+      "capturedAt": "2026-12-22T20:43:13.539Z",
+      "evidence": "node scripts/capture-ui-scanner-host.mjs --base-url http://127.0.0.1:4511 --loopback-base-url http://127.0.0.1:4512 --out docs/agent-ops/screens/pr-113",
+      "notes": "Synthetic demo seed data + synthetic invoice photo only; local SQLite; no remote assets. After Generate pairing code: the one-time 8-character code and countdown sit below the PC address panel; the post-code steps repeat the exact address:port to type on the phone, say Pair phone, explain the phone-sent name, the 5-minute single-use expiry, and that only the hash is stored. No QR image is claimed (the app pairs by code + address)."
+    },
+    {
+      "id": "scanner-host-paired-device-1366",
+      "title": "Devices & pairing — the paired phone appears by the device name it sent; address/port remain visible for the next phone",
+      "route": "/scanner",
+      "viewport": "1366x768",
+      "image": "scanner-host-paired-device-1366.png",
+      "capturedAt": "2026-12-22T20:43:14.689Z",
+      "evidence": "node scripts/capture-ui-scanner-host.mjs --base-url http://127.0.0.1:4511 --loopback-base-url http://127.0.0.1:4512 --out docs/agent-ops/screens/pr-113",
+      "notes": "Synthetic demo seed data + synthetic invoice photo only; local SQLite; no remote assets. After pairing through the public device endpoint with the name “Pharmacy Scanner (Pixel 8)” (the name the Android app sends automatically), Refresh devices lists it as Active under Paired devices with paired/last-seen details. There is no device-name input on the host; revoke stays available. The address panel and one-time code remain alongside for pairing another phone."
+    },
+    {
+      "id": "scanner-host-scan-list-1024",
+      "title": "Invoice scanner — scan list + Import file + USB guide at 1024×768",
+      "route": "/scanner",
+      "viewport": "1024x768",
+      "image": "scanner-host-scan-list-1024.png",
+      "capturedAt": "2026-12-22T20:43:16.254Z",
+      "evidence": "node scripts/capture-ui-scanner-host.mjs --base-url http://127.0.0.1:4511 --loopback-base-url http://127.0.0.1:4512 --out docs/agent-ops/screens/pr-113",
+      "notes": "Synthetic demo seed data + synthetic invoice photo only; local SQLite; no remote assets. 1024×768 check of the scan list with the imported USB row, Import file control, USB instructions and filters: no page-level horizontal scroll."
+    },
+    {
+      "id": "scanner-host-pairing-1024",
+      "title": "Devices & pairing — PC address, Pair phone steps and paired phone at 1024×768",
+      "route": "/scanner",
+      "viewport": "1024x768",
+      "image": "scanner-host-pairing-1024.png",
+      "capturedAt": "2026-12-22T20:43:17.505Z",
+      "evidence": "node scripts/capture-ui-scanner-host.mjs --base-url http://127.0.0.1:4511 --loopback-base-url http://127.0.0.1:4512 --out docs/agent-ops/screens/pr-113",
+      "notes": "Synthetic demo seed data + synthetic invoice photo only; local SQLite; no remote assets. 1024×768 check of the pairing screen: the PC address + port, steps, generated-code action and the paired phone (from the earlier pairing) stay inside the viewport with no page-level horizontal scroll."
+    },
+    {
+      "id": "scanner-host-pairing-125",
+      "title": "Devices & pairing — PC address/port and Pair phone steps at 125%-equivalent scaling (1093×614)",
+      "route": "/scanner",
+      "viewport": "1093x614",
+      "image": "scanner-host-pairing-125.png",
+      "capturedAt": "2026-12-22T20:43:18.981Z",
+      "evidence": "node scripts/capture-ui-scanner-host.mjs --base-url http://127.0.0.1:4511 --loopback-base-url http://127.0.0.1:4512 --out docs/agent-ops/screens/pr-113",
+      "notes": "Synthetic demo seed data + synthetic invoice photo only; local SQLite; no remote assets. 125% scaling-equivalent check (1366/1.25 ≈ 1093 wide × 768/1.25 ≈ 614 high) of the pairing screen: address panel, steps and paired phone remain readable and inside the viewport without page-level horizontal scroll. Viewport-equivalent only, not a Windows OS-scale measurement."
+    },
+    {
+      "id": "scanner-review-errors-1366",
+      "title": "Invoice scanner — recaptured mixed unmatched/unreadable state with Needs-attention filter and blocking summary",
+      "route": "/scanner",
+      "viewport": "1366x768",
+      "image": "scanner-review-errors-1366.png",
+      "capturedAt": "2026-12-22T20:43:23.309Z",
+      "evidence": "node scripts/capture-ui-scanner-host.mjs --base-url http://127.0.0.1:4511 --loopback-base-url http://127.0.0.1:4512 --out docs/agent-ops/screens/pr-113",
+      "notes": "Synthetic demo seed data + synthetic invoice photo only; local SQLite; no remote assets. Recapture after the PR111 follow-ups: row 1 product is Unmatched with a missing batch (PRODUCT_UNMATCHED, BATCH_REQUIRED), row 2 has a past expiry (EXPIRY_NOT_FUTURE); the Needs attention filter, jump-to-issue, blocker summary and disabled Create draft state are unchanged."
+    },
+    {
+      "id": "scanner-review-prefill-1366",
+      "title": "Invoice scanner — choosing a catalogue product prefills visible, editable GST/HSN and a blank MRP from the product",
+      "route": "/scanner",
+      "viewport": "1366x768",
+      "image": "scanner-review-prefill-1366.png",
+      "capturedAt": "2026-12-22T20:43:25.066Z",
+      "evidence": "node scripts/capture-ui-scanner-host.mjs --base-url http://127.0.0.1:4511 --loopback-base-url http://127.0.0.1:4512 --out docs/agent-ops/screens/pr-113",
+      "notes": "Synthetic demo seed data + synthetic invoice photo only; local SQLite; no remote assets. Illustrative remap only (not verified, no draft): row 1 was remapped to Demo Vitamin C after clearing the MRP cell. The pick prefilled GST 12%, HSN 30045090, pack unit and MRP ₹42.00 from the product’s effective dated rule / pack MRP; an OCR-read MRP is kept as printed on the bill (see receipts). All prefilled cells stay ordinary editable inputs and the mapping says “via reviewer”."
+    },
+    {
+      "id": "scanner-review-verified-1366",
+      "title": "Invoice scanner — recaptured verified state (both rows checked, final confirmation ticked, draft ready)",
+      "route": "/scanner",
+      "viewport": "1366x768",
+      "image": "scanner-review-verified-1366.png",
+      "capturedAt": "2026-12-22T20:43:28.194Z",
+      "evidence": "node scripts/capture-ui-scanner-host.mjs --base-url http://127.0.0.1:4511 --loopback-base-url http://127.0.0.1:4512 --out docs/agent-ops/screens/pr-113",
+      "notes": "Synthetic demo seed data + synthetic invoice photo only; local SQLite; no remote assets. Recapture after the PR111 follow-ups: both rows show Row verified and the final confirmation is ticked; the blocker list is empty and Create purchase draft is enabled. Row 1 is Demo Para 500 with MRP ₹80.00 / GST 12 / HSN 30049099 matching the source photo; row 2 is Demo Vitamin C (₹196.00)."
+    },
+    {
+      "id": "scanner-review-created-1366",
+      "title": "Invoice scanner — recaptured draft-created mapping result showing matched product names + SKUs (not raw UUIDs)",
+      "route": "/scanner",
+      "viewport": "1366x768",
+      "image": "scanner-review-created-1366.png",
+      "capturedAt": "2026-12-22T20:43:28.937Z",
+      "evidence": "node scripts/capture-ui-scanner-host.mjs --base-url http://127.0.0.1:4511 --loopback-base-url http://127.0.0.1:4512 --out docs/agent-ops/screens/pr-113",
+      "notes": "Synthetic demo seed data + synthetic invoice photo only; local SQLite; no remote assets. Recapture after the PR111 follow-up: the mapping table now shows the matched product name and SKU with its unit (Demo Para 500 · DEMO-PARA-500 · unit pack; Demo Vitamin C · DEMO-VITC-500 · unit pack) and “reviewer” as the matched-by source, instead of raw product UUIDs. Stock is still not posted until the separate purchase post."
+    },
+    {
+      "id": "scanner-host-pairing-loopback-1366",
+      "title": "Devices & pairing — honest loopback-only warning: 127.0.0.1 this PC only, PHARMACY_HOST=0.0.0.0 restart guidance, detected LAN not yet reachable",
+      "route": "/scanner",
+      "viewport": "1366x768",
+      "image": "scanner-host-pairing-loopback-1366.png",
+      "capturedAt": "2026-12-22T20:43:30.434Z",
+      "evidence": "node scripts/capture-ui-scanner-host.mjs --base-url http://127.0.0.1:4511 --loopback-base-url http://127.0.0.1:4512 --out docs/agent-ops/screens/pr-113",
+      "notes": "Synthetic demo seed data + synthetic invoice photo only; local SQLite; no remote assets. Second fresh capture server bound to the default 127.0.0.1. GET /api/devices/pairing-info reports loopback mode: the panel shows “This PC only — no phone on Wi-Fi can reach it yet”, 127.0.0.1:<port> (emulator uses 10.0.2.2:<port>), the warning that a real phone needs PHARMACY_HOST=0.0.0.0 (or the PC’s LAN IP), and lists the detected LAN adapter as not reachable until restart. It never presents a LAN address as usable while bound to loopback."
+    }
+  ]
+}

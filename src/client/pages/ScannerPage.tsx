@@ -136,6 +136,38 @@ interface PairingChallenge {
   ttlSeconds: number
 }
 
+export interface PairingAddress {
+  address: string
+  port: number
+  url: string
+  kind: 'lan' | 'loopback'
+  interface: string | null
+  virtual: boolean
+  reachableForPhone: boolean
+  recommended: boolean
+  note: string | null
+}
+
+export interface PairingInfo {
+  bind: { host: string; port: number; mode: 'loopback' | 'lan' | 'specific'; lanReachable: boolean }
+  addresses: PairingAddress[]
+  recommended: PairingAddress | null
+  loopback: PairingAddress
+  needsRestart: boolean
+  warning: string | null
+  restartHint: string | null
+  phoneAccepts: string
+}
+
+interface ScanImportAck {
+  scanId: string
+  status: string
+  duplicate: boolean
+  scanRecordId?: string
+  rowCount?: number
+  issues?: ScanIssue[]
+}
+
 export interface SupplierLite {
   id: string
   code: string
@@ -152,6 +184,8 @@ export interface MappingRow {
   productText: string
   outcome: string
   productId: string | null
+  productName?: string | null
+  skuCode?: string | null
   unitCode: string | null
   matchedBy?: string | null
 }
@@ -196,6 +230,7 @@ export default function ScannerPage({ user, navigate, businessDate }: ScannerPag
   const canManagePurchases = canAccess(user.permissions, ['purchase.manage'])
   const canReadPurchases = canAccess(user.permissions, ['purchase.read'])
   const canReadSuppliers = canAccess(user.permissions, ['supplier.read'])
+  const canImportScans = canAccess(user.permissions, ['purchase.import'])
 
   const [tab, setTab] = useState<'scans' | 'devices'>('scans')
 
@@ -207,6 +242,12 @@ export default function ScannerPage({ user, navigate, businessDate }: ScannerPag
   const [statusFilter, setStatusFilter] = useState('')
   const [channelFilter, setChannelFilter] = useState('')
   const [scansTick, setScansTick] = useState(0)
+
+  // ---- USB / local-file import -------------------------------------------
+  const [importing, setImporting] = useState(false)
+  const [importError, setImportError] = useState<{ code: string; message: string } | null>(null)
+  const [importNotice, setImportNotice] = useState<{ tone: 'success' | 'info'; title: string; message: string } | null>(null)
+  const importInputRef = useRef<HTMLInputElement | null>(null)
 
   // ---- scan detail --------------------------------------------------------
   const [selectedScanId, setSelectedScanId] = useState<string | null>(null)
@@ -241,6 +282,9 @@ export default function ScannerPage({ user, navigate, businessDate }: ScannerPag
   const [revokeTarget, setRevokeTarget] = useState<string | null>(null)
   const [revoking, setRevoking] = useState(false)
   const [deviceNotice, setDeviceNotice] = useState('')
+  const [pairingInfo, setPairingInfo] = useState<PairingInfo | null>(null)
+  const [pairingInfoLoading, setPairingInfoLoading] = useState(false)
+  const [pairingInfoError, setPairingInfoError] = useState('')
 
   const listSeq = useRef(0)
   const scanDetailRef = useRef<HTMLDivElement>(null)
@@ -369,6 +413,30 @@ export default function ScannerPage({ user, navigate, businessDate }: ScannerPag
     }
   }, [canManageDevices, tab, devicesTick])
 
+  // Local pairing address/port (auth + device.manage); refreshed with devices.
+  useEffect(() => {
+    if (!canManageDevices || tab !== 'devices') return
+    let cancelled = false
+    setPairingInfoLoading(true)
+    setPairingInfoError('')
+    api<PairingInfo>('/devices/pairing-info')
+      .then((result) => {
+        if (!cancelled) setPairingInfo(result)
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setPairingInfoError(errorMessage(err))
+          setPairingInfo(null)
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setPairingInfoLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [canManageDevices, tab, devicesTick])
+
   // Live countdown for the one-time pairing code.
   useEffect(() => {
     if (!challenge) return
@@ -392,6 +460,8 @@ export default function ScannerPage({ user, navigate, businessDate }: ScannerPag
     setDraftNotice('')
     setDraftError(null)
     setReviewCompleted(null)
+    setImportError(null)
+    setImportNotice(null)
     window.scrollTo({ top: 0, behavior: 'auto' })
   }
 
@@ -402,6 +472,8 @@ export default function ScannerPage({ user, navigate, businessDate }: ScannerPag
     setDraftNotice('')
     setDraftError(null)
     setReviewCompleted(null)
+    setImportError(null)
+    setImportNotice(null)
     setScansTick((tick) => tick + 1)
   }
 
@@ -414,6 +486,75 @@ export default function ScannerPage({ user, navigate, businessDate }: ScannerPag
     setReviewCompleted(result)
     setScanDetail((current) => (current ? { ...current, scan: { ...result.scan, payloadMeta: current.scan.payloadMeta } } : current))
     setScansTick((tick) => tick + 1)
+  }
+
+  /** USB/local file: read the Android export JSON, POST /ocr/import, open the package for review. */
+  const handleImportFile = async (file: File | null | undefined) => {
+    if (!file) return
+    setImportError(null)
+    setImportNotice(null)
+    setImporting(true)
+    try {
+      const text = await file.text()
+      let payload: unknown
+      try {
+        payload = JSON.parse(text)
+      } catch {
+        setImportError({
+          code: 'NOT_JSON',
+          message: `“${file.name}” is not a Pharmacy invoice package. Choose the invoice-<date>-<shortid>.json file saved by the Android scanner app.`,
+        })
+        return
+      }
+      const candidate =
+        payload && typeof payload === 'object' && !Array.isArray(payload) && (payload as Record<string, unknown>).package && typeof (payload as Record<string, unknown>).package === 'object'
+          ? ((payload as Record<string, unknown>).package as Record<string, unknown>)
+          : (payload as Record<string, unknown> | null)
+      if (!candidate || typeof candidate.scanId !== 'string' || typeof candidate.imageBase64 !== 'string') {
+        setImportError({
+          code: 'NOT_SCAN_PACKAGE',
+          message: `“${file.name}” does not look like an invoice package (missing scan id or image). Choose the invoice-<date>-<shortid>.json file saved by the phone app — the separate .jpg photo is not needed.`,
+        })
+        return
+      }
+      const ack = await api<ScanImportAck>('/ocr/import', { method: 'POST', body: payload })
+      const recordId = ack.scanRecordId ?? ack.scanId
+      if (ack.duplicate) {
+        setImportNotice({
+          tone: 'info',
+          title: 'This scan file was already imported',
+          message: `Scan ${ack.scanId} is already on this PC — nothing was duplicated. Opening the existing package for review.`,
+        })
+      } else {
+        setImportNotice({
+          tone: 'success',
+          title: 'Scan file imported',
+          message: `Scan ${ack.scanId} from ${file.name} is on this PC${typeof ack.rowCount === 'number' ? ` (${ack.rowCount} parsed row(s))` : ''}. Review every row before creating a purchase draft — an import never posts stock.`,
+        })
+      }
+      setScansTick((tick) => tick + 1)
+      if (recordId) {
+        setSelectedScanId(recordId)
+        setDraftResult(null)
+        setDraftNotice('')
+        setDraftError(null)
+        setReviewCompleted(null)
+        window.scrollTo({ top: 0, behavior: 'auto' })
+      }
+    } catch (err) {
+      const code = errorCode(err) || 'IMPORT_FAILED'
+      const baseMessage = errorMessage(err)
+      const message =
+        code === 'FORBIDDEN'
+          ? 'Your role cannot import scan files. Ask the owner or stock clerk to import the invoice file.'
+          : code === 'SCAN_ID_CONFLICT'
+            ? `${baseMessage} Check that you selected the right file; a changed invoice must be exported again from the phone with a new scan id.`
+            : baseMessage
+      setImportError({ code, message })
+    } finally {
+      setImporting(false)
+      if (importInputRef.current) importInputRef.current.value = ''
+    }
   }
 
   const generatePairing = async () => {
@@ -541,8 +682,44 @@ export default function ScannerPage({ user, navigate, businessDate }: ScannerPag
           <button type="button" className="btn btn-secondary btn-sm" onClick={() => setScansTick((tick) => tick + 1)}>
             <Icon name="refresh" size={15} /> Refresh scans
           </button>
+          {canImportScans && (
+            <>
+              <input
+                ref={importInputRef}
+                type="file"
+                name="scanImportFile"
+                accept=".json,application/json"
+                className="supply-sr-only"
+                aria-label="Import an invoice package JSON file saved by the Android scanner app"
+                onChange={(event) => void handleImportFile(event.target.files?.[0])}
+              />
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => importInputRef.current?.click()}
+                disabled={importing}
+              >
+                {importing ? <Spinner size={15} /> : <Icon name="upload" size={15} />} Import file
+              </button>
+            </>
+          )}
         </div>
       </div>
+      {canImportScans && (
+        <div className="supply-import-hint" aria-label="Import from USB or local file">
+          <span className="supply-import-hint-icon">
+            <Icon name="upload" size={16} />
+          </span>
+          <div>
+            <strong>No Wi-Fi? Import the phone’s invoice file.</strong>
+            <p>
+              On the phone choose <strong>Save invoice for USB</strong> (or <strong>Save copies on this phone</strong>), copy{' '}
+              <code>invoice-&lt;date&gt;-&lt;shortid&gt;.json</code> to this PC, then <strong>Import file</strong>. The file is validated and deduplicated by content —
+              importing the same invoice twice does not add a second scan. Nothing is posted to stock until you review the rows and post the draft.
+            </p>
+          </div>
+        </div>
+      )}
       {activeFilters && (
         <div className="supply-active-filters">
           <span>
@@ -579,18 +756,27 @@ export default function ScannerPage({ user, navigate, businessDate }: ScannerPag
           <p>
             {activeFilters
               ? 'Clear the status or channel filter to see every scan package.'
-              : 'The Android Invoice Scanner app is a separate offline app: it captures a supplier bill, runs on-device OCR, then uploads the private scan package over local Wi-Fi with a paired device token. This PC screen does not capture or simulate a scan.'}
+              : 'The Android Invoice Scanner app is a separate offline app: it captures a supplier bill, runs on-device OCR, then uploads the private scan package over local Wi-Fi with a paired device token — or save its invoice file and import it here over USB. This PC screen does not capture or simulate a scan.'}
           </p>
           <div className="supply-empty-actions">
             {activeFilters ? (
               <button type="button" className="btn btn-secondary btn-sm" onClick={clearScanFilters}>
                 Clear filters
               </button>
-            ) : canManageDevices ? (
-              <button type="button" className="btn btn-primary btn-sm" onClick={() => setTab('devices')}>
-                <Icon name="scanner" size={15} /> Pair an Android device
-              </button>
-            ) : null}
+            ) : (
+              <>
+                {canManageDevices && (
+                  <button type="button" className="btn btn-primary btn-sm" onClick={() => setTab('devices')}>
+                    <Icon name="scanner" size={15} /> Pair an Android device
+                  </button>
+                )}
+                {canImportScans && (
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => importInputRef.current?.click()} disabled={importing}>
+                    {importing ? <Spinner size={15} /> : <Icon name="upload" size={15} />} Import from file
+                  </button>
+                )}
+              </>
+            )}
           </div>
         </div>
       )}
@@ -1227,6 +1413,8 @@ export default function ScannerPage({ user, navigate, businessDate }: ScannerPag
       )
     }
     const activeDevices = devices.filter((device) => device.active)
+    const recommendedAddress = pairingInfo?.recommended ? `${pairingInfo.recommended.address}:${pairingInfo.recommended.port}` : null
+    const fallbackPort = pairingInfo?.bind.port ?? (window.location.port || '80')
     return (
       <>
         {deviceNotice && (
@@ -1249,16 +1437,124 @@ export default function ScannerPage({ user, navigate, businessDate }: ScannerPag
               <StatusPill tone="info">Separate offline app</StatusPill>
             </div>
             <p className="panel-sub supply-pair-copy">
-              The <strong>Pharmacy Invoice Scanner</strong> Android app captures a supplier bill, runs on-device OCR and queues the package offline. Pairing lets that phone upload to this PC over local Wi-Fi. This screen never captures a
-              photo or simulates a scan.
+              The <strong>Pharmacy Invoice Scanner</strong> Android app captures a supplier bill, runs on-device OCR and queues the package offline. Pairing lets that phone upload to this PC over local Wi-Fi; without Wi-Fi, save the phone’s invoice file and <strong>Import file</strong> on this screen under Scan packages. This screen never captures a photo or simulates a scan.
             </p>
+            <div className="supply-address-panel" data-testid="pairing-address-panel" aria-label="This computer’s pairing address">
+              <div className="supply-address-head">
+                <span className="eyebrow">This computer’s address</span>
+                {pairingInfoLoading && !pairingInfo ? (
+                  <Spinner size={14} />
+                ) : pairingInfo?.recommended ? (
+                  <StatusPill tone="good">Ready for a phone on Wi-Fi</StatusPill>
+                ) : pairingInfo?.bind.mode === 'loopback' ? (
+                  <StatusPill tone="warn">This PC only</StatusPill>
+                ) : pairingInfo ? (
+                  <StatusPill tone="warn">No LAN address found</StatusPill>
+                ) : null}
+              </div>
+              {pairingInfoError && (
+                <p className="supply-address-error">
+                  Could not read this computer’s local addresses: {pairingInfoError}. Use this PC’s LAN address and the port <strong>{window.location.port || '80'}</strong>.
+                </p>
+              )}
+              {!pairingInfo && !pairingInfoError && (
+                <p className="supply-address-loading">
+                  <Spinner size={14} /> Checking this computer’s local network addresses…
+                </p>
+              )}
+              {pairingInfo && (
+                <>
+                  {pairingInfo.recommended ? (
+                    <div className="supply-address-primary">
+                      <span className="supply-address-label">Enter this on the phone:</span>
+                      <strong className="supply-address-value" data-testid="pairing-primary-address">
+                        {pairingInfo.recommended.address}:{pairingInfo.recommended.port}
+                      </strong>
+                      <span className="supply-address-meta">
+                        {pairingInfo.recommended.interface ? `Interface ${pairingInfo.recommended.interface} · ` : ''}
+                        {pairingInfo.recommended.url}
+                      </span>
+                    </div>
+                  ) : pairingInfo.bind.mode === 'loopback' ? (
+                    <div className="supply-address-primary supply-address-primary-warn">
+                      <span className="supply-address-label">This PC only — no phone on Wi-Fi can reach it yet</span>
+                      <strong className="supply-address-value" data-testid="pairing-primary-address">
+                        127.0.0.1:{pairingInfo.bind.port}
+                      </strong>
+                      <span className="supply-address-meta">Android emulator: use 10.0.2.2:{pairingInfo.bind.port} instead.</span>
+                    </div>
+                  ) : null}
+                  {pairingInfo.warning && (
+                    <div className="supply-address-warning" role="status" data-testid="pairing-address-warning">
+                      <Icon name="wifiOff" size={17} />
+                      <div>
+                        <strong>{pairingInfo.bind.mode === 'loopback' ? 'This PC is listening only on 127.0.0.1' : 'Pairing address needs attention'}</strong>
+                        <p>{pairingInfo.warning}</p>
+                        {pairingInfo.restartHint && <p className="supply-address-restart">{pairingInfo.restartHint}</p>}
+                      </div>
+                    </div>
+                  )}
+                  {pairingInfo.addresses.filter((item) => item.kind === 'lan' && !item.recommended).length > 0 && (
+                    <div className="supply-address-list">
+                      <span className="supply-address-list-label">
+                        {pairingInfo.bind.mode === 'loopback'
+                          ? 'Detected on this PC — not reachable from a phone until the server is restarted on the LAN'
+                          : 'Other addresses detected on this PC'}
+                      </span>
+                      <ul>
+                        {pairingInfo.addresses
+                          .filter((item) => item.kind === 'lan' && !item.recommended)
+                          .map((item) => (
+                            <li key={item.address} className={item.reachableForPhone ? '' : 'supply-address-unreachable'}>
+                              <code>
+                                {item.address}:{item.port}
+                              </code>
+                              <span>
+                                {item.interface ?? 'adapter'}
+                                {item.virtual ? ' · virtual/VPN adapter' : ''} · {item.reachableForPhone ? 'reachable from the phone' : `not reachable while bound to ${pairingInfo.bind.host}`}
+                              </span>
+                            </li>
+                          ))}
+                      </ul>
+                    </div>
+                  )}
+                  <div className="supply-address-foot">
+                    <p className="supply-fineprint">{pairingInfo.phoneAccepts}</p>
+                    <button type="button" className="btn btn-ghost btn-xs" onClick={() => setDevicesTick((tick) => tick + 1)} disabled={pairingInfoLoading}>
+                      <Icon name="refresh" size={13} /> Refresh address
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
             {!challenge ? (
               <>
                 <ol className="supply-steps">
-                  <li>On this PC, generate a one-time 8-character pairing code.</li>
-                  <li>On the Android phone, open the scanner app, enter this PC&apos;s LAN address and the code, and a device name.</li>
-                  <li>The phone receives a device token once; the code expires after 5 minutes and cannot be reused.</li>
-                  <li>Once paired, the phone can upload offline scan packages; each device can be revoked here at any time.</li>
+                  <li>On the Android phone, open the Pharmacy Invoice Scanner app and go to its pairing section.</li>
+                  <li>
+                    On this PC, choose <strong>Generate pairing code</strong> — a one-time 8-character code appears below for 5 minutes.
+                  </li>
+                  <li>
+                    Type that code into the phone and tap <strong>Pair phone</strong>. The phone sends its own device name (for example “Pharmacy Scanner (model)”) — there is no
+                    device name to type here.
+                  </li>
+                  <li>
+                    For the address, enter{' '}
+                    {recommendedAddress ? (
+                      <>
+                        this PC’s address <strong>{recommendedAddress}</strong> (shown above)
+                      </>
+                    ) : pairingInfo?.bind.mode === 'loopback' ? (
+                      <>
+                        <strong>10.0.2.2:{fallbackPort}</strong> on the Android emulator — a real phone needs this PC restarted on the LAN first (see above)
+                      </>
+                    ) : (
+                      <>
+                        this PC’s LAN address and the port <strong>{fallbackPort}</strong> shown above
+                      </>
+                    )}
+                    , and keep the phone on the same Wi-Fi or hotspot.
+                  </li>
                 </ol>
                 <button type="button" className="btn btn-primary" onClick={() => void generatePairing()} disabled={pairingBusy}>
                   {pairingBusy ? (
@@ -1290,10 +1586,19 @@ export default function ScannerPage({ user, navigate, businessDate }: ScannerPag
                   </span>
                 </div>
                 <ol className="supply-steps">
-                  <li>On the Android phone, open the Pharmacy Invoice Scanner app and choose <strong>Pair with store</strong>.</li>
-                  <li>Enter this PC&apos;s local address and port <strong>{window.location.port || '80'}</strong> (the phone accepts loopback, RFC1918 or link-local addresses only), then the 8-character code above and a device name.</li>
-                  <li>Keep the phone on the same local Wi-Fi. The code expires in {challenge.ttlSeconds / 60} minutes and can be used once.</li>
-                  <li>When the phone pairs, refresh <strong>Paired devices</strong>. The code is shown only here and only its hash is stored.</li>
+                  <li>
+                    On the Android phone, open the Pharmacy Invoice Scanner app and enter this PC’s address and port:{' '}
+                    <strong>{recommendedAddress ?? `10.0.2.2:${fallbackPort}`}</strong>
+                    {recommendedAddress ? '' : ' (emulator value — a real phone needs the LAN restart above)'}.
+                  </li>
+                  <li>
+                    Type the 8-character code above into the phone and tap <strong>Pair phone</strong>. The phone sends its own device name (for example “Pharmacy Scanner (model)”); there is no
+                    device name to type here.
+                  </li>
+                  <li>Keep the phone on the same Wi-Fi or hotspot. This code expires in {challenge.ttlSeconds / 60} minutes and can be used once.</li>
+                  <li>
+                    After pairing, tap <strong>Refresh devices</strong>. The phone appears under Paired devices by the name it sent. The code is shown only here and only its hash is stored.
+                  </li>
                 </ol>
                 <div className="supply-pair-actions">
                   <button type="button" className="btn btn-primary" onClick={() => void generatePairing()} disabled={pairingBusy}>
@@ -1305,7 +1610,7 @@ export default function ScannerPage({ user, navigate, businessDate }: ScannerPag
                 </div>
               </>
             )}
-            <p className="supply-fineprint">No QR image is shown on this screen — the Android app pairs by entering the code and device name. Pairing codes, device tokens and the QR payload are managed by the local server; the phone never receives a browser session.</p>
+            <p className="supply-fineprint">No QR image is shown on this screen — the Android app pairs by entering the code and this PC’s address. Pairing codes, device tokens and the QR payload are managed by the local server; the phone never receives a browser session.</p>
           </section>
 
           <section className="panel" aria-label="Paired devices">
@@ -1317,7 +1622,7 @@ export default function ScannerPage({ user, navigate, businessDate }: ScannerPag
               <span className="panel-count">{activeDevices.length} active</span>
             </div>
             <div className="supply-device-toolbar">
-              <span className="supply-fineprint">A device stays paired until revoked here. Revoking blocks further uploads; scans already on this PC remain.</span>
+              <span className="supply-fineprint">A device stays paired until revoked here. Revoking blocks further uploads; scans already on this PC remain. Device names are sent by the phone app (for example “Pharmacy Scanner (model)”).</span>
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => setDevicesTick((tick) => tick + 1)} disabled={devicesLoading}>
                 {devicesLoading ? <Spinner size={15} /> : <Icon name="refresh" size={15} />} Refresh
               </button>
@@ -1336,7 +1641,7 @@ export default function ScannerPage({ user, navigate, businessDate }: ScannerPag
               <div className="supply-empty supply-empty-inline">
                 <div>
                   <strong>No devices have been paired yet.</strong>
-                  <p>Generate a pairing code and enter it in the Android scanner app. The paired device will appear here with its last-seen time.</p>
+                  <p>Generate a pairing code, then enter it on the phone and tap Pair phone. The phone appears here by the device name it sends, with its last-seen time.</p>
                 </div>
               </div>
             )}
@@ -1390,7 +1695,7 @@ export default function ScannerPage({ user, navigate, businessDate }: ScannerPag
       <PageHeader
         eyebrow="PUR-10 – PUR-12"
         title="Android invoice scanner"
-        description="Pair a shop Android phone, review offline OCR scan packages on this PC, and turn a parsed invoice into a validated purchase draft."
+        description="Pair a shop Android phone, import its USB invoice file when there is no Wi-Fi, review offline OCR scan packages on this PC, and turn a parsed invoice into a validated purchase draft."
       />
 
       {tab === 'scans' && !selectedScanId && (
@@ -1409,6 +1714,8 @@ export default function ScannerPage({ user, navigate, businessDate }: ScannerPag
           onClick={() => {
             setTab('scans')
             setSelectedScanId(null)
+            setImportError(null)
+            setImportNotice(null)
           }}
         >
           <Icon name="scanner" size={16} /> Scan packages
@@ -1419,13 +1726,28 @@ export default function ScannerPage({ user, navigate, businessDate }: ScannerPag
           role="tab"
           aria-selected={tab === 'devices'}
           className={`supply-tab ${tab === 'devices' ? 'supply-tab-active' : ''}`}
-          onClick={() => setTab('devices')}
+          onClick={() => {
+            setTab('devices')
+            setSelectedScanId(null)
+            setImportError(null)
+            setImportNotice(null)
+          }}
         >
           <Icon name="shield" size={16} /> Devices &amp; pairing
           {canManageDevices && <span className="supply-tab-count">{devices.filter((device) => device.active).length} active</span>}
         </button>
       </div>
 
+      {importNotice && (
+        <Alert tone={importNotice.tone} title={importNotice.title} onDismiss={() => setImportNotice(null)}>
+          {importNotice.message}
+        </Alert>
+      )}
+      {importError && (
+        <Alert tone="error" title="Scan file could not be imported" onDismiss={() => setImportError(null)}>
+          <span className="supply-issue-code">{importError.code}</span> {importError.message}
+        </Alert>
+      )}
       {tab === 'devices' ? renderDevicesTab() : selectedScanId ? renderScanDetail() : renderScanList()}
     </div>
   )

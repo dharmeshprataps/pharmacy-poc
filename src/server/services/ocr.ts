@@ -40,7 +40,7 @@ import { randomBytes } from 'node:crypto'
 import type { Db } from '../db'
 import { newId, toJson, fromJson, withImmediate, sha256Hex, stableStringify } from '../db'
 import type { Actor, ServiceContext } from '../context'
-import { assertPermission } from '../context'
+import { assertPermission, businessDate } from '../context'
 import { AppError, badRequest, conflict, notFound, unprocessable } from '../../shared/errors'
 import type { Permission } from '../../shared/permissions'
 import { getAttachmentMeta, readAttachmentBytes, saveAttachment, type AttachmentMeta } from './attachments'
@@ -58,6 +58,7 @@ import {
   type ValidationIssue,
 } from './purchasing'
 import { writeAudit } from '../audit'
+import { getRuleForDate } from './inventory-core'
 
 // ---------------------------------------------------------------------------
 // Types / schema constants
@@ -1292,11 +1293,20 @@ interface ResolvedReviewRow {
   unitCode: string | null
   matchedBy: string | null
   candidates: Array<{ productId: string; name: string; skuCode: string; unitCode?: string | null }>
+  /** Effective rate used for the computed total: explicit row tax, else the product's dated GST rule. */
+  effectiveTaxRateBp: number
+  effectiveHsn: string | null
   computedLineTotalPaise: number
 }
 
 /** Shared mapping + review-total arithmetic for preview and reviewed draft creation. */
-function resolveReviewRows(db: Db, storeId: string, supplierId: string | null, rows: ReviewSourceRow[]): { rows: ResolvedReviewRow[]; issues: ValidationIssue[] } {
+function resolveReviewRows(
+  db: Db,
+  storeId: string,
+  supplierId: string | null,
+  rows: ReviewSourceRow[],
+  businessDateIso: string,
+): { rows: ResolvedReviewRow[]; issues: ValidationIssue[] } {
   const issues: ValidationIssue[] = []
   const resolved: ResolvedReviewRow[] = []
   for (const [index, row] of rows.entries()) {
@@ -1370,7 +1380,14 @@ function resolveReviewRows(db: Db, storeId: string, supplierId: string | null, r
     const ptr = row.ptrPaise ?? 0
     const discount = row.discountPaise ?? 0
     const taxable = Math.max(0, ptr * qty - discount)
-    const rate = row.taxRateBp ?? 0
+    // Parity with create-draft: purchase line preparation applies the product's
+    // effective dated GST rule (and HSN) when the row's taxRateBp is omitted/null
+    // (see applyRuleDefaults in purchasing.ts). Preview must use the same rule,
+    // otherwise a reviewed row with no explicit tax would preview at 0% but be
+    // drafted at the catalogue rate. An explicit 0 stays 0.
+    const rule = productId ? getRuleForDate(db, storeId, productId, businessDateIso) : null
+    const rate = row.taxRateBp ?? rule?.gst_rate_bp ?? 0
+    const effectiveHsn = row.hsn && row.hsn.trim() !== '' ? row.hsn.trim() : rule?.hsn ?? null
     const tax = taxable > 0 && rate > 0 ? Math.floor((taxable * rate + 5000) / 10000) : 0
 
     resolved.push({
@@ -1382,6 +1399,8 @@ function resolveReviewRows(db: Db, storeId: string, supplierId: string | null, r
       unitCode,
       matchedBy,
       candidates,
+      effectiveTaxRateBp: rate,
+      effectiveHsn,
       computedLineTotalPaise: taxable + tax,
     })
   }
@@ -1515,7 +1534,7 @@ export function reviewScanPreview(ctx: ServiceContext, idOrScanId: string, input
   const rows = reviewSourceRows(parsed, input.rows)
   if (rows.length === 0) throw unprocessable('SCAN_NOT_PARSED', 'The scan has no rows to review', { scanId: scan.scan_id })
   const supplierResult = resolveReviewSupplier(db, storeId, scan, parsed, input.supplierId)
-  const mapping = resolveReviewRows(db, storeId, supplierResult.supplier?.id ?? null, rows)
+  const mapping = resolveReviewRows(db, storeId, supplierResult.supplier?.id ?? null, rows, businessDate(ctx))
   const shippingPaise = Number.isInteger(input.shippingPaise) ? (input.shippingPaise as number) : 0
   const roundoffPaise = Number.isInteger(input.roundoffPaise) ? (input.roundoffPaise as number) : 0
   const computedTotalPaise = mapping.rows.reduce((sum, row) => sum + row.computedLineTotalPaise, 0) + shippingPaise + roundoffPaise
@@ -1553,6 +1572,10 @@ export function reviewScanPreview(ctx: ServiceContext, idOrScanId: string, input
       hsn: row.source.hsn,
       discountPaise: row.source.discountPaise,
       sourceLineTotalPaise: row.source.sourceLineTotalPaise,
+      // Effective values used for computedLineTotalPaise/computedTotalPaise:
+      // explicit row tax/HSN, else the product's dated GST rule (same as create-draft).
+      effectiveTaxRateBp: row.effectiveTaxRateBp,
+      effectiveHsn: row.effectiveHsn,
       computedLineTotalPaise: row.computedLineTotalPaise,
       confirmed: row.source.confirmed,
     })),
@@ -1672,7 +1695,7 @@ export function createDraftFromScan(ctx: ServiceContext, idOrScanId: string, ove
     // --- rows -> draft lines (reviewed overrides or parsed rows through mappings) ---
     const parsedByRowNo = new Map(parsed.rows.map((row) => [row.rowNo, row]))
     const sourceRows = reviewSourceRows(parsed, overrides.rows)
-    const mapping = resolveReviewRows(db, storeId, supplier.id, sourceRows)
+    const mapping = resolveReviewRows(db, storeId, supplier.id, sourceRows, businessDate(ctx))
     const mappingIssues: ValidationIssue[] = mapping.issues
     const mappedRows: Array<Record<string, unknown>> = []
     if (useReviewed) {

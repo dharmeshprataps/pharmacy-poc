@@ -39,6 +39,8 @@ interface ProductSearchItem {
   packSizeBase: number
   baseUnitLabel: string
   mrpPaise: number | null
+  /** Effective dated GST/HSN rule from the catalogue search result. */
+  rule?: { hsn: string | null; gstRateBp: number } | null
 }
 
 interface ProductSearchResponse {
@@ -48,6 +50,7 @@ interface ProductSearchResponse {
 interface ProductDetailResponse {
   product: { id: string; name: string; skuCode: string; packLabel: string; packSizeBase: number; baseUnitLabel: string }
   units: ProductUnitView[]
+  currentRule?: { hsn: string | null; gstRateBp: number } | null
 }
 
 interface PreviewRow {
@@ -180,6 +183,17 @@ function rowsFromParsed(parsed: ParsedOcrScan): ReviewRowState[] {
 function defaultUnitCode(units: ProductUnitView[]): string {
   const purchasable = units.filter((unit) => unit.canPurchase)
   return (purchasable.find((unit) => unit.isDefaultPurchase) ?? purchasable[0] ?? units[0])?.code ?? ''
+}
+
+function roundHalfUp(numerator: number, denominator: number): number {
+  if (denominator <= 0) return numerator
+  return Math.floor((numerator * 2 + denominator) / (2 * denominator))
+}
+
+/** Per-unit MRP derived from the product's pack MRP (same rule as the purchase grid). */
+function derivedUnitMrp(product: ProductSearchItem, unit: ProductUnitView | undefined): string {
+  if (product.mrpPaise === null || product.mrpPaise === undefined || !unit) return ''
+  return (roundHalfUp(product.mrpPaise * unit.factorToBase, product.packSizeBase || 1) / 100).toFixed(2)
 }
 
 export interface OcrReviewWorkspaceProps {
@@ -517,13 +531,41 @@ export default function OcrReviewWorkspace({ scan, parsed, businessDate, created
   }
 
   const pickProduct = async (rowNo: number, product: ProductSearchItem) => {
-    patchRow(rowNo, { productText: product.name, chosenProductId: product.id, unitCode: '' })
+    // Choosing a catalogue product prefills visible, editable catalogue defaults:
+    // GST/HSN from the effective dated rule, and MRP derived from the pack MRP
+    // when the cell is blank. An OCR-read MRP is kept as printed on the bill so
+    // a catalogue stock-lot MRP never silently overwrites the source photo's
+    // value (the reviewer can still clear/edit it); batch/expiry/qty/PTR stay as
+    // read against the photo.
+    patchRow(rowNo, {
+      productText: product.name,
+      chosenProductId: product.id,
+      unitCode: '',
+      taxPercent: product.rule ? String(product.rule.gstRateBp / 100) : '',
+      hsn: product.rule?.hsn ?? '',
+    })
     setSearch(null)
     try {
       const detail = await api<ProductDetailResponse>(`/products/${product.id}`)
       if (!mountedRef.current) return
       setUnitsByProduct((current) => ({ ...current, [product.id]: detail.units }))
-      setRows((current) => current.map((row) => (row.rowNo === rowNo ? { ...row, unitCode: defaultUnitCode(detail.units), confirmed: false } : row)))
+      const unitCode = defaultUnitCode(detail.units)
+      const unit = detail.units.find((item) => item.code === unitCode)
+      const derivedMrp = derivedUnitMrp(product, unit)
+      setRows((current) =>
+        current.map((row) =>
+          row.rowNo === rowNo
+            ? {
+                ...row,
+                unitCode,
+                taxPercent: detail.currentRule ? String(detail.currentRule.gstRateBp / 100) : row.taxPercent,
+                hsn: detail.currentRule?.hsn ?? row.hsn,
+                mrpRupees: derivedMrp !== '' && row.mrpRupees.trim() === '' ? derivedMrp : row.mrpRupees,
+                confirmed: false,
+              }
+            : row,
+        ),
+      )
     } catch {
       /* retry/preview: the server still validates the chosen product + default unit */
     }
@@ -690,8 +732,17 @@ export default function OcrReviewWorkspace({ scan, parsed, businessDate, created
                       <span className={`status-pill ${row.outcome === 'matched' ? 'status-good' : row.outcome === 'ambiguous' ? 'status-warn' : 'status-bad'}`}>{row.outcome}</span>
                     </td>
                     <td>
-                      {row.productId ? <span className="supply-mono">{row.productId}</span> : '—'}
-                      {row.unitCode && <span className="supply-subline">Unit {row.unitCode}</span>}
+                      {row.productId ? (
+                        <>
+                          <strong>{row.productName ?? row.productText}</strong>
+                          <span className="supply-subline">
+                            {row.skuCode ? `${row.skuCode} · ` : ''}
+                            {row.unitCode ? `unit ${row.unitCode}` : 'unit —'}
+                          </span>
+                        </>
+                      ) : (
+                        '—'
+                      )}
                     </td>
                     <td>{row.matchedBy ?? '—'}</td>
                   </tr>
