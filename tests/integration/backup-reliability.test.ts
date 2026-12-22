@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import request from 'supertest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DEMO, authHeaders, login, makeHarness } from '../helpers/app'
@@ -12,6 +12,7 @@ import {
   computeAggregates,
   getBackupStatus,
   getPendingRestoreInfo,
+  movePath,
   readRestoreLog,
   RESTORE_PENDING_FILE,
   type BackupStatus,
@@ -426,5 +427,289 @@ describe('SYS-14 guided restore on an existing installation: safety backup, canc
     expect(count(rolledBackDb, "SELECT COUNT(*) FROM audit_events WHERE action = 'backup.restore.applied'")).toBe(0)
     // And the restored (backup) data was not left in place.
     expect(existsSync(join(h.dir, 'restore-rollback', activated.body.restoreId))).toBe(true)
+  })
+})
+
+
+/**
+ * Interrupted-swap recovery (architect-required): the rollback folder is the
+ * only copy of the previous data once a swap starts, so a restart must restore
+ * the previous live artifacts from it instead of deleting or re-applying.
+ * Crash states are prepared deterministically by moving the same files the
+ * swap moves; no timing or OS kill is involved.
+ */
+describe('SYS-14 interrupted restore swap recovery (simulated crashes)', () => {
+  interface PendingMarker {
+    restoreId: string
+    stageDir: string
+    priorLiveArtifacts: string[]
+    attachmentKey: { file: string; sha256: string; size: number } | null
+    [key: string]: unknown
+  }
+
+  const SLOTS: Array<{ name: string; live: (dir: string) => string }> = [
+    { name: 'pharmacy.db', live: (dir) => join(dir, 'pharmacy.db') },
+    { name: 'pharmacy.db-wal', live: (dir) => join(dir, 'pharmacy.db-wal') },
+    { name: 'pharmacy.db-shm', live: (dir) => join(dir, 'pharmacy.db-shm') },
+    { name: 'attachment.key', live: (dir) => join(dir, 'attachment.key') },
+    { name: 'attachments', live: (dir) => join(dir, 'attachments') },
+  ]
+
+  function readMarker(h: ReturnType<typeof makeHarness>): PendingMarker {
+    return JSON.parse(readFileSync(join(h.dir, RESTORE_PENDING_FILE), 'utf8')) as PendingMarker
+  }
+
+  function rollbackDirOf(h: ReturnType<typeof makeHarness>, marker: PendingMarker): string {
+    return join(h.dir, 'restore-rollback', marker.restoreId)
+  }
+
+  /** Move the live artifacts into the rollback folder exactly as the swap's stash step does. */
+  function stashLive(h: ReturnType<typeof makeHarness>, marker: PendingMarker, only?: string[]): string[] {
+    const rollbackDir = rollbackDirOf(h, marker)
+    mkdirSync(rollbackDir, { recursive: true })
+    const moved: string[] = []
+    for (const slot of SLOTS) {
+      if (only && !only.includes(slot.name)) continue
+      const live = slot.live(h.dir)
+      if (!existsSync(live)) continue
+      renameSync(live, join(rollbackDir, slot.name))
+      moved.push(slot.name)
+    }
+    return moved
+  }
+
+  /** Run restore preflight + activation through the real API and return the pending marker. */
+  async function stageRestore(h: ReturnType<typeof makeHarness>, owner: Session, archivePath: string): Promise<PendingMarker> {
+    const preflight = await request(h.app).post('/api/restore/preflight').set(authHeaders(owner)).send({ archivePath, passphrase: PASS })
+    expect(preflight.status, JSON.stringify(preflight.body)).toBe(200)
+    const activated = await request(h.app).post('/api/restore/activate').set(authHeaders(owner)).send({
+      archivePath,
+      passphrase: PASS,
+      preflightToken: preflight.body.token,
+      confirmation: 'RESTORE',
+    })
+    expect(activated.status, JSON.stringify(activated.body)).toBe(200)
+    expect(activated.body.status).toBe('restart_required')
+    return readMarker(h)
+  }
+
+  /** Set up: backup of the earlier state, then a later sale + Rx attachment as the live state to protect. */
+  async function prepare(h: ReturnType<typeof makeHarness>): Promise<{ owner: Session; backup: any; laterSale: string; backupSales: number; rxId: string }> {
+    const dest = tempDir('pharmacy-crash-dest-')
+    const owner = await ownerLogin(h)
+    await addSale(h, 'crash-backup-sale')
+    const rxId = await addRxAttachment(h)
+    await configure(h, owner, dest)
+    const backupRun = await backup(h, owner)
+    expect(backupRun.status).toBe(200)
+    const backupSales = count(h.db, 'SELECT COUNT(*) FROM sales')
+    const laterSale = await addSale(h, 'crash-later-sale')
+    expect(count(h.db, 'SELECT COUNT(*) FROM sales')).toBe(backupSales + 1)
+    return { owner, backup: backupRun, laterSale, backupSales, rxId }
+  }
+
+  function openRestored(h: ReturnType<typeof makeHarness>) {
+    const db = openDatabase(join(h.dir, 'pharmacy.db'))
+    cleanups.push(() => {
+      try {
+        db.close()
+      } catch {}
+    })
+    runMigrations(db)
+    return db
+  }
+
+  it('(a) crashes after all live artifacts were stashed and the live database is missing → restores previous data from the rollback folder', async () => {
+    const h = makeHarness()
+    cleanups.push(h.close)
+    const { owner, backup, laterSale, backupSales } = await prepare(h)
+    const marker = await stageRestore(h, owner, backup.body.archivePath)
+    h.close({ keepData: true })
+    const moved = stashLive(h, marker)
+    expect(moved).toContain('pharmacy.db')
+    expect(existsSync(join(h.dir, 'pharmacy.db'))).toBe(false)
+    expect(existsSync(join(rollbackDirOf(h, marker), 'pharmacy.db'))).toBe(true)
+
+    const applied = applyPendingRestore(h.dir)
+    expect(applied).toMatchObject({ applied: false, status: 'rolled_back', error: 'RESTORE_INTERRUPTED_ROLLED_BACK' })
+    expect(existsSync(join(h.dir, RESTORE_PENDING_FILE))).toBe(false)
+    expect(existsSync(join(h.dir, marker.stageDir))).toBe(false) // plaintext staging cleaned
+    const log = readRestoreLog(h.dir).at(-1)
+    expect(log?.status).toBe('rolled_back')
+    expect(log?.reason).toMatch(/interrupted swap/i)
+
+    const db = openRestored(h)
+    expect(count(db, 'SELECT COUNT(*) FROM sales')).toBe(backupSales + 1)
+    expect(db.prepare('SELECT id FROM sales WHERE id = ?').get(laterSale)).toBeDefined()
+    expect(count(db, "SELECT COUNT(*) FROM audit_events WHERE action = 'backup.restore.applied'")).toBe(0)
+  })
+
+  it('(b) crashes after the staged database was moved in but the rest of the stage was incomplete → new DB removed, old DB restored', async () => {
+    const h = makeHarness()
+    cleanups.push(h.close)
+    const { owner, backup, laterSale, backupSales } = await prepare(h)
+    const marker = await stageRestore(h, owner, backup.body.archivePath)
+    h.close({ keepData: true })
+    stashLive(h, marker)
+    // Swap moved only the database; attachment.key + attachments are still staged.
+    renameSync(join(h.dir, marker.stageDir, 'database.sqlite'), join(h.dir, 'pharmacy.db'))
+    expect(existsSync(join(h.dir, marker.stageDir, 'database.sqlite'))).toBe(false)
+    expect(existsSync(join(h.dir, 'pharmacy.db'))).toBe(true)
+
+    const applied = applyPendingRestore(h.dir)
+    expect(applied).toMatchObject({ applied: false, status: 'rolled_back', error: 'RESTORE_INTERRUPTED_ROLLED_BACK' })
+    expect(existsSync(join(h.dir, RESTORE_PENDING_FILE))).toBe(false)
+    const db = openRestored(h)
+    expect(count(db, 'SELECT COUNT(*) FROM sales')).toBe(backupSales + 1)
+    expect(db.prepare('SELECT id FROM sales WHERE id = ?').get(laterSale)).toBeDefined()
+    // The old attachment key/attachments were restored from the rollback folder.
+    expect(existsSync(join(h.dir, 'attachment.key'))).toBe(true)
+    expect(existsSync(join(h.dir, 'attachments'))).toBe(true)
+  })
+
+  it('(c) crashes during a partial stash (DB files moved, key/attachments never moved) → restores DB files and leaves the still-live old key/attachments alone', async () => {
+    const h = makeHarness()
+    cleanups.push(h.close)
+    const { owner, backup, laterSale, backupSales } = await prepare(h)
+    const marker = await stageRestore(h, owner, backup.body.archivePath)
+    h.close({ keepData: true })
+    const moved = stashLive(h, marker, ['pharmacy.db', 'pharmacy.db-wal', 'pharmacy.db-shm'])
+    expect(moved).toContain('pharmacy.db')
+    expect(existsSync(join(h.dir, 'attachment.key'))).toBe(true)
+    expect(existsSync(join(h.dir, 'attachments'))).toBe(true)
+
+    const applied = applyPendingRestore(h.dir)
+    expect(applied).toMatchObject({ applied: false, status: 'rolled_back', error: 'RESTORE_INTERRUPTED_ROLLED_BACK' })
+    expect(existsSync(join(h.dir, RESTORE_PENDING_FILE))).toBe(false)
+    expect(existsSync(join(h.dir, marker.stageDir))).toBe(false)
+    const db = openRestored(h)
+    expect(count(db, 'SELECT COUNT(*) FROM sales')).toBe(backupSales + 1)
+    expect(db.prepare('SELECT id FROM sales WHERE id = ?').get(laterSale)).toBeDefined()
+  })
+
+  it('(d) crashes after the stage directory was removed but before the marker was cleared → rolls back to the previous database, removing the new key/attachments that did not exist before', async () => {
+    const h = makeHarness()
+    cleanups.push(h.close)
+    const { owner, backup, laterSale, backupSales } = await prepare(h)
+    const marker = await stageRestore(h, owner, backup.body.archivePath)
+    h.close({ keepData: true })
+    stashLive(h, marker)
+    // The whole staged restore was moved into place, the stage removed, then crash.
+    renameSync(join(h.dir, marker.stageDir, 'database.sqlite'), join(h.dir, 'pharmacy.db'))
+    if (marker.attachmentKey) renameSync(join(h.dir, marker.stageDir, 'attachment.key'), join(h.dir, 'attachment.key'))
+    renameSync(join(h.dir, marker.stageDir, 'attachments'), join(h.dir, 'attachments'))
+    rmSync(join(h.dir, marker.stageDir), { recursive: true, force: true })
+    expect(existsSync(join(h.dir, marker.stageDir))).toBe(false)
+
+    const applied = applyPendingRestore(h.dir)
+    expect(applied).toMatchObject({ applied: false, status: 'rolled_back', error: 'RESTORE_INTERRUPTED_ROLLED_BACK' })
+    expect(existsSync(join(h.dir, RESTORE_PENDING_FILE))).toBe(false)
+    const db = openRestored(h)
+    expect(count(db, 'SELECT COUNT(*) FROM sales')).toBe(backupSales + 1)
+    expect(db.prepare('SELECT id FROM sales WHERE id = ?').get(laterSale)).toBeDefined()
+    expect(count(db, "SELECT COUNT(*) FROM audit_events WHERE action = 'backup.restore.applied'")).toBe(0)
+    // Original attachment still decrypts (old key/attachments came back from rollback).
+    expect(existsSync(join(h.dir, 'attachment.key'))).toBe(true)
+    expect(existsSync(join(h.dir, 'attachments'))).toBe(true)
+  })
+
+  it('(e) crashes mid-rollback (old DB already back, old key/attachments still in the rollback folder) → completes the rollback from disk', async () => {
+    const h = makeHarness()
+    cleanups.push(h.close)
+    const { owner, backup, laterSale, backupSales } = await prepare(h)
+    const marker = await stageRestore(h, owner, backup.body.archivePath)
+    h.close({ keepData: true })
+    stashLive(h, marker)
+    // Full swap, stage removed (as in d), then a rollback started and moved only the DB back.
+    renameSync(join(h.dir, marker.stageDir, 'database.sqlite'), join(h.dir, 'pharmacy.db'))
+    if (marker.attachmentKey) renameSync(join(h.dir, marker.stageDir, 'attachment.key'), join(h.dir, 'attachment.key'))
+    renameSync(join(h.dir, marker.stageDir, 'attachments'), join(h.dir, 'attachments'))
+    rmSync(join(h.dir, marker.stageDir), { recursive: true, force: true })
+    renameSync(join(rollbackDirOf(h, marker), 'pharmacy.db'), join(h.dir, 'pharmacy.db'))
+    expect(existsSync(join(rollbackDirOf(h, marker), 'attachment.key'))).toBe(true)
+
+    const applied = applyPendingRestore(h.dir)
+    expect(applied).toMatchObject({ applied: false, status: 'rolled_back', error: 'RESTORE_INTERRUPTED_ROLLED_BACK' })
+    const db = openRestored(h)
+    expect(count(db, 'SELECT COUNT(*) FROM sales')).toBe(backupSales + 1)
+    expect(db.prepare('SELECT id FROM sales WHERE id = ?').get(laterSale)).toBeDefined()
+  })
+
+  it('stops startup (throws, keeps the rollback folder and marker) when interrupted-swap recovery cannot restore the previous files; the next start finishes the recovery', async () => {
+    const h = makeHarness()
+    cleanups.push(h.close)
+    const { owner, backup, laterSale, backupSales } = await prepare(h)
+    const marker = await stageRestore(h, owner, backup.body.archivePath)
+    h.close({ keepData: true })
+    stashLive(h, marker)
+    expect(existsSync(join(h.dir, 'pharmacy.db'))).toBe(false)
+
+    const failingMove: typeof movePath = () => {
+      throw new Error('simulated I/O failure during recovery')
+    }
+    expect(() => applyPendingRestore(h.dir, { move: failingMove })).toThrow(/Recovering an interrupted restore failed|Startup stopped/)
+    // Half-recovered state must never be opened: marker + rollback folder kept.
+    expect(existsSync(join(h.dir, RESTORE_PENDING_FILE))).toBe(true)
+    expect(existsSync(join(rollbackDirOf(h, marker), 'pharmacy.db'))).toBe(true)
+    expect(readRestoreLog(h.dir).at(-1)?.status).toBe('failed')
+
+    // A later start with working I/O completes the recovery from disk.
+    const applied = applyPendingRestore(h.dir)
+    expect(applied).toMatchObject({ applied: false, status: 'rolled_back', error: 'RESTORE_INTERRUPTED_ROLLED_BACK' })
+    expect(existsSync(join(h.dir, RESTORE_PENDING_FILE))).toBe(false)
+    const db = openRestored(h)
+    expect(count(db, 'SELECT COUNT(*) FROM sales')).toBe(backupSales + 1)
+    expect(db.prepare('SELECT id FROM sales WHERE id = ?').get(laterSale)).toBeDefined()
+  })
+
+  it('stops startup when the live data cannot be stashed and the partial put-back also fails; the next start restores the old data', async () => {
+    const h = makeHarness()
+    cleanups.push(h.close)
+    const { owner, backup, laterSale, backupSales } = await prepare(h)
+    const marker = await stageRestore(h, owner, backup.body.archivePath)
+    h.close({ keepData: true })
+    // Fail from the second stash move onward (first move = pharmacy.db, second
+    // = attachment.key or another existing artifact), so the put-back also fails.
+    let calls = 0
+    const failingMove: typeof movePath = (from, to) => {
+      calls += 1
+      if (calls >= 2) throw new Error('simulated I/O failure while stashing')
+      movePath(from, to)
+    }
+    expect(() => applyPendingRestore(h.dir, { move: failingMove })).toThrow(/Startup stopped|partial rollback failed/)
+    expect(calls).toBeGreaterThanOrEqual(2)
+    expect(existsSync(join(h.dir, RESTORE_PENDING_FILE))).toBe(true)
+    expect(existsSync(join(rollbackDirOf(h, marker), 'pharmacy.db'))).toBe(true)
+    expect(readRestoreLog(h.dir).at(-1)?.status).toBe('failed')
+    expect(readRestoreLog(h.dir).at(-1)?.error).toMatch(/PARTIAL rollback/i)
+
+    // Next start: the interrupted-swap recovery restores the old DB from rollback.
+    const applied = applyPendingRestore(h.dir)
+    expect(applied).toMatchObject({ applied: false, status: 'rolled_back', error: 'RESTORE_INTERRUPTED_ROLLED_BACK' })
+    const db = openRestored(h)
+    expect(count(db, 'SELECT COUNT(*) FROM sales')).toBe(backupSales + 1)
+    expect(db.prepare('SELECT id FROM sales WHERE id = ?').get(laterSale)).toBeDefined()
+  })
+
+  it('reports a failed restore without stopping startup when a stash failure is fully put back (no swap began)', async () => {
+    const h = makeHarness()
+    cleanups.push(h.close)
+    const { owner, backup, laterSale, backupSales } = await prepare(h)
+    const marker = await stageRestore(h, owner, backup.body.archivePath)
+    h.close({ keepData: true })
+    let calls = 0
+    const failingOnce: typeof movePath = (from, to) => {
+      calls += 1
+      if (calls === 2) throw new Error('simulated one-off I/O failure while stashing')
+      movePath(from, to)
+    }
+    const result = applyPendingRestore(h.dir, { move: failingOnce })
+    expect(result).toMatchObject({ applied: false, status: 'failed', error: 'ROLLBACK_STAGING_FAILED' })
+    expect(existsSync(join(h.dir, RESTORE_PENDING_FILE))).toBe(false)
+    expect(existsSync(join(h.dir, marker.stageDir))).toBe(false) // plaintext staging cleaned
+    const db = openRestored(h)
+    expect(count(db, 'SELECT COUNT(*) FROM sales')).toBe(backupSales + 1)
+    expect(db.prepare('SELECT id FROM sales WHERE id = ?').get(laterSale)).toBeDefined()
+    expect(readRestoreLog(h.dir).at(-1)?.status).toBe('failed')
   })
 })

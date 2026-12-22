@@ -1,14 +1,15 @@
 # SYS-14 backup + guided restore — verification evidence (task-70)
 
-Status: implemented on branch `feat/backup-restore`; **#84 (SYS-14) and #83 (SYS-13) stay
-In Progress** until real Windows / external-disk / disk-full acceptance runs are accepted
-by the owner. This file records exactly what was run locally and what was not.
+Status: implemented on branch `feat/backup-restore` (synced with main `2ef6cd6`); **#84 (SYS-14) and
+#83 (SYS-13) stay In Progress** until real Windows / external-disk / disk-full acceptance
+runs are accepted by the owner. This file records exactly what was run locally and what
+was not.
 
 Operator guide: [docs/operations/BACKUP-RESTORE.md](../operations/BACKUP-RESTORE.md).
 
 ## Environment
 
-- macOS (Darwin, arm64), Node v26.8.1, built-in `node:sqlite`, local filesystem.
+- macOS (Darwin, arm64), Node v26.8.1, built-in `node:sqlite`, local filesystem. Branch synced with main `2ef6cd6` (ON-02 onboarding v5 + seven-day SYS-03 exercise); the SYS-14 migration is `v6`.
 - Synthetic demo seed (`seedDemo`) + synthetic prescription attachments only; no real
   pharmacy or patient data.
 - No network access is needed by the feature or the tests.
@@ -18,18 +19,21 @@ Operator guide: [docs/operations/BACKUP-RESTORE.md](../operations/BACKUP-RESTORE
 | Check | Command | Result |
 | --- | --- | --- |
 | Typecheck | `npm run typecheck` | clean (exit 0) |
-| Unit + integration | `npm test` | **32 files / 262 tests passed** (28 files / 241 before this PR; +4 files / +21 tests) |
-| Backup/restore suites only | `npx vitest run tests/unit/backup-archive.test.ts tests/integration/backup.test.ts tests/integration/backup-reliability.test.ts tests/integration/backup-scheduler.test.ts` | **21 tests passed** |
+| Unit + integration | `npm test` | **36 files / 294 tests passed** (clean run; merged-main baseline `2ef6cd6`: 31 files / 258 tests; this slice adds 5 files / 36 tests). |
+| Backup/restore/migration suites only | `npx vitest run tests/unit/migrations.test.ts tests/unit/backup-archive.test.ts tests/integration/backup.test.ts tests/integration/backup-reliability.test.ts tests/integration/backup-scheduler.test.ts` | **36 tests passed** (6 + 9 + 3 + 14 + 4) |
 | Build | `npm run build` | Vite client + `dist/server.mjs` built |
-| Playwright (full) | `PHARMACY_E2E_PORT=4333 npx playwright test` | **67 passed** (65 before this PR; +2 in `tests/e2e/ui-backup.spec.ts`) |
-| Playwright (backup) | `PHARMACY_E2E_PORT=4331 npx playwright test tests/e2e/ui-backup.spec.ts` | **2 passed** |
-| Screenshot capture | `node scripts/capture-ui-backup.mjs …` + `node scripts/agent-screens.mjs manifest --pr <N>` | 16 real captures, manifest in `docs/agent-ops/screens/pr-117`; conductor approval pending |
+| Playwright (full) | `PHARMACY_E2E_PORT=4351 npx playwright test` | **66 passed, 1 failed**: the 1 failure is the existing `tests/e2e/ui-ux-chemist.spec.ts` “keyboard-selectable catalogue rows, expiry window buttons and shortage entry” test (ArrowUp focus on a catalogue row); it is not a backup/restore test, catalogue/keyboard code is unchanged by this branch (App route added by main), and it passes in isolation (`--grep`). Earlier full runs at the pre-merge head passed 67/67; recorded here honestly, not hidden. |
+| Playwright (backup) | `PHARMACY_E2E_PORT=4353 npx playwright test tests/e2e/ui-backup.spec.ts` | **2 passed** at the rework head |
+| Screenshot capture | `node scripts/capture-ui-backup.mjs …` + `node scripts/agent-screens.mjs manifest --pr 117` | 16 real captures, manifest in `docs/agent-ops/screens/pr-117`; **conductor re-approval pending at this head** |
 
-Environment note: one `npm test` run while several agents were running Playwright/other suites
-in parallel showed 4 unrelated failures in existing ledger/purchasing specs (`Parse Error` /
-`401` from contention); an immediate clean rerun passed 32/32 files and 262/262 tests, and
-the later full E2E + test runs were green. No backup/restore test failed in any full run.
-The new tests are deterministic (injected clock and free-space probe where relevant).
+Environment note: the shared host runs several agents' Playwright/vitest suites in parallel.
+Under high load, existing unrelated specs intermittently failed with supertest `Parse Error`
+/ `socket hang up` / `ETIMEDOUT` (customers, ledger, purchasing, OCR, sales, and once the
+backup permissions loop); each passed on immediate isolated rerun, and a low-load clean run
+passed 36/36 files / 294/294 tests. No backup/restore assertion failed in any run after the
+rework; the new tests are deterministic (injected clock, free-space probe and an injectable
+file-move seam for interrupted-swap simulations). CI `verify` at the PR head is the
+authoritative full-suite run.
 
 ## Acceptance mapping (issue #84 / SYS-14)
 
@@ -48,6 +52,10 @@ The new tests are deterministic (injected clock and free-space probe where relev
 | UI displays last success and failure | Settings → Backup & restore health cards + warning list; `ui-backup.spec.ts`; screens `backup-empty`, `backup-configured`, `backup-failed-warning`, `backup-success`, `backup-runs`, `backup-restore-summary`, `backup-restore-confirm`, `backup-restart-required`, `backup-restore-cancelled`, `backup-success-1024`; fresh Setup screens. |
 | Ordinary offline startup unaffected | Scheduler is an unref'd background timer; backup never runs inside a posting transaction; `VACUUM INTO` never writes to the live DB; a backup failure is caught, recorded and logged, and the server keeps serving. Startup applies pending restores before opening the DB; no pending marker → identical startup path. Full existing suite + 65 prior E2E journeys still pass. |
 | SYS-13 alignment | Startup `assertIntegrity` failure now logs actionable guidance and exits without resetting data; pending-restore apply/failure/rollback diagnostics are logged and written to `restore-log.json`; disk-space precheck before backup/restore; scheduler refuses to snapshot the old DB while a restore is pending. No crash-injection/power-cut hardware test is claimed. |
+
+| Interrupted-swap recovery + fatal half-applied states | `backup-reliability.test.ts` “interrupted restore swap recovery (simulated crashes)”: (a) all live artifacts stashed / live DB missing; (b) staged DB moved in, stage incomplete; (c) partial stash; (d) full swap + stage removed before marker cleared; (e) crash mid-rollback; recovery failure stops startup and next start finishes; stash failure with failed put-back stops startup and next start restores; stash failure with successful put-back reports `failed`/no swap. `applyPendingRestore` never deletes or re-applies over a non-empty rollback folder; recovery is driven by `priorLiveArtifacts`; plaintext staging is cleaned on failed/rolled_back/recovery; rollback copies are pruned to the newest 3. |
+| Migration collision / integrity | `tests/unit/migrations.test.ts`: strict contiguous 1..N, unique versions, unique non-empty names, v1–v5 names pinned, **v5→v6 in-place upgrade** (v6 adds backup columns/table, prior rows/applied_at untouched, rerun no-op), stored-name mismatch guard in `runMigrations` (throws `Migration N name mismatch` and refuses to continue). Backup migration renamed `v5 → v6` with name `backup_settings_and_run_diagnostics` unchanged. |
+| Restore safety hardening | Live DB must be inside the data directory (`isPathInsideReal`, symlink-aware; `409 RESTORE_DB_PATH_UNSUPPORTED`); manifest store identity is read from the snapshot DB; KDF header params clamped (N 16384–65536, r 1–8, p 1–4) and scrypt failures mapped to archive errors (unit-tested); fresh-install staged restore has no UI cancel and the guidance/hints/docs say restart applies it and manual abandon = stop app + delete `restore-pending.json` + `restore-staging/`; owner cancel applies to existing installations only. |
 
 ## Local performance observation (not the hardware acceptance target)
 
@@ -71,8 +79,10 @@ real multi-year dataset. Those remain pending owner acceptance (see operator gui
 
 Real captures from the built app at 1366×768 (plus one 1024×768), synthetic data, external
 destination on the attached “One Touch” volume: `docs/agent-ops/screens/pr-117/` with
-`screens.json` / generated `manifest.json`. The conductor approves each screen; this PR
-does **not** self-approve. The capture command is the `evidence` field of each screen.
+`screens.json` / generated `manifest.json` (16 screens; recaptured after the main sync,
+migration v6 renumber and crash-recovery rework). The conductor approves each screen at the
+exact head; this PR does **not** self-approve. The capture command is the `evidence` field
+of each screen. The 16 ids are listed in the PR body.
 
 ## Not verified here / open gaps (also in operator guide §10)
 
@@ -84,6 +94,9 @@ does **not** self-approve. The capture command is the `evidence` field of each s
 - Scheduler only runs while the app is open; no Windows service/Task Scheduler integration.
 - Cross-schema-version restore is rejected by design (same app/schema version required).
 - Passphrase recovery does not exist; `backup.key` is not included in archives.
-- Archive is authenticated with the passphrase, not signed with a separate key.
+- **Passphrase custody is the authenticity boundary**: archives are authenticated with the passphrase-derived key, not signed with a separate key; anyone who knows the passphrase can create a replacement archive that passes verification.
+- **A fresh-installation staged restore has no UI cancel path** (no owner session yet): restart applies it; to abandon it, stop the app and delete `restore-pending.json` + `restore-staging/`; the “Back” button in the fresh restore view only returns to the setup form. Owner cancel exists on an existing installation.
+- **Scheduled/manual backup snapshot + encryption + write run synchronously on the Node event loop** (≈70 ms for the 2.4 MB synthetic fixture; longer for large stores) — a background timer with no network wait, but not zero HTTP latency impact; a worker thread is a future optimisation.
+- **Rollback copies are plaintext and retained** (newest 3 under `restore-rollback/`); `restore-staging/` is plaintext while a restore is pending — both live under the protected data directory.
 - Hardware acceptance for #84/#83 remains with the owner/conductor; requirement statuses are
   not marked Done by this PR.

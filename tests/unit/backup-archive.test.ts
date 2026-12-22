@@ -207,6 +207,31 @@ describe('SYS-14 backup archive format and encryption', () => {
     expectArchiveError(() => unpackPayload(Buffer.concat([validPayload, Buffer.from('extra')])), 'ARCHIVE_CORRUPT')
   })
 
+  it('rejects tampered KDF parameters outside the accepted clamp without running expensive scrypt', () => {
+    const built = buildArchive({ manifest: manifestBase(), entries: entries(), passphrase: PASSPHRASE })
+    const tamperKdf = (mutate: (kdf: { N: number; r: number; p: number; salt: string }) => void) => {
+      const buffer = Buffer.from(built.buffer)
+      const headerLen = buffer.readUInt32BE(9)
+      const headerStart = 13
+      const header = JSON.parse(buffer.subarray(headerStart, headerStart + headerLen).toString('utf8')) as { kdf: { N: number; r: number; p: number; salt: string } }
+      mutate(header.kdf)
+      const headerBytes = Buffer.from(JSON.stringify(header), 'utf8')
+      const len = Buffer.alloc(4)
+      len.writeUInt32BE(headerBytes.length, 0)
+      return Buffer.concat([buffer.subarray(0, 9), len, headerBytes, buffer.subarray(headerStart + headerLen)])
+    }
+    // N above the 65536 clamp (scrypt would otherwise attempt a ~1 GiB allocation).
+    expectArchiveError(() => openArchive(tamperKdf((kdf) => { kdf.N = 1048576 }), { passphrase: PASSPHRASE }), 'ARCHIVE_CORRUPT')
+    // r above the clamp.
+    expectArchiveError(() => openArchive(tamperKdf((kdf) => { kdf.r = 64 }), { passphrase: PASSPHRASE }), 'ARCHIVE_CORRUPT')
+    // N below the accepted minimum.
+    expectArchiveError(() => openArchive(tamperKdf((kdf) => { kdf.N = 1024 }), { passphrase: PASSPHRASE }), 'ARCHIVE_CORRUPT')
+    // p above the clamp.
+    expectArchiveError(() => openArchive(tamperKdf((kdf) => { kdf.p = 16 }), { passphrase: PASSPHRASE }), 'ARCHIVE_CORRUPT')
+    // In-range KDF tampering still fails authentication (the KEK changes).
+    expectArchiveError(() => openArchive(tamperKdf((kdf) => { kdf.N = 16384 }), { passphrase: PASSPHRASE }), 'ARCHIVE_DECRYPT_FAILED')
+  })
+
   it('validates passphrases without ever needing to store them', () => {
     expect(validateBackupPassphrase(PASSPHRASE)).toBe(PASSPHRASE)
     expect(() => validateBackupPassphrase('short')).toThrow(/at least 10/)

@@ -119,7 +119,7 @@ export function authRouter(options: AuthRouteOptions): Router {
       // would replace it on the next start. Restart applies the restore first.
       if (existsSync(join(resolve(options.dataDir), 'restore-pending.json'))) {
         throw conflict('RESTORE_PENDING', 'A verified restore is staged and will be applied when the app restarts. Restart the app to apply it before creating a workspace.', {
-          hint: 'Close this window and start the app again. If you changed your mind, the staged restore can be cancelled after signing in as the owner.',
+          hint: 'Close this window and start the app again to apply the staged restore. A fresh installation has no owner session: to abandon the staged restore, stop the app and delete restore-pending.json and restore-staging/ from the data directory before restarting.',
         })
       }
       const input = parse(SetupInputSchema, req.body)

@@ -36,7 +36,7 @@ Inside the encrypted payload:
 | `attachments/<storeId>/<id>.bin` | Every encrypted attachment file referenced by the snapshot, byte-for-byte. Each is first decrypted with `attachment.key` and checked against the SHA-256/size in the `attachments` row before the backup is written; a corrupt attachment aborts the backup instead of silently carrying damage. |
 | `config.json` | App/schema version, kind, timestamp, platform, store identity, included/excluded notes. |
 | `README.txt` | Short recovery instructions stored in the archive itself. |
-| manifest | Encrypted with the payload: format version, schema version, store identity, **counts of every table**, stock/invoice/ledger/user/attachment aggregates, per-entry SHA-256 + size, attachment references with ciphertext and plaintext hashes. |
+| manifest | Encrypted with the payload: format version, schema version, store identity **read from the snapshot database itself** (not from the live DB), **counts of every table**, stock/invoice/ledger/user/attachment aggregates, per-entry SHA-256 + size, attachment references with ciphertext and plaintext hashes. |
 
 After writing, the archive is **read back and decrypted again**; a checksum or manifest
 mismatch discards the new file and records a failed run.
@@ -50,6 +50,9 @@ sessions are part of the database snapshot but are not usable without the matchi
 - Envelope encryption: a random 32-byte data key (DEK) per archive encrypts the payload with
   **AES-256-GCM**; the DEK is wrapped with a key-encryption key (KEK) derived from the
   operator passphrase with **scrypt** (`N=32768, r=8, p=1`, 16-byte random salt).
+- KDF parameters read from an archive header are clamped (`N` 16384–65536, `r` 1–8, `p` 1–4)
+  before scrypt is called, so a tampered header cannot force a huge allocation; a scrypt
+  failure is mapped to a normal archive error, never a raw runtime error.
 - The header (plaintext) holds only the KDF salt/parameters, the wrapped DEK and the payload
   nonce/length. Header fields, the wrapped key and the ciphertext are authenticated; the
   payload AAD binds format version, creation timestamp and kind.
@@ -142,9 +145,15 @@ owner should see exactly what will happen before anything is replaced.
    - a restore that fails **before** the swap (staged checksum/reconciliation) leaves the
      live database untouched and records `failed`.
 
-Restore can be cancelled before restart from Settings → Backup & restore
-(`POST /api/restore/cancel`): the marker and staging folder are removed, the existing data
-is unchanged, and the safety backup remains on disk.
+On an **existing installation**, restore can be cancelled before restart from Settings →
+Backup & restore (`POST /api/restore/cancel`): the marker and staging folder are removed,
+the existing data is unchanged, and the safety backup remains on disk.
+
+A **fresh installation** has no owner session, so its staged restore has no UI cancel path:
+it is applied by the next start. To abandon it, stop the app and delete `restore-pending.json`
+and `restore-staging/` from the data directory before starting again. The fresh-install
+restart guidance says this, and the “Back” button there only returns to the setup form — it
+does not cancel the staged restore.
 
 While a restore is pending for the next restart: the scheduler refuses to take new
 backups, new restore preflights are rejected with `409 RESTORE_PENDING` (verify the archive
@@ -160,15 +169,37 @@ backup passphrase again before enabling scheduled backups.
 
 ### Crash / interruption safety
 
-- Pending restore marker writes are atomic (temp file + rename).
-- If the process dies between moving live data into the rollback folder and moving staged
-  files in, the marker is still present; the next start fails at staged verification (the
-  staging files are still there / checksum state is unchanged) and the live data may have
-  been moved into `restore-rollback/<id>/`. In that extreme window the operator can move
-  the rollback files back manually — the rollback folder is named in the log and marker.
-  The normal failure paths (post-swap verification, missing staging) and the rollback
-  path are covered by automated tests; a power cut *during the file swap itself* has not
-  been hardware-tested.
+- Pending restore marker writes are atomic (temp file + rename). The marker records which
+  live artifacts existed before the swap (`priorLiveArtifacts`: database, `-wal`/`-shm`,
+  `attachment.key`, `attachments`), so recovery is driven by what existed before the swap —
+  never by guessing from the current file tree.
+- **Interrupted-swap recovery.** On every start with a marker, if
+  `restore-rollback/<restoreId>/` already contains any of those artifacts, a previous swap
+  (or rollback) was interrupted. The app restores the previous artifacts from the rollback
+  folder (only those present), removes live counterparts that did not exist before the
+  swap, verifies the restored old database with `PRAGMA quick_check`, removes the decrypted
+  staging folder, clears the marker, appends `rolled_back` to `restore-log.json` and
+  continues with the previous data. It never deletes or re-applies over a non-empty
+  rollback folder.
+- If that recovery itself fails (I/O error), startup **stops** (thrown error → `index.ts`
+  exits 3) with the marker and rollback folder kept; the next start retries from disk. A
+  failed rollback after a move/verification failure is handled the same way: the app never
+  opens a half-applied installation.
+- Deterministic simulated-crash tests cover: partial stash (DB files moved, key/attachments
+  still live); all live artifacts stashed and the live DB missing; staged DB moved in but
+  the rest of the stage incomplete; full swap with the stage removed but the marker still
+  present; crash mid-rollback; recovery failure; post-swap verification failure; stash
+  failure with a successful put-back (`failed`, no swap); stash failure with a failed
+  put-back (startup stops, next start recovers).
+- **Plaintext staging / rollback retention.** `restore-staging/<id>/` is a decrypted copy
+  and is removed on applied, failed-before-swap, rolled-back and interrupted-recovery paths.
+  `restore-rollback/<id>/` holds the previous database (plaintext), attachment key and
+  attachment files for manual recovery; it is kept after a successful restore or rollback
+  and the app prunes it to the **3 newest** rollback folders (`pruneRollbackDirs`). Both
+  live inside the protected data directory — protect that folder accordingly.
+- A failure before any live artifact is moved clears the marker, cleans the staging and
+  leaves the live data untouched (`failed`). A stash failure is reported as `failed` only
+  when every moved artifact was put back; otherwise startup stops.
 - Ordinary backup does not modify the live database (`VACUUM INTO` is a read snapshot).
 
 ## 5. Schedule, retention, status and warnings
@@ -188,8 +219,13 @@ Scheduler semantics (`createBackupScheduler`, `tick(now)`):
 - Pure decision from settings + local wall clock + the `backups` run history; one tick runs
   at most one slot per store. A **failed attempt covers its slot** (no per-minute retry
   storm); the next daily/hourly slot is tried normally. Failures show as warnings.
-- Startup is unaffected by the scheduler: it is an unref'd background timer (60 s) and a
-  failure only logs + records a failed run. Ordinary counter use never waits on a backup.
+- The scheduler is an unref'd background timer (60 s); a failure only logs and records a
+  failed run and never stops the server. **The snapshot, attachment verification,
+  encryption and write run synchronously on the Node event loop**, so a backup briefly
+  pauses HTTP request handling (measured ≈70 ms for the 2.4 MB synthetic fixture; a large
+  real database/attachment set pauses longer). There is no network wait, and the timer
+  does not block the UI by itself, but do not assume zero latency impact during a large
+  scheduled run.
 - While a restore is pending for the next restart, the scheduler refuses to back up the old
   database.
 - It will not write an archive without a configured passphrase/key. Enabling a schedule
@@ -273,7 +309,11 @@ used.
    encrypted with the passphrase you typed) and its path is shown. Nothing is replaced yet.
 4. Restart. The restore is applied and reconciled; if it fails, the previous database is
    reinstated.
-5. If you change your mind before restarting, choose **Cancel staged restore**.
+5. If you change your mind before restarting, choose **Cancel staged restore**. (This
+   cancel applies to an existing installation. A fresh installation has no owner session:
+   its staged restore is applied by the next start; to abandon it, stop the app and delete
+   `restore-pending.json` and `restore-staging/` before starting again — the “Back” button
+   in the setup restore view does not cancel it.)
 
 ### D. If a restore fails
 
@@ -356,7 +396,7 @@ backup response is a run summary (`id`, `kind`, `status`, `filename`, `archivePa
 | `restore-staging/<restoreId>/` | Staged restore files pending a restart. |
 | `restore-pending.json` | Pending-restore marker (atomic). Applied on next start; blocks the scheduler. |
 | `restore-requests/` | Short-lived preflight tokens (hashed; 30 min TTL; cleaned lazily). |
-| `restore-rollback/<restoreId>/` | Pre-restore copy of live database/key/attachments (kept for manual recovery). |
+| `restore-rollback/<restoreId>/` | Pre-restore copy of live database (plaintext)/key/attachments, kept for manual recovery and interrupted-swap recovery; newest 3 kept; used by the recovery logic before any apply. |
 | `restore-log.json` | Last 20 restore attempts (applied/failed/rolled_back/cancelled) with counts and error. |
 | `.backup-tmp-*` | Temporary snapshot workspace during a backup (removed in `finally`). |
 
@@ -372,9 +412,10 @@ backup response is a run summary (`id`, `kind`, `status`, `filename`, `archivePa
 | `src/server/migrations.ts` (v6) | Extends `backups` with archive path/error/manifest/trigger/start/finish columns, adds `backup_settings`. Authored as v5; renumbered to v6 when the ON-02 onboarding import migration merged as v5 first. |
 | `src/client/pages/BackupRestorePanel.tsx` | Settings → Backup & restore panel + the first-run Setup restore flow (`FreshRestorePanel`). |
 | `src/client/pages/SettingsPage.tsx`, `SetupPage.tsx`, `styles.css` | Owner-only tab, Setup entry, styles. |
-| `tests/unit/backup-archive.test.ts` | Archive/encryption roundtrip; wrong passphrase; tamper/truncate/version/checksum rejection. |
+| `tests/unit/backup-archive.test.ts` | Archive/encryption roundtrip; wrong passphrase; tamper/truncate/version/checksum rejection; KDF-parameter clamp. |
+| `tests/unit/migrations.test.ts` | Migration list contiguity/uniqueness, v1–v5 name stability, v5→v6 upgrade, stored-name mismatch guard. |
 | `tests/integration/backup.test.ts` | Fresh-install roundtrip (stock, invoices, balances, users, settings, Rx attachment, reconciliation), corrupted archives, permissions. |
-| `tests/integration/backup-reliability.test.ts` | Retention, failed destination + warning clear, settings/passphrase validation, disk precheck, existing-install safety backup/cancel/apply/rollback. |
+| `tests/integration/backup-reliability.test.ts` | Retention, failed destination + warning clear, settings/passphrase validation, disk precheck, existing-install safety backup/cancel/apply/rollback, plus deterministic interrupted-swap recovery tests (partial stash, full stash, partial move, stage removed before marker cleared, mid-rollback, recovery failure, stash/put-back failures). |
 | `tests/integration/backup-scheduler.test.ts` | Slot determinism, no duplicate runs, failed-slot single attempt, missing key/pending-restore guards. |
 | `tests/e2e/ui-backup.spec.ts` | Owner UI journey (passphrase → destination → backup → verify → stage → cancel; 1024 layout) and non-owner access. |
 | `scripts/capture-ui-backup.mjs` | Real screenshots + manifest input for conductor screen approval. |
@@ -394,9 +435,26 @@ backup response is a run summary (`id`, `kind`, `status`, `filename`, `archivePa
 - **≤30 min restoration** target and a 4 GB/HDD reference PC timing: not measured. Local
   timing for the seeded synthetic fixture is recorded in
   `docs/validation/backup-restore.md`; it does not establish the hardware target.
-- **Power cut during the actual file swap** (between moving live files to the rollback
-  folder and moving staged files in) is not hardware-tested; the rollback folder + marker
-  allow manual recovery. Post-swap verification failure and automatic rollback are tested.
+- **Power cut during the actual file swap** is simulated deterministically at the tested
+  interruption points (partial stash, full stash, partial move, stage removed before marker
+  cleared, mid-rollback, recovery failure) and recovers from the rollback folder; a real
+  power cut on hardware is not exercised. The rollback folder + marker also allow manual
+  recovery.
+- **Fresh-installation staged restore cannot be cancelled from the UI** (there is no owner
+  session yet; the “Back” button only returns to the setup form). Restart applies it; to
+  abandon it, stop the app and delete `restore-pending.json` and `restore-staging/` from the
+  data directory. On an existing installation the owner can cancel from Settings.
+- **Scheduled/manual backup runs synchronously on the Node event loop** (snapshot,
+  attachment verification, encryption, write). It is a background timer and never waits on
+  a network service, but a large store/attachment set will pause HTTP handling while it
+  runs; measured ≈70 ms for the 2.4 MB synthetic fixture. A worker thread is a future
+  optimisation.
+- **Rollback copies are plaintext and retained** (newest 3 under `restore-rollback/`), and
+  `restore-staging/` is plaintext while a restore is pending. Both are in the protected data
+  directory; disk encryption/permissions are the operator's responsibility.
+- **Passphrase custody is the authenticity boundary**: archives are authenticated with the
+  passphrase-derived key, not signed by a separate key. Anyone who knows the passphrase can
+  create an archive that passes verification — protect the passphrase.
 - **Schema version**: an archive restores only on the app version with the same database
   schema version (`SCHEMA_VERSION_UNSUPPORTED` otherwise). There is no cross-version
   migration of old backups; take a fresh backup after updating.

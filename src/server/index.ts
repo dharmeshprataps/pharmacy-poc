@@ -97,8 +97,10 @@ const server = app.listen(port, host, () => {
   }
 })
 
-// SYS-14 scheduler: background timer only; a failed or slow backup never blocks
-// ordinary offline use. The same deterministic tick() is used in tests.
+// SYS-14 scheduler: unref'd background timer. The snapshot/encryption/write work is
+// synchronous on the event loop, so a large backup briefly pauses HTTP handling, but
+// there is no network wait and a failure never stops the server. The same deterministic
+// tick() is used in tests.
 const scheduler = createBackupScheduler({ db, dataDir, now: () => new Date() })
 scheduler.start({ intervalMs: 60_000, runOnStart: true })
 

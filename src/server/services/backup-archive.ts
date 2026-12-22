@@ -202,10 +202,10 @@ function assertKdf(kdf: unknown): BackupKdf {
     !Number.isInteger(k.r) ||
     !Number.isInteger(k.p) ||
     k.N < 16384 ||
-    k.N > 1048576 ||
+    k.N > 65536 ||
     (k.N & (k.N - 1)) !== 0 ||
     k.r < 1 ||
-    k.r > 16 ||
+    k.r > 8 ||
     k.p < 1 ||
     k.p > 4
   ) {
@@ -219,7 +219,14 @@ function assertKdf(kdf: unknown): BackupKdf {
 /** Derive the key-encryption key from a passphrase. Never persisted. */
 export function deriveBackupKey(passphrase: string, kdf: BackupKdf): Buffer {
   const salt = Buffer.from(kdf.salt, 'base64')
-  return scryptSync(passphrase, salt, 32, { N: kdf.N, r: kdf.r, p: kdf.p, maxmem: SCRYPT_MAXMEM })
+  try {
+    return scryptSync(passphrase, salt, 32, { N: kdf.N, r: kdf.r, p: kdf.p, maxmem: SCRYPT_MAXMEM })
+  } catch {
+    // assertKdf() clamps the accepted parameters (N <= 65536, r <= 8, p <= 4),
+    // so this is only reachable for a damaged archive or an exhausted machine.
+    // Never leak a raw scrypt/alloc error to the API caller.
+    throw new BackupArchiveError('ARCHIVE_DECRYPT_FAILED', 'The backup archive key-derivation parameters could not be processed. The archive may be damaged.')
+  }
 }
 
 function keyAad(): Buffer {

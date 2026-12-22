@@ -25,7 +25,7 @@
  * header still records the KDF salt, so the operator's passphrase alone opens
  * it on a fresh installation.
  */
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { createDecipheriv, createHash, randomBytes, timingSafeEqual } from 'node:crypto'
@@ -243,6 +243,27 @@ function isPathInside(root: string, target: string): boolean {
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
 }
 
+/**
+ * Symlink-aware containment check for an existing target path. On macOS the
+ * temp/data directory is often `/var/folders/...` while SQLite reports the
+ * database as `/private/var/folders/...`; both are the same file, so compare
+ * real paths when they resolve.
+ */
+function isPathInsideReal(root: string, target: string): boolean {
+  try {
+    const realRoot = realpathSync(root)
+    let realTarget: string
+    if (existsSync(target)) realTarget = realpathSync(target)
+    else {
+      const parent = dirname(target)
+      realTarget = existsSync(parent) ? join(realpathSync(parent), basename(target)) : resolve(target)
+    }
+    return isPathInside(realRoot, realTarget)
+  } catch {
+    return isPathInside(resolve(root), resolve(target))
+  }
+}
+
 function writePrivateFile(dir: string, file: string, content: string): void {
   mkdirSync(dir, { recursive: true })
   const target = join(dir, file)
@@ -263,7 +284,7 @@ function atomicWriteJson(file: string, value: unknown): void {
   renameSync(tmp, file)
 }
 
-function movePath(from: string, to: string): void {
+export function movePath(from: string, to: string): void {
   mkdirSync(dirname(to), { recursive: true })
   try {
     renameSync(from, to)
@@ -1189,8 +1210,12 @@ export function createBackup(options: CreateBackupOptions): BackupRunResult {
     let attachmentKeyBytes: Buffer | null
     let reconciliation: Reconciliation
     let manifest: Omit<BackupManifest, 'entries'>
+    let storeRow: { id: string; code: string; name: string; legal_name: string | null; state_code: string | null; gstin: string | null; business_date: string } | undefined
     try {
       snapshotDb = new DatabaseSync(snapshotPath, { readOnly: true })
+      // Store identity in the manifest comes from the snapshot itself, so the
+      // manifest describes exactly what is in the archive (not a later live DB).
+      storeRow = snapshotDb.prepare('SELECT id, code, name, legal_name, state_code, gstin, business_date FROM stores WHERE id = ?').get(storeId) as typeof storeRow
       reconciliation = computeReconciliation(snapshotDb)
       if (reconciliation.integrity !== 'ok') {
         throw new AppError(503, 'SNAPSHOT_CORRUPT', `The database snapshot failed its integrity check: ${reconciliation.integrity}`, { hint: FAILURE_HINTS.SNAPSHOT_CORRUPT })
@@ -1211,10 +1236,7 @@ export function createBackup(options: CreateBackupOptions): BackupRunResult {
       }
     }
 
-    const storeRow = db.prepare('SELECT id, code, name, legal_name, state_code, gstin, business_date FROM stores WHERE id = ?').get(storeId) as
-      | { id: string; code: string; name: string; legal_name: string | null; state_code: string | null; gstin: string | null; business_date: string }
-      | undefined
-    if (!storeRow) throw new AppError(500, 'BACKUP_FAILED', 'The store for this backup could not be found.')
+    if (!storeRow) throw new AppError(500, 'BACKUP_FAILED', 'The store for this backup could not be found in the database snapshot.')
     const store: BackupStoreIdentity = {
       id: storeRow.id,
       code: storeRow.code,
@@ -1785,7 +1807,7 @@ interface PreflightInternalOptions {
 function pendingRestoreConflict(dataDir: string): AppError {
   const pending = getPendingRestoreInfo(dataDir)
   return new AppError(409, 'RESTORE_PENDING', 'A verified restore is already staged and will be applied when the app restarts.', {
-    hint: 'Restart the app to apply the staged restore (or, on a configured installation, cancel it from Settings → Backup & restore) before verifying another archive.',
+    hint: 'Restart the app to apply the staged restore before verifying another archive. On a configured installation the owner can cancel it from Settings → Backup & restore; on a fresh installation, stop the app and delete restore-pending.json and restore-staging/ from the data directory to abandon it.',
     ...(pending?.restoreId ? { details: { restoreId: pending.restoreId } } : {}),
   })
 }
@@ -1889,6 +1911,8 @@ interface PendingRestoreMarker {
   aggregates: BackupAggregates
   dbFile: string
   stageDir: string
+  /** Artifact slot names that existed at the live location before the swap began. */
+  priorLiveArtifacts: string[]
   safetyBackupPath: string | null
   safetyBackupSha256: string | null
   source: 'existing-installation' | 'fresh-installation'
@@ -2119,6 +2143,17 @@ function activateRestoreInternal(options: ActivateInternalOptions): RestoreActiv
   const nowIso = now.toISOString()
   const restoreId = newId()
 
+  // Restore may only replace a database inside the protected data directory.
+  const dbFile = resolve(currentDbFile(db, dataDir))
+  if (!isPathInsideReal(dataDir, dbFile)) {
+    throw new AppError(409, 'RESTORE_DB_PATH_UNSUPPORTED', 'Restore is only supported when the live database is inside the data directory.', {
+      hint: 'Move the database under the data directory (PHARMACY_DB_PATH inside PHARMACY_DATA_DIR) before restoring. No data was activated.',
+    })
+  }
+  // Snapshot which live artifacts exist before any move, so an interrupted swap
+  // can be reversed from disk alone (see restorePriorArtifacts).
+  const priorLiveArtifacts = priorLiveArtifactNames(dataDir, dbFile)
+
   // 1. Safety backup of the current installation before anything is staged.
   let safetyBackupPath: string | null = null
   let safetyBackupSha256: string | null = null
@@ -2181,7 +2216,6 @@ function activateRestoreInternal(options: ActivateInternalOptions): RestoreActiv
     removePath(stageAbs)
     throw new AppError(500, 'RESTORE_STAGING_FAILED', `The staged restore could not be read back: ${(error as Error)?.message ?? 'unknown error'}`)
   }
-  const dbFile = resolve(currentDbFile(db, dataDir))
   const dbBytes = entries.get('database.sqlite')!
   const keyBytes = entries.get('attachment.key') ?? null
   const marker: PendingRestoreMarker = {
@@ -2199,6 +2233,7 @@ function activateRestoreInternal(options: ActivateInternalOptions): RestoreActiv
     aggregates: manifest.aggregates,
     dbFile,
     stageDir: stageRel,
+    priorLiveArtifacts,
     safetyBackupPath,
     safetyBackupSha256,
     source: hasExistingInstallation ? 'existing-installation' : 'fresh-installation',
@@ -2256,6 +2291,11 @@ function activateRestoreInternal(options: ActivateInternalOptions): RestoreActiv
       'Close this browser window and restart the Pharmacy POC app. The restore is applied before the database opens.',
       safetyBackupPath ? `A pre-restore safety backup was saved at: ${safetyBackupPath}` : 'No existing store data was present, so no pre-restore safety backup was needed.',
       'After the restart, sign in with the accounts that were in the backup. If the app reports a failed restore it automatically rolls back to your previous data.',
+      ...(hasExistingInstallation
+        ? []
+        : [
+            'On a fresh installation the staged restore has no owner session to cancel it: it is applied by the next start. To abandon it, stop the app and delete restore-pending.json and restore-staging/ from the data directory before starting again.',
+          ]),
     ],
   }
 }
@@ -2361,16 +2401,139 @@ function readMarkerForApply(dataDir: string): PendingRestoreMarker {
   const path = pendingRestorePath(dataDir)
   const raw = readFileSync(path, 'utf8')
   const marker = JSON.parse(raw) as PendingRestoreMarker
-  if (!marker || marker.version !== 1 || !marker.restoreId || !marker.stageDir || !marker.dbFile || !marker.counts || !marker.aggregates || !Array.isArray(marker.files)) {
+  if (
+    !marker ||
+    marker.version !== 1 ||
+    !marker.restoreId ||
+    !marker.stageDir ||
+    !marker.dbFile ||
+    !marker.counts ||
+    !marker.aggregates ||
+    !Array.isArray(marker.files) ||
+    !Array.isArray(marker.priorLiveArtifacts)
+  ) {
     throw new Error('pending restore marker is incomplete')
   }
   return marker
 }
 
-export function applyPendingRestore(dataDir: string): ApplyPendingRestoreResult {
+interface RestoreArtifactSlot {
+  name: string
+  live: string
+}
+
+/**
+ * The five live paths a restore swap touches. `name` is the same name used in
+ * the rollback folder so an interrupted swap can be reversed from disk alone.
+ */
+function restoreArtifactSlots(root: string, liveDb: string): RestoreArtifactSlot[] {
+  const dbBase = basename(liveDb)
+  return [
+    { name: dbBase, live: liveDb },
+    { name: dbBase + '-wal', live: liveDb + '-wal' },
+    { name: dbBase + '-shm', live: liveDb + '-shm' },
+    { name: 'attachment.key', live: join(root, 'attachment.key') },
+    { name: 'attachments', live: join(root, 'attachments') },
+  ]
+}
+
+/** Artifact slot names that exist at the live location right now (recorded at activation). */
+function priorLiveArtifactNames(root: string, liveDb: string): string[] {
+  return restoreArtifactSlots(root, liveDb)
+    .filter((slot) => existsSync(slot.live))
+    .map((slot) => slot.name)
+}
+
+function cleanupStagingDir(root: string, stageRel: string): void {
+  try {
+    const stageAbs = safeResolveWithin(root, stageRel)
+    if (isPathInside(join(root, RESTORE_STAGING_DIR), stageAbs)) removePath(stageAbs)
+  } catch {
+    /* best effort plaintext-staging cleanup */
+  }
+}
+
+/** Keep a small number of pre-restore rollback copies (they contain a plaintext database). */
+export function pruneRollbackDirs(root: string, keep = 3): void {
+  try {
+    const dir = join(resolve(root), RESTORE_ROLLBACK_DIR)
+    if (!existsSync(dir)) return
+    const entries = readdirSync(dir)
+      .map((name) => {
+        let mtime = 0
+        try {
+          mtime = statSync(join(dir, name)).mtimeMs
+        } catch {
+          mtime = 0
+        }
+        return { name, mtime }
+      })
+      .sort((a, b) => b.mtime - a.mtime || b.name.localeCompare(a.name))
+    for (const entry of entries.slice(Math.max(0, keep))) removePath(join(dir, entry.name))
+  } catch {
+    /* retention is best effort; correctness never depends on it */
+  }
+}
+
+/**
+ * Put the previous live installation back from the rollback folder.
+ *
+ * Recovery is deliberately driven by `marker.priorLiveArtifacts` (what existed
+ * before the swap), not by guessing from the current file tree:
+ *   - a slot present in the rollback folder → move it back over whatever is live;
+ *   - a slot that did not exist before the swap → remove any live counterpart
+ *     (it can only be a file the interrupted swap moved in);
+ *   - a slot that existed before the swap but is absent from the rollback
+ *     folder → it was never stashed or has already been put back; leave it.
+ * This makes recovery safe after any interruption point: partial stash, full
+ * stash, partially applied stage, partially completed rollback, or a crash
+ * after staging was removed but before the marker was cleared.
+ */
+function restorePriorArtifacts(root: string, marker: PendingRestoreMarker, move: typeof movePath): void {
+  const liveDb = resolve(marker.dbFile)
+  const rollbackDir = join(root, RESTORE_ROLLBACK_DIR, marker.restoreId)
+  const prior = new Set(marker.priorLiveArtifacts)
+  for (const slot of restoreArtifactSlots(root, liveDb)) {
+    const inRollback = join(rollbackDir, slot.name)
+    if (existsSync(inRollback)) {
+      removePath(slot.live)
+      move(inRollback, slot.live)
+    } else if (!prior.has(slot.name)) {
+      // The previous installation did not have this artifact; anything live is
+      // a new file from the interrupted/rolled-back swap.
+      removePath(slot.live)
+    }
+  }
+  // The old database always existed before the swap; it must be live again.
+  if (prior.has(basename(liveDb)) && !existsSync(liveDb)) {
+    throw new Error('the previous database was not restored to its live path')
+  }
+  if (existsSync(liveDb)) {
+    const check = new DatabaseSync(liveDb, { readOnly: true })
+    try {
+      const row = check.prepare('PRAGMA quick_check').get() as Record<string, unknown> | undefined
+      const value = row ? String(Object.values(row)[0]) : 'unknown'
+      if (value !== 'ok') throw new Error(`the previous database failed its integrity check after rollback: ${value}`)
+    } finally {
+      try {
+        check.close()
+      } catch {
+        /* already closed */
+      }
+    }
+  }
+}
+
+export interface ApplyPendingRestoreOptions {
+  /** Test seam: inject a failing move for deterministic interrupted-swap tests. Defaults to the real rename/copy. */
+  move?: typeof movePath
+}
+
+export function applyPendingRestore(dataDir: string, options: ApplyPendingRestoreOptions = {}): ApplyPendingRestoreResult {
   const root = resolve(dataDir)
   const markerPath = pendingRestorePath(root)
   if (!existsSync(markerPath)) return { applied: false, status: 'none' }
+  const move = options.move ?? movePath
   const now = new Date()
   let marker: PendingRestoreMarker
   try {
@@ -2386,21 +2549,96 @@ export function applyPendingRestore(dataDir: string): ApplyPendingRestoreResult 
     return { applied: false, status: 'failed', error: 'PENDING_RESTORE_MARKER_INVALID' }
   }
 
-  const stageAbs = safeResolveWithin(root, marker.stageDir)
-  if (!isPathInside(join(root, RESTORE_STAGING_DIR), stageAbs) || !existsSync(stageAbs)) {
-    appendRestoreLog(root, { at: now.toISOString(), restoreId: marker.restoreId, status: 'failed', error: 'Staged restore directory is missing', storeName: marker.store?.name ?? null })
-    rmSync(markerPath, { force: true })
-    return { applied: false, status: 'failed', restoreId: marker.restoreId, error: 'RESTORE_STAGING_MISSING' }
-  }
-  const rollbackDir = join(root, RESTORE_ROLLBACK_DIR, marker.restoreId)
   const liveDb = resolve(marker.dbFile)
-  const dbBase = basename(liveDb)
-  const liveKey = join(root, 'attachment.key')
-  const liveAttachments = join(root, 'attachments')
+  if (!isPathInsideReal(root, liveDb)) {
+    // A pending restore may only ever replace a database inside the protected
+    // data directory. Never move/delete paths outside it.
+    try {
+      renameSync(markerPath, `${markerPath}.unsupported-${Date.now()}`)
+    } catch {
+      /* leave the marker for the operator */
+    }
+    appendRestoreLog(root, { at: now.toISOString(), restoreId: marker.restoreId, status: 'failed', error: `Pending restore targets a database outside the data directory (${liveDb}); refused.`, storeName: marker.store?.name ?? null })
+    return { applied: false, status: 'failed', restoreId: marker.restoreId, error: 'RESTORE_DB_PATH_UNSUPPORTED', errorCode: 'RESTORE_DB_PATH_UNSUPPORTED' }
+  }
+  const stageAbs = safeResolveWithin(root, marker.stageDir)
+  const stageInside = isPathInside(join(root, RESTORE_STAGING_DIR), stageAbs)
+  const rollbackDir = join(root, RESTORE_ROLLBACK_DIR, marker.restoreId)
+  const slotNames = new Set(restoreArtifactSlots(root, liveDb).map((slot) => slot.name))
+  const rollbackEntries = existsSync(rollbackDir) ? readdirSync(rollbackDir) : []
+  const swapStarted = rollbackEntries.some((name) => slotNames.has(name))
+
+  // 0. Interrupted swap / interrupted rollback from an earlier start. The
+  //    rollback folder is the only copy of the previous data — never delete or
+  //    overwrite it; restore the previous artifacts, clean the plaintext
+  //    staging and report rolled_back.
+  if (swapStarted) {
+    try {
+      restorePriorArtifacts(root, marker, move)
+    } catch (error) {
+      appendRestoreLog(root, {
+        at: new Date().toISOString(),
+        restoreId: marker.restoreId,
+        status: 'failed',
+        error: `Recovering an interrupted restore failed: ${(error as Error)?.message ?? 'unknown'}. Rollback folder kept at ${rollbackDir}.`,
+        storeName: marker.store?.name ?? null,
+        rollbackDir,
+        archiveSha256: marker.archiveSha256,
+        safetyBackupPath: marker.safetyBackupPath,
+      })
+      // Startup must stop: live data may be half-applied. The marker and the
+      // rollback folder are kept so the next start (or the operator) can retry.
+      throw new Error(
+        `Recovering an interrupted restore failed: ${(error as Error)?.message ?? 'unknown'}. Startup stopped; live data may be incomplete. ` +
+          `Keep ${rollbackDir} and restore manually from ${marker.safetyBackupPath ?? 'the pre-restore safety backup'} if needed.`,
+      )
+    }
+    cleanupStagingDir(root, marker.stageDir)
+    rmSync(markerPath, { force: true })
+    pruneRollbackDirs(root)
+    appendRestoreLog(root, {
+      at: new Date().toISOString(),
+      restoreId: marker.restoreId,
+      status: 'rolled_back',
+      reason: 'an interrupted swap was detected on startup; previous live artifacts were restored from the rollback folder and the staged plaintext was removed',
+      storeName: marker.store?.name ?? null,
+      rollbackDir,
+      archiveSha256: marker.archiveSha256,
+      safetyBackupPath: marker.safetyBackupPath,
+    })
+    return {
+      applied: false,
+      status: 'rolled_back',
+      restoreId: marker.restoreId,
+      error: 'RESTORE_INTERRUPTED_ROLLED_BACK',
+      errorCode: 'RESTORE_INTERRUPTED_ROLLED_BACK',
+      rollbackDir,
+      safetyBackupPath: marker.safetyBackupPath,
+    }
+  }
+
+  // From here on no live artifact has been moved yet, so failures can be
+  // reported without a rollback (failBeforeLive) and the marker can be cleared.
+  if (!stageInside || !existsSync(stageAbs)) {
+    appendRestoreLog(root, {
+      at: now.toISOString(),
+      restoreId: marker.restoreId,
+      status: 'failed',
+      error: 'Staged restore directory is missing and no rollback was needed',
+      storeName: marker.store?.name ?? null,
+      archiveSha256: marker.archiveSha256,
+      safetyBackupPath: marker.safetyBackupPath,
+    })
+    rmSync(markerPath, { force: true })
+    return { applied: false, status: 'failed', restoreId: marker.restoreId, error: 'RESTORE_STAGING_MISSING', errorCode: 'RESTORE_STAGING_MISSING' }
+  }
 
   const failBeforeLive = (code: string, message: string): ApplyPendingRestoreResult => {
-    appendRestoreLog(root, { at: new Date().toISOString(), restoreId: marker.restoreId, status: 'failed', error: `${code}: ${message}`, storeName: marker.store?.name ?? null, archiveSha256: marker.archiveSha256, safetyBackupPath: marker.safetyBackupPath })
+    // No swap began: clean the decrypted staging copy, clear the marker, keep
+    // the live database/key/attachments untouched and report a failed restore.
+    cleanupStagingDir(root, marker.stageDir)
     rmSync(markerPath, { force: true })
+    appendRestoreLog(root, { at: new Date().toISOString(), restoreId: marker.restoreId, status: 'failed', error: `${code}: ${message}`, storeName: marker.store?.name ?? null, archiveSha256: marker.archiveSha256, safetyBackupPath: marker.safetyBackupPath })
     return { applied: false, status: 'failed', restoreId: marker.restoreId, error: code, errorCode: code }
   }
 
@@ -2438,67 +2676,92 @@ export function applyPendingRestore(dataDir: string): ApplyPendingRestoreResult 
   }
 
   // 2. Stash the live installation into a rollback directory (same volume →
-  //    rename is atomic and fast).
-  rmSync(rollbackDir, { recursive: true, force: true })
+  //    rename is atomic and fast). There is no non-empty rollback folder here:
+  //    any prior one was handled by the interrupted-swap recovery above.
+  if (existsSync(rollbackDir)) removePath(rollbackDir)
   mkdirSync(rollbackDir, { recursive: true })
-  const liveArtifacts: Array<{ live: string; name: string }> = [
-    { live: liveDb, name: dbBase },
-    { live: liveDb + '-wal', name: dbBase + '-wal' },
-    { live: liveDb + '-shm', name: dbBase + '-shm' },
-    { live: liveKey, name: 'attachment.key' },
-    { live: liveAttachments, name: 'attachments' },
-  ]
-  const stashed: Array<{ live: string; name: string }> = []
+  const liveArtifacts = restoreArtifactSlots(root, liveDb)
+  const stashed: RestoreArtifactSlot[] = []
   try {
     for (const artifact of liveArtifacts) {
       if (!existsSync(artifact.live)) continue
-      movePath(artifact.live, join(rollbackDir, artifact.name))
+      move(artifact.live, join(rollbackDir, artifact.name))
       stashed.push(artifact)
     }
   } catch (error) {
-    // Could not even stash: put back anything moved, leave the marker in place
-    // so the operator can retry after fixing the filesystem.
-    for (const artifact of stashed.reverse()) {
+    // Could not set the live data aside. Put back everything that was moved;
+    // if that is not completely successful, startup MUST stop — never let the
+    // app open a fresh database over a half-stashed installation.
+    let putBackOk = true
+    for (const artifact of [...stashed].reverse()) {
       try {
-        movePath(join(rollbackDir, artifact.name), artifact.live)
+        move(join(rollbackDir, artifact.name), artifact.live)
       } catch {
-        /* best effort */
+        putBackOk = false
       }
     }
-    appendRestoreLog(root, { at: new Date().toISOString(), restoreId: marker.restoreId, status: 'failed', error: `Could not set aside the live data for rollback: ${(error as Error)?.message ?? 'unknown'}`, storeName: marker.store?.name ?? null })
-    return { applied: false, status: 'failed', restoreId: marker.restoreId, error: 'ROLLBACK_STAGING_FAILED' }
-  }
-
-  const rollback = (): boolean => {
-    let ok = true
-    try {
-      for (const artifact of liveArtifacts) rmSync(artifact.live, { recursive: true, force: true })
-      for (const artifact of stashed) {
-        try {
-          movePath(join(rollbackDir, artifact.name), artifact.live)
-        } catch {
-          ok = false
-        }
-      }
-      return ok
-    } catch {
-      return false
+    appendRestoreLog(root, {
+      at: new Date().toISOString(),
+      restoreId: marker.restoreId,
+      status: 'failed',
+      error: `Could not set aside the live data for rollback: ${(error as Error)?.message ?? 'unknown'}${putBackOk ? ' (previous data was put back; no swap occurred)' : ' (PARTIAL rollback: some previous artifacts remain in the rollback folder)'}`,
+      storeName: marker.store?.name ?? null,
+      rollbackDir,
+      archiveSha256: marker.archiveSha256,
+      safetyBackupPath: marker.safetyBackupPath,
+    })
+    if (putBackOk) {
+      // No swap happened: the old installation is fully live again.
+      cleanupStagingDir(root, marker.stageDir)
+      removePath(rollbackDir)
+      rmSync(markerPath, { force: true })
+      return { applied: false, status: 'failed', restoreId: marker.restoreId, error: 'ROLLBACK_STAGING_FAILED', errorCode: 'ROLLBACK_STAGING_FAILED' }
     }
+    throw new Error(
+      `Restore could not set aside the live data and the partial rollback failed: ${(error as Error)?.message ?? 'unknown'}. Startup stopped so a half-applied installation is never opened. ` +
+        `The pending marker and ${rollbackDir} were kept; the next start will try to restore the previous artifacts, or recover manually from ${marker.safetyBackupPath ?? 'the pre-restore safety backup'}.`,
+    )
   }
 
   // 3. Move the staged restore into place.
   try {
-    movePath(join(stageAbs, 'database.sqlite'), liveDb)
+    move(join(stageAbs, 'database.sqlite'), liveDb)
     removePath(liveDb + '-wal')
     removePath(liveDb + '-shm')
-    if (marker.attachmentKey) movePath(join(stageAbs, 'attachment.key'), liveKey)
-    movePath(join(stageAbs, 'attachments'), liveAttachments)
+    if (marker.attachmentKey) move(join(stageAbs, 'attachment.key'), join(root, 'attachment.key'))
+    move(join(stageAbs, 'attachments'), join(root, 'attachments'))
   } catch (error) {
-    const rolledBack = rollback()
-    appendRestoreLog(root, { at: new Date().toISOString(), restoreId: marker.restoreId, status: rolledBack ? 'rolled_back' : 'failed', error: `Applying the staged restore failed: ${(error as Error)?.message ?? 'unknown'}`, storeName: marker.store?.name ?? null, rollbackDir, archiveSha256: marker.archiveSha256, safetyBackupPath: marker.safetyBackupPath })
-    if (!rolledBack) throw new Error(`Restore failed and automatic rollback also failed. Restore manually from ${marker.safetyBackupPath ?? 'the last backup'} and keep the rollback folder ${rollbackDir}.`)
+    try {
+      restorePriorArtifacts(root, marker, move)
+    } catch (rollbackError) {
+      appendRestoreLog(root, {
+        at: new Date().toISOString(),
+        restoreId: marker.restoreId,
+        status: 'failed',
+        error: `Applying the staged restore failed (${(error as Error)?.message ?? 'unknown'}) and rolling back also failed: ${(rollbackError as Error)?.message ?? 'unknown'}`,
+        storeName: marker.store?.name ?? null,
+        rollbackDir,
+        archiveSha256: marker.archiveSha256,
+        safetyBackupPath: marker.safetyBackupPath,
+      })
+      throw new Error(
+        `Restore failed and automatic rollback also failed. Startup stopped. Keep ${rollbackDir} and restore manually from ${marker.safetyBackupPath ?? 'the last backup'}.`,
+      )
+    }
+    cleanupStagingDir(root, marker.stageDir)
     rmSync(markerPath, { force: true })
-    return { applied: false, status: 'rolled_back', restoreId: marker.restoreId, error: 'RESTORE_APPLY_FAILED', errorCode: 'RESTORE_APPLY_FAILED' }
+    pruneRollbackDirs(root)
+    appendRestoreLog(root, {
+      at: new Date().toISOString(),
+      restoreId: marker.restoreId,
+      status: 'rolled_back',
+      error: `Applying the staged restore failed: ${(error as Error)?.message ?? 'unknown'}; previous artifacts restored`,
+      storeName: marker.store?.name ?? null,
+      rollbackDir,
+      archiveSha256: marker.archiveSha256,
+      safetyBackupPath: marker.safetyBackupPath,
+    })
+    return { applied: false, status: 'rolled_back', restoreId: marker.restoreId, error: 'RESTORE_APPLY_FAILED', errorCode: 'RESTORE_APPLY_FAILED', rollbackDir, safetyBackupPath: marker.safetyBackupPath }
   }
 
   // 4. Reconcile the applied database and attachments against the manifest.
@@ -2537,12 +2800,9 @@ export function applyPendingRestore(dataDir: string): ApplyPendingRestoreResult 
     } catch {
       /* the restore is already verified; audit write is best effort */
     }
-    try {
-      rmSync(stageAbs, { recursive: true, force: true })
-    } catch {
-      /* staging cleanup is best effort */
-    }
+    cleanupStagingDir(root, marker.stageDir)
     rmSync(markerPath, { force: true })
+    pruneRollbackDirs(root)
     appendRestoreLog(root, {
       at: new Date().toISOString(),
       restoreId: marker.restoreId,
@@ -2566,19 +2826,36 @@ export function applyPendingRestore(dataDir: string): ApplyPendingRestoreResult 
       safetyBackupPath: marker.safetyBackupPath,
     }
   } catch (error) {
-    const rolledBack = rollback()
+    try {
+      restorePriorArtifacts(root, marker, move)
+    } catch (rollbackError) {
+      appendRestoreLog(root, {
+        at: new Date().toISOString(),
+        restoreId: marker.restoreId,
+        status: 'failed',
+        error: `Restored data failed reconciliation (${(error as Error)?.message ?? 'unknown'}) and rolling back also failed: ${(rollbackError as Error)?.message ?? 'unknown'}`,
+        storeName: marker.store?.name ?? null,
+        rollbackDir,
+        archiveSha256: marker.archiveSha256,
+        safetyBackupPath: marker.safetyBackupPath,
+      })
+      throw new Error(
+        `Restore failed verification and automatic rollback also failed. Startup stopped. Keep ${rollbackDir} and restore manually from ${marker.safetyBackupPath ?? 'the last backup'}.`,
+      )
+    }
+    cleanupStagingDir(root, marker.stageDir)
+    rmSync(markerPath, { force: true })
+    pruneRollbackDirs(root)
     appendRestoreLog(root, {
       at: new Date().toISOString(),
       restoreId: marker.restoreId,
-      status: rolledBack ? 'rolled_back' : 'failed',
-      error: `Restored data failed reconciliation: ${(error as Error)?.message ?? 'unknown'}`,
+      status: 'rolled_back',
+      error: `Restored data failed reconciliation: ${(error as Error)?.message ?? 'unknown'}; previous artifacts restored`,
       storeName: marker.store?.name ?? null,
       rollbackDir,
       archiveSha256: marker.archiveSha256,
       safetyBackupPath: marker.safetyBackupPath,
     })
-    if (!rolledBack) throw new Error(`Restore failed verification and automatic rollback also failed. Restore manually from ${marker.safetyBackupPath ?? 'the last backup'}; rollback folder: ${rollbackDir}.`)
-    rmSync(markerPath, { force: true })
-    return { applied: false, status: 'rolled_back', restoreId: marker.restoreId, error: 'RESTORE_RECONCILIATION_FAILED', errorCode: 'RESTORE_RECONCILIATION_FAILED' }
+    return { applied: false, status: 'rolled_back', restoreId: marker.restoreId, error: 'RESTORE_RECONCILIATION_FAILED', errorCode: 'RESTORE_RECONCILIATION_FAILED', rollbackDir, safetyBackupPath: marker.safetyBackupPath }
   }
 }

@@ -8,8 +8,11 @@
  * the next day/hour (the failure is surfaced as a warning on the status
  * endpoint instead of retrying every minute).
  *
- * The timer in `index.ts` only calls `tick()` in the background; backups never
- * block ordinary counter use and a failed backup never stops the server.
+ * The timer in `index.ts` only calls `tick()` in the background; there is no
+ * network wait and a failed backup never stops the server. The snapshot and
+ * encryption work itself is synchronous on the Node event loop, so a large
+ * backup briefly pauses HTTP request handling (do not expect zero latency
+ * impact during a scheduled run).
  */
 import type { Db } from '../db'
 import { getBackupSettings, createBackup, getPassphraseState, getPendingRestoreInfo, type BackupSettings } from './backup'

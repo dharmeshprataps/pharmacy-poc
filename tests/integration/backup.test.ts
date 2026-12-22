@@ -228,6 +228,10 @@ describe('SYS-14 consistent encrypted backup → guided restore on a fresh insta
     expect(activated.body.store.name).toBe('Backup Restore Chemist (Synthetic)')
     expect(activated.body.safetyBackupPath).toBeNull() // fresh install: no existing store data to protect
     expect(activated.body.guidance.join(' ')).toMatch(/restart/i)
+    // Fresh installations have no owner session, so there is no UI cancel path:
+    // the guidance says the restore is applied on next start and how to abandon it manually.
+    expect(activated.body.guidance.join(' ')).toMatch(/delete restore-pending\.json and restore-staging\//)
+    expect(activated.body.guidance.join(' ')).toMatch(/no owner session/i)
     expect(existsSync(join(freshDir, RESTORE_PENDING_FILE))).toBe(true)
     expect(getPendingRestoreInfo(freshDir)?.store?.name).toBe('Backup Restore Chemist (Synthetic)')
     // Before the restart the fresh installation is still unconfigured. A
