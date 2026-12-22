@@ -1449,3 +1449,54 @@ describe('ON-03 backup/restore round-trip with an approved migration', () => {
     expect(next.body.migration.status).toBe('staged')
   })
 })
+
+describe('ON-03 approval concurrency and database uniqueness backstop', () => {
+  it('serialises concurrent approvals: exactly one cutover wins, the other gets MIGRATION_ALREADY_APPROVED, and the partial unique index backs the source fingerprint', async () => {
+    const h = setup()
+    const owner = await login(h.app, ...DEMO.owner)
+    const stock = await login(h.app, ...DEMO.stock)
+    await configureBackup(h, owner)
+
+    // Two different keys racing on the same staged migration: one 200, one MIGRATION_ALREADY_APPROVED; exactly one set of rows/report/audit.
+    const small = smallMigration('RACE')
+    const created = await createMigration(h, stock, { files: small.files, asOfDate: '2026-12-22', expected: small.expected })
+    expect(created.status).toBe(200)
+    const id = (created.body as MigrationDetail).migration.id
+    expect((await preBackup(h, owner, id)).status).toBe(200)
+    const [first, second] = await Promise.all([approveMigration(h, owner, id, 'race-key-a'), approveMigration(h, owner, id, 'race-key-b')])
+    const statuses = [first.status, second.status].sort((a, b) => a - b)
+    expect(statuses).toEqual([200, 409])
+    const winner = first.status === 200 ? first : second
+    const loser = first.status === 409 ? first : second
+    expect(winner.body.migration.status).toBe('approved')
+    expect(loser.body.error.code).toBe('MIGRATION_ALREADY_APPROVED')
+    expect(loser.body.error.details.migrationId).toBe(id)
+    expect(countWhere(h, 'migration_runs', 'id = ?', id)).toBe(1)
+    expect(countWhere(h, 'import_batches', "status = 'approved' AND id = ?", winner.body.migration.importBatchId)).toBe(1)
+    expect(countWhere(h, 'audit_events', "action = 'migration.approved' AND entity_id = ?", id)).toBe(1)
+    expect(countWhere(h, 'audit_events', "action = 'import.approved'")).toBe(1)
+    expect(countWhere(h, 'products', "sku_code = 'MIG-RACE-SKU'")).toBe(1)
+    expect(countWhere(h, 'lots', "batch_no = 'RACE-B1'")).toBe(1)
+    // Same-key concurrent replay: both succeed with the same stored report, still no extra rows/audit.
+    const sameKey = await Promise.all([approveMigration(h, owner, id, 'race-key-a'), approveMigration(h, owner, id, 'race-key-a')])
+    expect(sameKey.map((response) => response.status)).toEqual([200, 200])
+    expect(sameKey[0].body.report.cutover.migrationAuditEventId).toBe(winner.body.report.cutover.migrationAuditEventId)
+    expect(sameKey[1].body.report).toEqual(sameKey[0].body.report)
+    expect(countWhere(h, 'audit_events', "action = 'migration.approved' AND entity_id = ?", id)).toBe(1)
+
+    // Partial unique index backstop: a raw second approved migration row for the same store+fingerprint is rejected by SQLite.
+    const otherBatch = await request(h.app).post('/api/imports').set(authHeaders(stock)).send({ files: [canonicalFile('products', [{ sourceId: 'RACE-OTHER', skuCode: 'RACE-OTHER-SKU', name: 'Race Other Product', packSizeBase: 10, packLabel: 'Strip of 10 tablets', baseUnitLabel: 'tablet', hsn: '30049099', gstRateBp: '12', schedule: 'otc', classificationVerified: 'Yes', classificationSource: 'synthetic race batch' }])] })
+    expect(otherBatch.status).toBe(200)
+    const ts = new Date().toISOString()
+    expect(() =>
+      h.db
+        .prepare(
+          `INSERT INTO migration_runs(id, store_id, import_batch_id, status, preset_id, preset_name, source_label, as_of_date, source_fingerprint, files_json, expected_json, notes, created_by, created_at, updated_at, approved_by, approved_at, report_json)
+           VALUES (?, ?, ?, 'approved', NULL, 'Raw duplicate', NULL, '2026-12-22', ?, '[]', '{}', NULL, 'raw-test', ?, ?, 'raw-test', ?, '{}')`,
+        )
+        .run(newId(), (winner.body.migration as { storeId?: string }).storeId ?? (JSON.parse(one<{ report_json: string }>(h, 'SELECT report_json FROM migration_runs WHERE id = ?', id).report_json).storeId as string), otherBatch.body.batch.id, winner.body.migration.sourceFingerprint, ts, ts, ts),
+    ).toThrowError(/UNIQUE constraint failed|uq_migration_runs_approved_fingerprint|migration_runs\.store_id, migration_runs\.source_fingerprint|migration_runs\.store_id, migration_runs\.source_fingerprint/i)
+    expect(countWhere(h, 'migration_runs', "preset_name = 'Raw duplicate'")).toBe(0)
+    expect(countWhere(h, 'migration_runs', "status = 'approved'")).toBe(1)
+  })
+})

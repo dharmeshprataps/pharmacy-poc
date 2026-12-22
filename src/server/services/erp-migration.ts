@@ -1446,7 +1446,7 @@ export function createPreMigrationBackup(ctx: ServiceContext, migrationId: strin
   })
 }
 
-function isFingerprintUniqueError(error: unknown): boolean {
+export function isFingerprintUniqueError(error: unknown): boolean {
   const message = String((error as { message?: unknown })?.message ?? '')
   return /uq_migration_runs_approved_fingerprint|UNIQUE constraint failed: migration_runs\.store_id, migration_runs\.source_fingerprint/.test(message)
 }
