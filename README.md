@@ -55,6 +55,6 @@ Demo accounts (synthetic fixture only): `owner / Owner#2026`, `pharmacist / Phar
 
 ### Verification status
 
-- Automated evidence on merged main: TypeScript typecheck clean; **25 unit/integration files / 224 tests** pass; **9 Playwright UI journeys** pass; Vite + server build pass; Linux and Windows x64 CI pass. Agent-ops gate tests: 132. Latest cross-module validation and audit notes are under [docs/validation](docs/validation) and [docs/agent-ops/audits](docs/agent-ops/audits).
+- Automated evidence on merged main: TypeScript typecheck clean; **25 unit/integration files / 224 tests** pass; **9 Playwright UI journeys** pass; Vite + server build pass; Linux and Windows x64 CI pass. Agent-ops gate tests: 132. Delivery audits are recorded under [docs/agent-ops/audits](docs/agent-ops/audits).
 - **Pending real-hardware evidence:** Windows 11/10 installer run with WAN disabled, 4 GB/HDD performance budgets, thermal/A4 printer and scanner checks, and Android phone camera/offline-OCR accuracy. macOS/browser/unit evidence and the Windows CI runner do not establish those hardware claims.
 - GitHub Project V2 sync is active: the local `gh` token now has `project` scope; the [project README](https://github.com/users/dharmeshprataps/projects/1) and Status field are maintained from the delivery audit. Issue status notes and the repository agent board remain the durable fallback if access is ever lost.
