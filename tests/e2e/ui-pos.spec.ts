@@ -290,6 +290,40 @@ test.describe('Connected POS — prescriptions', () => {
     await expect(page.getByRole('heading', { name: 'This area is not available for your role' })).toBeVisible()
   })
 
+  test('prescription capture rejects a text/html attachment in the UI and stores no attachment', async ({ page }) => {
+    const reference = `RX-MIME-E2E-${Date.now().toString(36).toUpperCase()}`
+    await signIn(page, 'pharmacist', 'Pharmacist#2026')
+    const azith = await demoProduct(page, 'Demo Azith 250')
+    await page.goto('/prescriptions')
+    await page.getByRole('button', { name: 'New prescription' }).click()
+    await expect(page.getByRole('heading', { name: 'Capture a prescription' })).toBeVisible()
+
+    // `accept` is advisory only: a hostile text/html file must be refused by the form itself and never attached.
+    await page.getByLabel('Prescription attachment (optional)').setInputFiles({
+      name: 'payload.html',
+      mimeType: 'text/html',
+      buffer: Buffer.from('<html><body><script>window.__attachmentXss = true</script></body></html>'),
+    })
+    await expect(page.getByText('Only JPEG, PNG, WebP or PDF attachments are accepted.')).toBeVisible()
+    await expect(page.getByText(/payload\.html/)).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Remove attachment' })).toHaveCount(0)
+
+    // Capture without choosing a valid file: the stored record must have no attachment at all.
+    await page.getByLabel('Patient name').fill('E2E MIME Guard Patient')
+    await page.getByLabel('Prescriber name').fill('Dr E2E MIME')
+    await page.getByLabel('Prescription date').fill('2026-12-22')
+    await page.getByLabel('Prescription reference').fill(reference)
+    await page.getByLabel('Product for line 1').selectOption(azith.id)
+    await page.getByLabel('Authorised qty (base) for line 1').fill('10')
+    await page.getByRole('button', { name: 'Capture prescription' }).click()
+
+    const detail = page.getByTestId('rx-detail')
+    await expect(detail).toBeVisible()
+    await expect(detail).toContainText(reference)
+    await expect(detail.getByTestId('rx-attachment')).toContainText('No attachment was stored with this prescription.')
+    await expect(detail.getByTestId('rx-attachment')).not.toContainText('payload.html')
+  })
+
   test('billing Rx gate blocks an H1 item until a verified prescription is chosen; H1 register lists the supply and exports CSV', async ({ page }) => {
     const reference = `RX-H1-E2E-${Date.now().toString(36).toUpperCase()}`
     // The capture + verify UI journey is covered above; this sets up a verified H1 prescription through the same API.

@@ -109,6 +109,20 @@ function isIsoDate(value: string): boolean {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
 }
 
+/**
+ * Attachment MIME allowlist, aligned with the server's saveAttachment
+ * allowlist (image/jpeg, image/png, image/webp, application/pdf). The input's
+ * `accept` attribute is advisory only, so every selected/opened attachment is
+ * re-checked here; anything else is refused rather than turned into a
+ * same-origin blob link.
+ */
+const ATTACHMENT_MIME_ALLOWLIST = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'] as const
+const ATTACHMENT_TYPE_ERROR = 'Only JPEG, PNG, WebP or PDF attachments are accepted.'
+
+function isAllowedAttachmentMime(mime: string | null | undefined): boolean {
+  return (ATTACHMENT_MIME_ALLOWLIST as readonly string[]).includes((mime ?? '').trim().toLowerCase())
+}
+
 function initialVerifySelection(rx: RxRecord): Record<string, boolean> {
   const out: Record<string, boolean> = {}
   for (const line of rx.lines) {
@@ -259,10 +273,18 @@ export default function PrescriptionsPage({ user }: PrescriptionsPageProps) {
     setActionError('')
     try {
       const res = await api<{ base64: string; attachment: { mime: string; filename?: string | null } }>(`/prescriptions/${rx.id}/attachment`)
+      const mime = (res.attachment.mime ?? '').trim().toLowerCase()
+      // Defence in depth: never create a same-origin blob preview for a MIME
+      // outside the image/PDF allowlist, even if an unexpected record reaches the API.
+      if (!isAllowedAttachmentMime(mime)) {
+        if (attachmentPreview?.url) URL.revokeObjectURL(attachmentPreview.url)
+        setAttachmentPreview(null)
+        setActionError('Unsupported attachment type — only JPEG, PNG, WebP or PDF attachments can be opened.')
+        return
+      }
       const binary = atob(res.base64)
       const bytes = new Uint8Array(binary.length)
       for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
-      const mime = res.attachment.mime || 'application/octet-stream'
       const blob = new Blob([bytes], { type: mime })
       if (attachmentPreview?.url) URL.revokeObjectURL(attachmentPreview.url)
       setAttachmentPreview({ url: URL.createObjectURL(blob), mime, filename: res.attachment.filename ?? 'prescription-attachment' })
@@ -779,9 +801,9 @@ export default function PrescriptionsPage({ user }: PrescriptionsPageProps) {
                       ) : attachmentPreview.mime === 'application/pdf' ? (
                         <iframe title="Prescription attachment" src={attachmentPreview.url} className="pos-receipt-frame" />
                       ) : (
-                        <a className="text-link" href={attachmentPreview.url} target="_blank" rel="noreferrer">
-                          Open {attachmentPreview.filename} <Icon name="arrowRight" size={13} />
-                        </a>
+                        <p className="pos-line-issue" role="status">
+                          <Icon name="alert" size={14} /> Unsupported attachment type — this file cannot be previewed safely.
+                        </p>
                       )}
                       <p className="pos-hint">Opened {attachmentPreview.filename}; the decryption access was audited.</p>
                     </div>
@@ -960,6 +982,13 @@ function RxCaptureForm({
       if (fileRef.current) fileRef.current.value = ''
       return
     }
+    // `accept` is advisory only: refuse an explicitly disallowed File.type before reading it.
+    if (file.type && !isAllowedAttachmentMime(file.type)) {
+      setFormError(ATTACHMENT_TYPE_ERROR)
+      setAttachment(null)
+      if (fileRef.current) fileRef.current.value = ''
+      return
+    }
     try {
       const dataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader()
@@ -968,8 +997,9 @@ function RxCaptureForm({
         reader.readAsDataURL(file)
       })
       const match = /^data:([^;,]+);base64,(.*)$/.exec(dataUrl)
-      if (!match) throw new Error('The selected attachment must be an image or PDF file.')
-      setAttachment({ name: file.name, mime: match[1], base64: match[2], sizeBytes: file.size })
+      // Validate the MIME carried by the data URL itself, not just the filename or accept hint.
+      if (!match || !isAllowedAttachmentMime(match[1])) throw new Error(ATTACHMENT_TYPE_ERROR)
+      setAttachment({ name: file.name, mime: match[1].trim().toLowerCase(), base64: match[2], sizeBytes: file.size })
     } catch (error) {
       setFormError(errorMessage(error))
       setAttachment(null)
@@ -1207,8 +1237,14 @@ function RxCaptureForm({
           <div className="pos-capture-attachment">
             <div className="field">
               <label htmlFor="rx-attachment">Prescription attachment (optional)</label>
-              <input ref={fileRef} id="rx-attachment" type="file" accept="image/*,application/pdf" onChange={(event) => void chooseAttachment(event.target.files?.[0] ?? null)} />
-              <span className="field-hint">Image or PDF up to 5 MB. Stored encrypted at rest with the configured retention period; opening it writes an audit event.</span>
+              <input
+                ref={fileRef}
+                id="rx-attachment"
+                type="file"
+                accept="image/jpeg,image/png,image/webp,application/pdf"
+                onChange={(event) => void chooseAttachment(event.target.files?.[0] ?? null)}
+              />
+              <span className="field-hint">JPEG, PNG, WebP or PDF up to 5 MB. Stored encrypted at rest with the configured retention period; opening it writes an audit event.</span>
             </div>
             {attachment && (
               <div className="pos-capture-attachment-chip">
