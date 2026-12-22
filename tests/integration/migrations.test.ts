@@ -68,6 +68,15 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
         // The FIN-01 follow-up schema is really present (tables + its append-only/flow triggers).
         const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name)
         expect(tables).toEqual(expect.arrayContaining(['shift_variance_acknowledgements', 'shift_corrections', 'journal_entries', 'journal_lines', 'expense_category_mappings', 'accounting_periods']))
+        // FIN-06 B1/B3 accounting-date contract: persisted business-date columns on operational documents.
+        const columnNames = (table: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((row) => row.name)
+        expect(columnNames('sale_voids')).toEqual(expect.arrayContaining(['business_date']))
+        expect(columnNames('shifts')).toEqual(expect.arrayContaining(['business_date', 'closed_business_date']))
+        expect(columnNames('expenses')).toEqual(expect.arrayContaining(['business_date']))
+        expect(columnNames('shift_corrections')).toEqual(expect.arrayContaining(['business_date']))
+        expect(columnNames('stock_counts')).toEqual(expect.arrayContaining(['approved_business_date']))
+        expect(columnNames('supplier_return_events')).toEqual(expect.arrayContaining(['business_date']))
+        expect(columnNames('cash_movements')).toEqual(expect.arrayContaining(['business_date']))
         const triggers = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all() as Array<{ name: string }>).map((row) => row.name)
         expect(triggers).toEqual(
           expect.arrayContaining([

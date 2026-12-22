@@ -52,6 +52,8 @@ interface PeriodRow {
   unpostedSources: number
   unmappedExpenses: number
   isCurrent: boolean
+  locked: boolean
+  lockedByLaterClosedPeriod: boolean
 }
 
 interface JournalLine {
@@ -95,6 +97,9 @@ interface Overview {
   period: string
   periodFilter: string | null
   periodStatus: 'open' | 'closed'
+  /** True when the as-of period is at or before the latest closed period (new journals are blocked). */
+  periodLocked: boolean
+  closedThrough: string | null
   chartOfAccounts: AccountRow[]
   mappings: MappingRow[]
   mappingAccounts: Array<{ code: string; name: string }>
@@ -115,6 +120,7 @@ interface Overview {
     unpostedSources: { count: number; bySourceType: Record<string, number>; items: Array<{ sourceType: string; sourceRef: string | null; entryDate: string; period: string }> }
     unmappedExpenses: { count: number; totalPaise: number; categories: UnmappedCategory[] }
     closedPeriodsBlocking: string[]
+    closedThrough?: string | null
   }
   definitions: Record<string, string>
   limitations: string[]
@@ -230,7 +236,13 @@ export default function AccountingReport({
         <div className="rpt-head-actions">
           <StatusPill tone={balanced ? 'good' : 'bad'}>{balanced ? 'Trial balance balanced' : 'Trial balance unbalanced'}</StatusPill>
           <StatusPill tone={reconciled ? 'good' : 'warn'}>{reconciled ? 'Controls reconcile' : `${formatCount(unreconciled.length)} control difference(s)`}</StatusPill>
-          <StatusPill tone={data.periodStatus === 'closed' ? 'info' : 'neutral'}>{data.periodStatus === 'closed' ? `Period ${data.period} closed` : `Period ${data.period} open`}</StatusPill>
+          <StatusPill tone={data.periodStatus === 'closed' || data.periodLocked ? 'info' : 'neutral'}>
+            {data.periodStatus === 'closed'
+              ? `Period ${data.period} closed`
+              : data.periodLocked
+                ? `Period ${data.period} locked (closed through ${data.closedThrough})`
+                : `Period ${data.period} open`}
+          </StatusPill>
           {canExport && !exportBlocked && (
             <>
               <a className="btn btn-primary btn-sm rpt-csv" href={xlsxHref} download data-testid="accounting-export-xlsx">
@@ -492,11 +504,17 @@ export default function AccountingReport({
               <span className="eyebrow">Accounting period handling</span>
               <h3>Accounting periods</h3>
               <p className="panel-sub">
-                Periods are calendar months of entry date. Closing requires every source up to period end journaled and mapped, a balanced trial balance and reconciled controls. Late sources cannot be journaled
-                into a closed period until the owner reopens it. Reopen requires <code>store.manage</code> (owner only).
+                Periods are calendar months of entry date. Closing requires every source up to period end journaled and mapped, a balanced trial balance and reconciled controls. Closing sets a frontier: new journals dated
+                in the closed period or any earlier month are refused until the owner reopens; an earlier month cannot be reopened while a later period is closed. Reopen requires <code>store.manage</code> (owner only).
               </p>
             </div>
-            <StatusPill tone={data.periodStatus === 'closed' ? 'info' : 'neutral'}>{data.periodStatus === 'closed' ? 'Current period closed' : 'Current period open'}</StatusPill>
+            <StatusPill tone={data.periodStatus === 'closed' || data.periodLocked ? 'info' : 'neutral'}>
+              {data.periodStatus === 'closed'
+                ? 'Current period closed'
+                : data.periodLocked
+                  ? `Current period locked (closed through ${data.closedThrough})`
+                  : 'Current period open'}
+            </StatusPill>
           </div>
           <div className="table-wrap">
             <table className="data-table fin-table acct-periods-table">
@@ -516,7 +534,16 @@ export default function AccountingReport({
                 {[...data.periods].reverse().map((period) => (
                   <tr key={period.period} data-testid={`accounting-period-${period.period}`}>
                     <td><strong>{period.period}</strong>{period.isCurrent ? <span className="fin-cell-sub">Current business month</span> : null}</td>
-                    <td>{period.status === 'closed' ? <StatusPill tone="info">Closed</StatusPill> : <StatusPill tone="good">Open</StatusPill>}</td>
+                    <td>
+                      {period.status === 'closed' ? (
+                        <StatusPill tone="info">Closed</StatusPill>
+                      ) : period.locked ? (
+                        <StatusPill tone="warn">Locked</StatusPill>
+                      ) : (
+                        <StatusPill tone="good">Open</StatusPill>
+                      )}
+                      {period.lockedByLaterClosedPeriod && <span className="fin-cell-sub">Locked by later closed period {data.closedThrough}</span>}
+                    </td>
                     <td className="fin-num">{formatCount(period.entryCount)}</td>
                     <td className="fin-num">{formatPaise(period.debitTotalPaise)}</td>
                     <td className="fin-num">{formatPaise(period.creditTotalPaise)}</td>
@@ -524,18 +551,26 @@ export default function AccountingReport({
                     <td className={`fin-num ${period.unmappedExpenses > 0 ? 'fin-neg' : ''}`}>{period.unmappedExpenses}</td>
                     <td>
                       <div className="acct-period-actions">
-                        {period.status === 'open' && canManage && (
+                        {period.status === 'open' && !period.locked && canManage && (
                           <button type="button" className="btn btn-secondary btn-xs" disabled={busy} onClick={() => void closePeriod(period.period)} data-testid={`accounting-close-${period.period}`}>
                             Close period {period.period}
                           </button>
                         )}
-                        {period.status === 'closed' && canReopen && (
+                        {period.status === 'open' && period.locked && (
+                          <span className="fin-muted fin-small">
+                            Locked by closed period {data.closedThrough} — {canReopen ? 'reopen the later closed period first' : 'owner must reopen the later closed period first'}
+                          </span>
+                        )}
+                        {period.status === 'closed' && canReopen && !period.lockedByLaterClosedPeriod && (
                           <button type="button" className="btn btn-secondary btn-xs" disabled={busy} onClick={() => void reopenPeriod(period.period)} data-testid={`accounting-reopen-${period.period}`}>
                             Reopen period {period.period}
                           </button>
                         )}
-                        {period.status === 'closed' && !canReopen && <span className="fin-muted fin-small">Reopen: owner only</span>}
-                        {period.status === 'open' && !canManage && <span className="fin-muted fin-small">Close: owner/accountant</span>}
+                        {period.status === 'closed' && period.lockedByLaterClosedPeriod && (
+                          <span className="fin-muted fin-small">Reopen later closed period {data.closedThrough} first</span>
+                        )}
+                        {period.status === 'closed' && !canReopen && !period.lockedByLaterClosedPeriod && <span className="fin-muted fin-small">Reopen: owner only</span>}
+                        {period.status === 'open' && !canManage && !period.locked && <span className="fin-muted fin-small">Close: owner/accountant</span>}
                       </div>
                     </td>
                   </tr>
@@ -543,8 +578,13 @@ export default function AccountingReport({
               </tbody>
             </table>
           </div>
-          {data.periods.some((period) => period.period === data.period && period.status === 'closed') && (
-            <ReportNote>Period {data.period} is closed. New journals dated in it are refused (PERIOD_CLOSED) and the export is only allowed once no source in the period is unposted.</ReportNote>
+          {data.closedThrough && (
+            <ReportNote>
+              <strong>Closed-period frontier: {data.closedThrough}.</strong> New journals dated in {data.closedThrough} or any earlier month are refused with PERIOD_CLOSED (no partial writes), even when an earlier month has no row here. Reopening an earlier month is refused while a later closed period exists (REOPEN_LATER_CLOSED_FIRST): the owner reopens the latest closed period first, then earlier months. Closing an older month while a later closed period exists is allowed once all its sources are journaled.
+            </ReportNote>
+          )}
+          {data.periodLocked && data.periodStatus !== 'closed' && (
+            <ReportNote>Books as of {data.asOf} are locked because a later period ({data.closedThrough}) is closed. Read views, trial balance and exports remain available; posting new journals into {data.period} requires reopening the later closed period first.</ReportNote>
           )}
         </section>
       )}

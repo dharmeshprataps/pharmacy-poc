@@ -1458,8 +1458,8 @@ export function approveStockCount(ctx: ServiceContext, countId: string, input: {
     }
     const approvedAt = now.toISOString()
     ctx.db
-      .prepare("UPDATE stock_counts SET status = 'approved', reason = ?, approved_by = ?, approved_at = ? WHERE id = ? AND store_id = ? AND status = 'submitted'")
-      .run(reason, ctx.actor.userId, approvedAt, countId, ctx.actor.storeId)
+      .prepare("UPDATE stock_counts SET status = 'approved', reason = ?, approved_by = ?, approved_at = ?, approved_business_date = ? WHERE id = ? AND store_id = ? AND status = 'submitted'")
+      .run(reason, ctx.actor.userId, approvedAt, bd, countId, ctx.actor.storeId)
     const after = getStockCount(ctx, countId)
     if (after.status !== 'approved') throw conflict('COUNT_STALE', 'The count could not be approved; retry after recounting')
     writeAudit(ctx.db, {

@@ -216,7 +216,7 @@ try {
     'Accounting & journals — period 2026-12 closed (owner sees Reopen; late journals blocked)',
     '/reports?tab=accounting',
     '1366x768',
-    'After the owner closes the current accounting period: the periods table shows Closed, entry/debit/credit totals, 0 unposted and 0 unmapped; the header shows "Current period closed"; the owner can reopen the period (Reopen is owner-only via store.manage). New journals dated in a closed period are refused until reopened, and the action is audited.',
+    'After the owner closes the current accounting period: the periods table shows Closed, entry/debit/credit totals, 0 unposted and 0 unmapped; the header shows "Current period closed"; the closed-period frontier (closed through 2026-12) is stated, so new journals dated in 2026-12 or any earlier month are refused with PERIOD_CLOSED until reopened; the owner can reopen the latest closed period (Reopen is owner-only via store.manage; an earlier month cannot be reopened while a later period is closed).',
   )
   await page.getByTestId('accounting-reopen-2026-12').click()
   await page.getByText('Period 2026-12 reopened', { exact: true }).waitFor({ timeout: 15000 })

@@ -1243,9 +1243,9 @@ function postSale(ctx: ServiceContext, input: SaleRequest, options: PostSaleOpti
     if (t.mode === 'cash' && t.status === 'confirmed') {
       cashConfirmedPaise += t.amountPaise
       db.prepare(
-        `INSERT INTO cash_movements(id, store_id, shift_id, type, amount_paise, reference_type, reference_id, note, created_by, created_at)
-         VALUES (?, ?, ?, 'cash_sale', ?, 'sale', ?, ?, ?, ?)`,
-      ).run(newId(), storeId, prep.shift?.id ?? null, t.amountPaise, saleId, `Cash sale ${invoice.invoiceNo}`, actor.userId, nowStr)
+        `INSERT INTO cash_movements(id, store_id, shift_id, type, amount_paise, reference_type, reference_id, note, created_by, created_at, business_date)
+         VALUES (?, ?, ?, 'cash_sale', ?, 'sale', ?, ?, ?, ?, ?)`,
+      ).run(newId(), storeId, prep.shift?.id ?? null, t.amountPaise, saleId, `Cash sale ${invoice.invoiceNo}`, actor.userId, nowStr, bizDate)
     }
     if (t.mode === 'credit' && t.status === 'confirmed') {
       creditPaise += t.amountPaise
@@ -1720,7 +1720,11 @@ function postVoid(ctx: ServiceContext, saleId: string, reason: string): SaleView
     })
     restoredQtyBase += lot.qty_base
   }
-  db.prepare('INSERT INTO sale_voids(id, sale_id, void_no, reason, refund_total_paise, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+  // Persist the store business date of the void; the journal/reversal accounting date is clamped to
+  // max(original sale business date, void business date) so a void can never be dated before its sale
+  // (e.g. 00:30 IST is still the previous UTC day). FIN-06 B1/B3.
+  const voidAccountingDate = bizDate >= sale.business_date ? bizDate : sale.business_date
+  db.prepare('INSERT INTO sale_voids(id, sale_id, void_no, reason, refund_total_paise, created_by, created_at, business_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
     voidId,
     saleId,
     voidNo,
@@ -1728,6 +1732,7 @@ function postVoid(ctx: ServiceContext, saleId: string, reason: string): SaleView
     sale.total_paise,
     ctx.actor.userId,
     nowStr,
+    bizDate,
   )
   db.prepare('UPDATE sales SET status = ?, voided_at = ?, void_reason = ?, voided_by = ? WHERE id = ?').run('voided', nowStr, reason, ctx.actor.userId, saleId)
 
@@ -1735,9 +1740,9 @@ function postVoid(ctx: ServiceContext, saleId: string, reason: string): SaleView
   // digital tender states are handled below.
   for (const t of cashTenders) {
     db.prepare(
-      `INSERT INTO cash_movements(id, store_id, shift_id, type, amount_paise, reference_type, reference_id, note, created_by, created_at)
-       VALUES (?, ?, ?, 'sale_void_refund', ?, 'sale_void', ?, ?, ?, ?)`,
-    ).run(newId(), storeId, openShift!.id, -t.amount_paise, voidId, `Cash refund — void ${sale.invoice_no}: ${reason}`, ctx.actor.userId, nowStr)
+      `INSERT INTO cash_movements(id, store_id, shift_id, type, amount_paise, reference_type, reference_id, note, created_by, created_at, business_date)
+       VALUES (?, ?, ?, 'sale_void_refund', ?, 'sale_void', ?, ?, ?, ?, ?)`,
+    ).run(newId(), storeId, openShift!.id, -t.amount_paise, voidId, `Cash refund — void ${sale.invoice_no}: ${reason}`, ctx.actor.userId, nowStr, voidAccountingDate)
   }
   // Digital tenders: a confirmed UPI/card payment is marked refunded (linked to the
   // void through a tender event); a still-pending one is marked failed. There is no
@@ -2741,10 +2746,13 @@ function postSaleReturn(ctx: ServiceContext, saleId: string, input: SaleReturnRe
   }
 
   if (input.refundMode === 'cash') {
+    // Same accounting date as the return journal: max(sale business date, return business date), so a
+    // (backdated) return can never be dated before the sale. FIN-06 B1/B3.
+    const refundAccountingDate = bizDate >= sale.business_date ? bizDate : sale.business_date
     db.prepare(
-      `INSERT INTO cash_movements(id, store_id, shift_id, type, amount_paise, reference_type, reference_id, note, created_by, created_at)
-       VALUES (?, ?, ?, 'sale_refund', ?, 'sale_return', ?, ?, ?, ?)`,
-    ).run(newId(), storeId, openShift!.id, -refundTotal, returnId, `Cash refund ${returnNo} against ${sale.invoice_no}`, ctx.actor.userId, nowStr)
+      `INSERT INTO cash_movements(id, store_id, shift_id, type, amount_paise, reference_type, reference_id, note, created_by, created_at, business_date)
+       VALUES (?, ?, ?, 'sale_refund', ?, 'sale_return', ?, ?, ?, ?, ?)`,
+    ).run(newId(), storeId, openShift!.id, -refundTotal, returnId, `Cash refund ${returnNo} against ${sale.invoice_no}`, ctx.actor.userId, nowStr, refundAccountingDate)
   } else {
     db.prepare(
       `INSERT INTO ledger_entries(id, store_id, party_type, party_id, entry_type, doc_type, doc_id, doc_no, doc_date, amount_paise, description, created_by, created_at)

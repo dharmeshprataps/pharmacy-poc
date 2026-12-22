@@ -1323,6 +1323,43 @@ const v9 = `
 -- never duplicates it. Every entry asserts debit_total = credit_total and > 0; every line has
 -- exactly one of debit/credit > 0. Source documents (sales, purchases, returns, payments, expenses,
 -- shifts, corrections) remain the authoritative records and are never rewritten by journals.
+--
+-- FIN-06 B1/B3 accounting-date contract: every operational document that creates a journal or a cash
+-- movement carries the store business date on which it was accounted. This lets journals and the cash
+-- reconciliation use ONE accounting date per source (no UTC-vs-IST drift), clamps reversals so a void or
+-- backdated return can never be dated before the original sale, and lets cash movements sort with
+-- their GL entries. Existing rows are backfilled deterministically from the linked document date or
+-- the UTC created/closed/approved timestamp; services write the real business date from now on.
+ALTER TABLE sale_voids ADD COLUMN business_date TEXT;
+ALTER TABLE shifts ADD COLUMN business_date TEXT;
+ALTER TABLE shifts ADD COLUMN closed_business_date TEXT;
+ALTER TABLE expenses ADD COLUMN business_date TEXT;
+ALTER TABLE shift_corrections ADD COLUMN business_date TEXT;
+ALTER TABLE stock_counts ADD COLUMN approved_business_date TEXT;
+ALTER TABLE supplier_return_events ADD COLUMN business_date TEXT;
+ALTER TABLE cash_movements ADD COLUMN business_date TEXT;
+
+UPDATE sale_voids SET business_date = substr(created_at, 1, 10) WHERE business_date IS NULL;
+UPDATE shifts SET business_date = substr(opened_at, 1, 10) WHERE business_date IS NULL;
+UPDATE shifts SET closed_business_date = substr(closed_at, 1, 10) WHERE closed_at IS NOT NULL AND closed_business_date IS NULL;
+UPDATE expenses SET business_date = COALESCE((SELECT sh.business_date FROM shifts sh WHERE sh.id = expenses.shift_id), substr(created_at, 1, 10)) WHERE business_date IS NULL;
+UPDATE shift_corrections SET business_date = COALESCE((SELECT le.doc_date FROM ledger_entries le WHERE le.id = shift_corrections.ledger_entry_id), substr(created_at, 1, 10)) WHERE business_date IS NULL;
+UPDATE stock_counts SET approved_business_date = substr(approved_at, 1, 10) WHERE approved_at IS NOT NULL AND approved_business_date IS NULL;
+UPDATE supplier_return_events SET business_date = CASE WHEN type = 'credit_note' THEN COALESCE((SELECT le.doc_date FROM ledger_entries le WHERE le.doc_type = 'supplier_return' AND le.doc_id = supplier_return_events.return_id AND le.entry_type = 'credit_note' ORDER BY le.rowid LIMIT 1), substr(created_at, 1, 10)) ELSE substr(created_at, 1, 10) END WHERE business_date IS NULL;
+UPDATE cash_movements SET business_date = COALESCE(
+  CASE type
+    WHEN 'cash_sale' THEN (SELECT s.business_date FROM sales s WHERE s.id = cash_movements.reference_id)
+    WHEN 'sale_refund' THEN (SELECT r.business_date FROM sale_returns r WHERE r.id = cash_movements.reference_id)
+    WHEN 'sale_void_refund' THEN (SELECT CASE WHEN s.business_date >= v.business_date THEN s.business_date ELSE v.business_date END FROM sale_voids v JOIN sales s ON s.id = v.sale_id WHERE v.id = cash_movements.reference_id)
+    WHEN 'receipt' THEN (SELECT p.business_date FROM payments p WHERE p.id = cash_movements.reference_id)
+    WHEN 'supplier_payment' THEN (SELECT p.business_date FROM payments p WHERE p.id = cash_movements.reference_id OR p.reference = 'purchase:' || cash_movements.reference_id LIMIT 1)
+    WHEN 'expense' THEN (SELECT e.business_date FROM expenses e WHERE e.id = cash_movements.reference_id)
+    WHEN 'shift_correction' THEN (SELECT sc.business_date FROM shift_corrections sc WHERE sc.id = cash_movements.reference_id)
+    WHEN 'opening' THEN (SELECT sh.business_date FROM shifts sh WHERE sh.id = cash_movements.shift_id)
+  END,
+  substr(created_at, 1, 10)
+) WHERE business_date IS NULL;
+
 CREATE TABLE expense_category_mappings (
   store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
   category_key TEXT NOT NULL,

@@ -216,8 +216,8 @@ export function seedDemo(db: Db, options: { dataDir: string; now?: Date } = { da
 
   // A synthetic open shift for the cashier so the counter works immediately.
   db.prepare(
-    `INSERT INTO shifts(id, store_id, status, opened_by, opened_at, opening_cash_paise, notes) VALUES (?, ?, 'open', ?, ?, 200000, 'Synthetic opening shift')`,
-  ).run(newId(), storeId, cashierId, ts)
+    `INSERT INTO shifts(id, store_id, status, opened_by, opened_at, opening_cash_paise, notes, business_date) VALUES (?, ?, 'open', ?, ?, 200000, 'Synthetic opening shift', ?)`,
+  ).run(newId(), storeId, cashierId, ts, today)
   writeAudit(db, {
     storeId,
     actorUserId: setup.owner.id,

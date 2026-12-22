@@ -469,10 +469,12 @@ test.describe('UI phase 2d — FIN-06 accounting journals & accountant export', 
     await expect(page.getByText('Period 2026-12 closed', { exact: true }).first()).toBeVisible()
     await expect(periodRow).toContainText('Closed')
     await expect(page.getByText('Current period closed', { exact: true })).toBeVisible()
+    await expect(page.getByTestId('accounting-periods')).toContainText('Closed-period frontier: 2026-12')
     await expect(page.getByTestId('accounting-reopen-2026-12')).toBeVisible()
     await page.getByTestId('accounting-reopen-2026-12').click()
     await expect(page.getByText('Period 2026-12 reopened', { exact: true })).toBeVisible()
     await expect(periodRow).toContainText('Open')
+    await expect(page.getByTestId('accounting-periods')).not.toContainText('Closed-period frontier: 2026-12')
     expect(await noHorizontalOverflow(page)).toBe(true)
     await signOut(page)
 

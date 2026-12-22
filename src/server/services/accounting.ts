@@ -39,6 +39,19 @@ import { writeAudit } from '../audit'
 import { assertAnyPermission } from './finance'
 import { partyDuesSnapshot } from './ledger'
 import { inventoryReport, profitReport, taxReport, storeInfo, toCsv } from './reports'
+import {
+  correctionAccountingDate,
+  expenseAccountingDate,
+  loadCashMovementAccountingDates,
+  loadShiftAccountingDates,
+  returnAccountingDate,
+  shiftOpeningAccountingDate,
+  shiftVarianceAccountingDate,
+  stockCountAccountingDate,
+  supplierCreditNoteAccountingDate,
+  utcDate,
+  voidAccountingDate,
+} from './accounting-dates'
 
 /* ------------------------------------------------------------------ */
 /* small query helpers                                                 */
@@ -55,10 +68,6 @@ function one<T>(db: Db, sql: string, ...params: unknown[]): T | undefined {
 function num(value: unknown): number {
   const n = Number(value ?? 0)
   return Number.isFinite(n) ? n : 0
-}
-
-function utcDate(iso: string | null | undefined): string {
-  return String(iso ?? '').slice(0, 10)
 }
 
 function periodOf(date: string): string {
@@ -570,10 +579,10 @@ function buildJournalDrafts(ctx: ServiceContext, asOf: string): BuildResult {
   const supplierName = (id: string | null | undefined): string | null => (id ? parties.suppliers.get(id) ?? null : null)
 
   /* 1. Shift opening cash: Dr Cash, Cr Opening Balance Equity (includes the seeded shift that has no opening movement row). */
-  for (const shift of all<{ id: string; opened_at: string; opening_cash_paise: number }>(db, 'SELECT id, opened_at, opening_cash_paise FROM shifts WHERE store_id = ? ORDER BY opened_at ASC, rowid ASC', storeId)) {
+  for (const shift of all<{ id: string; opened_at: string; opening_cash_paise: number; business_date: string | null }>(db, 'SELECT id, opened_at, opening_cash_paise, business_date FROM shifts WHERE store_id = ? ORDER BY opened_at ASC, rowid ASC', storeId)) {
     const amount = num(shift.opening_cash_paise)
     if (amount === 0) continue
-    const draft = makeDraft('shift_opening', shift.id, utcDate(shift.opened_at), `Opening cash for shift ${shift.id.slice(0, 8)}`, { sourceRef: `SHIFT-${shift.id.slice(0, 8).toUpperCase()}` })
+    const draft = makeDraft('shift_opening', shift.id, shiftOpeningAccountingDate(shift.business_date, shift.opened_at), `Opening cash for shift ${shift.id.slice(0, 8)}`, { sourceRef: `SHIFT-${shift.id.slice(0, 8).toUpperCase()}` })
     addLine(draft, '1000', amount, 0)
     addLine(draft, '3000', 0, amount)
     pushDraft(balanceDraft(draft, null))
@@ -726,11 +735,12 @@ function buildJournalDrafts(ctx: ServiceContext, asOf: string): BuildResult {
     cogs_reversed_paise: number
     invoice_no: string | null
     customer_id: string | null
+    sale_business_date: string
   }>(
     db,
     `SELECT r.id AS id, r.return_no AS return_no, r.sale_id AS sale_id, r.business_date AS business_date, r.refund_mode AS refund_mode,
             r.refund_total_paise AS refund_total_paise, r.taxable_reversed_paise AS taxable_reversed_paise, r.cogs_reversed_paise AS cogs_reversed_paise,
-            s.invoice_no AS invoice_no, s.customer_id AS customer_id
+            s.invoice_no AS invoice_no, s.customer_id AS customer_id, s.business_date AS sale_business_date
      FROM sale_returns r JOIN sales s ON s.id = r.sale_id WHERE r.store_id = ? ORDER BY r.business_date ASC, r.return_no ASC, r.rowid ASC`,
     storeId,
   )) {
@@ -741,7 +751,7 @@ function buildJournalDrafts(ctx: ServiceContext, asOf: string): BuildResult {
     )
     const customer = ret.customer_id ? { partyType: 'customer' as const, partyId: ret.customer_id, partyName: customerName(ret.customer_id) } : {}
     const originalSaleEntry = existingByKey.get(`sale|${ret.sale_id}`) ?? draftByKey.get(`sale|${ret.sale_id}`)
-    const draft = makeDraft('sale_return', ret.id, ret.business_date, `Sales return ${ret.return_no} against invoice ${ret.invoice_no ?? ret.sale_id.slice(0, 8)}`, {
+    const draft = makeDraft('sale_return', ret.id, returnAccountingDate(ret.sale_business_date, ret.business_date), `Sales return ${ret.return_no} against invoice ${ret.invoice_no ?? ret.sale_id.slice(0, 8)}`, {
       sourceRef: ret.return_no,
       reversesEntryId: originalSaleEntry?.id ?? null,
     })
@@ -768,8 +778,10 @@ function buildJournalDrafts(ctx: ServiceContext, asOf: string): BuildResult {
     void_no: string
     reason: string
     created_at: string
+    business_date: string | null
     sale_id: string
     invoice_no: string
+    sale_business_date: string
     customer_id: string | null
     taxable_paise: number
     cgst_paise: number
@@ -778,8 +790,8 @@ function buildJournalDrafts(ctx: ServiceContext, asOf: string): BuildResult {
     cogs_paise: number
   }>(
     db,
-    `SELECT v.id AS void_id, v.void_no AS void_no, v.reason AS reason, v.created_at AS created_at, s.id AS sale_id, s.invoice_no AS invoice_no,
-            s.customer_id AS customer_id, s.taxable_paise AS taxable_paise, s.cgst_paise AS cgst_paise, s.sgst_paise AS sgst_paise, s.igst_paise AS igst_paise, s.cogs_paise AS cogs_paise
+    `SELECT v.id AS void_id, v.void_no AS void_no, v.reason AS reason, v.created_at AS created_at, v.business_date AS business_date, s.id AS sale_id, s.invoice_no AS invoice_no,
+            s.customer_id AS customer_id, s.taxable_paise AS taxable_paise, s.cgst_paise AS cgst_paise, s.sgst_paise AS sgst_paise, s.igst_paise AS igst_paise, s.cogs_paise AS cogs_paise, s.business_date AS sale_business_date
      FROM sale_voids v JOIN sales s ON s.id = v.sale_id WHERE s.store_id = ? ORDER BY v.created_at ASC, v.rowid ASC`,
     storeId,
   )) {
@@ -790,7 +802,7 @@ function buildJournalDrafts(ctx: ServiceContext, asOf: string): BuildResult {
     else if (saleDraft) originalLines = saleDraft.lines.map((line) => ({ accountCode: line.accountCode, debitPaise: line.debitPaise, creditPaise: line.creditPaise }))
     else throw new Error(`Cannot journal void ${voidRow.void_no}: original sale journal is missing for sale ${voidRow.sale_id}`)
     const customer = voidRow.customer_id ? { partyType: 'customer' as const, partyId: voidRow.customer_id, partyName: customerName(voidRow.customer_id) } : {}
-    const draft = makeDraft('sale_void', voidRow.void_id, utcDate(voidRow.created_at), `Void of invoice ${voidRow.invoice_no}: ${voidRow.reason}`, {
+    const draft = makeDraft('sale_void', voidRow.void_id, voidAccountingDate(voidRow.sale_business_date, voidRow.business_date, voidRow.created_at), `Void of invoice ${voidRow.invoice_no}: ${voidRow.reason}`, {
       sourceRef: voidRow.void_no,
       reversesEntryId: originalExisting?.id ?? saleDraft?.id ?? null,
     })
@@ -825,16 +837,16 @@ function buildJournalDrafts(ctx: ServiceContext, asOf: string): BuildResult {
    * so the credit is a contra-purchase account rather than an Inventory credit — Inventory GL keeps
    * reconciling to the stock report. Adjustment-mode payments are allocation links for these credit
    * notes and are not journaled separately (they would double count the payable reduction). */
-  for (const event of all<{ id: string; return_no: string; supplier_id: string; amount_paise: number; reference: string | null; created_at: string }>(
+  for (const event of all<{ id: string; return_no: string; supplier_id: string; amount_paise: number; reference: string | null; created_at: string; business_date: string | null }>(
     db,
-    `SELECT e.id AS id, r.return_no AS return_no, r.supplier_id AS supplier_id, e.amount_paise AS amount_paise, e.reference AS reference, e.created_at AS created_at
+    `SELECT e.id AS id, r.return_no AS return_no, r.supplier_id AS supplier_id, e.amount_paise AS amount_paise, e.reference AS reference, e.created_at AS created_at, e.business_date AS business_date
      FROM supplier_return_events e JOIN supplier_returns r ON r.id = e.return_id
      WHERE r.store_id = ? AND e.type = 'credit_note' AND e.amount_paise > 0 ORDER BY e.created_at ASC, e.rowid ASC`,
     storeId,
   )) {
     const amount = num(event.amount_paise)
     const supplier = { partyType: 'supplier' as const, partyId: event.supplier_id, partyName: supplierName(event.supplier_id) }
-    const draft = makeDraft('supplier_credit_note', event.id, utcDate(event.created_at), `Supplier credit note for return ${event.return_no}${event.reference ? ` (ref ${event.reference})` : ''}`, { sourceRef: event.return_no })
+    const draft = makeDraft('supplier_credit_note', event.id, supplierCreditNoteAccountingDate(event.business_date, event.created_at), `Supplier credit note for return ${event.return_no}${event.reference ? ` (ref ${event.reference})` : ''}`, { sourceRef: event.return_no })
     addLine(draft, '2000', amount, 0, supplier)
     addLine(draft, '4020', 0, amount)
     pushDraft(balanceDraft(draft, null))
@@ -870,17 +882,22 @@ function buildJournalDrafts(ctx: ServiceContext, asOf: string): BuildResult {
 
   /* 11. Expenses: Dr mapped category expense account, Cr Cash in Drawer. Unmapped categories are
    * reported (never posted with a guessed/suspense account). */
-  for (const expense of all<{ id: string; category: string; amount_paise: number; note: string | null; paid_to: string | null; created_at: string }>(
+  for (const expense of all<{ id: string; category: string; amount_paise: number; note: string | null; paid_to: string | null; created_at: string; business_date: string | null }>(
     db,
-    'SELECT id, category, amount_paise, note, paid_to, created_at FROM expenses WHERE store_id = ? ORDER BY created_at ASC, rowid ASC',
+    'SELECT id, category, amount_paise, note, paid_to, created_at, business_date FROM expenses WHERE store_id = ? ORDER BY created_at ASC, rowid ASC',
     storeId,
   )) {
     const amount = num(expense.amount_paise)
     if (amount <= 0) continue
-    const entryDate = utcDate(expense.created_at)
+    const entryDate = expenseAccountingDate(expense.business_date, expense.created_at)
     const code = resolveExpenseAccountCode(db, storeId, expense.category, overrides)
     if (!code) {
-      unmapped.push({ sourceId: expense.id, entryDate, category: expense.category, categoryKey: expenseCategoryKey(expense.category), amountPaise: amount })
+      // B4: only NOT-YET-JOURNALED expenses count as unmapped. Once an expense was journaled (mapping +
+      // posting), removing/resetting the mapping later must not re-flag it or block export/close; a new
+      // unmapped expense does. Existing entries are append-only and never reclassified.
+      if (!existingByKey.has(`expense|${expense.id}`)) {
+        unmapped.push({ sourceId: expense.id, entryDate, category: expense.category, categoryKey: expenseCategoryKey(expense.category), amountPaise: amount })
+      }
       continue
     }
     const draft = makeDraft('expense', expense.id, entryDate, `Expense: ${expense.category}${expense.paid_to ? ` — paid to ${expense.paid_to}` : ''}${expense.note ? ` (${expense.note})` : ''}`, {
@@ -892,14 +909,14 @@ function buildJournalDrafts(ctx: ServiceContext, asOf: string): BuildResult {
   }
 
   /* 12. Approved stock count adjustments: inventory delta against 5200 Inventory Adjustments. */
-  for (const countRow of all<{ id: string; approved_at: string; reason: string | null; note: string | null }>(
+  for (const countRow of all<{ id: string; approved_at: string; approved_business_date: string | null; reason: string | null; note: string | null }>(
     db,
-    "SELECT id, approved_at, reason, note FROM stock_counts WHERE store_id = ? AND status = 'approved' AND approved_at IS NOT NULL ORDER BY approved_at ASC, rowid ASC",
+    "SELECT id, approved_at, approved_business_date, reason, note FROM stock_counts WHERE store_id = ? AND status = 'approved' AND approved_at IS NOT NULL ORDER BY approved_at ASC, rowid ASC",
     storeId,
   )) {
     const delta = inventory.bySource.get(`count_adjustment|${countRow.id}`) ?? 0
     if (delta === 0) continue
-    const draft = makeDraft('stock_count_adjustment', countRow.id, utcDate(countRow.approved_at), `Stock count adjustment: ${countRow.reason ?? countRow.note ?? 'approved count'}`, {
+    const draft = makeDraft('stock_count_adjustment', countRow.id, stockCountAccountingDate(countRow.approved_business_date, countRow.approved_at), `Stock count adjustment: ${countRow.reason ?? countRow.note ?? 'approved count'}`, {
       sourceRef: `COUNT-${countRow.id.slice(0, 8).toUpperCase()}`,
     })
     addSigned(draft, '1200', delta)
@@ -908,13 +925,13 @@ function buildJournalDrafts(ctx: ServiceContext, asOf: string): BuildResult {
   }
 
   /* 13. Closed-shift cash variances: adjust Cash in Drawer to the counted amount via 5910 Cash Over/Short. */
-  for (const shift of all<{ id: string; variance_paise: number; variance_reason: string | null; closed_at: string }>(
+  for (const shift of all<{ id: string; variance_paise: number; variance_reason: string | null; closed_at: string; business_date: string | null; closed_business_date: string | null }>(
     db,
-    "SELECT id, variance_paise, variance_reason, closed_at FROM shifts WHERE store_id = ? AND status = 'closed' AND COALESCE(variance_paise, 0) <> 0 ORDER BY closed_at ASC, rowid ASC",
+    "SELECT id, variance_paise, variance_reason, closed_at, business_date, closed_business_date FROM shifts WHERE store_id = ? AND status = 'closed' AND COALESCE(variance_paise, 0) <> 0 ORDER BY closed_at ASC, rowid ASC",
     storeId,
   )) {
     const variance = num(shift.variance_paise)
-    const draft = makeDraft('shift_variance', shift.id, utcDate(shift.closed_at), `Cash ${variance < 0 ? 'shortage' : 'overage'} on close of shift ${shift.id.slice(0, 8)}${shift.variance_reason ? `: ${shift.variance_reason}` : ''}`, {
+    const draft = makeDraft('shift_variance', shift.id, shiftVarianceAccountingDate(shift.business_date, shift.closed_business_date, shift.closed_at), `Cash ${variance < 0 ? 'shortage' : 'overage'} on close of shift ${shift.id.slice(0, 8)}${shift.variance_reason ? `: ${shift.variance_reason}` : ''}`, {
       sourceRef: `SHIFT-${shift.id.slice(0, 8).toUpperCase()}`,
     })
     if (variance < 0) {
@@ -941,11 +958,12 @@ function buildJournalDrafts(ctx: ServiceContext, asOf: string): BuildResult {
     party_type: 'customer' | 'supplier' | null
     party_id: string | null
     created_at: string
-  }>(db, 'SELECT id, correction_no, original_shift_id, kind, amount_paise, reason, reference, ledger_entry_id, party_type, party_id, created_at FROM shift_corrections WHERE store_id = ? ORDER BY created_at ASC, rowid ASC', storeId)) {
+    business_date: string | null
+  }>(db, 'SELECT id, correction_no, original_shift_id, kind, amount_paise, reason, reference, ledger_entry_id, party_type, party_id, created_at, business_date FROM shift_corrections WHERE store_id = ? ORDER BY created_at ASC, rowid ASC', storeId)) {
     const amount = num(correction.amount_paise)
     if (amount === 0) continue
     const ledgerDocDate = correction.ledger_entry_id ? one<{ doc_date: string }>(db, 'SELECT doc_date FROM ledger_entries WHERE id = ?', correction.ledger_entry_id)?.doc_date : undefined
-    const entryDate = correction.kind === 'ledger' && ledgerDocDate ? ledgerDocDate : utcDate(correction.created_at)
+    const entryDate = correctionAccountingDate(correction.business_date, ledgerDocDate, correction.created_at)
     const party = correction.party_id ? { partyType: correction.party_type as 'customer' | 'supplier', partyId: correction.party_id, partyName: correction.party_type === 'customer' ? customerName(correction.party_id) : supplierName(correction.party_id) } : {}
     const draft = makeDraft('shift_correction', correction.id, entryDate, `${correction.kind === 'cash' ? 'Cash' : 'Ledger'} post-close correction ${correction.correction_no} for shift ${correction.original_shift_id.slice(0, 8)}: ${correction.reason} (ref ${correction.reference})`, {
       sourceRef: correction.correction_no,
@@ -981,7 +999,16 @@ function buildJournalDrafts(ctx: ServiceContext, asOf: string): BuildResult {
   // Only sources dated on/before the requested as-of are in scope (posting and reports cut off by entry date).
   const inScope = drafts.filter((draft) => draft.entryDate >= START_DATE && draft.entryDate <= asOf)
   const orderIndex = (draft: JournalDraft) => SOURCE_ORDER[draft.sourceType] ?? 999
-  inScope.sort((a, b) => a.entryDate.localeCompare(b.entryDate) || orderIndex(a) - orderIndex(b) || a.sourceId.localeCompare(b.sourceId))
+  // Dependency depth: sale returns/voids link to (and reverse) the original sale entry, so a sale must
+  // be inserted before its reversal on the same accounting date (B1 dependency-first insert).
+  const dependencyDepth = (draft: JournalDraft) => (draft.sourceType === 'sale_void' || draft.sourceType === 'sale_return' ? 1 : 0)
+  inScope.sort(
+    (a, b) =>
+      a.entryDate.localeCompare(b.entryDate) ||
+      dependencyDepth(a) - dependencyDepth(b) ||
+      orderIndex(a) - orderIndex(b) ||
+      a.sourceId.localeCompare(b.sourceId),
+  )
   return { drafts: inScope, unmapped: unmapped.filter((row) => row.entryDate >= START_DATE && row.entryDate <= asOf), existingByKey, overrides, inventory }
 }
 
@@ -1057,6 +1084,12 @@ function closedPeriodMap(db: Db, storeId: string): Map<string, { status: string;
   )
 }
 
+/** Latest closed accounting period (YYYY-MM); everything at or before it is locked for new journals. */
+function closedPeriodFrontier(db: Db, storeId: string): string | null {
+  const row = one<{ m: string | null }>(db, "SELECT MAX(period) AS m FROM accounting_periods WHERE store_id = ? AND status = 'closed'", storeId)
+  return row?.m ?? null
+}
+
 export interface PostJournalsInput {
   asOf?: string
 }
@@ -1077,17 +1110,23 @@ export function postJournals(ctx: ServiceContext, input: PostJournalsInput = {})
   return withImmediate(ctx.db, () => {
     const build = buildJournalDrafts(ctx, asOf)
     const pending = build.drafts.filter((draft) => !build.existingByKey.has(draftKey(draft)))
-    const closed = closedPeriodMap(ctx.db, storeId)
-    const blockedDrafts = pending.filter((draft) => closed.get(draft.period)?.status === 'closed')
-    const blockedUnmapped = build.unmapped.filter((row) => closed.get(periodOf(row.entryDate))?.status === 'closed')
-    if (blockedDrafts.length > 0 || blockedUnmapped.length > 0) {
-      const periods = [...new Set([...blockedDrafts.map((d) => d.period), ...blockedUnmapped.map((u) => periodOf(u.entryDate))])].sort()
-      throw conflict('PERIOD_CLOSED', 'A closed accounting period has unposted sources; reopen the period before posting journals dated in it', {
+    // B2: closed-period FRONTIER. Closing period P locks P *and every earlier month* for new journals
+    // (even if those earlier months have no accounting_periods row). The earliest unposted source's
+    // period must be AFTER the latest closed period; otherwise nothing is posted (no partial writes).
+    const frontier = closedPeriodFrontier(ctx.db, storeId)
+    const blockedDrafts = frontier ? pending.filter((draft) => draft.period <= frontier) : []
+    const blockedUnmapped = frontier ? build.unmapped.filter((row) => periodOf(row.entryDate) <= frontier) : []
+    if (frontier && (blockedDrafts.length > 0 || blockedUnmapped.length > 0)) {
+      const periods = [...new Set([frontier, ...blockedDrafts.map((d) => d.period), ...blockedUnmapped.map((u) => periodOf(u.entryDate))])].sort()
+      throw conflict('PERIOD_CLOSED', `Accounting is locked through ${frontier}: a source dated in or before the latest closed period is not journaled. Reopen ${frontier} first (owner only); earlier months are then unlocked too.`, {
+        frontier,
+        closedThrough: frontier,
         periods,
         blockedSources: [
           ...blockedDrafts.map((d) => ({ sourceType: d.sourceType, sourceId: d.sourceId, entryDate: d.entryDate, period: d.period })),
           ...blockedUnmapped.map((u) => ({ sourceType: 'expense', sourceId: u.sourceId, entryDate: u.entryDate, period: periodOf(u.entryDate), category: u.category })),
         ],
+        guidance: `Reopen the latest closed period (${frontier}) before posting; reopening an earlier month alone is not allowed while ${frontier} is closed.`,
       })
     }
 
@@ -1451,14 +1490,18 @@ function reconciliationCore(ctx: ServiceContext, asOf: string): Record<string, u
   const balances = glBalances(db, storeId, asOf)
   const cashGl = balanceOf(balances, ['1000'])
 
-  /* Cash in Drawer = shift opening cash + non-opening cash movements + closed-shift variances (same sources as finance). */
-  const shiftOpening = num(one<{ v: number }>(db, 'SELECT COALESCE(SUM(opening_cash_paise),0) AS v FROM shifts WHERE store_id = ? AND substr(opened_at, 1, 10) <= ?', storeId, asOf)?.v)
-  const cashMovements = num(
-    one<{ v: number }>(db, "SELECT COALESCE(SUM(amount_paise),0) AS v FROM cash_movements WHERE store_id = ? AND type <> 'opening' AND substr(created_at, 1, 10) <= ?", storeId, asOf)?.v,
-  )
-  const cashVariances = num(
-    one<{ v: number }>(db, "SELECT COALESCE(SUM(variance_paise),0) AS v FROM shifts WHERE store_id = ? AND status = 'closed' AND substr(closed_at, 1, 10) <= ?", storeId, asOf)?.v,
-  )
+  /* Cash in Drawer = shift opening cash + non-opening cash movements + closed-shift variances, bucketed
+     by the SAME accounting dates as the journal builders (B3 shared accounting-date contract): persisted
+     store business dates (sale/return/void/payment/expense/correction/open/close), with reversals clamped
+     to the original sale date and deterministic fallbacks only for legacy rows. No UTC-vs-IST drift. */
+  const shiftDates = loadShiftAccountingDates(db, storeId)
+  const shiftOpening = shiftDates.filter((shift) => shift.openingDate && shift.openingDate <= asOf).reduce((sum, shift) => sum + shift.openingCashPaise, 0)
+  const cashMovements = loadCashMovementAccountingDates(db, storeId)
+    .filter((movement) => movement.type !== 'opening' && movement.accountingDate && movement.accountingDate <= asOf)
+    .reduce((sum, movement) => sum + movement.amountPaise, 0)
+  const cashVariances = shiftDates
+    .filter((shift) => shift.status === 'closed' && shift.variancePaise !== null && shift.varianceDate !== null && shift.varianceDate <= asOf)
+    .reduce((sum, shift) => sum + (shift.variancePaise as number), 0)
   const cashSource = shiftOpening + cashMovements + cashVariances
 
   const customerDues = partyDuesSnapshot(db, storeId, 'customer', asOf)
@@ -1502,7 +1545,7 @@ function reconciliationCore(ctx: ServiceContext, asOf: string): Record<string, u
   )
 
   const checks: ReconCheck[] = [
-    reconCheck('cash', 'Cash in Drawer (1000)', cashGl, cashSource, 'GL 1000 vs shifts.opening_cash + non-opening cash_movements + closed-shift variances (as-of date cut-off)'),
+    reconCheck('cash', 'Cash in Drawer (1000)', cashGl, cashSource, 'GL 1000 vs shift openings + non-opening cash movements + closed-shift variances, using the SAME accounting dates as GL (persisted business dates; void/return dates clamped to the original sale date)'),
     reconCheck('receivables', 'Accounts Receivable (1100)', balanceOf(balances, ['1100']), customerDues.ledgerBalancePaise, 'GL 1100 vs customer ledger balance (doc_date <= asOf)'),
     reconCheck('payables', 'Accounts Payable (2000)', -balanceOf(balances, ['2000']), supplierDues.ledgerBalancePaise, 'GL 2000 credit balance vs supplier ledger balance (doc_date <= asOf)'),
     reconCheck('inventory', 'Inventory (1200)', balanceOf(balances, ['1200']), inventorySource, 'GL 1200 vs FIN-05 inventory report cost value at asOf (lot cost × total qty across states)'),
@@ -1523,8 +1566,9 @@ function reconciliationCore(ctx: ServiceContext, asOf: string): Record<string, u
     reconciles: unreconciled.length === 0,
     unreconciled,
     basis: {
+      dates: 'Shared accounting-date contract: each source has ONE accounting date used for both its journal and its cash movement. Persisted store business dates: sales, sale_returns, sale_voids, payments, expenses, shifts (opening date and closed date), stock-count approval, supplier credit-note events, shift corrections. A sale void is dated max(sale date, void date); a sales return max(sale date, return date); cash refund movements use the same clamped date. Legacy/fixture rows without a persisted date fall back deterministically to the linked document date or UTC created/closed/approved date.',
       period: `From ${START_DATE} to ${asOf}. Source reports (FIN-04 tax register, FIN-05 profit report, inventory report) are reused directly so definitions match.`,
-      tax: 'The tax register and profit report apply current document status filtered by document date (voided sales are excluded; later voids can change an earlier period). Reconciliation is exact at asOf = current business date / latest state; historical asOf with later voids or master changes may differ and should be reviewed.',
+      tax: 'The tax register and profit report apply current document status filtered by document date (voided sales are excluded; later voids can change an earlier period). Reconciliation is exact at asOf = current business date / latest state; historical asOf with later voids or master changes may differ and should be reviewed. A sale void dated after the original sale sits in the later accounting period; a backdated return is clamped to the sale date for the journal while its tax-register row stays on the return business date.',
       inventory: 'Inventory GL telescopes each lot movement with the inventory report rounding rule, so it matches the report at every asOf. A purchase journal/ledger/tax uses the invoice date while its stock movement uses the posting business date; if an invoice is backdated across an as-of boundary those views differ until the movement date.',
       rounding: 'Sale/purchase round-off and paise-level COGS/inventory rounding differences are booked to 5900 Rounding & Inventory Differences (purchases: 5250 Purchase Differences & Shortages), so control accounts reconcile exactly rather than absorbing differences.',
       unposted: 'Source reports include every committed document; the trial balance only includes posted journals. Any unposted source or unmapped expense therefore shows as a difference until it is mapped and journaled.',
@@ -1553,6 +1597,10 @@ export interface PeriodView {
   unpostedSources: number
   unmappedExpenses: number
   isCurrent: boolean
+  /** True when this period is at or before the latest closed period (new journals are blocked). */
+  locked: boolean
+  /** True when an earlier month is implicitly locked only because a later period is closed. */
+  lockedByLaterClosedPeriod: boolean
 }
 
 function listPeriodsCore(ctx: ServiceContext): PeriodView[] {
@@ -1569,6 +1617,7 @@ function listPeriodsCore(ctx: ServiceContext): PeriodView[] {
     ).map((row) => [row.period, row]),
   )
   const statusMap = closedPeriodMap(db, storeId)
+  const frontier = closedPeriodFrontier(db, storeId)
   const pendingByPeriod = new Map<string, number>()
   for (const draft of pending) pendingByPeriod.set(draft.period, (pendingByPeriod.get(draft.period) ?? 0) + 1)
   const unmappedByPeriod = new Map<string, number>()
@@ -1602,6 +1651,8 @@ function listPeriodsCore(ctx: ServiceContext): PeriodView[] {
       unpostedSources: pendingByPeriod.get(period) ?? 0,
       unmappedExpenses: unmappedByPeriod.get(period) ?? 0,
       isCurrent: period === periodOf(bd),
+      locked: frontier !== null && period <= frontier,
+      lockedByLaterClosedPeriod: frontier !== null && period < frontier,
     })
   }
   return out
@@ -1669,6 +1720,15 @@ export function reopenPeriod(ctx: ServiceContext, periodInput: string): Record<s
   const { period } = validatePeriod(periodInput)
   const storeId = ctx.actor.storeId
   return withImmediate(ctx.db, () => {
+    // B2: cannot reopen an earlier month while a later period is still closed (the later frontier locks it).
+    const laterClosedPeriods = all<{ period: string }>(ctx.db, "SELECT period FROM accounting_periods WHERE store_id = ? AND status = 'closed' AND period > ? ORDER BY period ASC", storeId, period).map((row) => row.period)
+    if (laterClosedPeriods.length > 0) {
+      throw conflict('REOPEN_LATER_CLOSED_FIRST', `Reopen the later closed period first (${laterClosedPeriods.join(', ')}); an earlier month cannot be reopened while a later period is closed`, {
+        period,
+        laterClosedPeriods,
+        latestClosedPeriod: laterClosedPeriods[laterClosedPeriods.length - 1],
+      })
+    }
     const existing = one<{ status: string }>(ctx.db, 'SELECT status FROM accounting_periods WHERE store_id = ? AND period = ?', storeId, period)
     if (!existing || existing.status !== 'closed') return { period, status: 'open', alreadyOpen: true }
     const now = ctx.now()
@@ -1691,7 +1751,8 @@ export function reopenPeriod(ctx: ServiceContext, periodInput: string): Record<s
 /** Period list for API/UI: months with journal activity/pending sources/closed state + the current business month. */
 export function listAccountingPeriods(ctx: ServiceContext): Record<string, unknown> {
   assertAnyPermission(ctx, ['report.financial', 'accounting.manage'], 'Viewing accounting periods requires report.financial or accounting.manage')
-  return { currentPeriod: periodOf(businessDate(ctx)), periods: listPeriodsCore(ctx) }
+  const storeId = ctx.actor.storeId
+  return { currentPeriod: periodOf(businessDate(ctx)), closedThrough: closedPeriodFrontier(ctx.db, storeId), periods: listPeriodsCore(ctx) }
 }
 
 /* ------------------------------------------------------------------ */
@@ -1737,7 +1798,9 @@ export function accountingOverview(ctx: ServiceContext, input: AccountingOvervie
     storeId,
     asOf,
   )
-  const periodStatus = closedPeriodMap(db, storeId).get(periodOf(asOf))
+  const periodStatusRow = closedPeriodMap(db, storeId).get(periodOf(asOf))
+  const frontier = closedPeriodFrontier(db, storeId)
+  const periodLocked = frontier !== null && periodOf(asOf) <= frontier
   return {
     generatedAt: ctx.now().toISOString(),
     store: storeInfo(db, storeId),
@@ -1745,7 +1808,9 @@ export function accountingOverview(ctx: ServiceContext, input: AccountingOvervie
     asOf,
     period: periodFilter ?? periodOf(asOf),
     periodFilter,
-    periodStatus: periodStatus?.status === 'closed' ? 'closed' : 'open',
+    periodStatus: periodStatusRow?.status === 'closed' ? 'closed' : 'open',
+    periodLocked,
+    closedThrough: frontier,
     chartOfAccounts: ACCOUNTS.map((account) => ({ ...account })),
     mappings: mappings.mappings,
     mappingAccounts: mappings.expenseAccounts,
@@ -1768,7 +1833,10 @@ export function accountingOverview(ctx: ServiceContext, input: AccountingOvervie
     posting: {
       unpostedSources: summarizePending(pending),
       unmappedExpenses: summarizeUnmapped(build.unmapped),
-      closedPeriodsBlocking: [...new Set([...pending.filter((d) => closedPeriodMap(db, storeId).get(d.period)?.status === 'closed').map((d) => d.period), ...build.unmapped.filter((u) => closedPeriodMap(db, storeId).get(periodOf(u.entryDate))?.status === 'closed').map((u) => periodOf(u.entryDate))])].sort(),
+      closedThrough: frontier,
+      closedPeriodsBlocking: frontier
+        ? [...new Set([...pending.filter((d) => d.period <= frontier).map((d) => d.period), ...build.unmapped.filter((u) => periodOf(u.entryDate) <= frontier).map((u) => periodOf(u.entryDate))])].sort()
+        : [],
     },
     definitions: {
       workflow: '1) Map any unmapped expense categories. 2) Post missing journals (idempotent). 3) Review the trial balance and reconciliation. 4) Export the accountant workbook (blocked while sources are unposted or unmapped). 5) Close the period; reopen is owner-only.',
@@ -1779,7 +1847,7 @@ export function accountingOverview(ctx: ServiceContext, input: AccountingOvervie
       inventoryPolicy:
         'Inventory is valued at landed cost and telescopes to the inventory report across all lot states. Supplier credit notes do not change that report lot valuation (states move, total qty is unchanged), so they credit 4020 Purchase Returns & Allowances rather than Inventory.',
       periodPolicy:
-        'Accounting periods are calendar months. Closing requires every source up to period end to be journaled/mapped, a balanced trial balance and reconciled control accounts. Closed periods reject new journals until the owner reopens them. Reopen requires store.manage (owner only).',
+        'Accounting periods are calendar months. Closing requires every source up to period end to be journaled/mapped, a balanced trial balance and reconciled control accounts. Closing period P sets the closed-period frontier = max(closed period): ANY new journal dated in P or any EARLIER month is rejected (409 PERIOD_CLOSED, no partial writes), even if that earlier month has no accounting_periods row. Reopening an earlier month is refused while a later closed period exists (REOPEN_LATER_CLOSED_FIRST): reopen the latest closed period first (owner-only store.manage), then earlier months. Closing an older month while a later closed period exists is allowed once all its sources are journaled.',
     },
     limitations: [
       'Fixed POC chart of accounts (not user-editable). Expense categories are freely mapped to operating expense accounts 5100–5195.',
@@ -1822,6 +1890,8 @@ export function trialBalanceReport(ctx: ServiceContext, input: TrialBalanceInput
   const trialBalance = trialBalanceCore(ctx.db, ctx.actor.storeId, scope.asOf)
   const reconciliation = reconciliationCore(ctx, scope.asOf)
   const periodRow = closedPeriodMap(ctx.db, ctx.actor.storeId).get(periodOf(scope.asOf))
+  const frontier = closedPeriodFrontier(ctx.db, ctx.actor.storeId)
+  const periodLocked = frontier !== null && periodOf(scope.asOf) <= frontier
   if (format === 'csv') {
     const rows: Array<{ accountCode: string; accountName: string; accountType: string; debitPaise: number; creditPaise: number; balancePaise: number; balanceSide: string }> = (trialBalance.rows as TrialBalanceRow[]).map((row) => ({
       accountCode: row.accountCode,
@@ -1853,11 +1923,14 @@ export function trialBalanceReport(ctx: ServiceContext, input: TrialBalanceInput
     asOf: scope.asOf,
     period: scope.period ?? periodOf(scope.asOf),
     periodStatus: periodRow?.status === 'closed' ? 'closed' : 'open',
+    periodLocked,
+    closedThrough: frontier,
     ...trialBalance,
     reconciliation,
     definitions: {
       ...(trialBalance.definitions as Record<string, unknown>),
       reconciliation: 'Control accounts (cash, receivables, payables, inventory, input/output GST, revenue, COGS, digital shortfall) are compared with the existing source ledgers/reports at asOf; see reconciliation.checks.',
+      accountingDates: 'One accounting date per source is shared by GL and cash: persisted store business dates (sale/return/void/payment/expense/shift/stock-count/credit-note/correction); void date = max(sale date, void date); return date = max(sale date, return date). See reconciliation.basis.dates.',
     },
   }
 }
@@ -2018,6 +2091,8 @@ export function exportAccounting(ctx: ServiceContext, input: AccountingExportInp
   const reconciliation = bundle.reconciliation
   const flat = flattenJournalLines(entries)
   const periodStatus = closedPeriodMap(ctx.db, storeId).get(periodOf(scope.asOf))?.status === 'closed' ? 'closed' : 'open'
+  const frontier = closedPeriodFrontier(ctx.db, storeId)
+  const periodLocked = frontier !== null && periodOf(scope.asOf) <= frontier
   const store = storeInfo(ctx.db, storeId)
   const tbRows = (trialBalance.rows as TrialBalanceRow[]).map((row) => ({ ...row }))
   const mappingsRows = bundle.mappings.map((mapping) => ({
@@ -2070,7 +2145,7 @@ export function exportAccounting(ctx: ServiceContext, input: AccountingExportInp
     auditExport({ report: 'journals', entries: entries.length, lines: flat.length })
     return {
       generatedAt: ctx.now().toISOString(),
-      scope: { ...scope, periodStatus },
+      scope: { ...scope, periodStatus, periodLocked, closedThrough: frontier },
       store,
       chartOfAccounts: ACCOUNTS,
       mappings: mappingsRows,
@@ -2095,6 +2170,8 @@ export function exportAccounting(ctx: ServiceContext, input: AccountingExportInp
     { field: 'As of', value: scope.asOf },
     { field: 'Period', value: scope.period ?? '(as-of cumulative, from 2000-01-01)' },
     { field: 'Period status', value: periodStatus },
+    { field: 'Closed through (frontier)', value: frontier ?? '—' },
+    { field: 'Period locked', value: periodLocked ? 'yes' : 'no' },
     { field: 'From', value: scope.from },
     { field: 'To', value: scope.to },
     { field: 'Generated at', value: ctx.now().toISOString() },
@@ -2103,7 +2180,7 @@ export function exportAccounting(ctx: ServiceContext, input: AccountingExportInp
     { field: 'Trial balance balanced', value: String((trialBalance as { balanced?: boolean }).balanced ?? false) },
     { field: 'Control accounts reconcile', value: String((reconciliation as { reconciles?: boolean }).reconciles ?? false) },
     { field: 'Basis', value: 'Fixed POC chart of accounts. Journals are append-only and generated idempotently from committed operational documents; source records and closed-shift snapshots are never edited.' },
-    { field: 'Period convention', value: 'Entry date = source business date where it exists; otherwise UTC date of created/closed/approved timestamp. Period = YYYY-MM of entry date.' },
+    { field: 'Period convention', value: 'Entry date = the shared accounting date of the source: persisted store business date; a sale void = max(sale date, void date); a sales return = max(sale date, return date); legacy fallback = UTC date of created/closed/approved timestamp. Period = YYYY-MM of entry date. Closing a period locks it and every earlier month (closed-period frontier).' },
     { field: 'Adjustments not in FIN-05 profit', value: '5900 Rounding & Inventory Differences, 5250 Purchase Differences & Shortages, 5910 Cash Over/Short, 4900 Other Operating Income, 5200 Inventory Adjustments, 5920 Other Operating Expenses. Revenue and COGS lines reconcile to FIN-05; total profit does not include these adjustments.' },
     { field: 'Limitations', value: 'Local accounting record only; no statutory filing, VAT/TDS, fixed assets or bank reconciliation. Accountant review required before filing. Historical as-of tax/profit reconciliation depends on current void status.' },
   ]

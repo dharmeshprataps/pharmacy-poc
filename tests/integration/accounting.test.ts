@@ -39,6 +39,11 @@ async function sessions(h: TestHarness, roles: Array<'owner' | 'accountant' | 'c
   return out
 }
 
+async function relogin(h: TestHarness, session: Session, role: 'owner' | 'accountant' | 'cashier' | 'pharmacist' | 'stock' = 'owner') {
+  Object.assign(session, await login(h.app, ...(DEMO[role] as readonly [string, string])))
+  return session
+}
+
 async function overview(h: TestHarness, session: Session, asOf = BUSINESS_DATE) {
   return request(h.app).get(`/api/accounting/overview?asOf=${asOf}`).set(authHeaders(session))
 }
@@ -50,7 +55,7 @@ async function postJournals(h: TestHarness, session: Session, asOf = BUSINESS_DA
 async function createPurchase(
   h: TestHarness,
   owner: Session,
-  opts: { invoiceNo: string; supplierCode?: string; taxRateBp?: number; qtyUnits?: number; ptrPaise?: number; paymentMode?: 'credit' | 'cash'; batchNo?: string; productSku?: string },
+  opts: { invoiceNo: string; supplierCode?: string; taxRateBp?: number; qtyUnits?: number; ptrPaise?: number; paymentMode?: 'credit' | 'cash'; batchNo?: string; productSku?: string; invoiceDate?: string },
 ) {
   const sku = opts.productSku ?? 'DEMO-PARA-500'
   const productId = idOf(h, 'SELECT id FROM products WHERE store_id = ? AND sku_code = ?', seedLookup(h.db).storeId, sku)
@@ -66,7 +71,7 @@ async function createPurchase(
     .send({
       supplierId,
       invoiceNo: opts.invoiceNo,
-      invoiceDate: BUSINESS_DATE,
+      invoiceDate: opts.invoiceDate ?? BUSINESS_DATE,
       paymentMode: opts.paymentMode ?? 'credit',
       declaredTotalPaise: gross + tax,
       lines: [{ productId, batchNo: opts.batchNo ?? `ACC-${opts.invoiceNo}`, expiryDate: '2027-08-31', qtyUnits, freeUnits: 0, unitCode: 'pack', ptrPaise, mrpPaise: 8000, taxRateBp }],
@@ -734,5 +739,506 @@ describe('FIN-06 accounting journals — balanced double-entry, trial balance an
         .run(storeIdForBackstop, anyEntry.entry_date, anyEntry.period, anyEntry.source_type, anyEntry.source_id),
     ).toThrow(/UNIQUE constraint failed/i)
   })
+
+  it('B1/B3: sale+void across the IST/UTC midnight boundary and a backdated return are dated at/after the original sale, dependency-first, with cash and GL still reconciling', async () => {
+    const h = setup()
+    const ids = seedLookup(h.db)
+    const { owner, accountant } = await sessions(h, ['owner', 'accountant'])
+
+    async function setBiz(date: string) {
+      const res = await request(h.app).put('/api/store').set(authHeaders(owner)).send({ businessDate: date })
+      expect(res.status, JSON.stringify(res.body)).toBe(200)
+    }
+
+    // Store business date 2026-12-23 while UTC is still 2026-12-22T19:00Z (00:30 IST, 23 Dec).
+    await setBiz('2026-12-23')
+    h.setNow(new Date('2026-12-22T19:00:00.000Z'))
+    const saleA = await createSale(h, owner, { roundOff: true, tender: (total) => [{ mode: 'cash', amountPaise: total, tenderedPaise: total }] })
+    const voidA = await voidSale(h, owner, saleA.saleId, 'Customer changed their mind')
+    expect((h.db.prepare('SELECT business_date FROM sale_voids WHERE sale_id = ?').get(saleA.saleId) as { business_date: string }).business_date).toBe('2026-12-23')
+
+    // Second cash sale on 23 Dec, then a backdated cash return: the store business date is moved back to
+    // 22 Dec for the return while the sale keeps 23 Dec. The return journal and cash refund must be dated
+    // 23 Dec (never before the sale), while sale_returns.business_date itself remains 22 Dec.
+    const saleB = await createSale(h, owner, { roundOff: true, tender: (total) => [{ mode: 'cash', amountPaise: total, tenderedPaise: total }] })
+    h.setNow(new Date('2026-12-23T05:00:00.000Z'))
+    await relogin(h, owner) // >12h after the earlier login: refresh the test session before moving the clock
+    await setBiz('2026-12-22')
+    const backdatedReturn = await createReturn(h, owner, saleB, { qtyBase: 10, refundMode: 'cash', reason: 'Backdated damaged return' })
+    const returnId = backdatedReturn.return.id as string
+    expect((h.db.prepare('SELECT business_date FROM sale_returns WHERE id = ?').get(returnId) as { business_date: string }).business_date).toBe('2026-12-22')
+    expect((h.db.prepare('SELECT business_date FROM cash_movements WHERE type = ? AND reference_id = ?').get('sale_refund', returnId) as { business_date: string }).business_date).toBe('2026-12-23')
+
+    // Back to 23 Dec for posting; all four documents are pending at once. Without the B1 date clamp the
+    // void (created 22 Dec UTC) sorts before its sale and the FK insert fails with REFERENCE_CONFLICT.
+    await setBiz('2026-12-23')
+    h.setNow(new Date('2026-12-23T06:00:00.000Z'))
+    const posted = await postJournals(h, owner, '2026-12-23')
+    expect(posted.status, JSON.stringify(posted.body)).toBe(200)
+    expect(posted.body.postedBySourceType).toMatchObject({ shift_opening: 1, opening_inventory: 1, sale: 2, sale_return: 1, sale_void: 1 })
+    expect(count(h, 'SELECT COUNT(*) AS c FROM journal_entries')).toBe(6)
+
+    const entries = (await overview(h, owner, '2026-12-23')).body.journals.items as Array<Record<string, any>>
+    const saleEntryA = entries.find((entry) => entry.sourceType === 'sale' && entry.sourceId === saleA.saleId)!
+    const saleEntryB = entries.find((entry) => entry.sourceType === 'sale' && entry.sourceId === saleB.saleId)!
+    const voidEntry = entries.find((entry) => entry.sourceType === 'sale_void')!
+    const returnEntry = entries.find((entry) => entry.sourceType === 'sale_return')!
+    expect(saleEntryA.entryDate).toBe('2026-12-23')
+    expect(saleEntryB.entryDate).toBe('2026-12-23')
+    expect(voidEntry.entryDate).toBe('2026-12-23') // not UTC 2026-12-22
+    expect(returnEntry.entryDate).toBe('2026-12-23') // clamped from return business date 2026-12-22
+    expect(voidEntry.reversesEntryId).toBe(saleEntryA.id)
+    expect(returnEntry.reversesEntryId).toBe(saleEntryB.id)
+    // Dependency-first insertion: both sales are inserted before the reversal entries that link to them.
+    expect(Number(saleEntryA.entryNo.slice(-6))).toBeLessThan(Number(voidEntry.entryNo.slice(-6)))
+    expect(Number(saleEntryB.entryNo.slice(-6))).toBeLessThan(Number(returnEntry.entryNo.slice(-6)))
+    // Cash refunds carry the same clamped accounting dates as their GL entries.
+    expect((h.db.prepare('SELECT business_date FROM cash_movements WHERE type = ? AND reference_id = ?').get('sale_void_refund', (h.db.prepare('SELECT id FROM sale_voids WHERE sale_id = ?').get(saleA.saleId) as { id: string }).id) as { business_date: string }).business_date).toBe('2026-12-23')
+
+    let state = await overview(h, owner, '2026-12-23')
+    expect(state.body.trialBalance.balanced).toBe(true)
+    expect(state.body.reconciliation.reconciles).toBe(true)
+    for (const check of Object.values(reconOf(state.body))) expect(check.reconciles, check.key).toBe(true)
+
+    // Idempotent retry after the dependency fix: no new entries, no duplicates, no conflict.
+    const retry = await postJournals(h, owner, '2026-12-23')
+    expect(retry.status, JSON.stringify(retry.body)).toBe(200)
+    expect(retry.body.postedEntries).toBe(0)
+    expect(count(h, 'SELECT COUNT(*) AS c FROM journal_entries')).toBe(6)
+
+    // Boundary check: at as-of 22 Dec the 23 Dec sales/void/return and their cash movements are all out,
+    // so cash still reconciles (the old UTC-dated void/refund would have leaked into 22 Dec).
+    const boundary = await overview(h, owner, '2026-12-22')
+    expect(reconOf(boundary.body).cash.reconciles).toBe(true)
+    expect(reconOf(boundary.body).cash.differencePaise).toBe(0)
+    expect(boundary.body.trialBalance.entryCount).toBe(2) // only the 22 Dec shift opening + opening inventory
+
+    // Both skew directions / next-period void: sale on 31 Dec 2026 (still UTC 31 Dec), then the store
+    // business date rolls to 1 Jan 2027 and the sale is voided. Sale entry stays in Dec; void entry is
+    // in Jan; both reconcile at each boundary (sale-only at 31 Dec, sale + reversal at 1 Jan).
+    h.setNow(new Date('2026-12-31T10:00:00.000Z'))
+    await relogin(h, owner)
+    await setBiz('2026-12-31')
+    const saleD = await createSale(h, owner, { roundOff: true, tender: (total) => [{ mode: 'cash', amountPaise: total, tenderedPaise: total }] })
+    h.setNow(new Date('2027-01-01T05:00:00.000Z'))
+    await relogin(h, owner)
+    await setBiz('2027-01-01')
+    await voidSale(h, owner, saleD.saleId, 'Voided next business day')
+    const postedD = await postJournals(h, owner, '2027-01-01')
+    expect(postedD.status, JSON.stringify(postedD.body)).toBe(200)
+    expect(postedD.body.postedBySourceType).toEqual({ sale: 1, sale_void: 1 })
+    const jan = await overview(h, owner, '2027-01-01')
+    const allEntries = jan.body.journals.items as Array<Record<string, any>>
+    const saleDEntry = allEntries.find((entry) => entry.sourceType === 'sale' && entry.sourceId === saleD.saleId)!
+    const voidDEntry = allEntries.find((entry) => entry.sourceType === 'sale_void' && entry.sourceId === (h.db.prepare('SELECT id FROM sale_voids WHERE sale_id = ?').get(saleD.saleId) as { id: string }).id)!
+    expect(saleDEntry.entryDate).toBe('2026-12-31')
+    expect(saleDEntry.period).toBe('2026-12')
+    expect(voidDEntry.entryDate).toBe('2027-01-01')
+    expect(voidDEntry.period).toBe('2027-01')
+    expect(voidDEntry.reversesEntryId).toBe(saleDEntry.id)
+    expect(jan.body.trialBalance.balanced).toBe(true)
+    expect(jan.body.reconciliation.reconciles).toBe(true)
+    for (const check of Object.values(reconOf(jan.body))) expect(check.reconciles, check.key).toBe(true)
+
+    // At 31 Dec only the sale (not the 1 Jan void) is in the books and the cash movement is dated 31 Dec,
+    // so cash reconciles exactly. Revenue/tax at this boundary are expected to differ because the FIN-04/
+    // FIN-05 source reports apply the sale's CURRENT voided status to an earlier date (documented caveat).
+    const dec31 = await overview(h, owner, '2026-12-31')
+    expect(reconOf(dec31.body).cash.reconciles).toBe(true)
+    expect(reconOf(dec31.body).cash.differencePaise).toBe(0)
+    expect(reconOf(dec31.body).revenue.reconciles).toBe(false)
+  })
+
+  it('B3: non-sale sources use persisted store business dates for BOTH GL and cash — expense, stock count, shift variance/correction and supplier credit note recorded at 00:30 IST stay on 23 Dec (not UTC 22 Dec)', async () => {
+    const h = setup()
+    const ids = seedLookup(h.db)
+    const { owner, accountant } = await sessions(h, ['owner', 'accountant'])
+
+    // 00:30 IST on 23 Dec 2026 = 19:00Z on 22 Dec; store business date is 23 Dec.
+    h.setNow(new Date('2026-12-22T19:00:00.000Z'))
+    await relogin(h, owner)
+    await relogin(h, accountant)
+    const setBiz = await request(h.app).put('/api/store').set(authHeaders(owner)).send({ businessDate: '2026-12-23' })
+    expect(setBiz.status, JSON.stringify(setBiz.body)).toBe(200)
+
+    // Credit purchase dated 23 Dec (invoice date + posting business date both 23 Dec) and a supplier credit note.
+    const purchase = await createPurchase(h, owner, { invoiceNo: 'ACC/B3/PUR/1', qtyUnits: 10, ptrPaise: 6000, taxRateBp: 1200, invoiceDate: '2026-12-23' })
+    const lot = h.db.prepare('SELECT id, product_id FROM lots WHERE purchase_id = ? ORDER BY rowid LIMIT 1').get(purchase.purchaseId) as { id: string; product_id: string }
+    const createdReturn = await request(h.app).post('/api/supplier-returns').set(authHeaders(owner)).send({ lotId: lot.id, qtyBase: 20, reason: 'expiry', note: 'B3 supplier credit' })
+    expect(createdReturn.status, JSON.stringify(createdReturn.body)).toBe(200)
+    const supplierReturnId = createdReturn.body.id as string
+    expect((await request(h.app).post(`/api/supplier-returns/${supplierReturnId}/dispatch`).set(authHeaders(owner))).status).toBe(200)
+    const creditNote = await request(h.app)
+      .post(`/api/supplier-returns/${supplierReturnId}/events`)
+      .set(authHeaders(owner))
+      .send({ type: 'credit_note', amountPaise: 12000, reference: 'CN-B3-1', note: 'Supplier credit received at 00:30 IST' })
+    expect(creditNote.status, JSON.stringify(creditNote.body)).toBe(200)
+
+    // Approved stock count shortage, approved at 19:00Z 22 Dec (UTC) but on business date 23 Dec.
+    const countId = newId()
+    const countAt = '2026-12-22T19:00:00.000Z'
+    h.db
+      .prepare(
+        `INSERT INTO stock_counts(id, store_id, status, scope_type, lot_id, reason, created_by, created_at, approved_by, approved_at, approved_business_date)
+         VALUES (?, ?, 'approved', 'lot', ?, 'Cycle count shortage B3', ?, ?, ?, ?, '2026-12-23')`,
+      )
+      .run(countId, ids.storeId, lot.id, ids.ownerId, countAt, ids.ownerId, countAt)
+    h.db
+      .prepare(
+        `INSERT INTO stock_movements(id, store_id, lot_id, product_id, movement_group_id, type, state, qty_delta, source_type, source_id, reason, actor_user_id, business_date, created_at)
+         VALUES (?, ?, ?, ?, ?, 'count_adjustment', 'saleable', -3, 'stock_count', ?, 'Cycle count shortage B3', ?, '2026-12-23', ?)`,
+      )
+      .run(newId(), ids.storeId, lot.id, lot.product_id, newId(), countId, ids.ownerId, countAt)
+
+    // Mapped Cleaning expense recorded at 00:30 IST → business_date 23 Dec (not UTC 22 Dec).
+    await createExpense(h, owner, { category: 'Cleaning', amountPaise: 1200, paidTo: 'Demo Vendor', note: 'B3 late-night cleaning' })
+
+    // Close the seeded shift ₹10 short at 00:30 IST (closed business date 23 Dec), then open a fresh shift.
+    const current = await request(h.app).get('/api/shifts/current').set(authHeaders(owner))
+    const seedShiftId = current.body.shift.id as string
+    expect(current.body.expectedCashPaise).toBe(198800)
+    const closed = await request(h.app)
+      .post(`/api/shifts/${seedShiftId}/close`)
+      .set(authHeaders(owner))
+      .send({ countedCashPaise: 197800, varianceReason: 'B3 shortfall at 00:30 IST', idempotencyKey: 'b3-close-1' })
+    expect(closed.status, JSON.stringify(closed.body)).toBe(200)
+    expect(closed.body.variancePaise).toBe(-1000)
+    const opened = await request(h.app).post('/api/shifts/open').set(authHeaders(owner)).send({ openingCashPaise: 5000, idempotencyKey: 'b3-open-1' })
+    expect(opened.status, JSON.stringify(opened.body)).toBe(200)
+
+    // Cash −₹5 correction (via effect shift) and a customer +₹25 ledger correction, both at 00:30 IST.
+    const cashCorrection = await request(h.app)
+      .post(`/api/shifts/${seedShiftId}/corrections`)
+      .set(authHeaders(owner))
+      .send({ kind: 'cash', amountPaise: -500, reason: 'Late bill paid from drawer', reference: 'B3-CASH-1', idempotencyKey: 'b3-corr-1' })
+    expect(cashCorrection.status, JSON.stringify(cashCorrection.body)).toBe(200)
+    const ledgerCorrection = await request(h.app)
+      .post(`/api/shifts/${seedShiftId}/corrections`)
+      .set(authHeaders(owner))
+      .send({ kind: 'ledger', partyType: 'customer', partyId: ids.customer1Id, amountPaise: 2500, reason: 'Late customer adjustment', reference: 'B3-LEDGER-1', idempotencyKey: 'b3-corr-2' })
+    expect(ledgerCorrection.status, JSON.stringify(ledgerCorrection.body)).toBe(200)
+
+    // Persisted business dates: all 23 Dec despite the 22 Dec UTC timestamps.
+    const persisted = {
+      expense: (h.db.prepare("SELECT business_date FROM expenses WHERE note = 'B3 late-night cleaning'").get() as { business_date: string }).business_date,
+      stockCount: (h.db.prepare('SELECT approved_business_date FROM stock_counts WHERE id = ?').get(countId) as { approved_business_date: string }).approved_business_date,
+      creditNote: (h.db.prepare("SELECT business_date FROM supplier_return_events WHERE reference = 'CN-B3-1'").get() as { business_date: string }).business_date,
+      shiftOpened: (h.db.prepare('SELECT business_date FROM shifts WHERE id = ?').get(seedShiftId) as { business_date: string }).business_date,
+      shiftClosed: (h.db.prepare('SELECT closed_business_date FROM shifts WHERE id = ?').get(seedShiftId) as { closed_business_date: string }).closed_business_date,
+      cashCorrection: (h.db.prepare("SELECT business_date FROM shift_corrections WHERE reference = 'B3-CASH-1'").get() as { business_date: string }).business_date,
+      ledgerCorrection: (h.db.prepare("SELECT business_date FROM shift_corrections WHERE reference = 'B3-LEDGER-1'").get() as { business_date: string }).business_date,
+      expenseMovement: (h.db.prepare("SELECT business_date FROM cash_movements WHERE type = 'expense' ORDER BY rowid DESC LIMIT 1").get() as { business_date: string }).business_date,
+      correctionMovement: (h.db.prepare("SELECT business_date FROM cash_movements WHERE type = 'shift_correction' ORDER BY rowid DESC LIMIT 1").get() as { business_date: string }).business_date,
+    }
+    expect(persisted).toEqual({
+      expense: '2026-12-23',
+      stockCount: '2026-12-23',
+      creditNote: '2026-12-23',
+      shiftOpened: '2026-12-22',
+      shiftClosed: '2026-12-23',
+      cashCorrection: '2026-12-23',
+      ledgerCorrection: '2026-12-23',
+      expenseMovement: '2026-12-23',
+      correctionMovement: '2026-12-23',
+    })
+
+    const posted = await postJournals(h, owner, '2026-12-23')
+    expect(posted.status, JSON.stringify(posted.body)).toBe(200)
+    expect(posted.body.postedBySourceType).toMatchObject({ shift_opening: 2, opening_inventory: 1, purchase: 1, supplier_credit_note: 1, stock_count_adjustment: 1, expense: 1, shift_variance: 1, shift_correction: 2 })
+    expect(posted.body.postedEntries).toBe(10)
+
+    const state = await overview(h, owner, '2026-12-23')
+    const entries = state.body.journals.items as Array<Record<string, any>>
+    const entryFor = (type: string, ref?: (entry: Record<string, any>) => boolean) => entries.find((entry) => entry.sourceType === type && (!ref || ref(entry)))!
+    expect(entryFor('supplier_credit_note').entryDate).toBe('2026-12-23')
+    expect(entryFor('stock_count_adjustment').entryDate).toBe('2026-12-23')
+    expect(entryFor('shift_variance').entryDate).toBe('2026-12-23')
+    expect(entryFor('expense').entryDate).toBe('2026-12-23')
+    expect(entries.filter((entry) => entry.sourceType === 'shift_correction').map((entry) => entry.entryDate)).toEqual(['2026-12-23', '2026-12-23'])
+    const seedOpening = entries.find((entry) => entry.sourceType === 'shift_opening' && entry.sourceId === seedShiftId)!
+    const newOpening = entries.find((entry) => entry.sourceType === 'shift_opening' && entry.sourceId !== seedShiftId)!
+    expect(seedOpening.entryDate).toBe('2026-12-22')
+    expect(newOpening.entryDate).toBe('2026-12-23')
+    expect(state.body.trialBalance.balanced).toBe(true)
+    expect(state.body.reconciliation.reconciles).toBe(true)
+    for (const check of Object.values(reconOf(state.body))) expect(check.reconciles, check.key).toBe(true)
+
+    // Boundary: at as-of 22 Dec NONE of the 23 Dec documents or cash movements are included; the 22 Dec
+    // shift opening + opening inventory are, and every control still reconciles at that earlier cut-off.
+    // (The old UTC-date cash bucket would have pulled the expense/correction/variance into 22 Dec.)
+    const boundary = await overview(h, owner, '2026-12-22')
+    expect(boundary.body.trialBalance.entryCount).toBe(2)
+    expect(boundary.body.reconciliation.reconciles).toBe(true)
+    for (const check of Object.values(reconOf(boundary.body))) expect(check.reconciles, check.key).toBe(true)
+    expect(reconOf(boundary.body).cash.differencePaise).toBe(0)
+  })
+
+  it('B4: the unmapped-expense gate counts only NOT-YET-JOURNALED expenses — removing a mapping after posting does not re-flag posted expenses, while a new unmapped expense blocks again', async () => {
+    const h = setup()
+    const { owner, accountant } = await sessions(h, ['owner', 'accountant'])
+    expect((await postJournals(h, owner)).status).toBe(200)
+
+    // Both categories are mapped when journaled: Window cleaning → 5100, Cleaning (default) → 5100.
+    const oldUnknown = await createExpense(h, owner, { category: 'Window cleaning', amountPaise: 10000, paidTo: 'Window Works', note: 'B4 first window expense' })
+    await createExpense(h, owner, { category: 'Cleaning', amountPaise: 5000, paidTo: 'Demo Vendor', note: 'B4 cleaning expense' })
+    expect((await request(h.app).put('/api/accounting/mappings').set(authHeaders(accountant)).send({ category: 'Window cleaning', accountCode: '5100' })).status).toBe(200)
+    const firstPost = await postJournals(h, owner)
+    expect(firstPost.status, JSON.stringify(firstPost.body)).toBe(200)
+    expect(firstPost.body.postedEntries).toBe(2)
+    expect(firstPost.body.unmappedExpenses.count).toBe(0)
+
+    let state = await overview(h, owner)
+    expect(state.body.posting.unmappedExpenses).toMatchObject({ count: 0, totalPaise: 0, categories: [] })
+    expect((await request(h.app).get('/api/accounting/export?format=json&asOf=2026-12-22').set(authHeaders(accountant))).status).toBe(200)
+    const entriesAfterFirstPost = count(h, 'SELECT COUNT(*) AS c FROM journal_entries')
+
+    // Remove the store override AFTER the expenses were posted. The posted journal is append-only and
+    // must not be re-flagged as unmapped, must not block export and must not block period close.
+    const reset = await request(h.app).delete('/api/accounting/mappings/Window%20cleaning').set(authHeaders(accountant))
+    expect(reset.status, JSON.stringify(reset.body)).toBe(200)
+    state = await overview(h, owner)
+    expect(state.body.posting.unmappedExpenses, JSON.stringify(state.body.posting.unmappedExpenses)).toMatchObject({ count: 0, totalPaise: 0, categories: [] })
+    // The reset mapping itself is visible: effective mappings no longer contain a store override for the category.
+    expect(state.body.mappings.some((mapping: any) => mapping.categoryKey === 'window cleaning' && mapping.source === 'store')).toBe(false)
+    const noopPost = await postJournals(h, owner)
+    expect(noopPost.status, JSON.stringify(noopPost.body)).toBe(200)
+    expect(noopPost.body.postedEntries).toBe(0)
+    expect(noopPost.body.unmappedExpenses.count).toBe(0)
+    expect(count(h, 'SELECT COUNT(*) AS c FROM journal_entries')).toBe(entriesAfterFirstPost)
+    const exportAfterReset = await request(h.app).get('/api/accounting/export?format=json&asOf=2026-12-22').set(authHeaders(accountant))
+    expect(exportAfterReset.status, JSON.stringify(exportAfterReset.body)).toBe(200)
+    expect(exportAfterReset.body.trialBalance.balanced).toBe(true)
+    expect(exportAfterReset.body.reconciliation.reconciles).toBe(true)
+    expect(exportAfterReset.body.journals.length).toBe(entriesAfterFirstPost)
+    const closeAfterReset = await request(h.app).post('/api/accounting/periods/2026-12/close').set(authHeaders(accountant)).send({})
+    expect(closeAfterReset.status, JSON.stringify(closeAfterReset.body)).toBe(200)
+    expect((await request(h.app).post('/api/accounting/periods/2026-12/reopen').set(authHeaders(owner)).send({})).status).toBe(200)
+
+    // A NEW expense in the now-unmapped category is not yet journaled → it IS flagged, blocks export and close,
+    // and is not posted as an incomplete/suspense entry.
+    const newUnknown = await createExpense(h, owner, { category: 'Window cleaning', amountPaise: 2500, paidTo: 'Window Works', note: 'B4 second window expense' })
+    state = await overview(h, owner)
+    expect(state.body.posting.unmappedExpenses).toMatchObject({
+      count: 1,
+      totalPaise: 2500,
+      categories: [expect.objectContaining({ category: 'Window cleaning', count: 1, totalPaise: 2500, expenseIds: [newUnknown.expense.id] })],
+    })
+    expect(state.body.posting.unmappedExpenses.categories[0].expenseIds).not.toContain(oldUnknown.expense.id)
+    const blockedExport = await request(h.app).get('/api/accounting/export?format=json&asOf=2026-12-22').set(authHeaders(accountant))
+    expect(blockedExport.status).toBe(409)
+    expect(blockedExport.body.error.code).toBe('ACCOUNTING_EXPORT_BLOCKED')
+    expect(blockedExport.body.error.details.unmappedExpenses).toMatchObject({ count: 1, totalPaise: 2500 })
+    const blockedClose = await request(h.app).post('/api/accounting/periods/2026-12/close').set(authHeaders(accountant)).send({})
+    expect(blockedClose.status).toBe(409)
+    expect(blockedClose.body.error.code).toBe('PERIOD_NOT_READY')
+    const stillNoopPost = await postJournals(h, owner)
+    expect(stillNoopPost.status, JSON.stringify(stillNoopPost.body)).toBe(200)
+    expect(stillNoopPost.body.postedEntries).toBe(0)
+    expect(stillNoopPost.body.unmappedExpenses.count).toBe(1)
+    expect(count(h, 'SELECT COUNT(*) AS c FROM journal_entries')).toBe(entriesAfterFirstPost)
+
+    // Map the category again → post the new expense → unblocked and closed cleanly.
+    expect((await request(h.app).put('/api/accounting/mappings').set(authHeaders(accountant)).send({ category: 'Window cleaning', accountCode: '5100' })).status).toBe(200)
+    const finalPost = await postJournals(h, owner)
+    expect(finalPost.status, JSON.stringify(finalPost.body)).toBe(200)
+    expect(finalPost.body.postedEntries).toBe(1)
+    expect(finalPost.body.postedBySourceType).toEqual({ expense: 1 })
+    expect(finalPost.body.unmappedExpenses.count).toBe(0)
+    state = await overview(h, owner)
+    expect(state.body.posting.unmappedExpenses.count).toBe(0)
+    expect(state.body.reconciliation.reconciles).toBe(true)
+    const windowEntries = (state.body.journals.items as Array<Record<string, any>>).filter((entry) => entry.sourceType === 'expense' && entry.description.includes('Window cleaning'))
+    expect(windowEntries).toHaveLength(2)
+    expect(windowEntries.some((entry) => entry.lines.some((line: any) => line.accountCode === '5100' && line.debitPaise === 2500))).toBe(true)
+    expect((await request(h.app).get('/api/accounting/export?format=json&asOf=2026-12-22').set(authHeaders(accountant))).status).toBe(200)
+    expect((await request(h.app).post('/api/accounting/periods/2026-12/close').set(authHeaders(accountant)).send({})).status).toBe(200)
+
+    // Audit still records the mapping lifecycle (updated → reset → updated); unmapped is a view, not an audit action.
+    const audit = h.db.prepare("SELECT action, COUNT(*) AS c FROM audit_events WHERE action LIKE 'accounting.mapping.%' GROUP BY action").all() as Array<{ action: string; c: number }>
+    const counts = Object.fromEntries(audit.map((row) => [row.action, Number(row.c)]))
+    expect(counts['accounting.mapping.updated']).toBeGreaterThanOrEqual(2)
+    expect(counts['accounting.mapping.reset']).toBeGreaterThanOrEqual(1)
+  })
+
+  it('B2: a closed-period FRONTIER locks earlier months too — Dec closed blocks a Nov payment with no partial writes, TB/export unchanged, reopen Nov refused, reopen Dec then Nov works', async () => {
+    const h = setup()
+    const ids = seedLookup(h.db)
+    const { owner, accountant, cashier } = await sessions(h, ['owner', 'accountant', 'cashier'])
+
+    // A November receipt (created before any close) and the 22 Dec opening balances are journaled normally.
+    const novReceipt = await request(h.app)
+      .post('/api/payments')
+      .set(authHeaders(owner))
+      .send({ partyType: 'customer', partyId: ids.customer1Id, amountPaise: 5000, mode: 'cash', reference: 'B2-NOV-1', idempotencyKey: 'b2-pay-nov-1', businessDate: '2026-11-15' })
+    expect(novReceipt.status, JSON.stringify(novReceipt.body)).toBe(200)
+    expect(novReceipt.body.payment.businessDate ?? novReceipt.body.payment.business_date).toBe('2026-11-15')
+    const initialPost = await postJournals(h, owner, '2026-12-22')
+    expect(initialPost.status, JSON.stringify(initialPost.body)).toBe(200)
+    let state = await overview(h, owner, '2026-12-22')
+    expect(state.body.reconciliation.reconciles).toBe(true)
+    const novEntry = (state.body.journals.items as Array<Record<string, any>>).find((entry) => entry.sourceType === 'payment')!
+    expect(novEntry.entryDate).toBe('2026-11-15')
+    expect(state.body.trialBalance.entryCount).toBe(3)
+
+    // Close December, then close the earlier November month while December is closed (allowed: all Nov sources journaled).
+    expect((await request(h.app).post('/api/accounting/periods/2026-12/close').set(authHeaders(accountant)).send({})).status).toBe(200)
+    const closeNov = await request(h.app).post('/api/accounting/periods/2026-11/close').set(authHeaders(accountant)).send({})
+    expect(closeNov.status, JSON.stringify(closeNov.body)).toBe(200)
+
+    const periodsBefore = await request(h.app).get('/api/accounting/periods').set(authHeaders(owner))
+    expect(periodsBefore.status).toBe(200)
+    expect(periodsBefore.body.closedThrough).toBe('2026-12')
+    const decRowBefore = periodsBefore.body.periods.find((period: any) => period.period === '2026-12')
+    const novRowBefore = periodsBefore.body.periods.find((period: any) => period.period === '2026-11')
+    expect(decRowBefore).toMatchObject({ status: 'closed', locked: true, lockedByLaterClosedPeriod: false })
+    expect(novRowBefore).toMatchObject({ status: 'closed', locked: true, lockedByLaterClosedPeriod: true })
+
+    const tbBefore = await request(h.app).get('/api/accounting/trial-balance?asOf=2026-12-22').set(authHeaders(accountant))
+    expect(tbBefore.status).toBe(200)
+    const exportBefore = await request(h.app).get('/api/accounting/export?format=json&asOf=2026-12-22').set(authHeaders(accountant))
+    expect(exportBefore.status, JSON.stringify(exportBefore.body)).toBe(200)
+    expect(exportBefore.body.journals.length).toBe(3)
+    expect(exportBefore.body.scope).toMatchObject({ closedThrough: '2026-12', periodLocked: true, periodStatus: 'closed' })
+
+    // A late November payment: creation is allowed (source document stays authoritative) but posting is refused
+    // by the Dec frontier even though November is not the closed period itself. No journal is partially written.
+    const lateNov = await request(h.app)
+      .post('/api/payments')
+      .set(authHeaders(owner))
+      .send({ partyType: 'customer', partyId: ids.customer1Id, amountPaise: 7000, mode: 'cash', reference: 'B2-LATE-NOV', idempotencyKey: 'b2-pay-late-nov', businessDate: '2026-11-20' })
+    expect(lateNov.status, JSON.stringify(lateNov.body)).toBe(200)
+    const blockedPost = await postJournals(h, owner, '2026-12-22')
+    expect(blockedPost.status).toBe(409)
+    expect(blockedPost.body.error.code).toBe('PERIOD_CLOSED')
+    expect(blockedPost.body.error.details).toMatchObject({ frontier: '2026-12', closedThrough: '2026-12' })
+    expect(blockedPost.body.error.details.periods).toEqual(expect.arrayContaining(['2026-11', '2026-12']))
+    expect(blockedPost.body.error.details.blockedSources).toEqual(expect.arrayContaining([expect.objectContaining({ sourceType: 'payment', period: '2026-11' })]))
+    expect(blockedPost.body.error.details.guidance).toContain('2026-12')
+    expect(count(h, 'SELECT COUNT(*) AS c FROM journal_entries')).toBe(3)
+
+    // Trial balance is byte-for-byte the same (entry count, totals, rows) and the export gate now correctly reports
+    // the unposted Nov source instead of exporting an incomplete book.
+    const tbAfter = await request(h.app).get('/api/accounting/trial-balance?asOf=2026-12-22').set(authHeaders(accountant))
+    expect(tbAfter.status).toBe(200)
+    expect(tbAfter.body.entryCount).toBe(tbBefore.body.entryCount)
+    expect(tbAfter.body.totals).toEqual(tbBefore.body.totals)
+    expect(tbAfter.body.rows).toEqual(tbBefore.body.rows)
+    expect(tbAfter.body.periodLocked).toBe(true)
+    expect(tbAfter.body.closedThrough).toBe('2026-12')
+    const exportAfter = await request(h.app).get('/api/accounting/export?format=json&asOf=2026-12-22').set(authHeaders(accountant))
+    expect(exportAfter.status).toBe(409)
+    expect(exportAfter.body.error.code).toBe('ACCOUNTING_EXPORT_BLOCKED')
+    expect(exportAfter.body.error.details.unpostedSources.count).toBe(1)
+    expect(exportAfter.body.error.details.unpostedSources.bySourceType).toMatchObject({ payment: 1 })
+
+    // Implicit lock: October has no accounting_periods row, yet it is locked by the Dec frontier.
+    const october = await overview(h, owner, '2026-10-31')
+    expect(october.status).toBe(200)
+    expect(october.body.periodStatus).toBe('open') // no explicit row
+    expect(october.body.periodLocked).toBe(true)
+    expect(october.body.closedThrough).toBe('2026-12')
+
+    // Reopen earlier month while a later period is closed → REOPEN_LATER_CLOSED_FIRST (owner is allowed to reopen,
+    // but must reopen the later period first). Cashier still gets 403 for any reopen.
+    const reopenNovBlocked = await request(h.app).post('/api/accounting/periods/2026-11/reopen').set(authHeaders(owner)).send({})
+    expect(reopenNovBlocked.status).toBe(409)
+    expect(reopenNovBlocked.body.error.code).toBe('REOPEN_LATER_CLOSED_FIRST')
+    expect(reopenNovBlocked.body.error.details).toMatchObject({ period: '2026-11', laterClosedPeriods: ['2026-12'], latestClosedPeriod: '2026-12' })
+    expect((await request(h.app).post('/api/accounting/periods/2026-12/reopen').set(authHeaders(cashier)).send({})).status).toBe(403)
+    expect((await request(h.app).post('/api/accounting/periods/2026-11/reopen').set(authHeaders(accountant)).send({})).status).toBe(403)
+
+    // Reopen the later (Dec) period, then Nov: both succeed and the frontier drops to null.
+    const reopenDec = await request(h.app).post('/api/accounting/periods/2026-12/reopen').set(authHeaders(owner)).send({})
+    expect(reopenDec.status, JSON.stringify(reopenDec.body)).toBe(200)
+    const reopenNov = await request(h.app).post('/api/accounting/periods/2026-11/reopen').set(authHeaders(owner)).send({})
+    expect(reopenNov.status, JSON.stringify(reopenNov.body)).toBe(200)
+    expect(reopenNov.body).toMatchObject({ period: '2026-11', status: 'open', alreadyOpen: false })
+    expect((await request(h.app).get('/api/accounting/periods').set(authHeaders(owner))).body.closedThrough).toBeNull()
+    expect((await overview(h, owner, '2026-10-31')).body.periodLocked).toBe(false)
+
+    // Now the late November payment journals normally (dated 20 Nov), the books reconcile and export is complete.
+    const latePost = await postJournals(h, owner, '2026-12-22')
+    expect(latePost.status, JSON.stringify(latePost.body)).toBe(200)
+    expect(latePost.body.postedBySourceType).toEqual({ payment: 1 })
+    state = await overview(h, owner, '2026-12-22')
+    const lateEntry = (state.body.journals.items as Array<Record<string, any>>).find((entry) => entry.sourceType === 'payment' && entry.sourceRef === 'B2-LATE-NOV')!
+    expect(lateEntry.entryDate).toBe('2026-11-20')
+    expect(lateEntry.period).toBe('2026-11')
+    expect(state.body.trialBalance.entryCount).toBe(4)
+    expect(state.body.trialBalance.balanced).toBe(true)
+    expect(state.body.reconciliation.reconciles).toBe(true)
+    const exportFinal = await request(h.app).get('/api/accounting/export?format=json&asOf=2026-12-22').set(authHeaders(accountant))
+    expect(exportFinal.status, JSON.stringify(exportFinal.body)).toBe(200)
+    expect(exportFinal.body.journals.length).toBe(4)
+    expect(exportFinal.body.scope).toMatchObject({ closedThrough: null, periodLocked: false, periodStatus: 'open' })
+
+    // A linked reversal (sale + void) dated inside the re-closed period is blocked by the period rule (409
+    // PERIOD_CLOSED, both pending drafts reported) — never by an FK ordering failure; no partial writes.
+    const reclose = await request(h.app).post('/api/accounting/periods/2026-12/close').set(authHeaders(accountant)).send({})
+    expect(reclose.status, JSON.stringify(reclose.body)).toBe(200)
+    const saleE = await createSale(h, owner, { roundOff: true, tender: (total) => [{ mode: 'cash', amountPaise: total, tenderedPaise: total }] })
+    await voidSale(h, owner, saleE.saleId, 'Void attempted in a closed period')
+    const blockedReversal = await postJournals(h, owner, '2026-12-22')
+    expect(blockedReversal.status).toBe(409)
+    expect(blockedReversal.body.error.code).toBe('PERIOD_CLOSED')
+    expect(blockedReversal.body.error.details.frontier).toBe('2026-12')
+    expect(blockedReversal.body.error.details.blockedSources).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ sourceType: 'sale', period: '2026-12' }),
+        expect.objectContaining({ sourceType: 'sale_void', period: '2026-12' }),
+      ]),
+    )
+    expect(count(h, 'SELECT COUNT(*) AS c FROM journal_entries')).toBe(4)
+  })
+
+  it('B3 opposite skew: UTC is already 23 Dec (00:15Z) while the store business date is still 22 Dec — cash sale, refund, receipt and void stay on 22 Dec for both GL and cash, reconcile, and period close is not blocked', async () => {
+    const h = setup()
+    const ids = seedLookup(h.db)
+    const { owner, accountant } = await sessions(h, ['owner', 'accountant'])
+
+    // Store business date remains 2026-12-22; UTC has just rolled to 2026-12-23T00:15Z.
+    h.setNow(new Date('2026-12-23T00:15:00.000Z'))
+    await relogin(h, owner)
+    await relogin(h, accountant)
+
+    const saleA = await createSale(h, owner, { roundOff: true, tender: (total) => [{ mode: 'cash', amountPaise: total, tenderedPaise: total }] })
+    const returnA = await createReturn(h, owner, saleA, { qtyBase: 10, refundMode: 'cash', reason: 'Same business day cash refund' })
+    const receipt = await request(h.app)
+      .post('/api/payments')
+      .set(authHeaders(owner))
+      .send({ partyType: 'customer', partyId: ids.customer1Id, amountPaise: 5000, mode: 'cash', reference: 'B3-OPP-RCPT', idempotencyKey: 'b3-opp-rcpt' })
+    expect(receipt.status, JSON.stringify(receipt.body)).toBe(200)
+    const saleB = await createSale(h, owner, { roundOff: true, tender: (total) => [{ mode: 'cash', amountPaise: total, tenderedPaise: total }] })
+    await voidSale(h, owner, saleB.saleId, 'Same business day void after UTC midnight')
+
+    // Persisted event dates are the store business date 22 Dec, not UTC 23 Dec.
+    expect((h.db.prepare('SELECT business_date FROM sale_voids WHERE sale_id = ?').get(saleB.saleId) as { business_date: string }).business_date).toBe('2026-12-22')
+    expect((h.db.prepare('SELECT business_date FROM sale_returns WHERE id = ?').get(returnA.return.id) as { business_date: string }).business_date).toBe('2026-12-22')
+    expect((h.db.prepare("SELECT business_date FROM cash_movements WHERE type = 'cash_sale' ORDER BY rowid ASC LIMIT 1").get() as { business_date: string }).business_date).toBe('2026-12-22')
+    expect((h.db.prepare("SELECT business_date FROM cash_movements WHERE type = 'receipt' ORDER BY rowid DESC LIMIT 1").get() as { business_date: string }).business_date).toBe('2026-12-22')
+
+    const posted = await postJournals(h, owner, '2026-12-22')
+    expect(posted.status, JSON.stringify(posted.body)).toBe(200)
+    expect(posted.body.postedBySourceType).toMatchObject({ shift_opening: 1, opening_inventory: 1, sale: 2, sale_return: 1, sale_void: 1, payment: 1 })
+    const state = await overview(h, owner, '2026-12-22')
+    const entries = state.body.journals.items as Array<Record<string, any>>
+    for (const entry of entries) {
+      if (entry.sourceType === 'shift_opening' || entry.sourceType === 'opening_inventory') continue
+      expect(entry.entryDate, `${entry.sourceType} ${entry.entryNo}`).toBe('2026-12-22')
+    }
+    expect(state.body.trialBalance.entryCount).toBe(7)
+    expect(state.body.trialBalance.balanced).toBe(true)
+    expect(state.body.reconciliation.reconciles).toBe(true)
+    for (const check of Object.values(reconOf(state.body))) expect(check.reconciles, check.key).toBe(true)
+
+    // Period close for December is not falsely blocked by a UTC-23-Dec cash cut-off.
+    const closed = await request(h.app).post('/api/accounting/periods/2026-12/close').set(authHeaders(accountant)).send({})
+    expect(closed.status, JSON.stringify(closed.body)).toBe(200)
+    const closedState = await overview(h, owner, '2026-12-22')
+    expect(closedState.body.periodStatus).toBe('closed')
+    expect(closedState.body.periodLocked).toBe(true)
+    expect(closedState.body.closedThrough).toBe('2026-12')
+  })
+
 })
 

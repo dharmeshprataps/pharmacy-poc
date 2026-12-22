@@ -151,6 +151,15 @@ describe('database migration list', () => {
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'accounting_periods'").get()).toBeTruthy()
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'journal_entries_no_update'").get()).toBeTruthy()
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'journal_lines_no_delete'").get()).toBeTruthy()
+    // FIN-06 B1/B3: the accounting business-date columns were added to the pre-existing v1–v8 tables.
+    const upgradedColumns = (table: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((row) => row.name)
+    expect(upgradedColumns('sale_voids')).toEqual(expect.arrayContaining(['business_date']))
+    expect(upgradedColumns('shifts')).toEqual(expect.arrayContaining(['business_date', 'closed_business_date']))
+    expect(upgradedColumns('expenses')).toEqual(expect.arrayContaining(['business_date']))
+    expect(upgradedColumns('shift_corrections')).toEqual(expect.arrayContaining(['business_date']))
+    expect(upgradedColumns('stock_counts')).toEqual(expect.arrayContaining(['approved_business_date']))
+    expect(upgradedColumns('supplier_return_events')).toEqual(expect.arrayContaining(['business_date']))
+    expect(upgradedColumns('cash_movements')).toEqual(expect.arrayContaining(['business_date']))
     // Running again after the upgrade is a no-op.
     expect(runMigrations(db)).toBe(MIGRATIONS.length)
     expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(MIGRATIONS.length)

@@ -1395,9 +1395,9 @@ export function postPurchase(ctx: ServiceContext, id: string, idempotencyKey: st
           newId(), paymentId, purchaseEntryId, total, nowIso,
         )
         db.prepare(
-          `INSERT INTO cash_movements(id, store_id, shift_id, type, amount_paise, reference_type, reference_id, note, created_by, created_at)
-           VALUES (?, ?, ?, 'supplier_payment', ?, 'purchase', ?, ?, ?, ?)`,
-        ).run(newId(), storeId, cashShiftId, -total, purchase.id, `Cash purchase ${purchase.invoice_no}`, ctx.actor.userId, nowIso)
+          `INSERT INTO cash_movements(id, store_id, shift_id, type, amount_paise, reference_type, reference_id, note, created_by, created_at, business_date)
+           VALUES (?, ?, ?, 'supplier_payment', ?, 'purchase', ?, ?, ?, ?, ?)`,
+        ).run(newId(), storeId, cashShiftId, -total, purchase.id, `Cash purchase ${purchase.invoice_no}`, ctx.actor.userId, nowIso, businessDateIso)
       }
 
       // 6. Update linked purchase-order lines/status (optional).
