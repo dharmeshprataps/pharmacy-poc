@@ -162,13 +162,6 @@ try {
   const invoiceTwo = invoiceFromText(await page.getByTestId('sale-success').innerText())
   await page.getByTestId('sale-success').getByRole('button', { name: 'Dismiss' }).click()
 
-  // Status-only prescription list for the counter role.
-  await page.goto(`${base}/prescriptions`)
-  await page.getByRole('heading', { name: 'Prescription workspace', exact: true }).waitFor()
-  await page.getByText('Status-only view for counter staff').waitFor()
-  await page.locator('.pos-rx-table tbody tr').first().waitFor()
-  await shot(page, 'prescriptions-status-only-1366')
-
   // ── B. Pharmacist: H1 Rx via API, capture + verify via UI, H1 register ────
   pharmacistSession = await openSession('pharmacist', 'Pharmacist#2026')
   page = pharmacistSession.page
@@ -237,6 +230,18 @@ try {
   await page.getByRole('button', { name: 'Load H1 register' }).click()
   await page.locator('.pos-h1-panel').getByText(h1Ref).waitFor()
   await shot(page, 'prescriptions-h1-1366', '.pos-h1-panel')
+
+  // Counter status-only list, captured AFTER prescriptions exist in the DB: the H1 Rx
+  // (fulfilled) and the Azith Rx (captured + verified above) populate the rows, so the
+  // status-only projection (no patient/prescriber/reference/attachment) is demonstrable.
+  await cashierPage.goto(`${base}/prescriptions`)
+  await cashierPage.getByRole('heading', { name: 'Prescription workspace', exact: true }).waitFor()
+  await cashierPage.getByText('Status-only view for counter staff').waitFor()
+  await cashierPage.locator('.pos-rx-table tbody tr').nth(1).waitFor()
+  const statusOnlyRows = await cashierPage.locator('.pos-rx-table tbody tr').count()
+  const statusOnlyPiiLeaks = await cashierPage.getByText(/Synthetic Capture Patient|Dr Synthetic Rao|RX-UI-DEMO|RX-H1-DEMO/).count()
+  console.log(`cashier status-only rows: ${statusOnlyRows}; patient/prescriber/reference PII strings on page (expect 0): ${statusOnlyPiiLeaks}`)
+  await shot(cashierPage, 'prescriptions-status-only-1366')
 
   // Pharmacist disposition of the quarantined return lot on invoice one.
   await page.goto(`${base}/invoices?invoice=${invoiceOne}`)

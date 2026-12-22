@@ -188,7 +188,7 @@
       "image": "prescriptions-status-only-1366.png",
       "capturedAt": "2026-12-22T19:00:48.222Z",
       "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4327 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
-      "notes": "Cashier (sale.create, no rx.read) sees the API status-only projection: no patient, prescriber, reference or attachment fields/columns, no H1 panel, no verification controls; status, Rx date and remaining base quantity only. Capture is still available. Phase-1 asserted a RestrictedPage here; that expectation was intentionally updated with lead approval because the API deliberately exposes status-only capture to sale.create holders. stock_clerk remains the permission-state capture."
+      "notes": "Cashier (sale.create, no rx.read) sees the API status-only projection with POPULATED rows: the H1 Rx (Fulfilled) and the Azith Rx captured and pharmacist-verified above. Rows show only the prescription id (Rx …), Rx date, status and lines/remaining — no patient, prescriber, reference or attachment columns/values, no H1 panel and no verification controls; capture is still available. The capture script asserted the table had 2 populated rows and logged 0 patient/prescriber/reference strings on the page. Phase-1 asserted a RestrictedPage here; that expectation was intentionally updated with lead approval because the API deliberately exposes status-only capture to sale.create holders. stock_clerk remains the permission-state capture."
     },
     {
       "id": "prescriptions-1024",
