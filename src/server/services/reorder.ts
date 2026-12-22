@@ -773,6 +773,25 @@ const SHORTAGE_TRANSITIONS: Record<string, readonly string[]> = {
   cancelled: [],
 }
 
+interface LiveOrderLink {
+  orderId: string
+  orderNo: string
+  orderStatus: string
+}
+
+/** A live purchase order (draft/placed/partial) whose lines still reference this shortage, if any. */
+function liveOrderLinkForShortage(db: Db, storeId: string, shortageId: string): LiveOrderLink | undefined {
+  const row = db
+    .prepare(
+      `SELECT po.id AS orderId, po.order_no AS orderNo, po.status AS orderStatus
+       FROM purchase_order_lines pol JOIN purchase_orders po ON po.id = pol.order_id
+       WHERE po.store_id = ? AND po.status IN ('draft', 'placed', 'partial') AND pol.source_shortage_ids_json LIKE ?
+       ORDER BY po.created_at ASC, po.rowid ASC LIMIT 1`,
+    )
+    .get(storeId, `%"${shortageId}"%`) as LiveOrderLink | undefined
+  return row
+}
+
 export function updateShortage(ctx: ServiceContext, id: string, input: UpdateShortageInput): ShortageView {
   assertPermission(ctx, 'shortage.manage')
   const db = ctx.db
@@ -783,6 +802,18 @@ export function updateShortage(ctx: ServiceContext, id: string, input: UpdateSho
   }
   if (input.qtyBase !== undefined && (!Number.isInteger(input.qtyBase) || input.qtyBase <= 0)) {
     throw badRequest('INVALID_QUANTITY', 'Shortage quantity must be a positive whole number of base units')
+  }
+  // An ordered shortage that still backs a live purchase order cannot be reopened or re-quantified
+  // in isolation: the PO line would keep contributing confirmed inbound and the open shortage would
+  // be double-counted, and it could not be linked elsewhere (SHORTAGE_ALREADY_LINKED). Notes/reason
+  // remain editable; edit quantities/status through the PO or cancel/receive the PO first.
+  if (before.status === 'ordered') {
+    const link = liveOrderLinkForShortage(db, storeId, id)
+    const changingQty = input.qtyBase !== undefined && input.qtyBase !== Number(before.qty_base)
+    const changingStatus = input.status !== undefined && input.status !== before.status
+    if (link && (changingQty || changingStatus)) {
+      throw conflict('SHORTAGE_LINKED_TO_ORDER', `This shortage is ordered on ${link.orderNo} (${link.orderStatus}); edit or cancel that purchase order instead of changing the shortage quantity/status`, link)
+    }
   }
   if (input.status && input.status !== before.status && !SHORTAGE_TRANSITIONS[before.status].includes(input.status)) {
     throw conflict('INVALID_STATUS_TRANSITION', `Cannot move a shortage from ${before.status} to ${input.status}`, {

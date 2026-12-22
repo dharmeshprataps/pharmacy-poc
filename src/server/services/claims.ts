@@ -12,7 +12,10 @@
  *    finance module's ledger convention. write_off records an unrecoverable remainder
  *    without touching the supplier payable. replacement records a posted replacement
  *    purchase receipt that the purchasing module already received into stock; this
- *    service never posts stock.
+ *    service never posts stock. The original return purchase can never be cited as
+ *    replacement stock, and a receipt can only back cumulative replacement units up to
+ *    its accepted base quantity for the product (across all returns, not per return).
+ *    disposition is physical-only and defaults to this return's remaining undisposed qty.
  *
  * Quantity reconciliation is always derived from events:
  *   acceptedQty + rejectedQty + pendingQty = qtyTotal
@@ -231,10 +234,24 @@ export function recordSupplierReturnEvent(ctx: ServiceContext, returnId: string,
       | { id: string; supplier_id: string; status: string; invoice_no: string }
       | undefined
     if (!purchase) throw notFound('Replacement purchase receipt')
+    if (purchase.id === row.purchase_id) {
+      throw conflict('REPLACEMENT_SOURCE_PURCHASE', 'The original return purchase cannot also be cited as replacement stock; cite a separate posted receipt that actually delivered the replacement', {
+        purchaseId: purchase.id,
+        returnId,
+      })
+    }
     if (purchase.status !== 'posted') throw conflict('PURCHASE_NOT_POSTED', 'Replacement stock must come from a posted purchase receipt', { status: purchase.status })
     if (purchase.supplier_id !== row.supplier_id) throw conflict('SUPPLIER_MISMATCH', 'The replacement receipt supplier does not match the return supplier')
-    const receiptLine = db.prepare('SELECT id FROM purchase_lines WHERE purchase_id = ? AND product_id = ? LIMIT 1').get(purchase.id, row.product_id)
-    if (!receiptLine) throw conflict('REPLACEMENT_PRODUCT_MISMATCH', 'The replacement purchase receipt does not contain the returned product')
+    const receiptRow = db
+      .prepare(
+        `SELECT COUNT(*) AS line_count,
+                COALESCE(SUM(CASE WHEN accepted_base > 0 THEN accepted_base ELSE qty_base END), 0) AS receipt_qty_base
+         FROM purchase_lines WHERE purchase_id = ? AND product_id = ?`,
+      )
+      .get(purchase.id, row.product_id) as { line_count: number; receipt_qty_base: number }
+    if (Number(receiptRow.line_count) === 0) {
+      throw conflict('REPLACEMENT_PRODUCT_MISMATCH', 'The replacement purchase receipt does not contain the returned product')
+    }
     const decided = before.acceptedQty + before.rejectedQty > 0
     const qtyCapacity = decided ? before.acceptedQty : qtyTotal
     if (before.replacementQty + qtyBase > qtyCapacity) {
@@ -243,6 +260,28 @@ export function recordSupplierReturnEvent(ctx: ServiceContext, returnId: string,
         replacementQty: before.replacementQty,
         remainingAcceptedQty: Math.max(0, qtyCapacity - before.replacementQty),
         requested: qtyBase,
+      })
+    }
+    // The receipt must have accepted enough base units of this product to cover every replacement
+    // event recorded against it (this return and any other return for the same supplier/product).
+    // Accepted base qty is authoritative; qty_base is only a fallback for legacy lines with accepted_base = 0.
+    const receiptQtyBase = Number(receiptRow.receipt_qty_base ?? 0)
+    const alreadyReplacedRow = db
+      .prepare(
+        `SELECT COALESCE(SUM(e.qty_base), 0) AS qty
+         FROM supplier_return_events e JOIN supplier_returns sr ON sr.id = e.return_id
+         WHERE sr.store_id = ? AND e.type = 'replacement' AND e.purchase_id = ?`,
+      )
+      .get(storeId, purchase.id) as { qty: number }
+    const alreadyReplacedQtyBase = Number(alreadyReplacedRow.qty ?? 0)
+    const remainingReceiptQtyBase = receiptQtyBase - alreadyReplacedQtyBase
+    if (qtyBase > remainingReceiptQtyBase) {
+      throw conflict('REPLACEMENT_RECEIPT_QTY_EXCEEDED', `The cited receipt has only ${Math.max(0, remainingReceiptQtyBase)} accepted base unit(s) of this product available for replacement`, {
+        purchaseId: purchase.id,
+        receiptQtyBase,
+        alreadyReplacedQtyBase,
+        remainingReceiptQtyBase: Math.max(0, remainingReceiptQtyBase),
+        requestedQtyBase: qtyBase,
       })
     }
     const newReplacementValue = divRound(BigInt(expected) * BigInt(before.replacementQty + qtyBase), qtyTotal)
@@ -271,10 +310,21 @@ export function recordSupplierReturnEvent(ctx: ServiceContext, returnId: string,
     }
   } else if (type === 'disposition') {
     const returned = stockStateBalance(db, row.lot_id, 'returned')
-    const requested = input.qtyBase === undefined ? returned : input.qtyBase
+    // Default is scoped to THIS return's not-yet-disposed quantity, never the whole lot's returned
+    // balance (which may include units from other supplier returns on the same lot).
+    const disposableQty = before.disposableQty
+    const requested = input.qtyBase === undefined ? disposableQty : input.qtyBase
     if (!Number.isInteger(requested) || requested <= 0) throw badRequest('INVALID_QUANTITY', 'Disposition requires a positive whole qtyBase')
     if (requested > returned) {
       throw conflict('INSUFFICIENT_RETURNED_STOCK', `Only ${returned} base units of this lot are in the returned state`, { returned, requested })
+    }
+    if (requested > disposableQty) {
+      throw conflict('DISPOSITION_EXCEEDS_RETURN', `This return has only ${disposableQty} base unit(s) still eligible for disposition`, {
+        returnQtyBase: qtyTotal,
+        disposedQty: before.disposedQty,
+        disposableQty,
+        requested,
+      })
     }
     qtyBase = requested
     const lot = getLot(db, storeId, row.lot_id)

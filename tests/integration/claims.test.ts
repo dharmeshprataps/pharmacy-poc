@@ -412,4 +412,135 @@ describe('EXP-04 supplier credit note and replacement settlement', () => {
     expect(stateBalance(h, setup.lotId, 'returned')).toBe(0)
     expect(saleableOf(h, setup.lotId)).toBe(0)
   })
+
+  it('rejects citing the original return purchase or an under-sized receipt for replacement, and caps replacements at the receipt accepted quantity', async () => {
+    const setup = await dispatchedReturn({ sku: 'C-REPL-GUARD-1' })
+    expect((await event(setup.returnId, { type: 'accepted', qtyBase: 4 })).status).toBe(200)
+
+    // Regression: the original return purchase can never be cited as replacement stock.
+    const original = await event(setup.returnId, { type: 'replacement', qtyBase: 4, purchaseId: setup.purchaseId })
+    expect(original.status).toBe(409)
+    expect(original.body.error.code).toBe('REPLACEMENT_SOURCE_PURCHASE')
+    expect(original.body.error.details).toMatchObject({ purchaseId: setup.purchaseId, returnId: setup.returnId })
+
+    // Regression: a receipt that accepted only 1 base unit cannot back a 4-unit replacement.
+    const small = addPurchase(h, { supplierId: setup.supplierId, totalPaise: 0, lines: [{ productId: setup.productId, qtyBase: 1, batchNo: 'C-REPL-SMALL', expiryDate: '2027-08-31' }] })
+    const smallLot = addLot(h, { productId: setup.productId, supplierId: setup.supplierId, purchaseId: small.purchaseId, purchaseLineId: small.lineIds[0], batchNo: 'C-REPL-SMALL', expiryDate: '2027-08-31', qtyBase: 1, costPaisePerBase: 5000 })
+    const tooSmall = await event(setup.returnId, { type: 'replacement', qtyBase: 4, purchaseId: small.purchaseId })
+    expect(tooSmall.status).toBe(409)
+    expect(tooSmall.body.error.code).toBe('REPLACEMENT_RECEIPT_QTY_EXCEEDED')
+    expect(tooSmall.body.error.details).toMatchObject({
+      purchaseId: small.purchaseId, receiptQtyBase: 1, alreadyReplacedQtyBase: 0, remainingReceiptQtyBase: 1, requestedQtyBase: 4,
+    })
+    // A legacy/fixture line with accepted_base = 0 falls back to qty_base (1), which is still insufficient.
+    h.db.prepare('UPDATE purchase_lines SET accepted_base = 0 WHERE purchase_id = ?').run(small.purchaseId)
+    const fallback = await event(setup.returnId, { type: 'replacement', qtyBase: 4, purchaseId: small.purchaseId })
+    expect(fallback.status).toBe(409)
+    expect(fallback.body.error.code).toBe('REPLACEMENT_RECEIPT_QTY_EXCEEDED')
+    expect(fallback.body.error.details.receiptQtyBase).toBe(1)
+
+    // Rejected attempts consumed nothing: claim reconciliation, stock and payable are unchanged.
+    let detail = await request(h.app).get(`/api/supplier-returns/${setup.returnId}`).set(authHeaders(owner))
+    expect(detail.body.reconciliation).toMatchObject({ acceptedQty: 4, acceptedValuePaise: 20000, replacementQty: 0, replacementValuePaise: 0, settledValuePaise: 0, outstandingClaimPaise: 50000 })
+    expect(saleableOf(h, smallLot)).toBe(1)
+    expect(supplierPayable(setup.supplierId)).toBe(50000)
+    expect(supplierLedgerEntries(setup.supplierId)).toHaveLength(1)
+
+    // A receipt that accepted 2 units backs exactly 2 replacement units, and no more even cumulatively.
+    const two = addPurchase(h, { supplierId: setup.supplierId, totalPaise: 0, lines: [{ productId: setup.productId, qtyBase: 2, batchNo: 'C-REPL-TWO', expiryDate: '2027-08-31' }] })
+    const twoLot = addLot(h, { productId: setup.productId, supplierId: setup.supplierId, purchaseId: two.purchaseId, purchaseLineId: two.lineIds[0], batchNo: 'C-REPL-TWO', expiryDate: '2027-08-31', qtyBase: 2, costPaisePerBase: 5000 })
+    const over = await event(setup.returnId, { type: 'replacement', qtyBase: 4, purchaseId: two.purchaseId })
+    expect(over.status).toBe(409)
+    expect(over.body.error.code).toBe('REPLACEMENT_RECEIPT_QTY_EXCEEDED')
+    const ok = await event(setup.returnId, { type: 'replacement', qtyBase: 2, purchaseId: two.purchaseId, reference: 'REPL-GUARD-OK' })
+    expect(ok.status).toBe(200)
+    expect(ok.body.reconciliation).toMatchObject({ acceptedQty: 4, acceptedValuePaise: 20000, replacementQty: 2, replacementValuePaise: 10000, outstandingClaimPaise: 40000 })
+    expect(saleableOf(h, twoLot)).toBe(2)
+    // Reusing the now fully consumed receipt is rejected with cumulative details, not silently recorded.
+    const reused = await event(setup.returnId, { type: 'replacement', qtyBase: 1, purchaseId: two.purchaseId })
+    expect(reused.status).toBe(409)
+    expect(reused.body.error.code).toBe('REPLACEMENT_RECEIPT_QTY_EXCEEDED')
+    expect(reused.body.error.details).toMatchObject({ receiptQtyBase: 2, alreadyReplacedQtyBase: 2, remainingReceiptQtyBase: 0, requestedQtyBase: 1 })
+    detail = await request(h.app).get(`/api/supplier-returns/${setup.returnId}`).set(authHeaders(owner))
+    expect(detail.body.reconciliation).toMatchObject({ replacementQty: 2, replacementValuePaise: 10000, outstandingClaimPaise: 40000 })
+    expect(detail.body.events.filter((e: any) => e.type === 'replacement')).toHaveLength(1)
+  })
+
+  it('caps cumulative replacement across returns sharing a receipt and allows several replacements while receipt quantity remains', async () => {
+    // Return A: supplier SA + product A, return 10 dispatched. Return B: same supplier and product, separate purchase/lot.
+    const a = await dispatchedReturn({ sku: 'C-REPL-XA-1' })
+    const supplierId = a.supplierId
+    const purchaseB = addPurchase(h, { supplierId, totalPaise: 50000, lines: [{ productId: a.productId, qtyBase: 10, batchNo: 'XA-B2', expiryDate: '2027-06-30' }] })
+    const lotB = addLot(h, { productId: a.productId, supplierId, purchaseId: purchaseB.purchaseId, purchaseLineId: purchaseB.lineIds[0], batchNo: 'XA-B2', expiryDate: '2027-06-30', qtyBase: 10, costPaisePerBase: 5000 })
+    const retB = await request(h.app).post('/api/supplier-returns').set(authHeaders(owner)).send({ lotId: lotB, qtyBase: 10, reason: 'expiry' })
+    expect((await request(h.app).post(`/api/supplier-returns/${retB.body.id}/dispatch`).set(authHeaders(stock))).status).toBe(200)
+    expect((await event(a.returnId, { type: 'accepted', qtyBase: 10 })).status).toBe(200)
+    expect((await event(retB.body.id, { type: 'accepted', qtyBase: 4 })).status).toBe(200)
+
+    // Shared replacement receipt accepted 5 units of product A.
+    const receipt = addPurchase(h, { supplierId, totalPaise: 0, lines: [{ productId: a.productId, qtyBase: 5, batchNo: 'C-REPL-SHARED', expiryDate: '2027-08-31' }] })
+    const receiptLot = addLot(h, { productId: a.productId, supplierId, purchaseId: receipt.purchaseId, purchaseLineId: receipt.lineIds[0], batchNo: 'C-REPL-SHARED', expiryDate: '2027-08-31', qtyBase: 5, costPaisePerBase: 5000 })
+
+    // Several replacements against the same receipt are allowed while cumulative qty stays within 5 (4 + 1).
+    const first = await event(a.returnId, { type: 'replacement', qtyBase: 4, purchaseId: receipt.purchaseId })
+    expect(first.status).toBe(200)
+    expect(first.body.reconciliation).toMatchObject({ replacementQty: 4, replacementValuePaise: 20000, outstandingClaimPaise: 30000 })
+    const second = await event(a.returnId, { type: 'replacement', qtyBase: 1, purchaseId: receipt.purchaseId })
+    expect(second.status).toBe(200)
+    expect(second.body.reconciliation).toMatchObject({ acceptedQty: 10, replacementQty: 5, replacementValuePaise: 25000, outstandingClaimPaise: 25000 })
+    const third = await event(a.returnId, { type: 'replacement', qtyBase: 1, purchaseId: receipt.purchaseId })
+    expect(third.status).toBe(409)
+    expect(third.body.error.code).toBe('REPLACEMENT_RECEIPT_QTY_EXCEEDED')
+    expect(third.body.error.details).toMatchObject({ receiptQtyBase: 5, alreadyReplacedQtyBase: 5, remainingReceiptQtyBase: 0 })
+
+    // Cross-return reuse: return B may not cite the receipt already consumed by return A.
+    const reuseByB = await event(retB.body.id, { type: 'replacement', qtyBase: 1, purchaseId: receipt.purchaseId })
+    expect(reuseByB.status).toBe(409)
+    expect(reuseByB.body.error.code).toBe('REPLACEMENT_RECEIPT_QTY_EXCEEDED')
+    expect(reuseByB.body.error.details).toMatchObject({ purchaseId: receipt.purchaseId, receiptQtyBase: 5, alreadyReplacedQtyBase: 5, remainingReceiptQtyBase: 0, requestedQtyBase: 1 })
+    // Return B's accepted value was not consumed and no replacement event was recorded for it.
+    const detailB = await request(h.app).get(`/api/supplier-returns/${retB.body.id}`).set(authHeaders(owner))
+    expect(detailB.body.reconciliation).toMatchObject({ acceptedQty: 4, acceptedValuePaise: 20000, replacementQty: 0, replacementValuePaise: 0, settledValuePaise: 0, outstandingClaimPaise: 50000 })
+    expect(detailB.body.events.filter((e: any) => e.type === 'replacement')).toHaveLength(0)
+    // Replacement is claim-only: the replacement receipt's 5 stock units are untouched and no credit exists.
+    expect(saleableOf(h, receiptLot)).toBe(5)
+    expect(supplierPayable(supplierId)).toBe(50000 + 50000) // 2 original purchases; no credit note was recorded
+    expect(supplierLedgerEntries(supplierId)).toHaveLength(2)
+  })
+
+  it('scopes disposition to the return that owns the returned units and defaults to its own remaining quantity', async () => {
+    const supplierId = createSupplier(h, { code: 'C-DISP-SCOPE', termsVerified: true })
+    const productId = createProduct(h, { sku: 'C-DISP-SCOPE-1', packSize: 10, purchaseFactor: 10 })
+    const purchase = addPurchase(h, { supplierId, totalPaise: 100000, lines: [{ productId, qtyBase: 10, batchNo: 'CDISP1', expiryDate: '2027-06-30' }] })
+    const lotId = addLot(h, { productId, supplierId, purchaseId: purchase.purchaseId, purchaseLineId: purchase.lineIds[0], batchNo: 'CDISP1', expiryDate: '2027-06-30', qtyBase: 10, costPaisePerBase: 10000 })
+    const retA = await request(h.app).post('/api/supplier-returns').set(authHeaders(owner)).send({ lotId, qtyBase: 6, reason: 'expiry' })
+    const retB = await request(h.app).post('/api/supplier-returns').set(authHeaders(owner)).send({ lotId, qtyBase: 4, reason: 'expiry' })
+    expect((await request(h.app).post(`/api/supplier-returns/${retA.body.id}/dispatch`).set(authHeaders(stock))).status).toBe(200)
+    expect((await request(h.app).post(`/api/supplier-returns/${retB.body.id}/dispatch`).set(authHeaders(stock))).status).toBe(200)
+    expect(stateBalance(h, lotId, 'returned')).toBe(10)
+
+    // Return A is rejected; a disposition with no qty must dispose only A's 6 units, never B's returned 4.
+    expect((await event(retA.body.id, { type: 'rejected', qtyBase: 6 })).status).toBe(200)
+    const first = await event(retA.body.id, { type: 'disposition' })
+    expect(first.status).toBe(200)
+    expect(first.body.reconciliation).toMatchObject({ disposedQty: 6, disposableQty: 0 })
+    expect(stateBalance(h, lotId, 'disposed')).toBe(6)
+    expect(stateBalance(h, lotId, 'returned')).toBe(4) // B's units untouched
+    const detailB = await request(h.app).get(`/api/supplier-returns/${retB.body.id}`).set(authHeaders(owner))
+    expect(detailB.body.reconciliation).toMatchObject({ qtyTotal: 4, disposedQty: 0, disposableQty: 4 })
+
+    // Return A cannot dispose any more even though 4 returned units remain on the lot (they belong to B).
+    const overA = await event(retA.body.id, { type: 'disposition', qtyBase: 1 })
+    expect(overA.status).toBe(409)
+    expect(overA.body.error.code).toBe('DISPOSITION_EXCEEDS_RETURN')
+    expect(stateBalance(h, lotId, 'returned')).toBe(4)
+
+    // B's default disposition disposes exactly its own remaining 4 units; nothing returns to saleable.
+    const bDisp = await event(retB.body.id, { type: 'disposition' })
+    expect(bDisp.status).toBe(200)
+    expect(bDisp.body.reconciliation).toMatchObject({ disposedQty: 4, disposableQty: 0 })
+    expect(stateBalance(h, lotId, 'returned')).toBe(0)
+    expect(stateBalance(h, lotId, 'disposed')).toBe(10)
+    expect(saleableOf(h, lotId)).toBe(0)
+  })
 })

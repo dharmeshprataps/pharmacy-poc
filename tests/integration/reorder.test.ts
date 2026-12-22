@@ -583,4 +583,64 @@ describe('ORD-04 purchase order lifecycle and partial receipt status', () => {
     expect(closed.status).toBe(409)
     expect(closed.body.error.code).toBe('SHORTAGE_CLOSED')
   })
+
+  it('blocks reopening or re-quantifying an ordered shortage while it links to a live purchase order', async () => {
+    const supplierId = createSupplier(h, { code: 'R-SUP-L3', leadTimeDays: 3 })
+    const productId = createProduct(h, { sku: 'R-LIFE-LINK', packSize: 10, purchaseFactor: 10 })
+    setPolicy(h, productId, { safetyStockBase: 4, targetStockBase: 40, defaultSupplierId: supplierId })
+    addLot(h, { productId, supplierId, expiryDate: '2027-06-30', qtyBase: 25, costPaisePerBase: 500, batchNo: 'LINK-A' })
+    addSale(h, { businessDate: '2026-12-10', lines: [{ productId, qtyBase: 60 }] })
+    const shortageRes = await request(h.app).post('/api/shortages').set(authHeaders(owner)).send({ productId, qtyBase: 10, source: 'low_stock' })
+    const shortageId = shortageRes.body.id
+    const created = await request(h.app)
+      .post('/api/purchase-orders')
+      .set(authHeaders(owner))
+      .send({ supplierId, lines: [{ productId, qtyBase: 10, unitCode: 'pack', sourceShortageIds: [shortageId] }] })
+    expect(created.status).toBe(200)
+    const orderId = created.body.id
+    expect((await request(h.app).post(`/api/purchase-orders/${orderId}/place`).set(authHeaders(owner))).status).toBe(200)
+
+    // Reopening, re-quantifying or fulfilling a shortage in isolation is blocked while the PO is live:
+    // the PO line still contributes confirmed inbound, so a second demand signal would double count.
+    const reopen = await request(h.app).patch(`/api/shortages/${shortageId}`).set(authHeaders(owner)).send({ status: 'open' })
+    expect(reopen.status).toBe(409)
+    expect(reopen.body.error.code).toBe('SHORTAGE_LINKED_TO_ORDER')
+    expect(reopen.body.error.details).toMatchObject({ orderId, orderNo: created.body.orderNo, orderStatus: 'placed' })
+    const requantify = await request(h.app).patch(`/api/shortages/${shortageId}`).set(authHeaders(owner)).send({ qtyBase: 20 })
+    expect(requantify.status).toBe(409)
+    expect(requantify.body.error.code).toBe('SHORTAGE_LINKED_TO_ORDER')
+    const fulfil = await request(h.app).patch(`/api/shortages/${shortageId}`).set(authHeaders(owner)).send({ status: 'fulfilled' })
+    expect(fulfil.status).toBe(409)
+    // Notes/reason edits are allowed and do not change qty/status.
+    const notes = await request(h.app).patch(`/api/shortages/${shortageId}`).set(authHeaders(owner)).send({ notes: 'Supplier confirmed dispatch' })
+    expect(notes.status).toBe(200)
+    expect(notes.body).toMatchObject({ status: 'ordered', qtyBase: 10, notes: 'Supplier confirmed dispatch' })
+    expect(await proposalFor(productId)).toMatchObject({ inbound: 10, orderedShortageQty: 10, shortageQty: 0 })
+
+    // A partial receipt keeps the link live.
+    h.db.prepare('UPDATE purchase_order_lines SET received_base_qty = 4 WHERE order_id = ?').run(orderId)
+    h.db.prepare("UPDATE purchase_orders SET status = 'partial' WHERE id = ?").run(orderId)
+    const reopenPartial = await request(h.app).patch(`/api/shortages/${shortageId}`).set(authHeaders(owner)).send({ status: 'open' })
+    expect(reopenPartial.status).toBe(409)
+    expect(reopenPartial.body.error.code).toBe('SHORTAGE_LINKED_TO_ORDER')
+
+    // Once the PO is fully received the link is no longer live, so the shortage can be fulfilled manually.
+    h.db.prepare('UPDATE purchase_order_lines SET received_base_qty = 10 WHERE order_id = ?').run(orderId)
+    h.db.prepare("UPDATE purchase_orders SET status = 'received' WHERE id = ?").run(orderId)
+    const fulfilled = await request(h.app).patch(`/api/shortages/${shortageId}`).set(authHeaders(owner)).send({ status: 'fulfilled' })
+    expect(fulfilled.status).toBe(200)
+    expect(fulfilled.body.status).toBe('fulfilled')
+
+    // Cancelling a placed PO releases the link and the shortage becomes editable again.
+    const second = await request(h.app).post('/api/shortages').set(authHeaders(owner)).send({ productId, qtyBase: 5, source: 'manual' })
+    const po2 = await request(h.app)
+      .post('/api/purchase-orders')
+      .set(authHeaders(owner))
+      .send({ supplierId, lines: [{ productId, qtyBase: 10, unitCode: 'pack', sourceShortageIds: [second.body.id] }] })
+    expect((await request(h.app).post(`/api/purchase-orders/${po2.body.id}/place`).set(authHeaders(owner))).status).toBe(200)
+    expect((await request(h.app).post(`/api/purchase-orders/${po2.body.id}/cancel`).set(authHeaders(owner)).send({ reason: 'Supplier out of stock' })).status).toBe(200)
+    const reopenedAfterCancel = await request(h.app).patch(`/api/shortages/${second.body.id}`).set(authHeaders(owner)).send({ qtyBase: 7 })
+    expect(reopenedAfterCancel.status).toBe(200)
+    expect(reopenedAfterCancel.body).toMatchObject({ status: 'open', qtyBase: 7 })
+  })
 })

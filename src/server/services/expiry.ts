@@ -386,6 +386,10 @@ export interface ReturnReconciliation {
   writtenOffPaise: number
   settledValuePaise: number
   outstandingClaimPaise: number
+  /** Units of this return already physically disposed (returned -> disposed). */
+  disposedQty: number
+  /** Units of this return still eligible for disposition (qtyTotal - disposedQty). */
+  disposableQty: number
 }
 
 export interface SupplierReturnEventView {
@@ -462,6 +466,7 @@ export function reconcileSupplierReturn(row: Pick<SupplierReturnRow, 'qty_base' 
   let credited = 0
   let replacementQty = 0
   let writtenOff = 0
+  let disposedQty = 0
   for (const event of events) {
     switch (event.type) {
       case 'acknowledged':
@@ -482,6 +487,9 @@ export function reconcileSupplierReturn(row: Pick<SupplierReturnRow, 'qty_base' 
         break
       case 'write_off':
         writtenOff += Number(event.amount_paise)
+        break
+      case 'disposition':
+        disposedQty += Number(event.qty_base)
         break
       default:
         break
@@ -513,6 +521,8 @@ export function reconcileSupplierReturn(row: Pick<SupplierReturnRow, 'qty_base' 
     writtenOffPaise: writtenOff,
     settledValuePaise: settledValue,
     outstandingClaimPaise: Math.max(0, expected - settledValue),
+    disposedQty,
+    disposableQty: Math.max(0, qtyTotal - disposedQty),
   }
 }
 
