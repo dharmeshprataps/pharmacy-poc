@@ -10,7 +10,7 @@
   "scripts": {
     "dev:api": "tsx watch src/server/index.ts",
     "dev:web": "vite",
-    "build:web": "vite build",
+    "build:web": "node scripts/build-web.mjs",
     "build:server": "node scripts/build-server.mjs",
     "build": "npm run build:web && npm run build:server",
     "start": "node dist/server.mjs",
