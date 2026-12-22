@@ -25,6 +25,7 @@ import { assertPermission, businessDate, nowIso } from '../context'
 import { badRequest, conflict, notFound } from '../../shared/errors'
 import { writeAudit } from '../audit'
 import { getProduct, listEligibleLots, moveStockState } from './inventory-core'
+import { expireStaleReservations } from './inventory'
 import { assertAnyPermission, createShortage } from './reorder'
 
 const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/
@@ -683,6 +684,10 @@ export interface CustomerRequestView {
   shortageStatus: string | null
   reservationId: string | null
   readyQtyBase: number
+  /** Units of the request already covered by posted request-linked sales (or the linked completion sale). */
+  fulfilledQtyBase: number
+  /** Requested units not yet covered by a posted sale (qtyBase - fulfilledQtyBase). */
+  remainingQtyBase: number
   reservations: CustomerRequestReservationView[]
   completedSaleId: string | null
   sale: { id: string; invoiceNo: string; businessDate: string; totalPaise: number; status: string } | null
@@ -727,6 +732,17 @@ function buildCustomerRequestView(ctx: ServiceContext, row: CustomerRequestRow):
     .all(storeId, row.id) as Array<{ id: string; lot_id: string; qty_base: number; status: string; created_at: string; batch_no: string; expiry_date: string }>
   const active = reservationRows.filter((r) => r.status === 'active')
   const readyQtyBase = active.reduce((sum, r) => sum + Number(r.qty_base), 0)
+  // Fulfilment is derived from posted sales explicitly linked to this request (`sales.customer_request_id`),
+  // plus the legacy `completed_sale_id` link when a request was completed through the manual endpoint.
+  const fulfilledRow = db
+    .prepare(
+      `SELECT COALESCE(SUM(sl.qty_base), 0) AS qty
+       FROM sale_lines sl JOIN sales s ON s.id = sl.sale_id
+       WHERE s.store_id = ? AND s.status = 'posted' AND sl.product_id = ? AND (s.customer_request_id = ? OR s.id = ?)`,
+    )
+    .get(storeId, row.product_id, row.id, row.completed_sale_id ?? '') as { qty: number }
+  const fulfilledQtyBase = Math.min(Number(row.qty_base), Number(fulfilledRow.qty ?? 0))
+  const remainingQtyBase = Math.max(0, Number(row.qty_base) - fulfilledQtyBase)
   const shortage = row.shortage_id
     ? (db.prepare('SELECT id, status, qty_base FROM shortages WHERE id = ? AND store_id = ?').get(row.shortage_id, storeId) as { id: string; status: string; qty_base: number } | undefined)
     : undefined
@@ -751,6 +767,8 @@ function buildCustomerRequestView(ctx: ServiceContext, row: CustomerRequestRow):
     shortageStatus: shortage?.status ?? null,
     reservationId: row.reservation_id,
     readyQtyBase,
+    fulfilledQtyBase,
+    remainingQtyBase,
     reservations: reservationRows.map((r) => ({
       id: r.id,
       lotId: r.lot_id,
@@ -772,6 +790,8 @@ function buildCustomerRequestView(ctx: ServiceContext, row: CustomerRequestRow):
 
 export function getCustomerRequest(ctx: ServiceContext, id: string): CustomerRequestView {
   assertAnyPermission(ctx, ['customer.read', 'customer.manage', 'shortage.manage', 'reorder.manage'])
+  // Sweep-on-read: elapsed holds are expired (and the request state downgraded) before the view is built.
+  expireStaleReservations(ctx)
   return buildCustomerRequestView(ctx, getRequestRow(ctx.db, ctx.actor.storeId, id))
 }
 
@@ -786,6 +806,7 @@ export interface CustomerRequestFilters {
 
 export function listCustomerRequests(ctx: ServiceContext, filters: CustomerRequestFilters = {}): { items: CustomerRequestView[]; total: number } {
   assertAnyPermission(ctx, ['customer.read', 'customer.manage', 'shortage.manage', 'reorder.manage'])
+  expireStaleReservations(ctx)
   const db = ctx.db
   const storeId = ctx.actor.storeId
   const where: string[] = ['cr.store_id = ?']
@@ -914,7 +935,13 @@ function releaseRequestReservations(ctx: ServiceContext, request: CustomerReques
  * Replace this request's active reservations with a fresh FEFO reservation of `qty`.
  * Reserves saleable -> reserved and writes one reservation row per lot. `qty` must be 0..request qty.
  */
-function setRequestReservation(ctx: ServiceContext, request: CustomerRequestRow, qty: number, now: Date): { reservationIds: string[]; reservedQty: number } {
+function setRequestReservation(
+  ctx: ServiceContext,
+  request: CustomerRequestRow,
+  qty: number,
+  now: Date,
+  expiresAt: string | null = null,
+): { reservationIds: string[]; reservedQty: number } {
   const db = ctx.db
   const storeId = ctx.actor.storeId
   const bd = businessDate(ctx)
@@ -958,8 +985,8 @@ function setRequestReservation(ctx: ServiceContext, request: CustomerRequestRow,
     })
     db.prepare(
       `INSERT INTO reservations(id, store_id, lot_id, product_id, qty_base, status, source_type, source_id, expires_at, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, 'active', 'customer_request', ?, NULL, ?, ?)`,
-    ).run(reservationId, storeId, lot.id, request.product_id, take, request.id, ctx.actor.userId, now.toISOString())
+       VALUES (?, ?, ?, ?, ?, 'active', 'customer_request', ?, ?, ?, ?)`,
+    ).run(reservationId, storeId, lot.id, request.product_id, take, request.id, expiresAt, ctx.actor.userId, now.toISOString())
     reservationIds.push(reservationId)
     remaining -= take
   }
@@ -968,59 +995,227 @@ function setRequestReservation(ctx: ServiceContext, request: CustomerRequestRow,
 }
 
 /**
- * Close reservation rows on completion. Reserve quantities are expected to be consumed by the
- * posted sale (the invoice is the only stock-out). If the sale contains fewer units than were
- * reserved, the excess reservation is released back to saleable.
+ * Close reservation rows when a request is completed through the manual endpoint.
+ *
+ * With consume-on-sale, a request-linked invoice has already consumed its reserved units inside
+ * the sale transaction (reservations are marked consumed with consumed_sale_id and the ledger
+ * outflow came from the reserved state). In that case any still-active hold belongs to the
+ * unfulfilled remainder and is released back to saleable rather than consumed a second time.
+ * For legacy/fixture sales that moved units out of the reserved state without reservation
+ * bookkeeping (no consumed rows for this sale), the original rule applies: consume up to the
+ * sold quantity and release the excess. A sale billed entirely from saleable stock never touched
+ * the holds, so all active holds are released.
  */
-function consumeRequestReservations(ctx: ServiceContext, request: CustomerRequestRow, soldQtyBase: number, now: Date): void {
+function consumeRequestReservations(
+  ctx: ServiceContext,
+  request: CustomerRequestRow,
+  saleId: string,
+  soldQtyBase: number,
+  now: Date,
+): { releasedQtyBase: number; consumedQtyBase: number; mode: 'sale_consumed' | 'legacy_reserved' | 'release_all' } {
   const db = ctx.db
   const storeId = ctx.actor.storeId
   const bd = businessDate(ctx)
+  const nowStr = now.toISOString()
   const reservations = activeReservationsForRequest(db, storeId, request.id)
-  const reserved = reservations.reduce((sum, r) => sum + Number(r.qty_base), 0)
-  let excess = Math.max(0, reserved - soldQtyBase)
-  for (const reservation of [...reservations].reverse()) {
-    if (excess <= 0) {
-      db.prepare("UPDATE reservations SET status = 'consumed', consumed_at = ? WHERE id = ? AND status = 'active'").run(now.toISOString(), reservation.id)
-      continue
+  const releaseAll = (): number => {
+    let released = 0
+    for (const reservation of reservations) {
+      moveStockState(db, {
+        storeId,
+        lotId: reservation.lot_id,
+        productId: reservation.product_id,
+        type: 'reservation_release',
+        from: 'reserved',
+        to: 'saleable',
+        qtyBase: Number(reservation.qty_base),
+        sourceType: 'customer_request',
+        sourceId: request.id,
+        reason: `Reservation released on completion of customer request ${request.id}`,
+        actorUserId: ctx.actor.userId,
+        businessDate: bd,
+        now,
+      })
+      db.prepare("UPDATE reservations SET status = 'released', released_at = ? WHERE id = ? AND status = 'active'").run(nowStr, reservation.id)
+      released += Number(reservation.qty_base)
     }
-    const resQty = Number(reservation.qty_base)
-    const releaseQty = Math.min(resQty, excess)
-    moveStockState(db, {
-      storeId,
-      lotId: reservation.lot_id,
-      productId: reservation.product_id,
-      type: 'reservation_release',
-      from: 'reserved',
-      to: 'saleable',
-      qtyBase: releaseQty,
-      sourceType: 'customer_request',
-      sourceId: request.id,
-      reason: `Excess reservation released on completion of customer request ${request.id}`,
-      actorUserId: ctx.actor.userId,
-      businessDate: bd,
-      now,
-    })
-    excess -= releaseQty
-    if (releaseQty === resQty) {
-      db.prepare("UPDATE reservations SET status = 'released', released_at = ? WHERE id = ? AND status = 'active'").run(now.toISOString(), reservation.id)
-    } else {
-      // Partial release: shrink the active row and record the released part as its own closed row.
-      const remainingQty = resQty - releaseQty
-      db.prepare('UPDATE reservations SET qty_base = ? WHERE id = ?').run(remainingQty, reservation.id)
-      db.prepare(
-        `INSERT INTO reservations(id, store_id, lot_id, product_id, qty_base, status, source_type, source_id, expires_at, created_by, created_at, released_at)
-         VALUES (?, ?, ?, ?, ?, 'released', 'customer_request', ?, NULL, ?, ?, ?)`,
-      ).run(newId(), storeId, reservation.lot_id, reservation.product_id, releaseQty, request.id, ctx.actor.userId, now.toISOString(), now.toISOString())
-      db.prepare("UPDATE reservations SET status = 'consumed', consumed_at = ? WHERE id = ? AND status = 'active'").run(now.toISOString(), reservation.id)
+    return released
+  }
+
+  const alreadyConsumed = Number(
+    (
+      db
+        .prepare("SELECT COALESCE(SUM(qty_base), 0) AS q FROM reservations WHERE store_id = ? AND source_type = 'customer_request' AND source_id = ? AND status = 'consumed' AND consumed_sale_id = ?")
+        .get(storeId, request.id, saleId) as { q: number }
+    ).q,
+  )
+  if (alreadyConsumed > 0) {
+    const releasedQtyBase = releaseAll()
+    return { releasedQtyBase, consumedQtyBase: alreadyConsumed, mode: 'sale_consumed' }
+  }
+
+  const reservedMoved = Number(
+    (
+      db
+        .prepare("SELECT COALESCE(SUM(-qty_delta), 0) AS q FROM stock_movements WHERE store_id = ? AND source_type = 'sale' AND source_id = ? AND state = 'reserved'")
+        .get(storeId, saleId) as { q: number }
+    ).q,
+  )
+  if (reservedMoved > 0) {
+    const reserved = reservations.reduce((sum, r) => sum + Number(r.qty_base), 0)
+    let excess = Math.max(0, reserved - soldQtyBase)
+    let releasedQtyBase = 0
+    for (const reservation of [...reservations].reverse()) {
+      if (excess <= 0) {
+        db.prepare("UPDATE reservations SET status = 'consumed', consumed_at = ? WHERE id = ? AND status = 'active'").run(nowStr, reservation.id)
+        continue
+      }
+      const resQty = Number(reservation.qty_base)
+      const releaseQty = Math.min(resQty, excess)
+      moveStockState(db, {
+        storeId,
+        lotId: reservation.lot_id,
+        productId: reservation.product_id,
+        type: 'reservation_release',
+        from: 'reserved',
+        to: 'saleable',
+        qtyBase: releaseQty,
+        sourceType: 'customer_request',
+        sourceId: request.id,
+        reason: `Excess reservation released on completion of customer request ${request.id}`,
+        actorUserId: ctx.actor.userId,
+        businessDate: bd,
+        now,
+      })
+      excess -= releaseQty
+      releasedQtyBase += releaseQty
+      if (releaseQty === resQty) {
+        db.prepare("UPDATE reservations SET status = 'released', released_at = ? WHERE id = ? AND status = 'active'").run(nowStr, reservation.id)
+      } else {
+        // Partial release: shrink the active row and record the released part as its own closed row.
+        const remainingQty = resQty - releaseQty
+        db.prepare('UPDATE reservations SET qty_base = ? WHERE id = ?').run(remainingQty, reservation.id)
+        db.prepare(
+          `INSERT INTO reservations(id, store_id, lot_id, product_id, qty_base, status, source_type, source_id, expires_at, created_by, created_at, released_at)
+           VALUES (?, ?, ?, ?, ?, 'released', 'customer_request', ?, NULL, ?, ?, ?)`,
+        ).run(newId(), storeId, reservation.lot_id, reservation.product_id, releaseQty, request.id, ctx.actor.userId, nowStr, nowStr)
+        db.prepare("UPDATE reservations SET status = 'consumed', consumed_at = ? WHERE id = ? AND status = 'active'").run(nowStr, reservation.id)
+      }
+    }
+    return { releasedQtyBase, consumedQtyBase: Math.max(0, reserved - releasedQtyBase), mode: 'legacy_reserved' }
+  }
+
+  // The sale did not take reserved stock: release the holds instead of pretending they were consumed.
+  const releasedQtyBase = releaseAll()
+  return { releasedQtyBase, consumedQtyBase: 0, mode: 'release_all' }
+}
+
+/**
+ * Reconcile a linked customer request after a sale posts (consume-on-sale, CRM-02).
+ *
+ * Runs inside the sale transaction. Fulfilment is the sum of product base qty on posted sales
+ * linked to the request (`sales.customer_request_id`), so partial sales accumulate and a retry
+ * cannot double count. States: completed when fulfilled >= requested qty (completed_sale_id is
+ * the sale that reached it); otherwise ready/partially_ready when active holds remain, or waiting
+ * when nothing is held. A completed request fulfils its linked shortage. Emits
+ * `customer_request.completed` or `customer_request.reservation_consumed` audit rows.
+ */
+export function reconcileCustomerRequestAfterSale(
+  ctx: ServiceContext,
+  input: { requestId: string; saleId: string; now?: Date },
+): {
+  requestId: string
+  fromStatus: CustomerRequestStatus
+  toStatus: CustomerRequestStatus
+  fulfilledQtyBase: number
+  remainingQtyBase: number
+  readyQtyBase: number
+  completed: boolean
+  shortageFulfilled: boolean
+} {
+  const db = ctx.db
+  const storeId = ctx.actor.storeId
+  const now = input.now ?? ctx.now()
+  const nowStr = now.toISOString()
+  const request = getRequestRow(db, storeId, input.requestId)
+  if (request.status === 'cancelled') throw conflict('REQUEST_CANCELLED', 'Cancelled customer requests cannot be linked to a sale', { requestId: request.id })
+  if (request.status === 'completed') {
+    if (request.completed_sale_id === input.saleId) {
+      return { requestId: request.id, fromStatus: request.status, toStatus: request.status, fulfilledQtyBase: Number(request.qty_base), remainingQtyBase: 0, readyQtyBase: 0, completed: true, shortageFulfilled: false }
+    }
+    throw conflict('REQUEST_ALREADY_COMPLETED', 'This customer request is already completed', { requestId: request.id, completedSaleId: request.completed_sale_id })
+  }
+  const qtyBase = Number(request.qty_base)
+  const soldRow = db
+    .prepare(
+      `SELECT COALESCE(SUM(sl.qty_base), 0) AS qty FROM sale_lines sl JOIN sales s ON s.id = sl.sale_id
+       WHERE s.store_id = ? AND s.status = 'posted' AND s.customer_request_id = ? AND sl.product_id = ?`,
+    )
+    .get(storeId, request.id, request.product_id) as { qty: number }
+  const soldQtyBase = Number(soldRow.qty ?? 0)
+  const fulfilledQtyBase = Math.min(qtyBase, soldQtyBase)
+  const remainingQtyBase = Math.max(0, qtyBase - fulfilledQtyBase)
+  const active = activeReservationsForRequest(db, storeId, request.id)
+  const readyQtyBase = active.reduce((sum, r) => sum + Number(r.qty_base), 0)
+  const nextStatus: CustomerRequestStatus =
+    soldQtyBase >= qtyBase ? 'completed' : readyQtyBase >= qtyBase ? 'ready' : readyQtyBase > 0 ? 'partially_ready' : 'waiting'
+  const completedSaleId = nextStatus === 'completed' ? input.saleId : request.completed_sale_id
+  const nextReservationId = active[0]?.id ?? null
+  db.prepare('UPDATE customer_requests SET status = ?, reservation_id = ?, completed_sale_id = ?, updated_at = ? WHERE id = ? AND store_id = ?').run(
+    nextStatus,
+    nextReservationId,
+    completedSaleId,
+    nowStr,
+    request.id,
+    storeId,
+  )
+  let shortageFulfilled = false
+  if (nextStatus === 'completed' && request.shortage_id) {
+    const shortage = db.prepare('SELECT id, status FROM shortages WHERE id = ? AND store_id = ?').get(request.shortage_id, storeId) as { id: string; status: string } | undefined
+    if (shortage && ['open', 'ordered'].includes(shortage.status)) {
+      db.prepare("UPDATE shortages SET status = 'fulfilled', updated_at = ? WHERE id = ? AND store_id = ?").run(nowStr, shortage.id, storeId)
+      writeAudit(db, {
+        storeId,
+        actorUserId: ctx.actor.userId,
+        action: 'shortage.fulfilled',
+        entityType: 'shortage',
+        entityId: shortage.id,
+        before: { status: shortage.status },
+        after: { status: 'fulfilled', customerRequestId: request.id, saleId: input.saleId },
+        now,
+      })
+      shortageFulfilled = true
     }
   }
+  writeAudit(db, {
+    storeId,
+    actorUserId: ctx.actor.userId,
+    action: nextStatus === 'completed' ? 'customer_request.completed' : 'customer_request.reservation_consumed',
+    entityType: 'customer_request',
+    entityId: request.id,
+    before: { status: request.status, reservationId: request.reservation_id, completedSaleId: request.completed_sale_id },
+    after: {
+      status: nextStatus,
+      reservationId: nextReservationId,
+      completedSaleId,
+      saleId: input.saleId,
+      soldQtyBase,
+      fulfilledQtyBase,
+      remainingQtyBase,
+      readyQtyBase,
+      linkedBy: 'sale',
+    },
+    now,
+  })
+  return { requestId: request.id, fromStatus: request.status, toStatus: nextStatus, fulfilledQtyBase, remainingQtyBase, readyQtyBase, completed: nextStatus === 'completed', shortageFulfilled }
 }
 
 export function completeCustomerRequest(ctx: ServiceContext, id: string, input: { saleId: string }): CustomerRequestView & { duplicate?: boolean } {
   assertAnyPermission(ctx, ['customer.manage', 'shortage.manage', 'sale.create'])
   const db = ctx.db
   const storeId = ctx.actor.storeId
+  // Expire elapsed holds first so completion reconciles the current reservation rows.
+  expireStaleReservations(ctx)
   if (!input.saleId || typeof input.saleId !== 'string') throw badRequest('SALE_REQUIRED', 'A posted saleId is required to complete a customer request')
   const row = getRequestRow(db, storeId, id)
   if (row.status === 'cancelled') throw conflict('REQUEST_CANCELLED', 'Cancelled customer requests cannot be completed', { status: row.status })
@@ -1044,7 +1239,7 @@ export function completeCustomerRequest(ctx: ServiceContext, id: string, input: 
 
   const nowDate = ctx.now()
   const now = nowDate.toISOString()
-  consumeRequestReservations(ctx, row, soldQty, nowDate)
+  const reservationClose = consumeRequestReservations(ctx, row, sale.id, soldQty, nowDate)
   db.prepare("UPDATE customer_requests SET status = 'completed', completed_sale_id = ?, updated_at = ? WHERE id = ? AND store_id = ?").run(sale.id, now, id, storeId)
   if (row.shortage_id) {
     const shortage = db.prepare('SELECT id, status FROM shortages WHERE id = ? AND store_id = ?').get(row.shortage_id, storeId) as { id: string; status: string } | undefined
@@ -1069,7 +1264,15 @@ export function completeCustomerRequest(ctx: ServiceContext, id: string, input: 
     entityType: 'customer_request',
     entityId: id,
     before: { status: row.status },
-    after: { status: 'completed', completedSaleId: sale.id, invoiceNo: sale.invoice_no, soldQtyBase: soldQty },
+    after: {
+      status: 'completed',
+      completedSaleId: sale.id,
+      invoiceNo: sale.invoice_no,
+      soldQtyBase: soldQty,
+      reservationMode: reservationClose.mode,
+      consumedQtyBase: reservationClose.consumedQtyBase,
+      releasedQtyBase: reservationClose.releasedQtyBase,
+    },
     now: nowDate,
   })
   return buildCustomerRequestView(ctx, getRequestRow(db, storeId, id))
@@ -1079,6 +1282,7 @@ export function cancelCustomerRequest(ctx: ServiceContext, id: string, input: { 
   assertAnyPermission(ctx, ['customer.manage', 'shortage.manage'])
   const db = ctx.db
   const storeId = ctx.actor.storeId
+  expireStaleReservations(ctx)
   const row = getRequestRow(db, storeId, id)
   if (row.status === 'cancelled') return { ...buildCustomerRequestView(ctx, row), duplicate: true }
   if (row.status === 'completed') throw conflict('REQUEST_COMPLETED', 'Completed customer requests cannot be cancelled', { completedSaleId: row.completed_sale_id })
@@ -1120,6 +1324,8 @@ export function cancelCustomerRequest(ctx: ServiceContext, id: string, input: { 
 export interface UpdateCustomerRequestInput {
   status?: CustomerRequestStatus
   readyQtyBase?: number
+  /** Optional hold expiry for the reserved units (ISO timestamp; omitted/null = no expiry). */
+  expiresAt?: string | null
   notes?: string | null
   customerName?: string | null
   customerPhone?: string | null
@@ -1131,6 +1337,8 @@ export function updateCustomerRequest(ctx: ServiceContext, id: string, input: Up
   assertAnyPermission(ctx, ['customer.manage', 'shortage.manage'])
   const db = ctx.db
   const storeId = ctx.actor.storeId
+  // Expire elapsed holds before recomputing readiness/reservations from current active rows.
+  expireStaleReservations(ctx)
   const row = getRequestRow(db, storeId, id)
   if (row.status === 'completed' || row.status === 'cancelled') {
     throw conflict('REQUEST_CLOSED', `A ${row.status} customer request cannot be edited`, { status: row.status })
@@ -1149,7 +1357,18 @@ export function updateCustomerRequest(ctx: ServiceContext, id: string, input: Up
   const requestedQty = Number(row.qty_base)
   const oldReserved = activeReservationsForRequest(db, storeId, id).reduce((sum, r) => sum + Number(r.qty_base), 0)
   const explicitReady = input.readyQtyBase !== undefined
-  const wantsReady = input.status === 'partially_ready' || input.status === 'ready' || explicitReady
+  // Setting/clearing an expiry on an existing hold re-reserves it with the new deadline.
+  const expiringHolds = input.expiresAt !== undefined && oldReserved > 0
+  let expiresAtIso: string | null = null
+  if (input.expiresAt !== undefined && input.expiresAt !== null && input.expiresAt !== '') {
+    const parsed = new Date(String(input.expiresAt))
+    if (Number.isNaN(parsed.getTime())) throw badRequest('VALIDATION_ERROR', 'expiresAt must be an ISO date/time')
+    expiresAtIso = parsed.toISOString()
+    if (expiresAtIso <= nowDate.toISOString()) {
+      throw badRequest('INVALID_EXPIRY', 'expiresAt must be in the future so the hold is not immediately stale', { expiresAt: expiresAtIso, now: nowDate.toISOString() })
+    }
+  }
+  const wantsReady = input.status === 'partially_ready' || input.status === 'ready' || explicitReady || expiringHolds
   const wantsWaiting = input.status === 'waiting'
   let nextStatus: CustomerRequestStatus = input.status ?? row.status
   let released = 0
@@ -1180,7 +1399,7 @@ export function updateCustomerRequest(ctx: ServiceContext, id: string, input: Up
       reservedQty = 0
       nextStatus = 'waiting'
     } else {
-      const result = setRequestReservation(ctx, row, desired, nowDate)
+      const result = setRequestReservation(ctx, row, desired, nowDate, expiresAtIso)
       reservedQty = result.reservedQty
       if (input.status === 'ready' && desired < requestedQty) {
         throw conflict('READY_QTY_MISMATCH', 'A fully ready request must reserve the full requested quantity', { readyQtyBase: desired, qtyBase: requestedQty })

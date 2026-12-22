@@ -1115,9 +1115,22 @@ CREATE TRIGGER print_events_no_delete BEFORE DELETE ON print_events
 BEGIN SELECT RAISE(ABORT, 'print_events is append-only'); END;
 `
 
+const v5 = `
+-- v5: CRM-02 reservation lifecycle (expiry sweep + consume-on-sale).
+-- sales.customer_request_id links a posted invoice to the customer request whose
+-- reserved stock it consumed (NULL when the sale is not request-linked).
+-- reservations.consumed_sale_id names the sale that consumed a reservation; an
+-- expired reservation keeps released_at as its disposition timestamp.
+ALTER TABLE sales ADD COLUMN customer_request_id TEXT;
+ALTER TABLE reservations ADD COLUMN consumed_sale_id TEXT;
+CREATE INDEX idx_reservations_expiry ON reservations(store_id, status, expires_at);
+CREATE INDEX idx_sales_customer_request ON sales(store_id, customer_request_id);
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'initial_schema', sql: v1 },
   { version: 2, name: 'ledger_non_negative_and_single_open_shift', sql: v2 },
   { version: 3, name: 'closed_shift_and_open_shift_guards', sql: v3 },
   { version: 4, name: 'print_events_append_only', sql: v4 },
+  { version: 5, name: 'reservation_lifecycle_links', sql: v5 },
 ]

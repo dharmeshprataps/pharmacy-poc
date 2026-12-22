@@ -71,19 +71,50 @@ Amounts below are in paise unless prefixed with ₹.
   both because expected cash is `opening_cash_paise + non-opening movements`; the seeded float is still
   counted exactly once.
 
+## CRM-02 follow-up: reservation expiry sweep and consume-on-sale
+
+**Suite:** `tests/integration/reservation-lifecycle.test.ts` (12 tests). Synthetic seeded demo store plus
+the sales test-product fixtures; every write goes through the real HTTP routes and services. Run:
+
+```bash
+npm run typecheck
+npx vitest run tests/integration/reservation-lifecycle.test.ts
+npx vitest run            # full suite
+```
+
+What it verifies (migration v5 adds `sales.customer_request_id` and `reservations.consumed_sale_id`):
+
+| Flow | Seams exercised |
+| --- | --- |
+| Expiry sweep | Holds with `expires_at` elapse against the injected clock; a plain `/api/reservations` read and `POST /api/reservations/expire` mark them `expired`, move `reserved → saleable` (one `reservation_expire` group), set `released_at`, leave `consumed_*` NULL, write one `inventory.reservation.expired` audit row and never release twice. A second sweep is a no-op. Cashier (`sale.create`) may run the explicit sweep; accountant gets 403. Creating a hold with a past `expiresAt` is `400 INVALID_EXPIRY`. |
+| Customer-request readiness on expiry/release | Request-ready holds carry an optional `expiresAt` (PATCH `expiresAt` re-reserves with the new deadline). A two-lot FEFO hold expiring partially downgrades `ready → partially_ready` (remaining hold kept, `reservation_id` moved) and the last expiry moves `partially_ready → waiting` with `reservationId: null`. Manual `POST /api/reservations/:id/release` on a customer-request hold also reconciles readiness. Both emit `customer_request.reservation_expired|released` audit rows; repeated reads are idempotent. |
+| Full consume-on-sale | Request ready for 5; `POST /api/sales` with `customerRequestId` consumes all 5 **out of the reserved state** (no saleable movement), marks the reservation `consumed` with `consumed_sale_id`, sets `sales.customer_request_id`, completes the request (`completed_sale_id`, `fulfilledQtyBase: 5`, `remainingQtyBase: 0`), fulfils the linked shortage and audits each step. Same-idempotency-key retry returns the original sale with no extra movement/audit; a new key for the completed request is `409 REQUEST_ALREADY_COMPLETED`; `POST /customer-requests/:id/complete` on the same sale is an idempotent duplicate. Quote preview exposes the linked request/reserved slice without consuming. |
+| Partial consume-on-sale | Selling 3 of 5 held units shrinks the active row to 2 and writes a separate consumed row of 3 linked to the sale; request is `partially_ready` with `fulfilledQtyBase: 3, remainingQtyBase: 2` and no completion audit. The next sale of 2 consumes the remainder and completes the request. The two-lot FEFO case consumes lot A in full (3) and 1 of lot B's 2, keeping lot B's 1-unit remainder active and reconciling 3 + 10 − 5 = 8 on hand. |
+| Expired / recalled holds are never consumed | With the clock moved past both a request hold and a generic customer hold, the sale commit's own sweep expires them first; the 5-unit sale then bills from the restored **saleable** state, the reservations stay `expired` with `consumed_sale_id`/`consumed_at` NULL, there is no `inventory.reservation.consumed` audit, and the request (downgraded to `waiting` by the sweep) is completed by the sale. |
+| Generic customer holds | `source_type='customer', source_id=customerId` holds are auto-consumed on a sale for that customer, partially (remainder active) then fully; another customer's sale bills saleable and leaves the hold untouched; retry never double-consumes; no customer-request events are produced. |
+| Manual holds | `source_type='manual'` holds are never auto-consumed; `reservationIds:[id]` consumes exactly the named hold (partial then remainder), and rejects wrong product (`RESERVATION_PRODUCT_MISMATCH`), unknown (`RESERVATION_NOT_FOUND`) and inactive (`RESERVATION_NOT_ACTIVE`) ids. Naming customer-request holds without `customerRequestId` auto-binds that request. |
+| Request auto-link | Two ready requests for the same customer+product are ambiguous: a customerId-only sale does not consume either. Naming one completes only it. Another customer with exactly one ready request is auto-linked by customerId alone. |
+| Validation / rollback / race | Unknown request (404), wrong product/customer or anonymous sale (409), cancelled request (409), insufficient stock (`INSUFFICIENT_STOCK` with no movement/hold change). An injected `sale.posted` audit trigger failure rolls back the sale, reserved-state movements, consumed/active reservation rows, request state and audits together, then the same idempotency key succeeds on retry. Two concurrent sales for the same request yield exactly one 200 and one `REQUEST_ALREADY_COMPLETED` with one consumed reservation. |
+
 ## Gaps / follow-ups (not fixed here)
 
-- **Reservation lifecycle:** `expires_at` is stored on reservations but no service or sweeper transitions
-  an expired active reservation; only `completeCustomerRequest` marks reservations `consumed`. A
-  reservation created through `POST /api/reservations` (non-`customer_request` source) has no automatic
-  consume-on-sale path and must be released manually. Reserved stock does block POS saleability (covered
-  above and in the inventory suite), so stale holds can keep stock unsellable until released. This is
-  pre-existing and outside this test-only change; it should be handled with the CRM-02/reservation
-  follow-up.
+- **Reservation lifecycle (CRM-02 follow-up, task-73):** the pre-existing gaps — `expires_at` never swept,
+  generic `POST /api/reservations` holds having no consume-on-sale path, and stale holds blocking saleability
+  until manual release — are addressed by `tests/integration/reservation-lifecycle.test.ts` and the
+  `inventory.ts` / `sales.ts` / `customers.ts` changes described above. Residual limits: the expiry sweep is
+  lazy (on reads/sale commit) plus the explicit `POST /api/reservations/expire` endpoint; no background
+  interval timer is started by the server, so an external scheduler still needs to call the endpoint if
+  holds must expire without any read. There is deliberately no standalone "consume" endpoint — consumption
+  only happens inside sale posting. Voiding or returning against a request-linked sale does not reopen or
+  reduce the request's `fulfilledQtyBase`/status (the sale link stays posted/voided; a voided sale is
+  excluded from fulfilment but the request is not automatically downgraded). A customer sale without
+  `customerRequestId` only auto-links when there is exactly one open ready request for that customer+product;
+  with several, the caller must pass `customerRequestId`. The POS UI does not yet send `customerRequestId`
+  explicitly (the single-request auto-link covers the common counter path).
 - **Not covered by this suite:** prescriptions/Rx gates and H1 register (own suite), OCR import → purchase
   post, supplier returns/claims settlement, sale voids, sale drafts, expenses, multi-day business-date
-  rollover/shift handover, concurrent writers, CSV exports, UI/Playwright journeys, and Windows/hardware
-  behaviour. `RESERVATION` ↔ sales consumption beyond the availability/release seam above is also not
-  covered.
+  rollover/shift handover, concurrent writers on separate DB connections, CSV exports, UI/Playwright
+  journeys, and Windows/hardware behaviour. Reservation ↔ sales consumption and expiry are covered by the
+  separate `reservation-lifecycle.test.ts` suite above, not by `cross-module-flow.test.ts`.
 - Evidence here is a local macOS run of TypeScript and Vitest against temp SQLite databases. It is not
   Windows, low-end hardware, printer/scanner or Android evidence.
