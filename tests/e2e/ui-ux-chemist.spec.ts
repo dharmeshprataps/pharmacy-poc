@@ -309,9 +309,23 @@ test.describe('Chemist UX follow-up — keyboard journeys', () => {
     await expect(detail).toContainText('+₹100.00')
     await expect(detail).toContainText('₹100.00')
 
+    // PR109 follow-up: the notice states where the summary really is (below the Recent shifts list, not
+    // directly below the banner), repeats the recorded reason inline, and offers a jump to the summary.
+    await expect(page.getByText('full summary is shown below')).toHaveCount(0)
+    await expect(page.getByText(/Its closed summary is open below the Recent shifts list/)).toBeVisible()
+    await expect(page.getByText(/Reason: “₹100 excess from a late cash sale”/)).toBeVisible()
+    const viewClosed = page.getByRole('button', { name: /View closed-shift summary/ })
+    await expect(viewClosed).toBeVisible()
+
     // After the close the opening-cash field is focused; opening the next shift is also keyboard-only.
     const opening = page.getByLabel(/Opening cash/)
     await expect(opening).toBeFocused()
+    // The explicit jump scrolls the closed summary into view and focuses its section.
+    await viewClosed.click()
+    await expect(detail.getByRole('heading', { name: /Shift opened/ })).toBeInViewport()
+    await expect(detail).toBeFocused()
+    // …and the opening form is still reachable for the next shift by keyboard.
+    await opening.focus()
     await page.keyboard.type('1000')
     await page.keyboard.press('Enter')
     await expect(page.getByText('Shift opened', { exact: true })).toBeVisible()
@@ -453,6 +467,79 @@ test.describe('Chemist UX follow-up — purchase entry start by keyboard', () =>
     // The draft is not submitted by this partial keyboard journey: no accidental posting from stray keys.
     const list = await apiCall<{ total: number }>(page, '/purchases?q=UX-KEY-PUR-001')
     expect(list.total).toBe(0)
+  })
+})
+
+test.describe('Chemist UX polish regressions — PR109 follow-up (task-61)', () => {
+  test('catalogue at 1024 and 125% keeps Medicine + SKU on screen, does not auto-scroll the table, folds pack/classification into the sticky cell, and clearly styles the focused row', async ({ page }) => {
+    await signIn(page, 'owner', 'Owner#2026')
+    for (const [width, height] of [[1024, 768], [1093, 614]] as const) {
+      await page.setViewportSize({ width, height })
+      await page.goto('/catalogue')
+      const search = page.getByRole('searchbox', { name: 'Search medicines' })
+      await expect(search).toBeFocused()
+      await page.keyboard.type('Demo Para')
+      await page.keyboard.press('Enter')
+      const focusedButton = page.getByRole('button', { name: 'View Demo Para 500 record' })
+      await focusedButton.waitFor()
+      // Wait for the filtered result set (the unfiltered list also contains this View button).
+      await expect(page.getByText(/Showing 2 of 2 medicines/)).toBeVisible()
+      await expect(search).toBeFocused()
+      await page.keyboard.press('ArrowDown')
+      await expect(focusedButton).toBeFocused()
+
+      const state = await page.evaluate(() => {
+        const row = Array.from(document.querySelectorAll('tbody tr')).find((candidate) => candidate.textContent?.includes('Demo Para 500'))
+        const otherRow = Array.from(document.querySelectorAll('tbody tr')).find((candidate) => candidate !== row)
+        const wrap = row?.closest('.table-wrap') as HTMLElement | null
+        const name = row?.querySelector('td:first-child strong')
+        const sku = row?.querySelector('td:nth-child(2)')
+        const focusedCell = row?.querySelector('td')
+        const otherCell = otherRow?.querySelector('td')
+        return {
+          scrollLeft: wrap?.scrollLeft ?? -1,
+          scrollWidth: wrap?.scrollWidth ?? -1,
+          clientWidth: wrap?.clientWidth ?? -1,
+          nameLeft: name?.getBoundingClientRect().left ?? -1,
+          nameRight: name?.getBoundingClientRect().right ?? -1,
+          skuLeft: sku?.getBoundingClientRect().left ?? -1,
+          skuRight: sku?.getBoundingClientRect().right ?? -1,
+          focused: row?.matches(':focus-within') ?? false,
+          focusedBg: focusedCell ? getComputedStyle(focusedCell).backgroundColor : '',
+          otherBg: otherCell ? getComputedStyle(otherCell).backgroundColor : '',
+        }
+      })
+      // No horizontal auto-scroll when ArrowDown focuses the far-right View button.
+      expect(state.scrollLeft, `table scrollLeft at ${width}`).toBe(0)
+      expect(state.scrollWidth, `table scrollWidth at ${width}`).toBeLessThanOrEqual(state.clientWidth + 1)
+      // Medicine + SKU are squarely inside the viewport.
+      expect(state.nameLeft, `medicine name left at ${width}`).toBeGreaterThanOrEqual(0)
+      expect(state.nameRight, `medicine name right at ${width}`).toBeLessThanOrEqual(width)
+      expect(state.skuLeft, `SKU left at ${width}`).toBeGreaterThanOrEqual(0)
+      expect(state.skuRight, `SKU right at ${width}`).toBeLessThanOrEqual(width)
+      // The focused row is unmistakable: full-strength mint tint + accent rule, unlike the other row.
+      expect(state.focused).toBe(true)
+      expect(state.focusedBg).toBe('rgb(217, 240, 232)')
+      expect(state.focusedBg).not.toBe(state.otherBg)
+      // Pack + classification folded into the sticky medicine cell at narrow widths.
+      await expect(page.locator('tbody tr').filter({ hasText: 'Demo Para 500' }).first()).toContainText('Strip of 10 tablets · OTC')
+    }
+  })
+
+  test('the topbar keeps the full store name at 1024, the 125% equivalent (1093×614) and in between', async ({ page }) => {
+    await signIn(page, 'owner', 'Owner#2026')
+    for (const [width, height] of [[1024, 768], [1093, 614], [1100, 768], [1120, 768], [1121, 768], [1180, 768], [1366, 768]] as const) {
+      await page.setViewportSize({ width, height })
+      await page.goto('/')
+      await page.waitForSelector('.ov-card')
+      const store = await page.evaluate(() => {
+        const element = document.querySelector('.topbar-store-name')
+        return element ? { text: element.textContent, clientWidth: element.clientWidth, scrollWidth: element.scrollWidth } : null
+      })
+      expect(store?.text, `store name text at ${width}`).toBe('Demo Chemist & Wellness')
+      expect(store!.scrollWidth, `store name truncated at ${width}`).toBeLessThanOrEqual(store!.clientWidth + 1)
+      expect(await noHorizontalOverflow(page), `page overflow at ${width}`).toBe(true)
+    }
   })
 })
 
