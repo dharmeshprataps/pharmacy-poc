@@ -1,6 +1,6 @@
 # Owner-directed chemist UX acceptance update — post-UI-slice audit record
 
-**Recorded:** 22 Dec 2026, 19:35 UTC UTC · **main:** `7e75c50639d3263a7914a85296ea8d576ad6916a` · **task:** task-49.
+**Recorded:** 22 Dec 2026, 19:30 UTC · **main:** `7e75c50639d3263a7914a85296ea8d576ad6916a` · **task:** task-49.
 
 ## What changed (owner, 22 Dec 2026, 19:00Z)
 
@@ -21,10 +21,10 @@
 
 | PR | Slice | Merge / main | Screens at approval |
 | --- | --- | --- | --- |
-| #103 | UI phase 2a — catalogue, inventory, customers, reorder, expiry, suppliers | merged `244bc2d` 18:55:11Z | 30/30 at `fd7906` (capture 23e5141) |
-| #106 | UI phase 2c — receiving + scanner | merged `5f5f8f6` 19:10Z | 30/30 at `23d5023` (capture f3ddfb7) |
+| #103 | UI phase 2a — catalogue, inventory, customers, reorder, expiry, suppliers | merged `244bc2d` 18:55:11Z | 28/28 at `fd7906` (capture 23e5141) |
+| #106 | UI phase 2c — receiving + scanner | merged `5f5f8f6` 19:08:26Z | 30/30 at `23d5023` (capture f3ddfb7) |
 | #105 | UI phase 2d — daily close + reports | merged `801ebad` 19:19:37Z | 20/20 at `6b92275` (capture ac8d205) |
-| #104 | UI phase 2b — billing, invoices/returns, prescriptions | merged `7e75c50` | 22/22 at `2f54ab2` (capture fb77a768) |
+| #104 | UI phase 2b — billing, invoices/returns, prescriptions | merged `7e75c50` 19:30:21Z | 22/22 at `2f54ab2` (capture e730ea5f) |
 
 - **Project counts unchanged: 6 Done / 56 In Progress / 26 Todo**; Done = #14,
   #30, #32, #37, #40, #76 (all from the 22 Dec audit refresh). **No requirement
@@ -171,7 +171,7 @@ workspace; #80 benchmark and hardware validation follow.
 
 ## Records written in this pass
 
-- Project README refreshed (timestamp 19:35 UTC UTC): counts 6/56/26, UI 2a/2b/2c/2d
+- Project README refreshed (timestamp 22 Dec 2026, 19:30 UTC): counts 6/56/26, UI 2a/2b/2c/2d
   merged, partial-slice decision, owner UX criteria + remaining work.
 - Issue comments posted on the 17 updated requirements (#7, #13, #18, #19,
   #23, #24, #35, #43, #44, #45, #46, #48, #51, #60, #67, #72, #80):
