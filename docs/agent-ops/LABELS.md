@@ -42,7 +42,10 @@ Each is paired with a `dsh:*` comment marker bound to the exact PR head SHA.
 `review:approved`, `architecture:approved`, `screens:approved` and
 `merge:approved` on `synchronize`/`reopened`; the gate ignores markers from any
 other head regardless. Only the named role agent may apply them (single account,
-role enforced by marker `role` + protocol).
+role enforced by marker `role` + protocol). Under user-delegated merge
+authority the reviewer is the one role authorised to add `merge:approved` via
+`agent-gate.mjs approve-merge` after every pre-merge condition passes; the
+marker keeps its technical gate role `conductor`.
 
 | Label | Set by | Requires marker | Meaning / lifecycle |
 | --- | --- | --- | --- |
@@ -51,13 +54,14 @@ role enforced by marker `role` + protocol).
 | `architecture:approved` | Architect via `agent-review.mjs architect-signoff` | `dsh:architecture-signoff` (`decision: approved`, `role: architect`) | Architect signed off at the current head; `architecture:required` is removed on swap. `architect-changes` keeps `architecture:required` and clears this + `merge:approved`. |
 | `screens:required` | Coder adds it with the manifest (`gh pr edit`) | manifest at `docs/agent-ops/screens/pr-<N>/manifest.json` | UI PR: per-screen conductor approval is required. Kept until every screen is approved; also re-added on rejection. |
 | `screens:approved` | Conductor via `agent-screens.mjs approve` (automatic only when all screens approved) | one `dsh:screens` approval per manifest screen at the current head | Every screen approved; `screens:required` is cleared. Rejection removes it. |
-| `merge:approved` | Conductor via `agent-gate.mjs approve-merge` (only after pre-merge checks pass) | `dsh:merge-approval` (`decision: approved`, `role: conductor`) | Authorizes the auto-merge workflow to re-verify the full gate and merge at the exact head; removed if the gate declines or on a new commit. |
+| `merge:approved` | Reviewer under user-delegated merge authority via `agent-gate.mjs approve-merge` (only after pre-merge checks pass; marker technical role `conductor`) | `dsh:merge-approval` (`decision: approved`, `role: conductor`) | Authorizes the auto-merge workflow to re-verify the full gate and merge at the exact head; removed if the gate declines or on a new commit. |
 
 Notes:
 
 - `merge:approved` is the **trigger** for the auto-merge workflow; it is never
-  added by a coder, reviewer or architect, and never before the pre-merge gate
-  passes.
+  added by a coder or the architect, and never before the pre-merge gate
+  passes. The reviewer adds it under user-delegated merge authority (the
+  conductor only if the user/lead explicitly delegates merger duty).
 - `screens:required` and `architecture:required` are **requirement** labels and
   remain across commits until resolved (they are not cleared by `synchronize`);
   the approvals that satisfy them are head-bound and do become stale.
@@ -97,9 +101,9 @@ Applied to issues opened from `.github/ISSUE_TEMPLATE/incident-blocker.yml`
 
 | Actor | May add/remove |
 | --- | --- |
-| Conductor | `status:*`, `screens:required` (via rejection), `screens:approved`, `merge:approved`; `incident:blocker` on incident issues |
+| Conductor | `status:*`, `screens:required` (via rejection), `screens:approved`; `incident:blocker` on incident issues (`merge:approved` only if explicitly delegated merger duty) |
 | Coder | `type:*`, `screens:required` on its PR (never approval/merge labels) |
-| Reviewer | `review:approved` (via CLI), `architecture:required` (via CLI request), clears via CLI |
+| Reviewer | `review:approved` (via CLI), `architecture:required` (via CLI request), `merge:approved` via `agent-gate.mjs approve-merge` under user-delegated merge authority after all pre-merge conditions pass, clears via CLI |
 | Architect | `architecture:approved` / `architecture:required` (via CLI signoff/changes) |
 | Any human maintainer | Anything — but the gate will still require matching head-bound evidence to auto-merge |
 
