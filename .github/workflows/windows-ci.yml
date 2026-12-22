@@ -1,0 +1,114 @@
+name: Windows build and test
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - '**/*.csv'
+      - '.gitignore'
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - '**/*.csv'
+      - '.gitignore'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows x64 build and test
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Detect application and test projects
+        id: discover
+        run: |
+          $projects = @(git ls-files '*.csproj' '*.fsproj' '*.vbproj')
+          $solutions = @(git ls-files '*.sln' '*.slnx')
+          if ($projects.Count -eq 0) {
+            'has_code=false' >> $env:GITHUB_OUTPUT
+            '### Application tests pending' >> $env:GITHUB_STEP_SUMMARY
+            'The repository has no tracked .NET projects yet. Build and test steps were skipped. Add application and test projects to activate Windows CI.' >> $env:GITHUB_STEP_SUMMARY
+            Write-Host 'Requirements-only repository. No application tests were run.'
+            exit 0
+          }
+
+          'has_code=true' >> $env:GITHUB_OUTPUT
+          $targets = if ($solutions.Count -gt 0) { $solutions } else { $projects }
+          $targets | ConvertTo-Json -AsArray | Set-Content -Path (Join-Path $env:RUNNER_TEMP 'pharmacy-dotnet-targets.json')
+          Write-Host "Discovered $($projects.Count) projects and $($solutions.Count) solutions."
+          Write-Host "Build and test targets: $($targets -join ', ')"
+
+      - name: Install repository-pinned .NET SDK
+        if: steps.discover.outputs.has_code == 'true' && hashFiles('global.json') != ''
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Install fallback .NET LTS SDK
+        if: steps.discover.outputs.has_code == 'true' && hashFiles('global.json') == ''
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore, build and test
+        if: steps.discover.outputs.has_code == 'true'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $targets = @(Get-Content (Join-Path $env:RUNNER_TEMP 'pharmacy-dotnet-targets.json') -Raw | ConvertFrom-Json)
+          $resultsRoot = Join-Path $env:RUNNER_TEMP 'pharmacy-test-results'
+          New-Item -ItemType Directory -Force -Path $resultsRoot | Out-Null
+          dotnet --info
+          if ($LASTEXITCODE -ne 0) { throw 'dotnet SDK inspection failed.' }
+
+          $targetNumber = 0
+          foreach ($target in $targets) {
+            $targetNumber++
+            $results = Join-Path $resultsRoot "target-$targetNumber"
+            Write-Host "::group::Restore $target"
+            dotnet restore "$target"
+            if ($LASTEXITCODE -ne 0) { throw "Restore failed for $target" }
+            Write-Host '::endgroup::'
+            Write-Host "::group::Build $target"
+            dotnet build "$target" --configuration Release --no-restore
+            if ($LASTEXITCODE -ne 0) { throw "Build failed for $target" }
+            Write-Host '::endgroup::'
+            Write-Host "::group::Test $target"
+            dotnet test "$target" --configuration Release --no-build --no-restore --logger trx --results-directory "$results"
+            if ($LASTEXITCODE -ne 0) { throw "Tests failed for $target" }
+            Write-Host '::endgroup::'
+          }
+
+          $reports = @(Get-ChildItem -Path $resultsRoot -Recurse -Filter '*.trx')
+          '### Windows CI results' >> $env:GITHUB_STEP_SUMMARY
+          "Built $($targets.Count) target(s) in Release configuration on Windows." >> $env:GITHUB_STEP_SUMMARY
+          if ($reports.Count -eq 0) {
+            'No TRX test reports were produced. Verify that actual test projects are included in the solution before claiming test coverage.' >> $env:GITHUB_STEP_SUMMARY
+            Write-Warning 'No test reports were produced.'
+          } else {
+            "Collected $($reports.Count) TRX test report(s). See the workflow artifact." >> $env:GITHUB_STEP_SUMMARY
+          }
+
+      - name: Upload test results
+        if: always() && steps.discover.outputs.has_code == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-test-results
+          path: ${{ runner.temp }}/pharmacy-test-results/**/*.trx
+          if-no-files-found: ignore
+          retention-days: 7
