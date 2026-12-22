@@ -13,9 +13,9 @@ An offline-first pharmacy operating system for independent Indian retail chemist
 
 ## Windows testing
 
-[Windows CI](https://github.com/dharmeshprataps/pharmacy-poc/actions/workflows/windows-ci.yml) runs on Windows for code pushes to main, pull requests and manual dispatch. It detects tracked .NET projects, restores dependencies, builds in Release configuration, runs the tests and publishes TRX results. Use a root solution including all code and test projects and a root `global.json` to pin the chosen SDK once implementation begins. Without a solution, CI builds/tests each tracked .NET project. Without a pinned SDK, it uses .NET 10 LTS.
+[Windows CI](https://github.com/dharmeshprataps/pharmacy-poc/actions/workflows/windows-ci.yml) runs on `windows-latest` for code pushes to main, pull requests and manual dispatch. The app is implemented as a local Node/TypeScript process with built-in SQLite and a local browser UI, so Windows CI sets up Node 24, installs the locked dependencies, runs typecheck + unit/integration tests, builds the server and UI, then starts the built server on the Windows runner and probes `/api/health`.
 
-The initial requirements-only repository reports that no application tests ran. A Windows runner verifies automated build/test behavior; interactive installer, printer, scanner, offline and low-end hardware acceptance tests remain part of SYS-09, SYS-10, SYS-12 and SYS-03.
+A Windows runner verifies automated build/test behavior on Windows x64. Interactive installer, printer, scanner, offline, four-GB/HDD and real Android-phone acceptance tests remain real-hardware gates in SYS-03, SYS-09, SYS-10, SYS-12 and PUR-10.
 
 ## Delivery direction
 

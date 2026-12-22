@@ -1,5 +1,10 @@
 name: Windows build and test
 
+# Windows validation for the offline-first Node/TypeScript application.
+# This runner proves the code builds and its tests pass on a supported Windows
+# x64 host; interactive installer, printer/scanner, low-end hardware and offline
+# acceptance checks remain real-hardware gates in SYS-03/09/10/12.
+
 on:
   push:
     branches: [main]
@@ -27,88 +32,107 @@ jobs:
     name: Windows x64 build and test
     runs-on: windows-latest
     timeout-minutes: 30
-    defaults:
-      run:
-        shell: pwsh
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
 
-      - name: Detect application and test projects
-        id: discover
+      - name: Detect application package
+        id: detect
+        shell: pwsh
         run: |
-          $projects = @(git ls-files '*.csproj' '*.fsproj' '*.vbproj')
-          $solutions = @(git ls-files '*.sln' '*.slnx')
-          if ($projects.Count -eq 0) {
-            'has_code=false' >> $env:GITHUB_OUTPUT
+          $hasPackage = Test-Path -LiteralPath 'package.json'
+          if (-not $hasPackage) {
+            'has_app=false' >> $env:GITHUB_OUTPUT
             '### Application tests pending' >> $env:GITHUB_STEP_SUMMARY
-            'The repository has no tracked .NET projects yet. Build and test steps were skipped. Add application and test projects to activate Windows CI.' >> $env:GITHUB_STEP_SUMMARY
+            'No root package.json exists yet. Windows build and tests were skipped.' >> $env:GITHUB_STEP_SUMMARY
             Write-Host 'Requirements-only repository. No application tests were run.'
             exit 0
           }
+          $pkg = Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json
+          $scripts = @('typecheck', 'test', 'build') | Where-Object { $pkg.scripts.PSObject.Properties.Name -contains $_ }
+          'has_app=true' >> $env:GITHUB_OUTPUT
+          "scripts=$($scripts -join ',')" >> $env:GITHUB_OUTPUT
+          Write-Host "Node application detected. Scripts: $($scripts -join ', ')."
 
-          'has_code=true' >> $env:GITHUB_OUTPUT
-          $targets = if ($solutions.Count -gt 0) { $solutions } else { $projects }
-          $targets | ConvertTo-Json -AsArray | Set-Content -Path (Join-Path $env:RUNNER_TEMP 'pharmacy-dotnet-targets.json')
-          Write-Host "Discovered $($projects.Count) projects and $($solutions.Count) solutions."
-          Write-Host "Build and test targets: $($targets -join ', ')"
-
-      - name: Install repository-pinned .NET SDK
-        if: steps.discover.outputs.has_code == 'true' && hashFiles('global.json') != ''
-        uses: actions/setup-dotnet@v4
+      - name: Set up Node.js
+        if: steps.detect.outputs.has_app == 'true'
+        uses: actions/setup-node@v4
         with:
-          global-json-file: global.json
+          node-version: '24'
+          check-latest: true
 
-      - name: Install fallback .NET LTS SDK
-        if: steps.discover.outputs.has_code == 'true' && hashFiles('global.json') == ''
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '10.0.x'
-
-      - name: Restore, build and test
-        if: steps.discover.outputs.has_code == 'true'
+      - name: Install application dependencies
+        if: steps.detect.outputs.has_app == 'true'
+        shell: pwsh
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
         run: |
-          $ErrorActionPreference = 'Stop'
-          $targets = @(Get-Content (Join-Path $env:RUNNER_TEMP 'pharmacy-dotnet-targets.json') -Raw | ConvertFrom-Json)
-          $resultsRoot = Join-Path $env:RUNNER_TEMP 'pharmacy-test-results'
-          New-Item -ItemType Directory -Force -Path $resultsRoot | Out-Null
-          dotnet --info
-          if ($LASTEXITCODE -ne 0) { throw 'dotnet SDK inspection failed.' }
-
-          $targetNumber = 0
-          foreach ($target in $targets) {
-            $targetNumber++
-            $results = Join-Path $resultsRoot "target-$targetNumber"
-            Write-Host "::group::Restore $target"
-            dotnet restore "$target"
-            if ($LASTEXITCODE -ne 0) { throw "Restore failed for $target" }
-            Write-Host '::endgroup::'
-            Write-Host "::group::Build $target"
-            dotnet build "$target" --configuration Release --no-restore
-            if ($LASTEXITCODE -ne 0) { throw "Build failed for $target" }
-            Write-Host '::endgroup::'
-            Write-Host "::group::Test $target"
-            dotnet test "$target" --configuration Release --no-build --no-restore --logger trx --results-directory "$results"
-            if ($LASTEXITCODE -ne 0) { throw "Tests failed for $target" }
-            Write-Host '::endgroup::'
-          }
-
-          $reports = @(Get-ChildItem -Path $resultsRoot -Recurse -Filter '*.trx')
-          '### Windows CI results' >> $env:GITHUB_STEP_SUMMARY
-          "Built $($targets.Count) target(s) in Release configuration on Windows." >> $env:GITHUB_STEP_SUMMARY
-          if ($reports.Count -eq 0) {
-            'No TRX test reports were produced. Verify that actual test projects are included in the solution before claiming test coverage.' >> $env:GITHUB_STEP_SUMMARY
-            Write-Warning 'No test reports were produced.'
+          if (Test-Path -LiteralPath 'package-lock.json') {
+            npm ci --no-audit --no-fund
           } else {
-            "Collected $($reports.Count) TRX test report(s). See the workflow artifact." >> $env:GITHUB_STEP_SUMMARY
+            npm install --no-audit --no-fund
           }
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
+          node --version
+          npm --version
 
-      - name: Upload test results
-        if: always() && steps.discover.outputs.has_code == 'true'
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-test-results
-          path: ${{ runner.temp }}/pharmacy-test-results/**/*.trx
-          if-no-files-found: ignore
-          retention-days: 7
+      - name: Typecheck
+        if: steps.detect.outputs.has_app == 'true' && contains(steps.detect.outputs.scripts, 'typecheck')
+        shell: pwsh
+        run: |
+          npm run typecheck
+          if ($LASTEXITCODE -ne 0) { throw 'Typecheck failed.' }
+
+      - name: Unit and integration tests
+        if: steps.detect.outputs.has_app == 'true' && contains(steps.detect.outputs.scripts, 'test')
+        shell: pwsh
+        run: |
+          npm test
+          if ($LASTEXITCODE -ne 0) { throw 'Tests failed.' }
+
+      - name: Build local server and UI
+        if: steps.detect.outputs.has_app == 'true' && contains(steps.detect.outputs.scripts, 'build')
+        shell: pwsh
+        run: |
+          npm run build
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
+          if (-not (Test-Path -LiteralPath 'dist/server.mjs')) { throw 'Expected dist/server.mjs was not produced.' }
+          Get-ChildItem -LiteralPath 'dist' | Select-Object Name, Length
+
+      - name: Start built server and probe health endpoint on Windows
+        if: steps.detect.outputs.has_app == 'true' && (Test-Path -LiteralPath 'dist/server.mjs')
+        shell: pwsh
+        env:
+          PHARMACY_PORT: '4371'
+          PHARMACY_DATA_DIR: '${{ runner.temp }}\pharmacy-windows-ci-data'
+          PHARMACY_SEED_DEMO: '1'
+        run: |
+          $env:PHARMACY_PORT = '4371'
+          $env:PHARMACY_DATA_DIR = Join-Path $env:RUNNER_TEMP 'pharmacy-windows-ci-data'
+          $env:PHARMACY_SEED_DEMO = '1'
+          New-Item -ItemType Directory -Force -Path $env:PHARMACY_DATA_DIR | Out-Null
+          $stdout = Join-Path $env:RUNNER_TEMP 'pharmacy-windows-ci.out.log'
+          $stderr = Join-Path $env:RUNNER_TEMP 'pharmacy-windows-ci.err.log'
+          $proc = Start-Process -FilePath 'node' -ArgumentList 'dist/server.mjs' -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          try {
+            $ok = $false
+            for ($i = 0; $i -lt 40; $i++) {
+              Start-Sleep -Milliseconds 500
+              if ($proc.HasExited) { break }
+              try {
+                $health = Invoke-RestMethod -Uri 'http://127.0.0.1:4371/api/health' -TimeoutSec 2
+                if ($health.ok -eq $true) { $ok = $true; break }
+              } catch { }
+            }
+            if (-not $ok) {
+              Get-Content -LiteralPath $stdout -ErrorAction SilentlyContinue
+              Get-Content -LiteralPath $stderr -ErrorAction SilentlyContinue
+              throw 'Built server did not become healthy on Windows.'
+            }
+            '### Windows runtime smoke test' >> $env:GITHUB_STEP_SUMMARY
+            'The built Node server started on windows-latest and answered /api/health.' >> $env:GITHUB_STEP_SUMMARY
+            Write-Host "Health: $($health | ConvertTo-Json -Compress)"
+          } finally {
+            if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+          }
