@@ -155,14 +155,6 @@ export function authRouter(options: AuthRouteOptions): Router {
       const input = parse(LoginInput, req.body)
       const auth = login(db, input, options.now())
       setSessionCookie(res, auth.token)
-      writeAudit(db, {
-        storeId: auth.actor.storeId,
-        actorUserId: auth.actor.userId,
-        action: 'auth.login',
-        entityType: 'session',
-        entityId: auth.sessionId,
-        now: options.now(),
-      })
       return {
         user: publicUser(auth.actor),
         csrfToken: auth.csrfToken,
@@ -174,6 +166,7 @@ export function authRouter(options: AuthRouteOptions): Router {
 
   router.post(
     '/auth/logout',
+    requireCsrf,
     route((req, res) => {
       if (req.sessionRow) withImmediate(db, () => logout(db, req.sessionRow!.id, options.now()))
       clearSessionCookie(res)
@@ -184,6 +177,7 @@ export function authRouter(options: AuthRouteOptions): Router {
   router.post(
     '/auth/lock',
     requireAuth,
+    requireCsrf,
     route((req) => {
       const ctx = ctxOf(req)
       withImmediate(db, () => {
@@ -200,22 +194,25 @@ export function authRouter(options: AuthRouteOptions): Router {
       const raw = parseCookies(req.headers.cookie)[SESSION_COOKIE]
       if (!raw) throw unauthorized()
       const body = parse(z.object({ password: z.string().min(1).max(200) }), req.body)
-      const session = unlockSession(db, raw, body.password, options.now())
-      const actor = actorForSession(db, session)
-      if (!actor) throw unauthorized()
-      writeAudit(db, {
-        storeId: actor.storeId,
-        actorUserId: actor.userId,
-        action: 'auth.unlocked',
-        entityType: 'session',
-        entityId: actor.sessionId,
-        now: options.now(),
+      const unlocked = withImmediate(db, () => {
+        const session = unlockSession(db, raw, body.password, options.now())
+        const actor = actorForSession(db, session)
+        if (!actor) throw unauthorized()
+        writeAudit(db, {
+          storeId: actor.storeId,
+          actorUserId: actor.userId,
+          action: 'auth.unlocked',
+          entityType: 'session',
+          entityId: actor.sessionId,
+          now: options.now(),
+        })
+        return { session, actor }
       })
       return {
         authenticated: true,
-        user: publicUser(actor),
-        csrfToken: session.csrf_token,
-        store: storeFor(db, actor.storeId),
+        user: publicUser(unlocked.actor),
+        csrfToken: unlocked.session.csrf_token,
+        store: storeFor(db, unlocked.actor.storeId),
       }
     }),
   )

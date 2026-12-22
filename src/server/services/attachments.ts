@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes, createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import type { Db } from '../db'
 import { newId, sha256Hex } from '../db'
 import type { ServiceContext } from '../context'
@@ -107,10 +107,21 @@ export function getAttachmentMeta(db: Db, storeId: string, id: string): Attachme
   return row
 }
 
-export function readAttachmentBytes(dataDir: string, meta: AttachmentMeta): Buffer {
-  const abs = resolve(dataDir, meta.storage_path)
+/**
+ * Resolve an attachment path and require it to stay inside the data directory.
+ * Uses path.relative so the check is correct on both POSIX and Windows
+ * (backslash separators); `abs.startsWith(root + '/')` is not.
+ */
+export function safeAttachmentPath(dataDir: string, storagePath: string): string {
   const root = resolve(dataDir)
-  if (!abs.startsWith(root + '/')) throw forbidden('Invalid attachment path')
+  const abs = resolve(root, storagePath)
+  const rel = relative(root, abs)
+  if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) throw forbidden('Invalid attachment path')
+  return abs
+}
+
+export function readAttachmentBytes(dataDir: string, meta: AttachmentMeta): Buffer {
+  const abs = safeAttachmentPath(dataDir, meta.storage_path)
   if (!existsSync(abs)) throw notFound('Attachment file')
   const key = loadOrCreateKey(dataDir)
   const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(meta.iv, 'base64'))

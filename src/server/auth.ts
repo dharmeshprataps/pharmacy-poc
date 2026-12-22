@@ -1,7 +1,7 @@
 import { randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypto'
 import type { NextFunction, Request, Response } from 'express'
 import type { Db } from './db'
-import { newId, sha256Hex } from './db'
+import { newId, sha256Hex, withImmediate } from './db'
 import { AppError, badRequest, conflict, forbidden, unauthorized } from '../shared/errors'
 import { listPermissions, permissionsForRole, type Permission, type Role, ROLES } from '../shared/permissions'
 import type { Actor, ServiceContext } from './context'
@@ -11,7 +11,7 @@ export const SESSION_COOKIE = 'pharmacy_session'
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000
 const LOCKOUT_THRESHOLD = 5
 const LOCKOUT_MS = 5 * 60 * 1000
-const SCRYPT_N = 16384
+const SCRYPT_N = 32768
 const SCRYPT_R = 8
 const SCRYPT_P = 1
 const SCRYPT_KEYLEN = 64
@@ -97,62 +97,96 @@ function normalizeUsername(username: string): string {
 export function login(db: Db, input: { username: string; password: string; storeId?: string }, now: Date): AuthResult {
   const username = normalizeUsername(input.username ?? '')
   const password = String(input.password ?? '')
-  const user = db.prepare('SELECT * FROM users WHERE username = ?').get(username) as
-    | {
-        id: string
-        username: string
-        display_name: string
-        password_hash: string
-        active: number
-        failed_attempts: number
-        locked_until: string | null
-      }
-    | undefined
-  if (!user || !user.active) throw unauthorized('Invalid username or password')
-  if (user.locked_until && new Date(user.locked_until).getTime() > now.getTime()) {
-    const seconds = Math.ceil((new Date(user.locked_until).getTime() - now.getTime()) / 1000)
-    throw new AppError(423, 'ACCOUNT_LOCKED', 'Too many failed sign-in attempts. Try again shortly.', { retryAfterSeconds: seconds })
-  }
-  if (!verifyPassword(password, user.password_hash)) {
-    const attempts = user.failed_attempts + 1
-    const lockUntil = attempts >= LOCKOUT_THRESHOLD ? new Date(now.getTime() + LOCKOUT_MS).toISOString() : null
-    db.prepare('UPDATE users SET failed_attempts = ?, locked_until = ?, updated_at = ? WHERE id = ?').run(
-      lockUntil ? 0 : attempts,
-      lockUntil,
-      now.toISOString(),
-      user.id,
-    )
-    if (lockUntil) throw new AppError(423, 'ACCOUNT_LOCKED', 'Too many failed sign-in attempts. Try again shortly.', { retryAfterSeconds: Math.ceil(LOCKOUT_MS / 1000) })
-    throw unauthorized('Invalid username or password')
-  }
-  const stores = db.prepare('SELECT store_id FROM user_stores WHERE user_id = ? ORDER BY created_at, store_id').all(user.id) as Array<{ store_id: string }>
-  if (stores.length === 0) throw forbidden('This account has no store access')
-  const storeId = input.storeId ?? stores[0].store_id
-  if (!stores.some((s) => s.store_id === storeId)) throw forbidden('This account cannot access that store')
-  db.prepare('UPDATE users SET failed_attempts = 0, locked_until = NULL, updated_at = ? WHERE id = ?').run(now.toISOString(), user.id)
-  const token = randomBytes(32).toString('base64url')
-  const csrfToken = randomBytes(24).toString('hex')
-  const sessionId = newId()
-  const expiresAt = new Date(now.getTime() + SESSION_TTL_MS).toISOString()
-  db.prepare(
-    `INSERT INTO sessions(id, token_hash, user_id, store_id, csrf_token, created_at, expires_at, last_seen_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(sessionId, sha256Hex(token), user.id, storeId, csrfToken, now.toISOString(), expiresAt, now.toISOString())
-  const session: SessionRow = {
-    id: sessionId,
-    token_hash: sha256Hex(token),
-    user_id: user.id,
-    store_id: storeId,
-    csrf_token: csrfToken,
-    created_at: now.toISOString(),
-    expires_at: expiresAt,
-    last_seen_at: now.toISOString(),
-    locked_at: null,
-    revoked_at: null,
-  }
-  const actor = actorForSession(db, session)
-  if (!actor) throw forbidden('Account is not available')
-  return { token, csrfToken, expiresAt, actor, sessionId }
+  let failure: AppError | null = null
+  let result: AuthResult | null = null
+
+  // The lockout read-modify-write, session insert and login audit commit as one
+  // BEGIN IMMEDIATE unit. Failure outcomes are thrown only after the transaction
+  // commits, so failed-attempt counters and lockouts are never rolled back.
+  withImmediate(db, () => {
+    const user = db.prepare('SELECT * FROM users WHERE username = ?').get(username) as
+      | {
+          id: string
+          username: string
+          display_name: string
+          password_hash: string
+          active: number
+          failed_attempts: number
+          locked_until: string | null
+        }
+      | undefined
+    if (!user || !user.active) {
+      failure = unauthorized('Invalid username or password')
+      return
+    }
+    if (user.locked_until && new Date(user.locked_until).getTime() > now.getTime()) {
+      const seconds = Math.ceil((new Date(user.locked_until).getTime() - now.getTime()) / 1000)
+      failure = new AppError(423, 'ACCOUNT_LOCKED', 'Too many failed sign-in attempts. Try again shortly.', { retryAfterSeconds: seconds })
+      return
+    }
+    if (!verifyPassword(password, user.password_hash)) {
+      const attempts = user.failed_attempts + 1
+      const lockUntil = attempts >= LOCKOUT_THRESHOLD ? new Date(now.getTime() + LOCKOUT_MS).toISOString() : null
+      db.prepare('UPDATE users SET failed_attempts = ?, locked_until = ?, updated_at = ? WHERE id = ?').run(
+        lockUntil ? 0 : attempts,
+        lockUntil,
+        now.toISOString(),
+        user.id,
+      )
+      failure = lockUntil
+        ? new AppError(423, 'ACCOUNT_LOCKED', 'Too many failed sign-in attempts. Try again shortly.', { retryAfterSeconds: Math.ceil(LOCKOUT_MS / 1000) })
+        : unauthorized('Invalid username or password')
+      return
+    }
+    const stores = db.prepare('SELECT store_id FROM user_stores WHERE user_id = ? ORDER BY created_at, store_id').all(user.id) as Array<{ store_id: string }>
+    if (stores.length === 0) {
+      failure = forbidden('This account has no store access')
+      return
+    }
+    const storeId = input.storeId ?? stores[0].store_id
+    if (!stores.some((s) => s.store_id === storeId)) {
+      failure = forbidden('This account cannot access that store')
+      return
+    }
+    db.prepare('UPDATE users SET failed_attempts = 0, locked_until = NULL, updated_at = ? WHERE id = ?').run(now.toISOString(), user.id)
+    const token = randomBytes(32).toString('base64url')
+    const csrfToken = randomBytes(24).toString('hex')
+    const sessionId = newId()
+    const expiresAt = new Date(now.getTime() + SESSION_TTL_MS).toISOString()
+    db.prepare(
+      `INSERT INTO sessions(id, token_hash, user_id, store_id, csrf_token, created_at, expires_at, last_seen_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(sessionId, sha256Hex(token), user.id, storeId, csrfToken, now.toISOString(), expiresAt, now.toISOString())
+    const session: SessionRow = {
+      id: sessionId,
+      token_hash: sha256Hex(token),
+      user_id: user.id,
+      store_id: storeId,
+      csrf_token: csrfToken,
+      created_at: now.toISOString(),
+      expires_at: expiresAt,
+      last_seen_at: now.toISOString(),
+      locked_at: null,
+      revoked_at: null,
+    }
+    const actor = actorForSession(db, session)
+    if (!actor) {
+      failure = forbidden('Account is not available')
+      return
+    }
+    writeAudit(db, {
+      storeId,
+      actorUserId: user.id,
+      action: 'auth.login',
+      entityType: 'session',
+      entityId: sessionId,
+      now,
+    })
+    result = { token, csrfToken, expiresAt, actor, sessionId }
+  })
+  if (failure) throw failure
+  if (!result) throw new Error('Sign-in did not complete')
+  return result
 }
 
 export function parseCookies(header: string | undefined): Record<string, string> {
@@ -244,7 +278,10 @@ export function requireAuth(req: Request, _res: Response, next: NextFunction): v
 
 export function requireCsrf(req: Request, _res: Response, next: NextFunction): void {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next()
-  if (!req.ctx || !req.sessionRow) return next()
+  // Any presented session — including a locked one — must carry its CSRF token
+  // for a mutation. Unlock/login/setup are pre-session routes handled before
+  // this middleware; a locked session cannot logout/lock or mutate without it.
+  if (!req.sessionRow) return next()
   const supplied = req.header('x-csrf-token')
   if (!supplied || supplied !== req.sessionRow.csrf_token) {
     next(forbidden('Invalid or missing CSRF token'))

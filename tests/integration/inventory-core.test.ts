@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { join } from 'node:path'
+import { openDatabase, withImmediate } from '../../src/server/db'
 import { authHeaders, DEMO, login, makeHarness } from '../helpers/app'
 import { appendStockMovement, createLot, listEligibleLots, lotBalances, moveStockState, planSaleAllocations, saleableBalance, stockStateBalance } from '../../src/server/services/inventory-core'
 
@@ -92,6 +94,115 @@ describe('INV-03 FEFO and allocation gating', () => {
     expect(() => planSaleAllocations(h.db, { storeId, productId: p, qtyBase: 1, businessDate: '2026-12-22', explicit: [{ lotId: lots[0].id, qtyBase: 1 }] })).toThrow(/recalled/i)
     const plan = planSaleAllocations(h.db, { storeId, productId: p, qtyBase: 1, businessDate: '2026-12-22', explicit: [{ lotId: lots[1].id, qtyBase: 1 }] })
     expect(plan[0].lot.id).toBe(lots[1].id)
+  })
+})
+
+describe('Review fixes — ledger non-negative invariant and expiry normalization', () => {
+  it('rejects any direct negative append that would overdraw a state bucket (primitive guard)', async () => {
+    const { h } = await harness()
+    const p = productId(h, 'DEMO-PARA-500')
+    const lot = (h.db.prepare("SELECT id FROM lots WHERE product_id = ? ORDER BY expiry_date LIMIT 1").get(p) as { id: string }).id
+    const storeId = (h.db.prepare('SELECT store_id FROM products WHERE id = ?').get(p) as { store_id: string }).store_id
+    const beforeCount = (h.db.prepare('SELECT COUNT(*) AS c FROM stock_movements WHERE lot_id = ?').get(lot) as { c: number }).c
+    expect(() =>
+      appendStockMovement(h.db, {
+        storeId, lotId: lot, productId: p, type: 'sale', state: 'saleable', qtyDelta: -500,
+        sourceType: 'test-direct-negative', businessDate: '2026-12-22', now: h.now(),
+      }),
+    ).toThrow(/overdraw/)
+    expect(saleableBalance(h.db, lot)).toBe(120)
+    expect((h.db.prepare('SELECT COUNT(*) AS c FROM stock_movements WHERE lot_id = ?').get(lot) as { c: number }).c).toBe(beforeCount)
+    expect(stockStateBalance(h.db, lot, 'saleable')).toBeGreaterThanOrEqual(0)
+  })
+
+  it('enforces the non-negative invariant at the database layer even for raw SQL', async () => {
+    const { h } = await harness()
+    const p = productId(h, 'DEMO-PARA-500')
+    const lot = (h.db.prepare("SELECT id FROM lots WHERE product_id = ? ORDER BY expiry_date LIMIT 1").get(p) as { id: string }).id
+    const storeId = (h.db.prepare('SELECT store_id FROM products WHERE id = ?').get(p) as { store_id: string }).store_id
+    expect(() =>
+      h.db.prepare("INSERT INTO stock_movements(id, store_id, lot_id, product_id, movement_group_id, type, state, qty_delta, source_type, business_date, created_at) VALUES (?, ?, ?, ?, ?, 'sale', 'saleable', -500, 'raw-sql', '2026-12-22', ?)").run('raw-neg', storeId, lot, p, 'raw-group', h.now().toISOString()),
+    ).toThrow(/negative/)
+    expect(saleableBalance(h.db, lot)).toBe(120)
+  })
+
+  it('makes a standalone state transfer atomic: success writes exactly two rows and an overdraft writes none', async () => {
+    const { h } = await harness()
+    const p = productId(h, 'DEMO-PARA-500')
+    const lot = (h.db.prepare("SELECT id FROM lots WHERE product_id = ? ORDER BY expiry_date LIMIT 1").get(p) as { id: string }).id
+    const storeId = (h.db.prepare('SELECT store_id FROM products WHERE id = ?').get(p) as { store_id: string }).store_id
+    const countMovements = () => (h.db.prepare('SELECT COUNT(*) AS c FROM stock_movements WHERE lot_id = ?').get(lot) as { c: number }).c
+    const before = countMovements()
+    // Caller passes no explicit transaction: the primitive itself must be atomic.
+    moveStockState(h.db, { storeId, lotId: lot, productId: p, qtyBase: 5, from: 'saleable', to: 'quarantined', type: 'quarantine', sourceType: 'test-standalone', businessDate: '2026-12-22', now: h.now() })
+    expect(countMovements()).toBe(before + 2)
+    expect(saleableBalance(h.db, lot)).toBe(115)
+    expect(stockStateBalance(h.db, lot, 'quarantined')).toBe(5)
+    expect(() =>
+      moveStockState(h.db, { storeId, lotId: lot, productId: p, qtyBase: 5000, from: 'saleable', to: 'quarantined', type: 'quarantine', sourceType: 'test-standalone', businessDate: '2026-12-22', now: h.now() }),
+    ).toThrow(/available|INSUFFICIENT_STOCK/)
+    expect(countMovements()).toBe(before + 2)
+    expect(saleableBalance(h.db, lot)).toBe(115)
+  })
+
+  it('serializes a last-unit consumption across two database connections; the second cannot overdraw', async () => {
+    const { h } = await harness()
+    const p = productId(h, 'DEMO-PARA-500')
+    const lot = (h.db.prepare("SELECT id FROM lots WHERE product_id = ? ORDER BY expiry_date LIMIT 1").get(p) as { id: string }).id
+    const storeId = (h.db.prepare('SELECT store_id FROM products WHERE id = ?').get(p) as { store_id: string }).store_id
+    const other = openDatabase(join(h.dir, 'pharmacy.db'))
+    try {
+      // First connection consumes the full 120-unit lot and commits.
+      withImmediate(h.db, () => {
+        appendStockMovement(h.db, { storeId, lotId: lot, productId: p, type: 'sale', state: 'saleable', qtyDelta: -120, sourceType: 'test-last-unit', businessDate: '2026-12-22', now: h.now() })
+      })
+      expect(saleableBalance(other, lot)).toBe(0)
+      // The second connection sees the committed balance and is rejected.
+      expect(() =>
+        withImmediate(other, () => {
+          appendStockMovement(other, { storeId, lotId: lot, productId: p, type: 'sale', state: 'saleable', qtyDelta: -1, sourceType: 'test-last-unit', businessDate: '2026-12-22', now: h.now() })
+        }),
+      ).toThrow(/overdraw/)
+      expect(saleableBalance(other, lot)).toBe(0)
+    } finally {
+      other.close()
+    }
+  })
+
+  it('normalizes month-only expiry to month end and makes it eligible through that date', async () => {
+    const { h, owner } = await harness()
+    const p = productId(h, 'DEMO-VITC-500')
+    const storeId = owner.body.user.storeId as string
+    const lot = createLot(h.db, {
+      storeId, productId: p, batchNo: 'MONTH-ONLY-1', expiryDate: '2027-02', expiryPrecision: 'month',
+      mrpPaise: 4200, packSizeBase: 10, landedCostMicros: 2_100_000, receivedBaseQty: 10, createdBy: 'test', now: h.now(),
+    })
+    expect(lot.expiry_date).toBe('2027-02-28')
+    expect(lot.expiry_precision).toBe('month')
+    appendStockMovement(h.db, { storeId, lotId: lot.id, productId: p, type: 'opening', state: 'saleable', qtyDelta: 10, sourceType: 'test-opening', businessDate: '2026-12-22', now: h.now() })
+    const midMonth = listEligibleLots(h.db, storeId, p, '2027-02-15')
+    expect(midMonth.map((l) => l.id)).toContain(lot.id)
+    const lastDay = listEligibleLots(h.db, storeId, p, '2027-02-28')
+    expect(lastDay.map((l) => l.id)).toContain(lot.id)
+    // FEFO ordering places the normalized month-end lot before a later-expiry lot.
+    const later = createLot(h.db, { storeId, productId: p, batchNo: 'LATER-1', expiryDate: '2027-04-30', expiryPrecision: 'day', mrpPaise: 4200, packSizeBase: 10, landedCostMicros: 2_100_000, receivedBaseQty: 5, createdBy: 'test', now: h.now() })
+    appendStockMovement(h.db, { storeId, lotId: later.id, productId: p, type: 'opening', state: 'saleable', qtyDelta: 5, sourceType: 'test-opening', businessDate: '2026-12-22', now: h.now() })
+    const ordered = listEligibleLots(h.db, storeId, p, '2027-02-15').map((l) => l.id)
+    expect(ordered.indexOf(lot.id)).toBeLessThan(ordered.indexOf(later.id))
+    const nextDay = listEligibleLots(h.db, storeId, p, '2027-03-01')
+    expect(nextDay.map((l) => l.id)).not.toContain(lot.id)
+    expect(() => planSaleAllocations(h.db, { storeId, productId: p, qtyBase: 1, businessDate: '2027-03-01', explicit: [{ lotId: lot.id, qtyBase: 1 }] })).toThrow(/expired/)
+  })
+
+  it('rejects malformed day or month expiry values at the lot boundary', async () => {
+    const { h, owner } = await harness()
+    const p = productId(h, 'DEMO-VITC-500')
+    const storeId = owner.body.user.storeId as string
+    const base = { storeId, productId: p, batchNo: 'BAD-EXP', mrpPaise: 4200, packSizeBase: 10, landedCostMicros: 2_100_000, receivedBaseQty: 1, createdBy: 'test', now: h.now() }
+    expect(() => createLot(h.db, { ...base, expiryDate: 'not-a-date', expiryPrecision: 'day' })).toThrow(/INVALID_EXPIRY|expiry|date/i)
+    expect(() => createLot(h.db, { ...base, expiryDate: '2027-02-30', expiryPrecision: 'day' })).toThrow(/expiry|date/i)
+    expect(() => createLot(h.db, { ...base, expiryDate: '2027-13', expiryPrecision: 'month' })).toThrow(/expiry|month/i)
+    expect((h.db.prepare("SELECT COUNT(*) AS c FROM lots WHERE batch_no = 'BAD-EXP'").get() as { c: number }).c).toBe(0)
   })
 })
 

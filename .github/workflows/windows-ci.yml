@@ -1,0 +1,138 @@
+name: Windows build and test
+
+# Windows validation for the offline-first Node/TypeScript application.
+# This runner proves the code builds and its tests pass on a supported Windows
+# x64 host; interactive installer, printer/scanner, low-end hardware and offline
+# acceptance checks remain real-hardware gates in SYS-03/09/10/12.
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - '**/*.csv'
+      - '.gitignore'
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - '**/*.csv'
+      - '.gitignore'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows x64 build and test
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Detect application package
+        id: detect
+        shell: pwsh
+        run: |
+          $hasPackage = Test-Path -LiteralPath 'package.json'
+          if (-not $hasPackage) {
+            'has_app=false' >> $env:GITHUB_OUTPUT
+            '### Application tests pending' >> $env:GITHUB_STEP_SUMMARY
+            'No root package.json exists yet. Windows build and tests were skipped.' >> $env:GITHUB_STEP_SUMMARY
+            Write-Host 'Requirements-only repository. No application tests were run.'
+            exit 0
+          }
+          $pkg = Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json
+          $scripts = @('typecheck', 'test', 'build') | Where-Object { $pkg.scripts.PSObject.Properties.Name -contains $_ }
+          'has_app=true' >> $env:GITHUB_OUTPUT
+          "scripts=$($scripts -join ',')" >> $env:GITHUB_OUTPUT
+          Write-Host "Node application detected. Scripts: $($scripts -join ', ')."
+
+      - name: Set up Node.js
+        if: steps.detect.outputs.has_app == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          check-latest: true
+
+      - name: Install application dependencies
+        if: steps.detect.outputs.has_app == 'true'
+        shell: pwsh
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        run: |
+          if (Test-Path -LiteralPath 'package-lock.json') {
+            npm ci --no-audit --no-fund
+          } else {
+            npm install --no-audit --no-fund
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
+          node --version
+          npm --version
+
+      - name: Typecheck
+        if: steps.detect.outputs.has_app == 'true' && contains(steps.detect.outputs.scripts, 'typecheck')
+        shell: pwsh
+        run: |
+          npm run typecheck
+          if ($LASTEXITCODE -ne 0) { throw 'Typecheck failed.' }
+
+      - name: Unit and integration tests
+        if: steps.detect.outputs.has_app == 'true' && contains(steps.detect.outputs.scripts, 'test')
+        shell: pwsh
+        run: |
+          npm test
+          if ($LASTEXITCODE -ne 0) { throw 'Tests failed.' }
+
+      - name: Build local server and UI
+        if: steps.detect.outputs.has_app == 'true' && contains(steps.detect.outputs.scripts, 'build')
+        shell: pwsh
+        run: |
+          npm run build
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
+          if (-not (Test-Path -LiteralPath 'dist/server.mjs')) { throw 'Expected dist/server.mjs was not produced.' }
+          Get-ChildItem -LiteralPath 'dist' | Select-Object Name, Length
+
+      - name: Start built server and probe health endpoint on Windows
+        if: steps.detect.outputs.has_app == 'true' && contains(steps.detect.outputs.scripts, 'build')
+        shell: pwsh
+        env:
+          PHARMACY_PORT: '4371'
+          PHARMACY_DATA_DIR: '${{ runner.temp }}\pharmacy-windows-ci-data'
+          PHARMACY_SEED_DEMO: '1'
+        run: |
+          $env:PHARMACY_PORT = '4371'
+          $env:PHARMACY_DATA_DIR = Join-Path $env:RUNNER_TEMP 'pharmacy-windows-ci-data'
+          $env:PHARMACY_SEED_DEMO = '1'
+          New-Item -ItemType Directory -Force -Path $env:PHARMACY_DATA_DIR | Out-Null
+          $stdout = Join-Path $env:RUNNER_TEMP 'pharmacy-windows-ci.out.log'
+          $stderr = Join-Path $env:RUNNER_TEMP 'pharmacy-windows-ci.err.log'
+          $proc = Start-Process -FilePath 'node' -ArgumentList 'dist/server.mjs' -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          try {
+            $ok = $false
+            for ($i = 0; $i -lt 40; $i++) {
+              Start-Sleep -Milliseconds 500
+              if ($proc.HasExited) { break }
+              try {
+                $health = Invoke-RestMethod -Uri 'http://127.0.0.1:4371/api/health' -TimeoutSec 2
+                if ($health.ok -eq $true) { $ok = $true; break }
+              } catch { }
+            }
+            if (-not $ok) {
+              Get-Content -LiteralPath $stdout -ErrorAction SilentlyContinue
+              Get-Content -LiteralPath $stderr -ErrorAction SilentlyContinue
+              throw 'Built server did not become healthy on Windows.'
+            }
+            '### Windows runtime smoke test' >> $env:GITHUB_STEP_SUMMARY
+            'The built Node server started on windows-latest and answered /api/health.' >> $env:GITHUB_STEP_SUMMARY
+            Write-Host "Health: $($health | ConvertTo-Json -Compress)"
+          } finally {
+            if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+          }

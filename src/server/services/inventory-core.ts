@@ -4,9 +4,10 @@
  * balances are always derived from the append-only stock_movements table.
  */
 import type { Db } from '../db'
-import { newId } from '../db'
+import { newId, withImmediate } from '../db'
 import type { ServiceContext } from '../context'
 import { badRequest, conflict, notFound } from '../../shared/errors'
+import { normalizeExpiry } from '../../shared/dates'
 
 export const STOCK_STATES = ['saleable', 'reserved', 'quarantined', 'expired', 'recalled', 'returned', 'disposed', 'in_transit'] as const
 export type StockState = (typeof STOCK_STATES)[number]
@@ -178,11 +179,29 @@ export interface MovementInput {
 
 /** Append one immutable movement. Never updates an existing quantity. */
 export function appendStockMovement(db: Db, input: MovementInput): { id: string; movementGroupId: string } {
+  return withImmediate(db, () => appendStockMovementInTransaction(db, input))
+}
+
+function appendStockMovementInTransaction(db: Db, input: MovementInput): { id: string; movementGroupId: string } {
   if (!Number.isInteger(input.qtyDelta) || input.qtyDelta === 0) throw badRequest('INVALID_STOCK_DELTA', 'Stock movement quantity must be a non-zero whole base unit')
   if (!STOCK_STATES.includes(input.state)) throw badRequest('INVALID_STOCK_STATE', `Unknown stock state: ${input.state}`)
   if (!input.businessDate) throw badRequest('VALIDATION_ERROR', 'Business date is required for a stock movement')
   const lot = getLot(db, input.storeId, input.lotId)
   if (lot.product_id !== input.productId) throw conflict('LOT_PRODUCT_MISMATCH', 'The selected lot does not belong to this product')
+  if (input.qtyDelta < 0) {
+    // Every state bucket is non-negative. This check runs inside the caller's
+    // BEGIN IMMEDIATE transaction; the migration v2 trigger is the backstop.
+    const available = stockStateBalance(db, input.lotId, input.state)
+    if (available + input.qtyDelta < 0) {
+      throw conflict('INSUFFICIENT_STOCK', `Movement would overdraw ${input.state} stock for batch ${lot.batch_no}`, {
+        lotId: input.lotId,
+        batchNo: lot.batch_no,
+        state: input.state,
+        available,
+        requested: Math.abs(input.qtyDelta),
+      })
+    }
+  }
   const id = newId()
   const groupId = input.movementGroupId ?? newId()
   db.prepare(
@@ -209,6 +228,13 @@ export function appendStockMovement(db: Db, input: MovementInput): { id: string;
 
 /** Move units between state buckets atomically (two ledger rows, one group). */
 export function moveStockState(
+  db: Db,
+  input: Omit<MovementInput, 'state' | 'qtyDelta'> & { qtyBase: number; from: StockState; to: StockState },
+): string {
+  return withImmediate(db, () => moveStockStateInTransaction(db, input))
+}
+
+function moveStockStateInTransaction(
   db: Db,
   input: Omit<MovementInput, 'state' | 'qtyDelta'> & { qtyBase: number; from: StockState; to: StockState },
 ): string {
@@ -362,6 +388,16 @@ export function createLot(db: Db, input: CreateLotInput): LotRow {
   if (!Number.isInteger(input.mrpPaise) || input.mrpPaise < 0) throw badRequest('INVALID_MRP', 'MRP must be a non-negative integer paise amount')
   if (!Number.isInteger(input.packSizeBase) || input.packSizeBase <= 0) throw badRequest('INVALID_PACK', 'Pack size must be a positive integer')
   if (!Number.isInteger(input.landedCostMicros) || input.landedCostMicros < 0) throw badRequest('INVALID_COST', 'Landed cost must be non-negative')
+  const expiryPrecision = input.expiryPrecision ?? 'day'
+  if (expiryPrecision !== 'day' && expiryPrecision !== 'month') throw badRequest('INVALID_EXPIRY_PRECISION', 'Expiry precision must be day or month')
+  let expiryDate: string
+  try {
+    // Month-only labels are interpreted conservatively as the last day of the
+    // month (e.g. 2027-02 -> 2027-02-28); day labels must be real dates.
+    expiryDate = normalizeExpiry(String(input.expiryDate ?? ''), expiryPrecision)
+  } catch (error) {
+    throw badRequest('INVALID_EXPIRY', (error as Error).message)
+  }
   const product = getProduct(db, input.storeId, input.productId)
   if (product.pack_size_base !== input.packSizeBase) {
     throw conflict('PACK_CHANGED', 'Product pack configuration differs from the stock lot; create a new product variant or controlled migration')
@@ -378,8 +414,8 @@ export function createLot(db: Db, input: CreateLotInput): LotRow {
     input.purchaseId ?? null,
     input.purchaseLineId ?? null,
     input.batchNo.trim(),
-    input.expiryDate,
-    input.expiryPrecision ?? 'day',
+    expiryDate,
+    expiryPrecision,
     input.mrpPaise,
     input.packSizeBase,
     input.rack ?? product.default_rack ?? null,

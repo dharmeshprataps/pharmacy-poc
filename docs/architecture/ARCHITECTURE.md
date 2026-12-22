@@ -124,8 +124,8 @@ Migration SQL is the authoritative schema (`src/server/migrations.ts`); this sec
 
 ### Inventory ledger
 
-- `lots` — a receipt/cost layer: product, supplier, source purchase line, batch no, expiry (with precision), pack size snapshot, MRP per pack, landed cost micros per base, rack override, received base qty, opening flag. Same batch number across receipts remains distinct; overlapping batch codes/MRPs remain independently traceable.
-- `stock_movements` — immutable rows: lot, product, state (`saleable|reserved|quarantined|expired|recalled|returned|disposed|in_transit`), signed base quantity delta, movement type, movement group (links transfer pairs), source type/id, actor, reason, business date. Indexed `(lot_id,state)` and `(product_id,state)`. Available saleable = `SUM(qty_delta)` for state saleable; all balances derive from this table. No stock row is ever updated in place.
+- `lots` — a receipt/cost layer: product, supplier, source purchase line, batch no, expiry (with precision), pack size snapshot, MRP per pack, landed cost micros per base, rack override, received base qty, opening flag. Same batch number across receipts remains distinct; overlapping batch codes/MRPs remain independently traceable. Application lot writers go through `createLot`, which normalizes and validates expiry (the demo seed writes canonical fixture dates directly): day precision must be a real ISO date; month-only labels are stored as the conservative month-end date (e.g. `2027-02` → `2027-02-28`) and are saleable through that date, with FEFO ordering on the stored date.
+- `stock_movements` — immutable rows: lot, product, state (`saleable|reserved|quarantined|expired|recalled|returned|disposed|in_transit`), signed base quantity delta, movement type, movement group (links transfer pairs), source type/id, actor, reason, business date. Indexed `(lot_id,state)` and `(product_id,state)`. Available saleable = `SUM(qty_delta)` for state saleable; all balances derive from this table. No stock row is ever updated in place. **Every state bucket is non-negative:** `appendStockMovement` checks the current `(lot,state)` balance inside the posting transaction before inserting a negative delta, and migration v2 installs a `BEFORE INSERT` trigger that rejects any insert which would make `SUM(qty_delta)` negative even via direct SQL. Migration v2 also adds a partial unique index enforcing at most one open cash shift per store. Unit/integration tests cover negative direct append, last-unit contention and the trigger backstop. Posted-document immutability is enforced by service discipline + audit + the append-only triggers on `audit_events`, `stock_movements`, `h1_register` and `ledger_entries`; document status columns (e.g. voided) change only through linked reversal operations that write new stock/ledger/audit rows and never rewrite the original amounts.
 - **Eligibility gate (single helper used at commit):** lot state saleable, business date <= expiry date, no active recall for product+batch, quantity available ≥ requested. Expired/recalled/quarantined/reserved quantities are never saleable. A recall moves remaining saleable qty to `recalled`; quarantine moves saleable → quarantined. Transfers are two rows in one movement group so total units reconcile.
 - **FEFO:** eligible saleable lots ordered by expiry date (day precision normalized to month end when only month is known), then receipt date/id. Caller may explicitly allocate/split across eligible lots; server revalidates at posting.
 - `reservations` — explicit active reservation by source (customer request/hold), moves saleable → reserved; release reverses; consume moves reserved → out in a sale. Blocked from other sales while active.
@@ -163,29 +163,45 @@ Migration SQL is the authoritative schema (`src/server/migrations.ts`); this sec
 - Reports: dashboard (today sales, settled collections, pending digital, supplier dues, open shortages, expiry actions, open shift, claims), inventory valuation/movement with as-of reconciliation, tax/GST register (sales, purchases, credit/debit notes; CSV export), COGS/gross profit by product/lot/invoice (excludes tax; returns reverse), audit/reprint/void/expense reports (owner only), ABC/dead-stock P1.
 - Backup/update/outbox: encrypted consistent snapshot + attachments + manifest; verify and restore with guard; offline signed update package validation and pre-migration backup; durable outbox states and idempotent retries. Tests cover the local mechanisms; real Windows/Android device runs are documented separately.
 
-## 6. Permission matrix (summary; canonical in `src/shared/permissions.ts`)
+## 6. Permission matrix (canonical: `src/shared/permissions.ts`)
 
-Roles: `owner`, `pharmacist`, `cashier`, `stock_clerk`, `accountant`. Users may have multiple roles; permissions are the union within the active store.
+Roles: `owner`, `pharmacist`, `cashier`, `stock_clerk`, `accountant`. A user may hold several roles in a store; the effective permission set is the union of those role permissions for the active store. There is no independent per-user permission grant in the POC ("optional / if granted" is not a mechanism). The matrix below matches `src/shared/permissions.ts` and `tests/unit/permissions.test.ts`; dependent modules call the same keys at their service/route boundary and the client only hides actions using `/api/auth/session` permissions. All roles include `store.read` and `catalog.read`; only roles shown with a key hold it.
 
-| Capability | owner | pharmacist | cashier | stock_clerk | accountant |
+| Capability (exact permission keys) | owner | pharmacist | cashier | stock_clerk | accountant |
 | --- | --- | --- | --- | --- | --- |
-| Store/settings, users/roles, backup/restore/update | ✅ | — | — | — | — |
-| Product/tax master edits, supplier master | ✅ | optional (`catalog.manage` if granted) | — | — | — |
-| Inventory view / search | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Stock adjustments/count approval, recall, quarantine | ✅ | ✅ | — | count submit only (`inventory.count.submit`) | — |
-| Receive/purchase drafts & posting | ✅ | — | — | ✅ | — |
-| POS sale, hold, tender, print/reprint | ✅ | ✅ | ✅ | — | — |
-| Discount above configured limit / price override | ✅ (`sale.discount.override`) | — | — | — | — |
-| Void/reversal, credit note approval | ✅ | — | — | — | — |
-| Rx view, verify, dispense gate, H1 export | ✅ | ✅ | view status only, no attachment/export | — | — |
-| Return disposition (saleable) | ✅ | ✅ | — | — | — |
-| Supplier returns/claims/settlements | ✅ | — | — | draft/dispatch (`claims.prepare`) | view (`reports.financial`) |
-| Customer profile/search, credit ledger, receipts | ✅ | ✅ (limited) | create/edit permitted customers; no Rx export | — | view/export (`reports.financial`) |
-| Shifts open/close, expenses | ✅ | — | open own shift + sale movements; close own shift (`shift.close`); no expense unless granted | — | view |
-| Financial/tax/audit reports & exports | ✅ | financial view only if granted | — | — | ✅ |
-| Audit view | ✅ | — | — | — | ✅ (read-only financial/audit) |
+| Store settings, users/roles, invoice series, backup/restore/update, outbox (`store.manage`, `users.manage`, `invoice_series.manage`, `backup.manage`, `updates.apply`, `outbox.manage`) | ✅ | — | — | — | — |
+| Product master edits (`catalog.manage`) | ✅ | — | — | — | — |
+| Classification/tax/schedule rule edits (`catalog.classification.manage`) | ✅ | ✅ | — | — | — |
+| Inventory view / search (`inventory.read`) | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Count submit (`inventory.count.submit`) | ✅ | — | — | ✅ | — |
+| Inventory adjust, count approve, recall (`inventory.adjust`, `inventory.count.approve`, `inventory.recall.manage`) | ✅ | ✅ | — | — | — |
+| Quarantine (`inventory.quarantine`) and rack update (`inventory.rack.update`) | ✅ | ✅ | — | ✅ | — |
+| Purchases view (`purchase.read`) | ✅ | ✅ | — | ✅ | ✅ |
+| Purchase drafts, import and supplier mappings (`purchase.manage`, `purchase.import`) | ✅ | — | — | ✅ | — |
+| Purchase posting (`purchase.post`) | ✅ | — | — | — | — |
+| Supplier master (`supplier.manage`); view (`supplier.read`) | ✅; ✅ | —; ✅ | —; — | —; ✅ | —; ✅ |
+| Customer profile create/edit (`customer.manage`); view (`customer.read`) | ✅; ✅ | ✅; ✅ | ✅; ✅ | —; ✅ | —; ✅ |
+| POS sale, hold, reprint, cash receipt (`sale.create`, `sale.reprint`) | ✅ | ✅ | ✅ | — | — |
+| Discount above limit and sale void (`sale.discount.override`, `sale.void`) | ✅ | — | — | — | — |
+| Sales return create (`return.create`) | ✅ | ✅ | ✅ | — | — |
+| Return disposition to saleable (`return.disposition`) | — unless also `pharmacist` | ✅ | — | — | — |
+| Prescription read/export/attachment (`rx.read`, `rx.export`, `rx.attachment.read`) | ✅ | ✅ | — | — | — |
+| Prescription verification (`rx.verify`) | — unless also `pharmacist` | ✅ | — | — | — |
+| Shortage book (`shortage.manage`) | ✅ | ✅ | ✅ | ✅ | — |
+| Reorder proposals (`reorder.manage`); purchase orders (`purchase_order.manage`) | ✅; ✅ | ✅; — | —; — | —; — | —; — |
+| Expiry queue (`expiry.read`); expiry/quarantine return prep (`expiry.manage`) | ✅; ✅ | ✅; ✅ | ✅; — | ✅; ✅ | —; — |
+| Claims manage (`claim.manage`); claim settlement (`claim.settle`) | ✅; ✅ | ✅; — | —; — | ✅; — | —; — |
+| Party ledger view (`ledger.read`) | ✅ | ✅ | — | — | ✅ |
+| Payments/receipts (`payment.manage`) | ✅ | — | ✅ | — | ✅ |
+| Cash shift open/close (`shift.open`, `shift.close`) | ✅ | ✅ | ✅ | — | — |
+| Expenses (`expense.manage`) | ✅ | — | — | — | ✅ |
+| Dashboard (`report.dashboard`) | ✅ | ✅ | ✅ | — | ✅ |
+| Financial/tax/audit reports and export (`report.financial`, `report.tax`, `report.audit`, `audit.read`) | ✅ | — | — | — | ✅ |
+| Inventory/profit/export reports (`report.inventory`, `report.profit`, `report.export`) | ✅ | ✅ (`report.inventory`, `report.profit`, `report.export`) | — | ✅ (`report.inventory`, `report.export`) | ✅ |
+| OCR scan review (`ocr.review`) | ✅ | ✅ | ✅ | ✅ | — |
+| Device pairing/revocation (`device.manage`) | ✅ | — | — | ✅ | — |
 
-Exact permission keys and roles are defined and tested in `src/shared/permissions.ts` / `tests/unit/permissions.test.ts`. Every route uses `requirePermission(...)`, and services enforce store scope. Owner role changes and user access changes are audit events and take effect on the next request (sessions re-load roles from DB).
+Rules that follow from the matrix: **ownership does not confer clinical authority.** The owner baseline deliberately excludes `rx.verify` and `return.disposition`; an owner who is a registered pharmacist must also hold the `pharmacist` role (roles are additive). Prescription verification and approving returned medicine for saleable stock therefore require the pharmacist role in the actor's role set. The stock clerk can receive/import and hold purchase drafts, quarantine stock and prepare supplier returns, but only the owner can post a purchase, settle claims or void a sale; the owner or pharmacist can approve count variances. The registered pharmacist can verify prescriptions, adjust/approve counts and disposition returned medicine, but cannot change store settings, manage users or see tax/audit exports unless also holding the owner or accountant role. Cashiers never receive any `rx.*` permission. All cart items and sensitive Rx data are filtered by the API before reaching a cashier; UI hiding alone is never security. Role assignment changes are audited (`user.roles.updated`) and re-loaded on the next request.
 
 ## 7. API conventions
 
@@ -193,7 +209,7 @@ Base URL `http://127.0.0.1:<port>/api`; JSON request/response. Errors: HTTP 4xx/
 
 Auth: `POST /auth/login` (username, password; sets HttpOnly `pharmacy_session`; returns user, role list, permissions, csrfToken, store, needsSetup), `POST /auth/logout`, `GET /auth/session`, `POST /auth/lock`, `POST /auth/unlock`, `POST /auth/change-password`.
 
-Mutating requests require `X-CSRF-Token` matching the session. Tests obtain it from login/session. Idempotent posting endpoints require `idempotencyKey` (body or `Idempotency-Key` header). Responses include `requestId` header.
+Mutating requests require `X-CSRF-Token` matching the session — including lock, logout and user-role/password changes. Pre-session login/setup/unlock and device-token-authenticated pairing/scan upload are the only exemptions; authenticated OCR import still requires CSRF (exemptions are matched on the full URL path, per route). Tests obtain the token from login/session. Idempotent posting endpoints require `idempotencyKey` (body or `Idempotency-Key` header). Responses include `requestId` header.
 
 Representative endpoints (all under `/api`; final route names frozen in `src/server/routes/index.ts`):
 
@@ -256,7 +272,7 @@ Route names may be refined in implementation, but services and tests must keep t
 - Bind 127.0.0.1 by default (`PHARMACY_HOST` override only for explicit LAN with pairing checks). No remote asset fetch in UI. All state local. External operations go through an outbox and are non-blocking.
 - SQLite: `journal_mode=WAL`, `synchronous=FULL`, `foreign_keys=ON`, `busy_timeout=5000`, `wal_autocheckpoint` bounded. Startup `PRAGMA quick_check`/integrity; migration transaction; data dir separate from app; disk-space preflight (`statfsSync`) for large imports/backups; error messages with recovery guidance. No silent resets: startup fails safe if DB is corrupt; restoration must be explicit.
 - Transactions use `BEGIN IMMEDIATE`; all validation after lock acquisition; unique constraints as backstop. `idempotency_keys` prevents duplicate posting; operation result stored and replayed. Concurrency tests use separate DB connections/worker requests.
-- Password hashing scrypt N=2^15/r=8/p=1 (tests may use lower cost only through explicit test config; never production lower without note), random salt, constant-time compare. Lockout after repeated failures. Session expiry (e.g. 12h, absolute 7d), HttpOnly/SameSite=Strict cookie, CSRF header. No default production secrets; first-run creates owner; demo seed uses documented synthetic credentials only via env.
+- Password hashing scrypt N=2^15/r=8/p=1, random salt, constant-time compare. Failed-attempt counters and lockout (5 failures → 5-minute lock) are updated atomically inside `BEGIN IMMEDIATE`; login inserts the session and `auth.login` audit in the same transaction; unlock and its audit are likewise one transaction. Session TTL is a fixed 12 hours from sign-in (the POC absolute lifetime; no sliding extension), HttpOnly/SameSite=Strict cookie, CSRF header required on mutations including lock/logout (only pre-session login/setup/unlock and device-token pairing/scan routes are exempt). `withImmediate` is synchronous-only and rejects a Promise-returning callback. No default production secrets; first-run creates owner; demo seed uses documented synthetic credentials only via env/system command.
 - Attachments encrypted AES-256-GCM; keys generated per data dir (0600), never committed; exports/access audited; role checks at route and service.
 - Backups: consistent DB snapshot via SQLite backup/VACUUM into + attachments/config manifest; manifest SHA-256, manifest+archive encrypted; verify before restore; restore only owner, requires explicit confirmation, writes to fresh data dir/atomic swap, pre-restore copy. Schedules: daily close triggers backup attempt; hourly optional via a local scheduler when enabled. UI shows last success/failure. Actual external-drive hardware test pending.
 - Offline updates: Ed25519-signed versioned package (`schemaVersion`, minVersion, files hash) verified against a compiled-in public key; owner authorization; pre-update backup; migrations only forward; invalid package leaves current install untouched. Detailed update packaging may follow after core.

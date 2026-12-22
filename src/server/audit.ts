@@ -76,8 +76,10 @@ export function listAudit(db: Db, storeId: string, q: AuditQuery = {}): { rows: 
   }
   const whereSql = where.join(' AND ')
   const total = (db.prepare(`SELECT COUNT(*) AS c FROM audit_events WHERE ${whereSql}`).get(...(params as never[])) as { c: number }).c
-  const limit = Math.min(Math.max(q.limit ?? 100, 1), 500)
-  const offset = Math.max(q.offset ?? 0, 0)
+  const rawLimit = Number(q.limit ?? 100)
+  const rawOffset = Number(q.offset ?? 0)
+  const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.trunc(rawLimit), 1), 500) : 100
+  const offset = Number.isFinite(rawOffset) ? Math.max(Math.trunc(rawOffset), 0) : 0
   const rows = db
     .prepare(`SELECT * FROM audit_events WHERE ${whereSql} ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?`)
     .all(...(params as never[]), limit, offset)
