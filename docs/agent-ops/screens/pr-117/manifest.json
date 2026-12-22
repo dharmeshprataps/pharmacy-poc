@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "pr": 117,
-  "head": "6ed2c7a16248fd2ab68b3b8250edf7684a42e05a",
-  "generatedAt": "2026-12-22T21:25:45.043Z",
+  "head": "8c60c13e4fb220bd23bf25912d834956df6dab11",
+  "generatedAt": "2026-12-22T21:45:26.542Z",
   "generator": "scripts/agent-screens.mjs manifest",
   "screens": [
     {
@@ -11,10 +11,10 @@
       "route": "/settings",
       "viewport": "1366x768",
       "image": "backup-empty-1366.png",
-      "capturedAt": "2026-12-22T21:25:34.392Z",
+      "capturedAt": "2026-12-22T21:45:16.895Z",
       "evidence": "node scripts/capture-ui-backup.mjs --base-url http://127.0.0.1:4341 --fresh-base-url http://127.0.0.1:4342 --out docs/agent-ops/screens/pr-117 --dest \"/Volumes/One Touch/PharmacyBackupEvidence\"",
       "notes": "Synthetic demo seed + synthetic Rx fixture only; local SQLite + real local API; no remote assets. Backup destination: the real external volume at /Volumes/One Touch/PharmacyBackupEvidence (separate device from the data directory). Passphrase is synthetic and only typed into the form for this capture; it is never stored by the app. First owner view of the new SYS-14 panel: health cards show “No verified backup yet” / “Passphrase not set” / schedule off, the warning list explains that no verified backup exists yet and what to do, and “Back up now” is disabled until a passphrase and destination are set. The back up / passphrase / schedule / restore sections follow below.",
-      "sha256": "d8b720e489063f44ace7d601f182f11f00a16f54144133ced3ce35e36b72bf61"
+      "sha256": "3a8193de4b429d77b861f2f8a945a54873bebec136943a5f4b30b6329a486981"
     },
     {
       "id": "backup-configured-1366",
@@ -22,10 +22,10 @@
       "route": "/settings",
       "viewport": "1366x768",
       "image": "backup-configured-1366.png",
-      "capturedAt": "2026-12-22T21:25:35.057Z",
+      "capturedAt": "2026-12-22T21:45:17.484Z",
       "evidence": "node scripts/capture-ui-backup.mjs --base-url http://127.0.0.1:4341 --fresh-base-url http://127.0.0.1:4342 --out docs/agent-ops/screens/pr-117 --dest \"/Volumes/One Touch/PharmacyBackupEvidence\"",
       "notes": "Synthetic demo seed + synthetic Rx fixture only; local SQLite + real local API; no remote assets. Backup destination: the real external volume at /Volumes/One Touch/PharmacyBackupEvidence (separate device from the data directory). Passphrase is synthetic and only typed into the form for this capture; it is never stored by the app. After setting the passphrase, the derived-key state shows “Passphrase configured” and notes that a scrypt-derived key is kept locally for unattended backups while the passphrase itself is never stored. Destination is the external “One Touch” volume (different device from the data directory), keep 5 dated backups, daily at 23:59. The schedule card shows the next daily run; no backup has been taken yet.",
-      "sha256": "e89e0bd515c922ff99dec76290d15941d39a5c19f7086f9722158e57cef09ecd"
+      "sha256": "c9a01a537e4ee5bc218286a75c758c0d7376ca947407390a40c1ab1f553a48dc"
     },
     {
       "id": "backup-failed-warning-1366",
@@ -33,10 +33,10 @@
       "route": "/settings",
       "viewport": "1366x768",
       "image": "backup-failed-warning-1366.png",
-      "capturedAt": "2026-12-22T21:25:35.744Z",
+      "capturedAt": "2026-12-22T21:45:17.968Z",
       "evidence": "node scripts/capture-ui-backup.mjs --base-url http://127.0.0.1:4341 --fresh-base-url http://127.0.0.1:4342 --out docs/agent-ops/screens/pr-117 --dest \"/Volumes/One Touch/PharmacyBackupEvidence\"",
       "notes": "Synthetic demo seed + synthetic Rx fixture only; local SQLite + real local API; no remote assets. Backup destination: the real external volume at /Volumes/One Touch/PharmacyBackupEvidence (separate device from the data directory). Passphrase is synthetic and only typed into the form for this capture; it is never stored by the app. The destination was pointed at a path blocked by a regular file (simulating an unavailable/read-only backup drive). “Back up now” fails safely with DESTINATION_UNAVAILABLE, no archive is written, the failed run is recorded, and the health area shows the error plus the warning “The last backup attempt failed …” with the recovery action (connect the drive or choose a writable folder). This is the UI display of last failure required by SYS-14. No data was lost or changed.",
-      "sha256": "8375c822e93bd774a1b153f6af944af054d21c4d5d81aa6cb3b06a468313c5c7"
+      "sha256": "5caeeb1a864e7a8772c38e23bfc792880feaa937cc959d49143a238fee7d2776"
     },
     {
       "id": "backup-success-1366",
@@ -44,10 +44,10 @@
       "route": "/settings",
       "viewport": "1366x768",
       "image": "backup-success-1366.png",
-      "capturedAt": "2026-12-22T21:25:36.308Z",
+      "capturedAt": "2026-12-22T21:45:18.503Z",
       "evidence": "node scripts/capture-ui-backup.mjs --base-url http://127.0.0.1:4341 --fresh-base-url http://127.0.0.1:4342 --out docs/agent-ops/screens/pr-117 --dest \"/Volumes/One Touch/PharmacyBackupEvidence\"",
       "notes": "Synthetic demo seed + synthetic Rx fixture only; local SQLite + real local API; no remote assets. Backup destination: the real external volume at /Volumes/One Touch/PharmacyBackupEvidence (separate device from the data directory). Passphrase is synthetic and only typed into the form for this capture; it is never stored by the app. A manual backup was created to the external volume: SQLite VACUUM INTO snapshot + attachment key + encrypted Rx attachment + config, AES-256-GCM encrypted, written and verified by decrypting it again. Health now shows the last successful backup (manual, verified, dated filename), the passphrase is configured, the daily 23:59 schedule is active, and the earlier failed attempt remains visible as “Last failure” while the active warning list is clear. The archive path is under the external “One Touch” volume; the destination is on a different device from the data directory.",
-      "sha256": "32ab4f4d44c6a634cebe0499fc1c70f02847c6be4251702b22a63faabc7f8466"
+      "sha256": "6db657bbba1bf08dff20def3f8ef3b7a6f9e0104355e6d6ea30e614debe3637f"
     },
     {
       "id": "backup-runs-1366",
@@ -55,10 +55,10 @@
       "route": "/settings",
       "viewport": "1366x768",
       "image": "backup-runs-1366.png",
-      "capturedAt": "2026-12-22T21:25:36.693Z",
+      "capturedAt": "2026-12-22T21:45:18.927Z",
       "evidence": "node scripts/capture-ui-backup.mjs --base-url http://127.0.0.1:4341 --fresh-base-url http://127.0.0.1:4342 --out docs/agent-ops/screens/pr-117 --dest \"/Volumes/One Touch/PharmacyBackupEvidence\"",
       "notes": "Synthetic demo seed + synthetic Rx fixture only; local SQLite + real local API; no remote assets. Backup destination: the real external volume at /Volumes/One Touch/PharmacyBackupEvidence (separate device from the data directory). Passphrase is synthetic and only typed into the form for this capture; it is never stored by the app. The “Back up now” and run-history section: the verified run shows size, status pill and the full external archive path; the earlier refused destination is listed as Failed with its error code/message. Retention (keep 5) applies only to dated backup archives; unrelated files are never deleted.",
-      "sha256": "09c72ab2a0c0477223715580c00f19d14026b218e16a2e50f1142c6804ca98b6"
+      "sha256": "a675f75a397ae099a077bff5fb2cb0796e683c28ab519fc9d10b98beef258b02"
     },
     {
       "id": "backup-restore-summary-1366",
@@ -66,10 +66,10 @@
       "route": "/settings",
       "viewport": "1366x768",
       "image": "backup-restore-summary-1366.png",
-      "capturedAt": "2026-12-22T21:25:37.327Z",
+      "capturedAt": "2026-12-22T21:45:19.470Z",
       "evidence": "node scripts/capture-ui-backup.mjs --base-url http://127.0.0.1:4341 --fresh-base-url http://127.0.0.1:4342 --out docs/agent-ops/screens/pr-117 --dest \"/Volumes/One Touch/PharmacyBackupEvidence\"",
       "notes": "Synthetic demo seed + synthetic Rx fixture only; local SQLite + real local API; no remote assets. Backup destination: the real external volume at /Volumes/One Touch/PharmacyBackupEvidence (separate device from the data directory). Passphrase is synthetic and only typed into the form for this capture; it is never stored by the app. After “Verify backup”, the archive is decrypted and checked: manifest counts/aggregates match the snapshot, SQLite integrity and foreign keys pass, stock is non-negative, invoice totals reconcile, the active owner exists and the 1 Rx attachment is decrypted & checksummed. The summary shows store, lots, posted invoices, invoice total, customer/supplier ledger balances, users and protected attachments, the disk-space precheck and the table-count delta against the current database. Nothing has been activated yet; this screen was taken after the archive was verified.",
-      "sha256": "e2f0da31613db2bbde29bdf717995ca6cc48016b433c0024326307a7a54449a2"
+      "sha256": "297328135ff9c62b397a0a20b432ef49d8afdd069a0272c4ec2ae7f0ebf00a62"
     },
     {
       "id": "backup-restore-confirm-1366",
@@ -77,10 +77,10 @@
       "route": "/settings",
       "viewport": "1366x768",
       "image": "backup-restore-confirm-1366.png",
-      "capturedAt": "2026-12-22T21:25:37.858Z",
+      "capturedAt": "2026-12-22T21:45:20.040Z",
       "evidence": "node scripts/capture-ui-backup.mjs --base-url http://127.0.0.1:4341 --fresh-base-url http://127.0.0.1:4342 --out docs/agent-ops/screens/pr-117 --dest \"/Volumes/One Touch/PharmacyBackupEvidence\"",
       "notes": "Synthetic demo seed + synthetic Rx fixture only; local SQLite + real local API; no remote assets. Backup destination: the real external volume at /Volumes/One Touch/PharmacyBackupEvidence (separate device from the data directory). Passphrase is synthetic and only typed into the form for this capture; it is never stored by the app. The confirmation section: typing RESTORE enables “Stage restore and restart”. The warning explains that the current database, settings, users and Rx attachments will be replaced, that a pre-restore safety backup is created automatically, and that a failed startup restore rolls back to the previous data. The button stays disabled until the typed confirmation matches.",
-      "sha256": "6eb674f760615f98ab64ff466a939891a373c17f75353287c7bf9ed0f2285d3c"
+      "sha256": "0182a498b84fa880790fd18a560df6967e8462de898d5a9b34841eec06aea6e2"
     },
     {
       "id": "backup-restart-required-1366",
@@ -88,10 +88,10 @@
       "route": "/settings",
       "viewport": "1366x768",
       "image": "backup-restart-required-1366.png",
-      "capturedAt": "2026-12-22T21:25:39.043Z",
+      "capturedAt": "2026-12-22T21:45:20.655Z",
       "evidence": "node scripts/capture-ui-backup.mjs --base-url http://127.0.0.1:4341 --fresh-base-url http://127.0.0.1:4342 --out docs/agent-ops/screens/pr-117 --dest \"/Volumes/One Touch/PharmacyBackupEvidence\"",
       "notes": "Synthetic demo seed + synthetic Rx fixture only; local SQLite + real local API; no remote assets. Backup destination: the real external volume at /Volumes/One Touch/PharmacyBackupEvidence (separate device from the data directory). Passphrase is synthetic and only typed into the form for this capture; it is never stored by the app. Activation re-verified the archive, created an encrypted pre-restore safety backup on the data volume, staged the restored database + attachment key + files under the data directory and wrote restore-pending.json; the live database is untouched until the app restarts. The screen shows the staged restore ID, pre-restore safety backup path and restart guidance. The pending-restore banner above also shows the staged state and offers “Cancel staged restore”.",
-      "sha256": "cbff5d8cf11037fd09d40e76fcfe1658303b15300f8777177728cc978f2eea5b"
+      "sha256": "7828409cc49b2c81289db292184dd67d51cb8da455b73fd6502ec10d83cee54d"
     },
     {
       "id": "backup-restore-cancelled-1366",
@@ -99,10 +99,10 @@
       "route": "/settings",
       "viewport": "1366x768",
       "image": "backup-restore-cancelled-1366.png",
-      "capturedAt": "2026-12-22T21:25:39.467Z",
+      "capturedAt": "2026-12-22T21:45:21.086Z",
       "evidence": "node scripts/capture-ui-backup.mjs --base-url http://127.0.0.1:4341 --fresh-base-url http://127.0.0.1:4342 --out docs/agent-ops/screens/pr-117 --dest \"/Volumes/One Touch/PharmacyBackupEvidence\"",
       "notes": "Synthetic demo seed + synthetic Rx fixture only; local SQLite + real local API; no remote assets. Backup destination: the real external volume at /Volumes/One Touch/PharmacyBackupEvidence (separate device from the data directory). Passphrase is synthetic and only typed into the form for this capture; it is never stored by the app. Owner cancelled the staged restore before restarting: restore-pending.json and the staging folder were removed, the pending banner disappeared and the success notice confirms the current data is unchanged. No restart is needed; the previous backup and the safety backup remain on disk.",
-      "sha256": "f20888be80e327f98bd812f7a7e6125c19b8fac723e967b199c9898abdaaa63a"
+      "sha256": "e0ac0159668f37c7d653fd09bd5de3cd54b2df762f04127586aea86c60ad5c59"
     },
     {
       "id": "backup-success-1024",
@@ -110,10 +110,10 @@
       "route": "/settings",
       "viewport": "1024x768",
       "image": "backup-success-1024.png",
-      "capturedAt": "2026-12-22T21:25:40.018Z",
+      "capturedAt": "2026-12-22T21:45:21.665Z",
       "evidence": "node scripts/capture-ui-backup.mjs --base-url http://127.0.0.1:4341 --fresh-base-url http://127.0.0.1:4342 --out docs/agent-ops/screens/pr-117 --dest \"/Volumes/One Touch/PharmacyBackupEvidence\"",
       "notes": "Synthetic demo seed + synthetic Rx fixture only; local SQLite + real local API; no remote assets. Backup destination: the real external volume at /Volumes/One Touch/PharmacyBackupEvidence (separate device from the data directory). Passphrase is synthetic and only typed into the form for this capture; it is never stored by the app. The same owner panel at 1024×768; status cards stack to one column via the responsive rule and the page has no horizontal overflow.",
-      "sha256": "8d911b04ae8197086acf3d0ac8b0e9b50537515849c87cc8a13cc55cf29f3283"
+      "sha256": "7f5e938d1ecfaff017f199fbdeae3d30306e71bdbe7c2d363b981429fff9c509"
     },
     {
       "id": "backup-owner-only-cashier-1366",
@@ -121,10 +121,10 @@
       "route": "/settings",
       "viewport": "1366x768",
       "image": "backup-owner-only-cashier-1366.png",
-      "capturedAt": "2026-12-22T21:25:41.678Z",
+      "capturedAt": "2026-12-22T21:45:23.304Z",
       "evidence": "node scripts/capture-ui-backup.mjs --base-url http://127.0.0.1:4341 --fresh-base-url http://127.0.0.1:4342 --out docs/agent-ops/screens/pr-117 --dest \"/Volumes/One Touch/PharmacyBackupEvidence\"",
       "notes": "Synthetic demo seed + synthetic Rx fixture only; local SQLite + real local API; no remote assets. Backup destination: the real external volume at /Volumes/One Touch/PharmacyBackupEvidence (separate device from the data directory). Passphrase is synthetic and only typed into the form for this capture; it is never stored by the app. Signed in as the synthetic cashier: the Backup & restore tab is absent from the Settings tabs, the store-profile card reads “Owner only”, and the API returns 403 for backup/restore endpoints (verified in tests/e2e/ui-backup.spec.ts and integration tests).",
-      "sha256": "0662a2e09a82ac738704f620beab0663f58376fc717e5e94031a4f17483e3076"
+      "sha256": "798e3d9562a7aeb05aebde6a0b6a84c64020f9824e5f5dd40b2c9fe3b1c6ba66"
     },
     {
       "id": "setup-restore-entry-1366",
@@ -132,7 +132,7 @@
       "route": "/setup",
       "viewport": "1366x768",
       "image": "setup-restore-entry-1366.png",
-      "capturedAt": "2026-12-22T21:25:42.678Z",
+      "capturedAt": "2026-12-22T21:45:24.292Z",
       "evidence": "node scripts/capture-ui-backup.mjs --base-url http://127.0.0.1:4341 --fresh-base-url http://127.0.0.1:4342 --out docs/agent-ops/screens/pr-117 --dest \"/Volumes/One Touch/PharmacyBackupEvidence\"",
       "notes": "Synthetic demo seed + synthetic Rx fixture only; local SQLite + real local API; no remote assets. Backup destination: the real external volume at /Volumes/One Touch/PharmacyBackupEvidence (separate device from the data directory). Passphrase is synthetic and only typed into the form for this capture; it is never stored by the app. An empty installation (no store, no users) showing the new Setup entry for guided restore from an encrypted backup. Store creation remains available; the restore path is an explicit alternative.",
       "sha256": "1299e344417b626a8ffc9fba4930ff257290fc554261028554fc465062e937fa"
@@ -143,7 +143,7 @@
       "route": "/setup",
       "viewport": "1366x768",
       "image": "setup-fresh-restore-1366.png",
-      "capturedAt": "2026-12-22T21:25:43.300Z",
+      "capturedAt": "2026-12-22T21:45:24.953Z",
       "evidence": "node scripts/capture-ui-backup.mjs --base-url http://127.0.0.1:4341 --fresh-base-url http://127.0.0.1:4342 --out docs/agent-ops/screens/pr-117 --dest \"/Volumes/One Touch/PharmacyBackupEvidence\"",
       "notes": "Synthetic demo seed + synthetic Rx fixture only; local SQLite + real local API; no remote assets. Backup destination: the real external volume at /Volumes/One Touch/PharmacyBackupEvidence (separate device from the data directory). Passphrase is synthetic and only typed into the form for this capture; it is never stored by the app. The first-run restore form explains that this is a fresh-installation-only path, that the accounts from the backup become the sign-in accounts, and that the passphrase is required and never stored. Archive path and passphrase are the only inputs.",
       "sha256": "bdea2636ae67692ce6bcd45c3580809b26a73bd0ee2e0d9e1e423cb19fe16dea"
@@ -154,10 +154,10 @@
       "route": "/setup",
       "viewport": "1366x768",
       "image": "setup-fresh-restore-invalid-1366.png",
-      "capturedAt": "2026-12-22T21:25:43.900Z",
+      "capturedAt": "2026-12-22T21:45:25.473Z",
       "evidence": "node scripts/capture-ui-backup.mjs --base-url http://127.0.0.1:4341 --fresh-base-url http://127.0.0.1:4342 --out docs/agent-ops/screens/pr-117 --dest \"/Volumes/One Touch/PharmacyBackupEvidence\"",
       "notes": "Synthetic demo seed + synthetic Rx fixture only; local SQLite + real local API; no remote assets. Backup destination: the real external volume at /Volumes/One Touch/PharmacyBackupEvidence (separate device from the data directory). Passphrase is synthetic and only typed into the form for this capture; it is never stored by the app. A wrong passphrase on the fresh-installation restore form is rejected with a clear “passphrase is incorrect, or the backup archive is damaged” message; no summary, token or staging is created and the empty installation remains untouched.",
-      "sha256": "58a9e7a852ee82aeb35585a4b9be7fed109e3496e6cb61166de46c25ce1161e9"
+      "sha256": "c9b334b46c88dcde8b1eb86fa0c4a893620b4cbc89def4d229e2180b8f03f6a0"
     },
     {
       "id": "setup-fresh-restore-summary-1366",
@@ -165,10 +165,10 @@
       "route": "/setup",
       "viewport": "1366x768",
       "image": "setup-fresh-restore-summary-1366.png",
-      "capturedAt": "2026-12-22T21:25:44.379Z",
+      "capturedAt": "2026-12-22T21:45:25.980Z",
       "evidence": "node scripts/capture-ui-backup.mjs --base-url http://127.0.0.1:4341 --fresh-base-url http://127.0.0.1:4342 --out docs/agent-ops/screens/pr-117 --dest \"/Volumes/One Touch/PharmacyBackupEvidence\"",
       "notes": "Synthetic demo seed + synthetic Rx fixture only; local SQLite + real local API; no remote assets. Backup destination: the real external volume at /Volumes/One Touch/PharmacyBackupEvidence (separate device from the data directory). Passphrase is synthetic and only typed into the form for this capture; it is never stored by the app. The fresh-installation preflight decrypts and reconciles the archive: the same store, lots, invoices, ledger balances, users and Rx attachment are shown, with no “replace current data” delta because this installation is empty. Disk-space precheck passed; the reconciliation checks all pass. Nothing is activated until the explicit confirmation.",
-      "sha256": "531ad292dd96c6cc3ebb5dff9c1474ae976e7d3bb83ec3575ac25e7aa930d574"
+      "sha256": "9c5ec550c5fc87fa470f8c76224695e9f0fb874250f0ebe8c4bd15d1dbaff782"
     },
     {
       "id": "setup-fresh-restore-restart-1366",
@@ -176,10 +176,10 @@
       "route": "/setup",
       "viewport": "1366x768",
       "image": "setup-fresh-restore-restart-1366.png",
-      "capturedAt": "2026-12-22T21:25:44.891Z",
+      "capturedAt": "2026-12-22T21:45:26.489Z",
       "evidence": "node scripts/capture-ui-backup.mjs --base-url http://127.0.0.1:4341 --fresh-base-url http://127.0.0.1:4342 --out docs/agent-ops/screens/pr-117 --dest \"/Volumes/One Touch/PharmacyBackupEvidence\"",
       "notes": "Synthetic demo seed + synthetic Rx fixture only; local SQLite + real local API; no remote assets. Backup destination: the real external volume at /Volumes/One Touch/PharmacyBackupEvidence (separate device from the data directory). Passphrase is synthetic and only typed into the form for this capture; it is never stored by the app. The fresh-installation restore was verified again, staged and marked pending. The screen tells the owner that the current (empty) installation has not been replaced yet, to close the window and start the app again, and that the accounts from the backup become the sign-in accounts. On the next start the staged database is swapped in atomically and reconciled against the manifest (covered by integration tests).",
-      "sha256": "31e7831241d48f6b30c3c82b260c1f11db3dee5b29dbf53360e7c7643c0d1cb3"
+      "sha256": "93d75621fffc574084a70fc0fa5199fc1cf0b8c5cf10ad2a741d598e9a484fde"
     }
   ]
 }
