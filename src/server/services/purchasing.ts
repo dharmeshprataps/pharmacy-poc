@@ -20,16 +20,19 @@
  *    tax = Σ line tax, total = taxable + tax + shipping + roundoff.
  *  - declaredTotalPaise (the supplier bill total) must reconcile with the
  *    computed total within 1 paise, else validation error `TOTAL_MISMATCH`.
- *  - acceptedUnits counts accepted *paid* units. Free scheme units are received
- *    in full: posted stock = acceptedBase + freeBase, even when some paid units
- *    are rejected/short, and accepted=0 with freeUnits>0 still receives the free
- *    stock while recording the payable for the bill. The bill's payable is for
- *    the full billed quantity/discount/tax; rejected/short units are documented
- *    (rejectedBase/shortBase) but are not received into stock. Any later
- *    supplier credit/return for rejected goods is a separate supplier-return
- *    flow, not a purchase-posting adjustment.
- *  - effectiveUnitCostMicros = round((lineTaxable + allocatedShipping) * 1e6 /
- *    (acceptedBase + freeBase)) for accepted stock; 0 when nothing is accepted.
+ *  - acceptedUnits, rejectedUnits and shortUnits are PAID-unit quantities:
+ *    accepted + rejected + short <= qtyUnits. Free scheme units are never
+ *    rejected or short; they ride with the accepted paid receipt. Posted stock
+ *    = acceptedBase + freeBase when acceptedBase > 0; if no paid unit is
+ *    accepted, NO stock is posted for the line at all (free included) and a
+ *    NO_ACCEPTED_STOCK warning is recorded. The payable is always the full
+ *    computed invoice total for the billed quantities — rejected/short paid
+ *    units do not reduce it here; a supplier return/credit note (claims flow)
+ *    is the later adjustment.
+ *  - effectiveUnitCostMicros = roundHalfUp((lineTaxable + allocatedShipping) *
+ *    1e6 / (acceptedBase + freeBase)) when acceptedBase > 0, else 0. Input GST
+ *    stays excluded from landed/effective cost. Shipping is allocated across
+ *    lines by net (taxable) line value, falling back to accepted base / equal.
  *    Example: 10 paid + 2 free strips of 10 @ 6000 paise, tax 0 => 120 base
  *    units, taxable 60000 paise, 500000000 micros (₹5/base). Input GST stays
  *    excluded from effective/landed cost; shipping is allocated proportionally
@@ -555,7 +558,9 @@ function evaluateDraft(db: Db, storeId: string, businessDateIso: string, purchas
     const acceptedSafe = Number.isInteger(acceptedUnits) && acceptedUnits >= 0 ? acceptedUnits : 0
     const rejectedSafe = Number.isInteger(rejectedUnits) && rejectedUnits >= 0 ? rejectedUnits : 0
     const shortSafe = Number.isInteger(shortUnits) && shortUnits >= 0 ? shortUnits : 0
-    const billed = qtySafe + freeSafe
+    // accepted / rejected / short are PAID-unit quantities. Free scheme units
+    // can never be rejected or short: they ride with the accepted paid receipt.
+    // Therefore the physical accounting domain is the paid quantity only.
     if (acceptedSafe > qtySafe) {
       push('ACCEPTED_EXCEEDS_BILLED', `Accepted paid units (${acceptedSafe}) cannot exceed the paid quantity (${qtySafe}); free units are recorded separately in freeUnits`, 'acceptedUnits', {
         acceptedUnits: acceptedSafe,
@@ -563,13 +568,20 @@ function evaluateDraft(db: Db, storeId: string, businessDateIso: string, purchas
         freeUnits: freeSafe,
       })
     }
-    if (acceptedSafe + rejectedSafe + shortSafe > billed) {
-      push('QUANTITY_EXCEEDS_BILLED', `Accepted + rejected + short (${acceptedSafe + rejectedSafe + shortSafe}) cannot exceed billed + free (${billed})`, 'acceptedUnits', {
-        acceptedUnits: acceptedSafe,
-        rejectedUnits: rejectedSafe,
-        shortUnits: shortSafe,
-        billedUnits: billed,
-      })
+    if (acceptedSafe + rejectedSafe + shortSafe > qtySafe) {
+      push(
+        'QUANTITY_EXCEEDS_BILLED',
+        `Accepted + rejected + short (${acceptedSafe + rejectedSafe + shortSafe}) cannot exceed the paid quantity (${qtySafe}); free scheme units (${freeSafe}) are not paid units and cannot be rejected or short`,
+        'acceptedUnits',
+        {
+          acceptedUnits: acceptedSafe,
+          rejectedUnits: rejectedSafe,
+          shortUnits: shortSafe,
+          qtyUnits: qtySafe,
+          freeUnits: freeSafe,
+          billedUnits: qtySafe,
+        },
+      )
     } else if (acceptedSafe + rejectedSafe + shortSafe < qtySafe) {
       warn(
         'UNACCOUNTED_QUANTITY',
@@ -705,18 +717,26 @@ function evaluateDraft(db: Db, storeId: string, businessDateIso: string, purchas
     const rate = Number.isInteger(line.tax_rate_bp) ? line.tax_rate_bp : 0
     const tax = taxable > 0 && rate > 0 ? roundHalfUp(BigInt(taxable) * BigInt(rate), 10000n) : 0
     const lineTotal = taxable + tax
-    const acceptedStockBase = Math.max(0, line.accepted_base) + Math.max(0, line.free_base)
-    const effective = acceptedStockBase > 0 ? roundHalfUp(BigInt(taxable + shipShares[index]) * 1_000_000n, BigInt(acceptedStockBase)) : 0
+    // Accepted stock = accepted paid base + free base, but free scheme units are
+    // received ONLY with an accepted paid receipt. If no paid unit is accepted,
+    // the whole line (including free units) posts no stock. Rejected/short paid
+    // units are documented on the line; a supplier return/credit note (claims
+    // flow) is the later adjustment — the payable here stays the full computed
+    // invoice total for the billed quantities.
+    const acceptedPaidBase = Math.max(0, line.accepted_base)
+    const acceptedStockBase = acceptedPaidBase > 0 ? acceptedPaidBase + Math.max(0, line.free_base) : 0
+    const effective =
+      acceptedStockBase > 0 ? roundHalfUp(BigInt(taxable + shipShares[index]) * 1_000_000n, BigInt(acceptedStockBase)) : 0
     line.taxable_paise = taxable
     line.tax_paise = tax
     line.line_total_paise = lineTotal
     line.computed_total_paise = lineTotal
     line.effective_unit_cost_micros = effective
     const warningsForLine = lineWarnings.get(line.id) ?? []
-    if (acceptedStockBase === 0) {
+    if (acceptedPaidBase === 0) {
       warningsForLine.push({
         code: 'NO_ACCEPTED_STOCK',
-        message: 'Nothing is accepted on this line; no lot or stock movement will be created at posting',
+        message: 'No paid units are accepted on this line; no lot or stock movement will be created at posting (free scheme units are not received without accepted paid units)',
         lineNo: index + 1,
         scope: 'line',
       })
@@ -747,6 +767,19 @@ function evaluateDraft(db: Db, storeId: string, businessDateIso: string, purchas
         headerErrors.push({
           code: 'TOTAL_MISMATCH',
           message: `Declared bill total (${purchase.declared_total_paise} paise) differs from the computed total (${header.totalPaise} paise) by ${diff} paise; correct the lines/discount/shipping/round-off or the declared total`,
+          field: 'declaredTotalPaise',
+          scope: 'header',
+          declaredTotalPaise: purchase.declared_total_paise,
+          computedTotalPaise: header.totalPaise,
+          differencePaise: diff,
+        })
+      } else if (diff !== 0) {
+        // Never silently accept a 1-paise bill difference: record an audit
+        // warning and persist it in purchases.reconciliation_note. The posted
+        // payable remains the computed total.
+        warnings.push({
+          code: 'TOTAL_TOLERANCE_APPLIED',
+          message: `Declared bill total (${purchase.declared_total_paise} paise) differs from the computed total (${header.totalPaise} paise) by ${diff} paise; accepted as a 1-paise rounding tolerance (TOTAL_TOLERANCE_APPLIED). The posted payable is the computed total.`,
           field: 'declaredTotalPaise',
           scope: 'header',
           declaredTotalPaise: purchase.declared_total_paise,
@@ -794,7 +827,8 @@ function persistEvaluation(ctx: ServiceContext, purchase: PurchaseRow, ev: Evalu
     )
   }
   const mismatch = ev.headerErrors.find((e) => e.code === 'TOTAL_MISMATCH')
-  const note = mismatch ? String(mismatch.message) : null
+  const tolerance = ev.warnings.find((w) => w.code === 'TOTAL_TOLERANCE_APPLIED')
+  const note = mismatch ? String(mismatch.message) : tolerance ? String(tolerance.message) : null
   db.prepare(
     `UPDATE purchases SET invoice_no_normalized = ?, subtotal_paise = ?, discount_paise = ?, taxable_paise = ?, tax_paise = ?,
        shipping_paise = ?, roundoff_paise = ?, total_paise = ?, reconciliation_note = ?, updated_at = ?
@@ -1280,9 +1314,11 @@ export function postPurchase(ctx: ServiceContext, id: string, idempotencyKey: st
       const createdLots: Array<{ id: string; lineNo: number; batchNo: string; qtyBase: number; costMicros: number }> = []
       const lotByLine = new Map<string, string>()
       for (const line of ev.lines) {
-        // Accepted physical stock = accepted paid base + free base (free goods
-        // are received and reduce the effective unit cost).
-        const acceptedStockBase = line.accepted_base + line.free_base
+        // Accepted physical stock = accepted paid base + free base, but free
+        // scheme units are received only when at least one paid unit is accepted
+        // (accepted_base > 0). A fully-rejected paid line posts no stock at all,
+        // including its free units; the payable stays the full computed bill.
+        const acceptedStockBase = line.accepted_base > 0 ? line.accepted_base + line.free_base : 0
         if (!line.product_id || acceptedStockBase <= 0) continue
         const product = getProductLite(db, storeId, line.product_id)
         if (!product) throw badRequest('PRODUCT_NOT_FOUND', 'A purchase line references a missing product', { lineId: line.id })

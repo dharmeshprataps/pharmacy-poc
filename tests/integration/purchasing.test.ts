@@ -243,6 +243,19 @@ describe('PUR-02/PUR-07 manual draft validation and atomic credit posting', () =
       lines: [line(h, { productId: productIdOf(h, 'DEMO-PARA-650'), batchNo: 'TAX-C', expiryDate: '2027-05-31', qtyUnits: 2, ptrPaise: 3000, mrpPaise: 3600, taxRateBp: 1200 })],
     })
     expect(withinRounding.body.validation.valid).toBe(true)
+    // The 1-paise tolerance is auditable, not silent: warning + persisted
+    // reconciliation note; the posted payable is the computed total (6720).
+    expect(withinRounding.body.validation.headerErrors).toHaveLength(0)
+    expect(withinRounding.body.validation.warnings.map((w: { code: string }) => w.code)).toContain('TOTAL_TOLERANCE_APPLIED')
+    const toleranceWarning = withinRounding.body.validation.warnings.find((w: { code: string }) => w.code === 'TOTAL_TOLERANCE_APPLIED')
+    expect(toleranceWarning).toMatchObject({ declaredTotalPaise: 6721, computedTotalPaise: 6720, differencePaise: 1 })
+    expect(withinRounding.body.purchase.reconciliation_note).toMatch(/TOTAL_TOLERANCE_APPLIED/)
+    expect(withinRounding.body.purchase.reconciliation_note).toContain('1 paise')
+    const postedWithin = await postPurchase(h, owner, withinRounding.body.purchase.id, 'tax-within-post')
+    expect(postedWithin.status).toBe(200)
+    expect(postedWithin.body.purchase.total_paise).toBe(6720)
+    expect(postedWithin.body.purchase.reconciliation_note).toMatch(/TOTAL_TOLERANCE_APPLIED/)
+    expect(count(h, "SELECT amount_paise AS c FROM ledger_entries WHERE doc_type = 'purchase' AND doc_id = ?", withinRounding.body.purchase.id)).toBe(6720)
 
     // Fix the mismatching draft via PATCH, then post successfully.
     const patched = await request(h.app)
@@ -400,6 +413,7 @@ describe('PUR-04 purchase validation, duplicate prevention and physical receipt'
         line(h, { batchNo: 'BAD-G', expiryDate: '2027-06-30', qtyUnits: 0 }),
         line(h, { batchNo: 'BAD-H', expiryDate: '2027-06-30', mrpPaise: 3000, ptrPaise: 6000 }), // PTR_ABOVE_MRP (unit MRP for pack = 3000)
         line(h, { batchNo: 'BAD-I', expiryDate: '2027-06-30', discountPaise: -100 }), // INVALID_DISCOUNT (negative, not silently coerced)
+        line(h, { batchNo: 'BAD-J', expiryDate: '2027-06-30', qtyUnits: 10, freeUnits: 2, acceptedUnits: 8, rejectedUnits: 3 }), // rejected/short cannot consume free units: 8+3 > paid qty 10
       ],
     })
     expect(created.status).toBe(200)
@@ -418,6 +432,7 @@ describe('PUR-04 purchase validation, duplicate prevention and physical receipt'
     expect(byLine.get(7)).toEqual(expect.arrayContaining(['INVALID_QTY']))
     expect(byLine.get(8)).toEqual(expect.arrayContaining(['PTR_ABOVE_MRP']))
     expect(byLine.get(9)).toEqual(expect.arrayContaining(['INVALID_DISCOUNT']))
+    expect(byLine.get(10)).toEqual(expect.arrayContaining(['QUANTITY_EXCEEDS_BILLED']))
 
     const purchaseId = created.body.purchase.id as string
     const validate = await request(h.app).post(`/api/purchases/${purchaseId}/validate`).set(authHeaders(owner)).send({})
@@ -636,7 +651,7 @@ describe('PUR-04 purchase validation, duplicate prevention and physical receipt'
     expect(count(h, 'SELECT COUNT(*) AS c FROM ledger_entries WHERE doc_id = ?', rejectedOnly.body.purchase.id)).toBe(1)
   })
 
-  it('documents the accepted/free scheme policy: free goods are received in full, rejected/short paid units are not, effective cost divides by accepted+free base', async () => {
+  it('enforces the accepted/free scheme policy: rejected/short are paid-unit quantities; free goods are received only with accepted paid units; effective cost divides by accepted+free base', async () => {
     const h = setup()
     const owner = await login(h.app, ...DEMO.owner)
 
@@ -666,20 +681,22 @@ describe('PUR-04 purchase validation, duplicate prevention and physical receipt'
     expect(count(h, "SELECT COALESCE(SUM(qty_delta),0) AS c FROM stock_movements WHERE source_id = ?", a.body.purchase.id)).toBe(100)
     expect(count(h, "SELECT COUNT(*) AS c FROM ledger_entries WHERE doc_type = 'purchase' AND doc_id = ?", a.body.purchase.id)).toBe(1)
 
-    // B) accepted=0 with free>0: the free scheme goods are still received in full
-    //    and the full bill is payable; no paid accepted stock is created.
+    // B) accepted=0 with free>0: no paid unit is accepted, so NO stock at all is
+    //    posted for the line (free scheme units are not received without accepted
+    //    paid units); warning recorded and the full computed bill stays payable.
     const b = await createDraft(h, owner, {
       invoiceNo: 'SCHEME-FREE-ONLY-1',
       declaredTotalPaise: 12000,
       lines: [line(h, { batchNo: 'SCHEME-B', qtyUnits: 2, freeUnits: 2, acceptedUnits: 0, rejectedUnits: 2 })],
     })
     expect(b.body.validation.valid).toBe(true)
-    expect(b.body.lines[0]).toMatchObject({ accepted_base: 0, free_base: 20, effective_unit_cost_micros: 600000000 })
+    expect(b.body.lines[0]).toMatchObject({ accepted_base: 0, free_base: 20, effective_unit_cost_micros: 0 })
+    expect(b.body.lines[0].warnings.map((w: { code: string }) => w.code)).toContain('NO_ACCEPTED_STOCK')
     const postedB = await postPurchase(h, owner, b.body.purchase.id, 'scheme-free-only-1')
     expect(postedB.status).toBe(200)
-    expect(postedB.body.lots).toHaveLength(1)
-    expect(postedB.body.lots[0]).toMatchObject({ received_base_qty: 20, batch_no: 'SCHEME-B' })
-    expect(count(h, "SELECT COALESCE(SUM(qty_delta),0) AS c FROM stock_movements WHERE source_id = ?", b.body.purchase.id)).toBe(20)
+    expect(postedB.body.lots).toHaveLength(0)
+    expect(count(h, "SELECT COUNT(*) AS c FROM stock_movements WHERE source_id = ?", b.body.purchase.id)).toBe(0)
+    expect(postedB.body.purchase.total_paise).toBe(12000)
     expect(count(h, "SELECT COUNT(*) AS c FROM ledger_entries WHERE doc_type = 'purchase' AND doc_id = ?", b.body.purchase.id)).toBe(1)
 
     // C) accepted=0 and free=0 (all paid units rejected): no lot/movement, payable still recorded.
@@ -696,6 +713,17 @@ describe('PUR-04 purchase validation, duplicate prevention and physical receipt'
     expect(postedC.body.lots).toHaveLength(0)
     expect(count(h, "SELECT COUNT(*) AS c FROM stock_movements WHERE source_id = ?", c.body.purchase.id)).toBe(0)
     expect(count(h, "SELECT COUNT(*) AS c FROM ledger_entries WHERE doc_type = 'purchase' AND doc_id = ?", c.body.purchase.id)).toBe(1)
+
+    // D) Rejected/short are PAID-unit quantities: free units cannot absorb them.
+    //    10 paid + 2 free with accepted 8 + rejected 3 => 11 > paid qty 10 → blocked.
+    const d = await createDraft(h, owner, {
+      invoiceNo: 'SCHEME-OVER-1',
+      declaredTotalPaise: 60000,
+      lines: [line(h, { batchNo: 'SCHEME-D', qtyUnits: 10, freeUnits: 2, acceptedUnits: 8, rejectedUnits: 3 })],
+    })
+    expect(d.body.validation.valid).toBe(false)
+    expect(d.body.lines[0].validationErrors.map((e: { code: string }) => e.code)).toContain('QUANTITY_EXCEEDS_BILLED')
+    expect(d.body.purchase.total_paise).toBe(60000)
   }, 60000)
 
   it('rolls back the whole posting transaction on an injected database failure, then succeeds on retry with the same key', async () => {
