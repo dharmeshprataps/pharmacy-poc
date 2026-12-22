@@ -53,7 +53,10 @@ export function createApp(options: AppOptions): express.Express {
     app.use((req: Request, res: Response, next: NextFunction) => {
       if (req.method !== 'GET' || req.path.startsWith('/api')) return next()
       const indexFile = join(publicDir, 'index.html')
-      if (existsSync(indexFile)) return res.sendFile(indexFile)
+      // `dotfiles: 'allow'` is required when the app is built/run from a path that
+      // contains a dot-directory (e.g. a git worktree under `.worktrees/`); the
+      // default 'ignore' makes Express answer 404/500 for the SPA fallback there.
+      if (existsSync(indexFile)) return res.sendFile(indexFile, { dotfiles: 'allow' })
       next()
     })
   }

@@ -1,0 +1,1 @@
+Paired with http://10.0.2.2:18787 as "Pharmacy Scanner (sdk_gphone64_arm64)". The pairing code was single-use; the device token is stored app-privately.

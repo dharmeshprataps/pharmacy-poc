@@ -1,0 +1,34 @@
+{
+  "startedAt": "2026-12-22T22:54:00+0530",
+  "host": "http://10.0.2.2:18787",
+  "sampleQuality": "Quality looks usable for OCR.\nHeuristics: blur score 6323 (min 120), contrast 176 (min 120), dark p2 79, highlight share 95%",
+  "scan1": "066b6f16-0719-45d1-8aee-481653028511",
+  "offlineOcrLogLine": "12-22 22:54:30.905  7825  7825 I PharmacyScanner: OCR_OK scanId=066b6f16-0719-45d1-8aee-481653028511 rows=10 lines=33 jpeg=80924B json=127671B pending=true",
+  "exportedFiles": [
+    ".nomedia",
+    "README-EXPORT.txt",
+    "scan-066b6f16-0719-45d1-8aee-481653028511.jpg",
+    "scan-066b6f16-0719-45d1-8aee-481653028511.json"
+  ],
+  "mockScansAfterRetry": [
+    "066b6f16-0719-45d1-8aee-481653028511"
+  ],
+  "scan2": "bae91198-d45c-460d-8ec3-2af320462956",
+  "mockScansFinal": [
+    "066b6f16-0719-45d1-8aee-481653028511",
+    "bae91198-d45c-460d-8ec3-2af320462956"
+  ],
+  "cancel": {
+    "note": "Targeted follow-up test after the main run (uiautomator dump waits for UI idle, so the main-run cancel tap missed; coordinates were used for Cancel: right half of the OCR row).",
+    "log": "12-22 22:59:44.069 10154 10154 I PharmacyScanner: OCR_CANCELLED",
+    "status": "OCR cancelled. No package was created; pending scans are unchanged.",
+    "pendingUnchanged": [
+      "pending before: '3ed2d20b-d5b3-4983-b72a-20c36026fc0f  45444c6a-42bc-4802-949b-7a7f286bbb31'",
+      "pending after: '3ed2d20b-d5b3-4983-b72a-20c36026fc0f  45444c6a-42bc-4802-949b-7a7f286bbb31'"
+    ]
+  },
+  "quality_invoice_blur.png": "Quality warning - review before relying on OCR:\n  - Image may be blurry - hold the phone steady and retake, or choose a sharper photo.\n  - Washed-out contrast - possible glare or overexposure. Retake away from direct light or shadow.\nHeuristics: blur score 27 (min 120), contrast 91 (min 120), dark p2 164, highlight share 86%",
+  "blurOcrStatus": "OCR finished but very little text was found (2 lines). Possible glare/blur or the wrong image - retake and compare before uploading. Saved to the pending queue.",
+  "quality_invoice_glare.png": "Quality warning - review before relying on OCR:\n  - Washed-out contrast - possible glare or overexposure. Retake away from direct light or shadow.\nHeuristics: blur score 2713 (min 120), contrast 97 (min 120), dark p2 158, highlight share 95%",
+  "finishedAt": "2026-12-22T22:59:19+0530"
+}
