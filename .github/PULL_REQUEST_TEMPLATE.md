@@ -49,4 +49,4 @@ Not applicable — no user-visible UI change.
 - [ ] No secrets, real patient data, or fabricated evidence
 - [ ] No `review:approved`, `architecture:*`, `screens:*` or `merge:approved` labels added by the coder
 - [ ] UI PRs: `screens:required` label + manifest covering every screen; non-UI PRs: stated above
-- [ ] Merge evidence follows `docs/agent-ops/GITHUB-WORKFLOW.md` (CI `verify` + `pr-policy` green, reviewer approval, architecture signoff when requested, screenshots when required, conductor merge approval)
+- [ ] Merge evidence follows `docs/agent-ops/GITHUB-WORKFLOW.md` (CI `verify` + `pr-policy` green from their pinned workflows, reviewer approval, architecture signoff when requested, screenshots when required, reviewer-recorded merge approval under user-delegated merge authority)

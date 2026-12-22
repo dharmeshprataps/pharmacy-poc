@@ -140,6 +140,49 @@ test('AGENTS.md: links the agent operating system and role loop', () => {
   assert.ok(doc.includes('BLOCK-001'));
 });
 
+test('merge ownership docs: reviewer owns merge after acceptance; marker technical role stays conductor', () => {
+  const workflow = read('docs/agent-ops/GITHUB-WORKFLOW.md');
+  for (const needle of [
+    'Merge ownership', 'reviewer-owned', 'user-delegated merge authority', 'approve-merge',
+    'technical gate role', 'does not merge by default', 'never merge',
+  ]) {
+    assert.ok(workflow.includes(needle), `GITHUB-WORKFLOW.md missing ${needle}`);
+  }
+  assert.ok(!workflow.includes('approve-merge/approve-merge'), 'duplicated approve-merge typo');
+  assert.ok(!/Only the conductor[^\n]*(approve-merge|merge approval)/i.test(workflow));
+
+  for (const rel of [
+    'docs/agent-ops/LOOP.md', 'docs/agent-ops/ROLES.md', 'docs/agent-ops/README.md', 'AGENTS.md',
+    '.agents/reviewer.md', '.agents/conductor.md', '.agents/README.md', 'docs/agent-ops/LABELS.md',
+  ]) {
+    const doc = read(rel);
+    assert.match(doc, /reviewer/i, `${rel} should describe the reviewer's role`);
+    assert.match(doc, /merge/i, `${rel} should describe merge ownership`);
+    assert.ok(!doc.includes('approve-merge/approve-merge'), `${rel} still has the duplicated approve-merge typo`);
+  }
+
+  const reviewer = read('.agents/reviewer.md');
+  for (const needle of ['approve-merge', 'agent-gate.mjs merge', 'user-delegated', 'merge approval']) {
+    assert.ok(reviewer.includes(needle), `.agents/reviewer.md missing ${needle}`);
+  }
+  const conductor = read('.agents/conductor.md');
+  assert.ok(/do(es)? not merge by default/.test(conductor), 'conductor brief must say it does not merge by default');
+
+  const agents = read('AGENTS.md');
+  assert.ok(agents.includes('reviewer-owned merge'));
+  assert.ok(agents.includes('technical gate role `conductor`'));
+
+  const labelsDoc = read('docs/agent-ops/LABELS.md');
+  assert.ok(labelsDoc.includes('user-delegated merge authority'));
+  assert.ok(labelsDoc.includes('technical gate role `conductor`'));
+});
+
+test('gate config: required checks are pinned to their actual workflow names', () => {
+  assert.deepEqual(config.requiredCheckWorkflows, { verify: 'CI', 'pr-policy': 'PR policy' });
+  assert.match(read('.github/workflows/ci.yml'), /^name: CI$/m);
+  assert.match(read('.github/workflows/pr-policy.yml'), /^name: PR policy$/m);
+});
+
 test('role briefs: each .agents brief is spawnable, self-contained and names its model settings', () => {
   const briefs = {
     conductor: { effort: 'low', needle: 'team_task_create' },

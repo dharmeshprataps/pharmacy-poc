@@ -18,9 +18,9 @@ provider and the `deepseek-flash` model. Only `reasoning_effort` differs.
 
 | Role | Provider | Model | `reasoning_effort` | When spawned |
 | --- | --- | --- | --- | --- |
-| **Conductor** | `deepseek-account` | `deepseek-flash` | `low` | Start of a delivery round; owns the loop, board, gates, screenshots, merge approval and blocker reporting |
+| **Conductor** | `deepseek-account` | `deepseek-flash` | `low` | Start of a delivery round; owns the loop, board, screenshots, gate prechecks and blocker reporting |
 | **Coder** | `deepseek-account` | `deepseek-flash` | `low` | One per claimed issue/task; implements, tests, opens the PR |
-| **Reviewer** | `deepseek-account` | `deepseek-flash` | `low` | One per PR ready for review |
+| **Reviewer** | `deepseek-account` | `deepseek-flash` | `low` | One per PR ready for review; reviews and, under user-delegated merge authority, owns the gate merge after acceptance |
 | **Architect** | `deepseek-account` | `deepseek-flash` | `high` | **Only** when the reviewer requests architectural review of a major change (`architecture:required` + `dsh:architecture-request`); never proactively |
 
 Verified against the running DSH model directory:
@@ -54,25 +54,32 @@ issue, assign it, make sure the evidence gate is satisfied, report to the user.
   - Picks the next eligible issue (`agent-board.mjs next`), claims it, creates
     the shared Team task and assigns/spawns the coder.
   - Monitors gates: PR policy, CI, reviewer approval, architecture signoff when
-    requested, screenshot approval, merge approval, auto-merge.
+    requested, screenshot approval, merge approval and auto-merge. When every
+    pre-merge condition is green, reminds the reviewer to record merge approval
+    and merge.
   - **Approves screenshots for every screen** in a UI PR
     ([SCREEN-APPROVAL.md](SCREEN-APPROVAL.md)).
-  - Records merge approval (`agent-gate.mjs approve-merge`) only after the
-    pre-merge gate passes, then verifies the merge and completes the issue.
+  - May precheck the pre-merge gate (`agent-gate.mjs evaluate --pre-merge`) and
+    report the result to the reviewer, but **does not merge by default** — the
+    reviewer owns merge after acceptance under user delegation. After the
+    reviewer merges, verifies the merge and completes the issue.
   - Reports blockers to the user with a `BLOCK-xxx` id, evidence, workaround and
     single next action; maintains `docs/agent-ops/BLOCKERS.md` / `board.json`.
   - Owns the round report and final answer to the lead/user.
 - **Boundaries / must not**
   - **Does not write application code** or app architecture; does not edit the
     PR branch or another agent's worktree.
-  - Does not post `dsh:review` or `dsh:architecture-*` markers; does not merge
-    without a green gate; does not use admin/UI bypasses.
+  - Does not post `dsh:review` or `dsh:architecture-*` markers. Does not merge
+    by default; only if the user/lead explicitly asks the conductor to act as
+    merger may it run `approve-merge`/`merge` after a green gate. Never merges
+    without a green gate or uses admin/UI bypasses.
   - Does not claim the GitHub Project was updated (`BLOCK-001`).
 - **Inputs:** round instruction/budget, board + blockers, issue index, shared
   task messages, PR/CI state, coder/reviewer/architect reports.
 - **Outputs:** assigned shared tasks, board/label updates, issue comments,
-  screenshot approval markers, merge approval marker + label, merge result,
-  issue completion, blocker records, round report.
+  screenshot approval markers, gate precheck result, issue completion after
+  merge, blocker records, round report. (Merge approval marker/label and merge
+  result are reviewer outputs by default.)
 
 ### Coder — `reasoning_effort: "low"`
 
@@ -106,7 +113,9 @@ issue, assign it, make sure the evidence gate is satisfied, report to the user.
 ### Reviewer — `reasoning_effort: "low"`
 
 **Mission:** independently decide whether the PR satisfies its issue and
-evidence obligations, and record that decision as a head-bound approval.
+evidence obligations, record that decision as a head-bound approval and, under
+user-delegated merge authority, merge the accepted PR through the gate once
+every pre-merge condition passes.
 
 - **Responsibilities**
   - Reviews the diff against the issue acceptance criteria, DoD, dependencies
@@ -120,17 +129,33 @@ evidence obligations, and record that decision as a head-bound approval.
     **only** for a major change (criteria in the brief), then asks the
     conductor to wake the architect.
   - Re-reviews after any new commit and re-posts the decision at the new head.
+  - **Owns merge after acceptance (user delegation).** Once the PR is approved
+    at the current head and all pre-merge conditions pass — reviewer approval,
+    architecture signoff only when requested, conductor per-screen screenshot
+    approval for UI PRs, and green required checks — run
+    `agent-gate.mjs evaluate --pr <N> --pre-merge`; when eligible, record merge
+    approval with `agent-gate.mjs approve-merge --pr <N> --note "..."` and
+    execute the gate merge (`agent-gate.mjs merge --pr <N>` or let the
+    `merge:approved` auto-merge workflow run). Verify the merged state and
+    report the merge commit.
+  - The `dsh:merge-approval` marker and `merge:approved` label keep their
+    technical gate role `conductor`; the reviewer is explicitly authorised to
+    invoke `approve-merge`/`merge` under this delegation. Never merge if any
+    pre-merge condition fails or the head moved.
 - **Boundaries / must not**
-  - Does not write code, push to the PR branch, merge, or approve screenshots.
-  - Does not post `dsh:architecture-signoff`, `dsh:screens`,
-    `dsh:merge-approval` or the architect/maintainer markers; never acts as the
-    architect.
+  - Does not write code, push to the PR branch, or approve screenshots.
+  - Does not post `dsh:architecture-signoff`, `dsh:screens` or other roles'
+    markers; never acts as the architect. May post `dsh:merge-approval` only by
+    invoking `agent-gate.mjs approve-merge` under user-delegated merge
+    authority after every pre-merge condition passes.
   - Does not approve on an old head or rubber-stamp without evidence.
 - **Inputs:** PR diff/body/comments/CI, linked issue + requirements, task
-  packet, screenshot manifest/status, coder replies.
+  packet, screenshot manifest/status, gate results, coder replies.
 - **Outputs:** `dsh:review` marker + `review:approved` label (or
   `changes-requested` clearing labels), optional `dsh:architecture-request` +
-  `architecture:required`, review findings, report to conductor.
+  `architecture:required`, review findings, report to conductor; when delegated
+  and all pre-merge conditions pass, `dsh:merge-approval` + `merge:approved` and
+  the merged state/merge commit.
 
 ### Architect — `reasoning_effort: "high"`
 
@@ -164,10 +189,11 @@ evidence obligations, and record that decision as a head-bound approval.
 user/lead ──▶ conductor ──▶ coder ──▶ PR (ready) ──▶ reviewer ──▶ approve / request changes
                   │                                      │
                   │                                      ├─ major change? ──▶ architect (high) ──▶ signoff / changes
-                  │                                      └─ no request → architect NOT spawned
-                  ├─▶ screenshot approval (every screen, UI PRs only)
-                  ├─▶ pre-merge gate → approve-merge → auto-merge workflow (exact head)
-                  └─▶ complete issue + report blockers/round outcome to user
+                  │                                      ├─ no request → architect NOT spawned
+                  │                                      └─ all pre-merge conditions pass?
+                  │                                           └─ yes (user-delegated merge authority) ──▶ approve-merge ──▶ merge / auto-merge
+                  ├─▶ screenshot approval (every screen, UI PRs only) + optional pre-merge precheck
+                  └─▶ complete issue after reviewer merges + report blockers/round outcome to user
 ```
 
 - **Nobody approves their own role's work by another role's marker.** All four
@@ -179,8 +205,11 @@ user/lead ──▶ conductor ──▶ coder ──▶ PR (ready) ──▶ rev
   spawned and the gate skips architecture checks. If requested, the gate
   requires the architect's signoff at the exact head even if the reviewer
   approved the rest.
-- **Only the conductor** approves screenshots and merge; **only the reviewer**
-  approves review; **only the architect** signs off architecture.
+- **Only the conductor** approves screenshots; **only the reviewer** approves
+  review and, under user-delegated merge authority, records merge approval and
+  merges after all pre-merge conditions pass; **only the architect** signs off
+  architecture. The conductor may precheck the gate but does not merge by
+  default; coders and the architect never merge.
 
 ## Spawn ownership (DSH Agent Teams)
 
@@ -193,7 +222,8 @@ user/lead ──▶ conductor ──▶ coder ──▶ PR (ready) ──▶ rev
   messages the lead (`send_message({agent: "lead", ...})`) with the role brief,
   task packet and exact spawn arguments; the **lead** spawns the coder /
   reviewer / architect. The conductor remains the only agent that assigns
-  ownership and gates the work.
+  ownership; the reviewer owns the gate merge after acceptance under user
+  delegation.
 - The conductor should keep the number of active coders small (one issue per
   coder, parallel only when write scopes and prerequisite contracts are
   disjoint). Reviewers are spawned per PR when the coder reports it ready.
@@ -209,6 +239,7 @@ user/lead ──▶ conductor ──▶ coder ──▶ PR (ready) ──▶ rev
 | Scope creep / design doubt in a PR | Reviewer | `request-changes`; if major, `request-architecture` |
 | Major structural risk | Reviewer → Architect | `request-architecture`; conductor spawns architect (high) |
 | Coder blocked (access/hardware/decision) | Coder → Conductor → User | `agent-board.mjs block` + `BLOCK-xxx`; report with evidence + next action |
-| Gate cannot pass / evidence missing | Conductor | Report the failing check ids; do not merge. Reassign/review at new head |
+| Gate cannot pass / evidence missing | Conductor / Reviewer | Report the failing check ids; do not merge. Fix evidence and re-review at the new head |
+| PR accepted and all pre-merge conditions pass | Reviewer | `evaluate --pre-merge` → `approve-merge` → `merge` under user-delegated merge authority; verify merged state and report merge commit |
 | Security/data incident | Any role → Conductor → User | Stop; do not merge; record `incident:security` + `BLOCK-xxx`; preserve evidence |
 | GitHub Project out of date | — | Accepted: `BLOCK-001`; labels + board are canonical; **never claim the Project was updated** |

@@ -22,14 +22,14 @@ import {
 } from './agent-lib/runtime.mjs';
 import {
   resolveRepo, ensureNamedLabels, editPrLabels, postPrComment, buildPrContext,
-  fetchManifest, getPrMeta,
+  fetchManifest, getPrMeta, compareCommits,
 } from './agent-lib/github.mjs';
 import {
   buildManifest, validateManifest, hashLocalImages, evaluateScreenApprovals,
-  describeScreenStatuses,
+  describeScreenStatuses, evaluateCaptureHead,
 } from './agent-lib/screens-core.mjs';
 import { formatMarker, collectMarkers } from './agent-lib/markers.mjs';
-import { escapeCommentText, isoNow, shortSha } from './agent-lib/common.mjs';
+import { escapeCommentText, isHex40, isoNow, shortSha } from './agent-lib/common.mjs';
 
 const USAGE = `Usage: node scripts/agent-screens.mjs <command> --pr <number> [options]
 
@@ -85,7 +85,11 @@ function validateRemote({ repo, pr, head, config }) {
     return { manifest, validation: { ok: false, errors: [`manifest is not valid JSON: ${manifest.error}`], screens: [] } };
   }
   const validation = validateManifest(manifest.data, { pr, imageHashes: manifest.imageHashes });
-  return { manifest, validation };
+  const relation = isHex40(manifest.data.head)
+    ? compareCommits(repo, manifest.data.head, head)
+    : { ok: false, base: manifest.data.head ?? null, head, error: 'manifest.head is not a 40-character lowercase commit SHA' };
+  const capture = evaluateCaptureHead({ manifest: manifest.data, relation, manifestPath: manifest.path });
+  return { manifest, validation, capture };
 }
 
 function decisionEntries(screens, decision, now, note) {
@@ -182,14 +186,18 @@ async function main() {
     }
     const meta = getPrMeta(repo, pr);
     if (!meta) throw new Error(`PR #${pr} was not found`);
-    const { manifest, validation } = validateRemote({ repo, pr, head: meta.headRefOid, config });
-    if (args.json) printJson({ pr, head: meta.headRefOid, manifestPath: manifest.path, validation });
-    else if (validation.ok) process.stdout.write(`Manifest OK at PR #${pr} head ${shortSha(meta.headRefOid)}: ${validation.screens.length} screen(s), image hashes match (${manifest.path}).\n`);
+    const { manifest, validation, capture } = validateRemote({ repo, pr, head: meta.headRefOid, config });
+    if (args.json) printJson({ pr, head: meta.headRefOid, manifestPath: manifest.path, validation, capture });
+    else if (validation.ok && capture.ok) process.stdout.write(`Manifest OK at PR #${pr} head ${shortSha(meta.headRefOid)}: ${validation.screens.length} screen(s), image hashes match (${manifest.path}).\n${capture.detail}\n`);
+    else if (validation.ok) {
+      process.stderr.write(`Manifest content OK, but capture-head binding FAILED at PR #${pr} head ${shortSha(meta.headRefOid)}:\n`);
+      for (const error of capture.errors) process.stderr.write(`  - ${error}\n`);
+    }
     else {
       process.stderr.write(`Manifest INVALID at PR #${pr} head ${shortSha(meta.headRefOid)}:\n`);
       for (const error of validation.errors) process.stderr.write(`  - ${error}\n`);
     }
-    if (!validation.ok) process.exitCode = 1;
+    if (!validation.ok || !capture.ok) process.exitCode = 1;
     return;
   }
 
@@ -210,6 +218,9 @@ async function main() {
     const approval = validation.ok
       ? evaluateScreenApprovals({ manifest: manifest.data, markers: collectMarkers(ctx.commentItems).markers, pr, head, authorizedActors: ctx.authorizedActors })
       : { ok: false, screens: [], errors: [], approvedCount: 0, total: 0, warnings: [] };
+    const capture = validation.ok
+      ? evaluateCaptureHead({ manifest: manifest.data, relation: manifest.capture, manifestPath: manifest.path })
+      : { ok: false, detail: 'Capture-head binding cannot be evaluated until the manifest is valid.', errors: [] };
     const labels = ctx.pr.labels;
     if (args.json) {
       printJson({
@@ -218,6 +229,7 @@ async function main() {
         manifestPath: manifest.path,
         manifestExists: manifest.exists,
         validation,
+        capture,
         labels,
         screensRequired: labels.includes(config.screensRequiredLabel) || labels.includes(config.screensApprovedLabel) || manifest.exists,
         approval,
@@ -226,6 +238,7 @@ async function main() {
       process.stdout.write(`Screenshot status for PR #${pr} at head ${head}\n`);
       process.stdout.write(`Manifest: ${manifest.path} — ${validation.ok ? `valid, ${validation.screens.length} screen(s)` : 'INVALID'}\n`);
       if (!validation.ok) for (const error of validation.errors) process.stdout.write(`  - ${error}\n`);
+      if (manifest.exists) process.stdout.write(`Capture head: ${capture.ok ? 'OK' : 'FAIL'} — ${capture.detail}\n`);
       if (validation.ok) {
         process.stdout.write(`Approval: ${approval.approvedCount}/${approval.total} screen(s) approved at this head\n`);
         process.stdout.write(`${describeScreenStatuses(approval)}\n`);
@@ -237,7 +250,7 @@ async function main() {
           : '(no screens:* label)';
       process.stdout.write(`Labels: ${state}\n`);
     }
-    if (!validation.ok || !approval.ok) process.exitCode = 1;
+    if (!validation.ok || !approval.ok || !capture.ok) process.exitCode = 1;
     return;
   }
 
@@ -253,6 +266,10 @@ async function main() {
     if (manifest.error) throw new Error(`Screenshot manifest is not valid JSON: ${manifest.error}`);
     const validation = validateManifest(manifest.data, { pr, imageHashes: manifest.imageHashes });
     if (!validation.ok) throw new Error(`Screenshot manifest is invalid:\n  - ${validation.errors.join('\n  - ')}`);
+    const capture = evaluateCaptureHead({ manifest: manifest.data, relation: manifest.capture, manifestPath: manifest.path });
+    if (!capture.ok) {
+      throw new Error(`Screenshot capture head is stale; refusing to approve screens until the coder re-captures at the current head:\n  - ${capture.errors.join('\n  - ')}`);
+    }
 
     const requested = splitList(args.screen);
     let targets;
@@ -307,7 +324,7 @@ async function main() {
       process.stdout.write(`Recorded conductor approval for ${entries.length} screen(s) on PR #${pr} at head ${head}.\n`);
       process.stdout.write(`Approval status: ${approval.approvedCount}/${approval.total} approved at this head.\n`);
       if (remaining.length > 0) process.stdout.write(`Still awaiting approval: ${remaining.join(', ')}. Label ${config.screensRequiredLabel} remains.\n`);
-      else process.stdout.write(`All screens approved. Labels: ${config.screensApprovedLabel} added, ${config.screensRequiredLabel} removed.\nNext: conductor runs the pre-merge gate and approve-merge.\n`);
+      else process.stdout.write(`All screens approved. Labels: ${config.screensApprovedLabel} added, ${config.screensRequiredLabel} removed.\nNext: the reviewer runs the pre-merge gate and approve-merge under user-delegated merge authority (conductor may precheck).\n`);
     }
     return;
   }
