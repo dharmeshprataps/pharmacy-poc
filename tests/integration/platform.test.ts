@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createApp } from '../../src/server/app'
+import { withImmediate } from '../../src/server/db'
 import { openDatabase, runMigrations } from '../../src/server/db'
 import { createFirstRun, setupStatus } from '../../src/server/services/platform'
 import { DEMO, authHeaders, login, makeHarness } from '../helpers/app'
@@ -171,6 +172,51 @@ describe('SYS-01/SYS-17 auth, sessions, role changes and audit', () => {
     const again = makeHarness({ dataDir: h.dir, seed: false })
     cleanups.push(again.close)
     expect(again.db.prepare('SELECT business_date FROM stores LIMIT 1').get()).toMatchObject({ business_date: '2026-12-23' })
+  })
+})
+
+describe('Review hardening — audit input validation, store-scoped users and sync transactions', () => {
+  it('defaults/clamps malformed audit pagination instead of returning a 500', async () => {
+    const h = makeHarness()
+    cleanups.push(h.close)
+    const owner = await login(h.app, ...DEMO.owner)
+    const badLimit = await request(h.app).get('/api/audit?limit=abc&offset=nope').set(authHeaders(owner))
+    expect(badLimit.status).toBe(200)
+    expect(Array.isArray(badLimit.body.rows)).toBe(true)
+    const huge = await request(h.app).get('/api/audit?limit=100000').set(authHeaders(owner))
+    expect(huge.status).toBe(200)
+    expect(huge.body.rows.length).toBeLessThanOrEqual(500)
+  })
+
+  it('lists only users with access to the caller store', async () => {
+    const h = makeHarness()
+    cleanups.push(h.close)
+    const owner = await login(h.app, ...DEMO.owner)
+    const storeId = owner.body.user.storeId
+    const now = h.now().toISOString()
+    h.db.prepare("INSERT INTO stores(id, code, name, fiscal_year_start, fiscal_year_end, business_date, created_at, updated_at) VALUES ('store-other', 'OTHER', 'Other Store', '2026-04-01', '2027-03-31', '2026-12-22', ?, ?)").run(now, now)
+    h.db.prepare("INSERT INTO users(id, username, display_name, password_hash, active, created_at, updated_at) VALUES ('user-other', 'outsider', 'Other Store User', 'x', 1, ?, ?)").run(now, now)
+    h.db.prepare("INSERT INTO user_stores(user_id, store_id, created_at) VALUES ('user-other', 'store-other', ?)").run(now)
+    h.db.prepare("INSERT INTO user_roles(user_id, store_id, role) VALUES ('user-other', 'store-other', 'owner')").run()
+    const listed = await request(h.app).get('/api/users').set(authHeaders(owner))
+    expect(listed.status).toBe(200)
+    const usernames = listed.body.items.map((u: { username: string }) => u.username)
+    expect(usernames).toContain('owner')
+    expect(usernames).not.toContain('outsider')
+    expect(usernames).not.toContain('counter2')
+    // All returned rows are scoped to the active store.
+    expect(listed.body.items.every((u: { storeIds: string[] }) => u.storeIds.includes(storeId))).toBe(true)
+  })
+
+  it('rejects async callbacks in withImmediate so a transaction cannot commit before awaited work', async () => {
+    const h = makeHarness()
+    cleanups.push(h.close)
+    expect(() => withImmediate(h.db, (async () => 1) as unknown as () => number)).toThrow(/synchronous/i)
+    // The failed transaction rolled back; normal writes still work.
+    const owner = await login(h.app, ...DEMO.owner)
+    const ok = await request(h.app).put('/api/store').set(authHeaders(owner)).send({ phone: '020-7777-0000' })
+    expect(ok.status).toBe(200)
+    expect(h.db.prepare('SELECT phone FROM stores WHERE id = ?').get(owner.body.user.storeId)).toMatchObject({ phone: '020-7777-0000' })
   })
 })
 

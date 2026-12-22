@@ -1034,4 +1034,25 @@ CREATE TABLE update_log (
 );
 `
 
-export const MIGRATIONS: Migration[] = [{ version: 1, name: 'initial_schema', sql: v1 }]
+const v2 = `
+-- Defense in depth: the application primitive checks availability inside the
+-- same BEGIN IMMEDIATE transaction, and this trigger makes a negative
+-- per-(lot,state) balance impossible even for direct SQL or a missed caller.
+CREATE TRIGGER stock_movements_no_negative_balance
+BEFORE INSERT ON stock_movements
+WHEN NEW.qty_delta < 0 AND (
+  COALESCE((SELECT SUM(qty_delta) FROM stock_movements WHERE lot_id = NEW.lot_id AND state = NEW.state), 0) + NEW.qty_delta < 0
+)
+BEGIN
+  SELECT RAISE(ABORT, 'stock_movements would make state balance negative');
+END;
+
+-- One cash drawer per store: opening a second shift while one is open must be
+-- impossible at the database layer as well as in the service.
+CREATE UNIQUE INDEX uq_shifts_one_open_per_store ON shifts(store_id) WHERE status = 'open';
+`
+
+export const MIGRATIONS: Migration[] = [
+  { version: 1, name: 'initial_schema', sql: v1 },
+  { version: 2, name: 'ledger_non_negative_and_single_open_shift', sql: v2 },
+]
