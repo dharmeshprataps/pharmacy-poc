@@ -6,9 +6,9 @@
       "route": "/setup",
       "viewport": "1366x768",
       "image": "setup-identity-1366.png",
-      "capturedAt": "2026-12-22T17:19:10.711Z",
+      "capturedAt": "2026-12-22T17:34:17.434Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
-      "notes": "Step 1 of 3 on a fresh, unseeded database; synthetic store details entered during capture."
+      "notes": "Step 1 of 3 on a fresh, unseeded database: empty store-identity form. Synthetic store details are entered in the next screenshots."
     },
     {
       "id": "setup-tax",
@@ -16,7 +16,7 @@
       "route": "/setup",
       "viewport": "1366x768",
       "image": "setup-tax-1366.png",
-      "capturedAt": "2026-12-22T17:19:10.711Z",
+      "capturedAt": "2026-12-22T17:34:17.434Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Step 2 of 3; GSTIN, drug licence and Indian fiscal-year fields with validation."
     },
@@ -26,7 +26,7 @@
       "route": "/setup",
       "viewport": "1366x768",
       "image": "setup-owner-1366.png",
-      "capturedAt": "2026-12-22T17:19:10.711Z",
+      "capturedAt": "2026-12-22T17:34:17.434Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Step 3 of 3; owner account creation and invoice prefix."
     },
@@ -36,8 +36,9 @@
       "route": "/login",
       "viewport": "1366x768",
       "image": "login-1366.png",
-      "capturedAt": "2026-12-22T17:19:10.711Z",
-      "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94"
+      "capturedAt": "2026-12-22T17:34:17.434Z",
+      "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
+      "notes": "README at this head now includes the synthetic demo accounts section referenced by the sign-in note."
     },
     {
       "id": "login-1024",
@@ -45,7 +46,7 @@
       "route": "/login",
       "viewport": "1024x768",
       "image": "login-1024.png",
-      "capturedAt": "2026-12-22T17:19:10.711Z",
+      "capturedAt": "2026-12-22T17:34:17.434Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Low-resolution layout check; no horizontal overflow."
     },
@@ -55,7 +56,7 @@
       "route": "/",
       "viewport": "1366x768",
       "image": "overview-1366.png",
-      "capturedAt": "2026-12-22T17:19:10.711Z",
+      "capturedAt": "2026-12-22T17:34:17.434Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Live local readiness data from /api/store; operational metrics panel is explicitly not connected yet."
     },
@@ -65,7 +66,7 @@
       "route": "/",
       "viewport": "1024x768",
       "image": "overview-1024.png",
-      "capturedAt": "2026-12-22T17:19:10.711Z",
+      "capturedAt": "2026-12-22T17:34:17.434Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Low-resolution layout check; no horizontal overflow."
     },
@@ -75,7 +76,7 @@
       "route": "/settings",
       "viewport": "1366x768",
       "image": "settings-profile-1366.png",
-      "capturedAt": "2026-12-22T17:19:10.711Z",
+      "capturedAt": "2026-12-22T17:34:17.434Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Owner-editable store identity, licence, fiscal year, business date, printer fields."
     },
@@ -85,7 +86,7 @@
       "route": "/settings",
       "viewport": "1366x768",
       "image": "settings-series-1366.png",
-      "capturedAt": "2026-12-22T17:19:10.711Z",
+      "capturedAt": "2026-12-22T17:34:17.434Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Invoice series list and creation form."
     },
@@ -95,7 +96,7 @@
       "route": "/settings",
       "viewport": "1366x768",
       "image": "settings-users-1366.png",
-      "capturedAt": "2026-12-22T17:19:10.711Z",
+      "capturedAt": "2026-12-22T17:34:17.434Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Seeded synthetic staff accounts with least-privilege role chips and edit controls."
     },
@@ -105,7 +106,7 @@
       "route": "/settings",
       "viewport": "1366x768",
       "image": "settings-audit-1366.png",
-      "capturedAt": "2026-12-22T17:19:10.711Z",
+      "capturedAt": "2026-12-22T17:34:17.434Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Seeded synthetic events; append-only notice and expandable before/after snapshots."
     },
@@ -115,7 +116,7 @@
       "route": "/settings",
       "viewport": "1024x768",
       "image": "settings-profile-1024.png",
-      "capturedAt": "2026-12-22T17:19:10.711Z",
+      "capturedAt": "2026-12-22T17:34:17.434Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Low-resolution layout check; no horizontal overflow."
     },
@@ -125,9 +126,9 @@
       "route": "/lock",
       "viewport": "1366x768",
       "image": "lock-1366.png",
-      "capturedAt": "2026-12-22T17:19:10.711Z",
+      "capturedAt": "2026-12-22T17:34:17.434Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
-      "notes": "Locked state triggered from Overview (the address bar remains on the current workspace route); private records hidden until password. Identifier /lock names this transient screen."
+      "notes": "Locked state triggered from Overview (address bar remains on the current workspace route); private records hidden until password. Identifier /lock names this transient screen."
     },
     {
       "id": "module-billing",
@@ -135,7 +136,7 @@
       "route": "/billing",
       "viewport": "1366x768",
       "image": "module-billing-1366.png",
-      "capturedAt": "2026-12-22T17:19:10.711Z",
+      "capturedAt": "2026-12-22T17:34:17.434Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Honest placeholder: scope, requirements and delivery path; no live or fabricated figures."
     },
@@ -145,7 +146,7 @@
       "route": "/invoices",
       "viewport": "1366x768",
       "image": "module-invoices-1366.png",
-      "capturedAt": "2026-12-22T17:19:10.711Z",
+      "capturedAt": "2026-12-22T17:34:17.434Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Honest placeholder: scope, requirements and delivery path; no live or fabricated figures."
     },
@@ -155,7 +156,7 @@
       "route": "/catalogue",
       "viewport": "1366x768",
       "image": "module-catalogue-1366.png",
-      "capturedAt": "2026-12-22T17:19:10.711Z",
+      "capturedAt": "2026-12-22T17:34:17.434Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Honest placeholder: scope, requirements and delivery path; no live or fabricated figures."
     },
@@ -165,7 +166,7 @@
       "route": "/inventory",
       "viewport": "1366x768",
       "image": "module-inventory-1366.png",
-      "capturedAt": "2026-12-22T17:19:10.711Z",
+      "capturedAt": "2026-12-22T17:34:17.434Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Honest placeholder: scope, requirements and delivery path; no live or fabricated figures."
     },
@@ -175,7 +176,7 @@
       "route": "/receiving",
       "viewport": "1366x768",
       "image": "module-receiving-1366.png",
-      "capturedAt": "2026-12-22T17:19:10.711Z",
+      "capturedAt": "2026-12-22T17:34:17.434Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Honest placeholder: scope, requirements and delivery path; no live or fabricated figures."
     },
@@ -185,7 +186,7 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "module-scanner-1366.png",
-      "capturedAt": "2026-12-22T17:19:10.711Z",
+      "capturedAt": "2026-12-22T17:34:17.434Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Honest placeholder: scope, requirements and delivery path; no live or fabricated figures."
     },
@@ -195,7 +196,7 @@
       "route": "/reorder",
       "viewport": "1366x768",
       "image": "module-reorder-1366.png",
-      "capturedAt": "2026-12-22T17:19:10.711Z",
+      "capturedAt": "2026-12-22T17:34:17.434Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Honest placeholder: scope, requirements and delivery path; no live or fabricated figures."
     },
@@ -205,7 +206,7 @@
       "route": "/expiry",
       "viewport": "1366x768",
       "image": "module-expiry-1366.png",
-      "capturedAt": "2026-12-22T17:19:10.711Z",
+      "capturedAt": "2026-12-22T17:34:17.434Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Honest placeholder: scope, requirements and delivery path; no live or fabricated figures."
     },
@@ -215,7 +216,7 @@
       "route": "/customers",
       "viewport": "1366x768",
       "image": "module-customers-1366.png",
-      "capturedAt": "2026-12-22T17:19:10.711Z",
+      "capturedAt": "2026-12-22T17:34:17.434Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Honest placeholder: scope, requirements and delivery path; no live or fabricated figures."
     },
@@ -225,7 +226,7 @@
       "route": "/prescriptions",
       "viewport": "1366x768",
       "image": "module-prescriptions-1366.png",
-      "capturedAt": "2026-12-22T17:19:10.711Z",
+      "capturedAt": "2026-12-22T17:34:17.434Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Honest placeholder: scope, requirements and delivery path; no live or fabricated figures."
     },
@@ -235,7 +236,7 @@
       "route": "/suppliers",
       "viewport": "1366x768",
       "image": "module-suppliers-1366.png",
-      "capturedAt": "2026-12-22T17:19:10.711Z",
+      "capturedAt": "2026-12-22T17:34:17.434Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Honest placeholder: scope, requirements and delivery path; no live or fabricated figures."
     },
@@ -245,7 +246,7 @@
       "route": "/closing",
       "viewport": "1366x768",
       "image": "module-closing-1366.png",
-      "capturedAt": "2026-12-22T17:19:10.711Z",
+      "capturedAt": "2026-12-22T17:34:17.434Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Honest placeholder: scope, requirements and delivery path; no live or fabricated figures."
     },
@@ -255,7 +256,7 @@
       "route": "/reports",
       "viewport": "1366x768",
       "image": "module-reports-1366.png",
-      "capturedAt": "2026-12-22T17:19:10.711Z",
+      "capturedAt": "2026-12-22T17:34:17.434Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Honest placeholder: scope, requirements and delivery path; no live or fabricated figures."
     },
@@ -265,9 +266,39 @@
       "route": "/billing",
       "viewport": "1024x768",
       "image": "module-billing-1024.png",
-      "capturedAt": "2026-12-22T17:19:10.711Z",
+      "capturedAt": "2026-12-22T17:34:17.434Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Low-resolution layout check for the shared module preview template."
+    },
+    {
+      "id": "not-found-1366",
+      "title": "Not found state \u2014 unknown route",
+      "route": "/this-page-does-not-exist",
+      "viewport": "1366x768",
+      "image": "not-found-1366.png",
+      "capturedAt": "2026-12-22T17:34:17.434Z",
+      "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
+      "notes": "Signed-in shell with a safe not-found state for an unknown workspace route; navigation remains available."
+    },
+    {
+      "id": "permission-required-1366",
+      "title": "Permission required state \u2014 cashier on restricted route",
+      "route": "/prescriptions",
+      "viewport": "1366x768",
+      "image": "permission-required-1366.png",
+      "capturedAt": "2026-12-22T17:34:17.434Z",
+      "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
+      "notes": "Cashier (role without rx.read) is refused the prescription route with a clear permission state; no private data is shown."
+    },
+    {
+      "id": "settings-readonly-1366",
+      "title": "Settings read-only state \u2014 cashier",
+      "route": "/settings",
+      "viewport": "1366x768",
+      "image": "settings-readonly-1366.png",
+      "capturedAt": "2026-12-22T17:34:17.434Z",
+      "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
+      "notes": "Cashier sees store settings read-only; save controls and owner-only tabs are absent."
     }
   ]
 }
