@@ -303,18 +303,59 @@ export function CheckboxField({ label, name, checked, onChange, hint }: { label:
   )
 }
 
+/**
+ * Whether the delayed primary-search autofocus may take focus.
+ *
+ * The 40 ms timer exists only to select text after the initial `autoFocus`
+ * mount and to focus the search when nothing else is focused. It must NEVER
+ * steal focus back from a result button or any other interactive element:
+ * under load the timer can fire after the user has typed, submitted and moved
+ * into the result rows with ArrowDown (or opened another field), and the old
+ * unconditional focus()+select() pulled focus back and selected the query text
+ * (SYS-02 / #72 keyboard journey race). Only the document body (or the search
+ * input itself) makes the timer eligible; buttons, links, selects, textareas,
+ * other inputs and contenteditable elements are left alone.
+ */
+export function searchAutofocusEligible(activeElement: Element | null | undefined, input: HTMLElement | null | undefined): boolean {
+  if (!input) return false
+  if (!activeElement || activeElement === input) return true
+  const tag = (activeElement as HTMLElement).tagName?.toUpperCase()
+  return tag === 'BODY' || tag === 'HTML'
+}
+
+/** Apply the delayed autofocus only when it is still safe to do so. Returns true when focus/select ran. */
+export function applySearchAutofocus(input: HTMLInputElement | null | undefined, activeElement: Element | null | undefined): boolean {
+  if (!input || !searchAutofocusEligible(activeElement, input)) return false
+  input.focus()
+  input.select?.()
+  return true
+}
+
+/** Schedule the 40 ms primary-search autofocus; returns its cleanup function. */
+export function scheduleSearchAutofocus(options: {
+  getInput: () => HTMLInputElement | null | undefined
+  getActiveElement: () => Element | null | undefined
+  delayMs?: number
+}): () => void {
+  const timer = globalThis.setTimeout(() => {
+    applySearchAutofocus(options.getInput(), options.getActiveElement())
+  }, options.delayMs ?? 40)
+  return () => globalThis.clearTimeout(timer)
+}
+
 export function SearchForm({ label, value, onChange, onSubmit, placeholder, submitLabel = 'Search', onClear, autoFocus }: { label: string; value: string; onChange: (value: string) => void; onSubmit: () => void; placeholder?: string; submitLabel?: string; onClear?: () => void; autoFocus?: boolean }) {
   const id = useId()
   const inputRef = useRef<HTMLInputElement>(null)
 
   // Primary search autofocus on entering the workflow (after the panel has mounted).
+  // Non-stealing: the late timer only focuses/selects when focus is still on the
+  // body or already on the search input (see searchAutofocusEligible).
   useEffect(() => {
     if (!autoFocus) return
-    const timer = window.setTimeout(() => {
-      inputRef.current?.focus()
-      inputRef.current?.select?.()
-    }, 40)
-    return () => window.clearTimeout(timer)
+    return scheduleSearchAutofocus({
+      getInput: () => inputRef.current,
+      getActiveElement: () => document.activeElement,
+    })
   }, [autoFocus])
 
   // `/` jumps to the primary search from anywhere on the screen (the shared Shell shortcut also covers type=search inputs).
