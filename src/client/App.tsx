@@ -1,0 +1,218 @@
+import { useCallback, useEffect, useState } from 'react'
+import { api, errorMessage, getSession, setCsrfToken, type SessionInfo, type StoreSummary, type User } from './api'
+import Shell, { BrandMark } from './components/Shell'
+import { Icon } from './components/Icons'
+import { Spinner } from './components/Ui'
+import { MODULES, canAccess } from './routes'
+import DashboardPage from './pages/DashboardPage'
+import LockPage from './pages/LockPage'
+import LoginPage from './pages/LoginPage'
+import ModulePage from './pages/ModulePage'
+import SettingsPage from './pages/SettingsPage'
+import SetupPage from './pages/SetupPage'
+
+interface AuthSession extends SessionInfo {
+  authenticated: true
+  user: User
+  store: StoreSummary
+  csrfToken: string
+}
+
+function normalizePath(pathname: string): string {
+  if (!pathname || pathname === '/') return '/'
+  const cleaned = pathname.replace(/\/+$/, '')
+  return cleaned || '/'
+}
+
+function usePath(): [string, (to: string, replace?: boolean) => void] {
+  const [path, setPath] = useState(() => normalizePath(window.location.pathname))
+  useEffect(() => {
+    const onChange = () => setPath(normalizePath(window.location.pathname))
+    window.addEventListener('popstate', onChange)
+    return () => window.removeEventListener('popstate', onChange)
+  }, [])
+  const navigate = useCallback((to: string, replace = false) => {
+    const next = normalizePath(to)
+    if (next !== normalizePath(window.location.pathname)) {
+      if (replace) window.history.replaceState(null, '', next)
+      else window.history.pushState(null, '', next)
+    }
+    setPath(next)
+    window.scrollTo({ top: 0, behavior: 'auto' })
+  }, [])
+  return [path, navigate]
+}
+
+function BootScreen() {
+  return (
+    <div className="boot-screen">
+      <div className="boot-card">
+        <BrandMark size={44} />
+        <Spinner size={22} />
+        <span>Opening your local workspace…</span>
+      </div>
+    </div>
+  )
+}
+
+function BootErrorScreen({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <div className="boot-screen">
+      <div className="boot-card boot-card-error">
+        <BrandMark size={44} />
+        <span className="eyebrow">Local workspace</span>
+        <h1>The workspace could not start</h1>
+        <p>{message}</p>
+        <button type="button" className="btn btn-primary" onClick={onRetry}>
+          <Icon name="refresh" size={17} /> Try again
+        </button>
+        <span className="boot-hint">Check that the Pharmacy POC server is running on this PC, then retry.</span>
+      </div>
+    </div>
+  )
+}
+
+function RestrictedPage({ onHome }: { onHome: () => void }) {
+  return (
+    <div className="state-page">
+      <div className="state-card">
+        <span className="state-icon"><Icon name="lock" size={28} /></span>
+        <div className="eyebrow">Permission required</div>
+        <h1>This area is not available for your role</h1>
+        <p>Your account does not have permission to open this module. Ask the store owner if you need access; role changes take effect on your next request.</p>
+        <button type="button" className="btn btn-primary" onClick={onHome}>
+          <Icon name="dashboard" size={17} /> Back to overview
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function NotFoundPage({ onHome }: { onHome: () => void }) {
+  return (
+    <div className="state-page">
+      <div className="state-card">
+        <span className="state-icon"><Icon name="search" size={28} /></span>
+        <div className="eyebrow">Not found</div>
+        <h1>That page is not part of this workspace</h1>
+        <p>The address may be mistyped, or the module may still be on its way. Use the sidebar to return to a known workspace area.</p>
+        <button type="button" className="btn btn-primary" onClick={onHome}>
+          <Icon name="dashboard" size={17} /> Back to overview
+        </button>
+      </div>
+    </div>
+  )
+}
+
+export default function App() {
+  const [path, navigate] = usePath()
+  const [session, setSession] = useState<SessionInfo | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [bootError, setBootError] = useState('')
+
+  const refresh = useCallback(async () => {
+    try {
+      const next = await getSession()
+      // The session endpoint also returns the CSRF token for a locked session
+      // so the lock screen can securely sign out / switch user (R3).
+      if (next.csrfToken) setCsrfToken(next.csrfToken)
+      else setCsrfToken('')
+      setSession(next)
+      setBootError('')
+    } catch (error) {
+      setBootError(errorMessage(error))
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void refresh()
+  }, [refresh])
+
+  useEffect(() => {
+    const onExpired = () => {
+      void refresh()
+    }
+    window.addEventListener('pharmacy:session-expired', onExpired)
+    return () => window.removeEventListener('pharmacy:session-expired', onExpired)
+  }, [refresh])
+
+  useEffect(() => {
+    if (!session?.authenticated) return
+    if (path === '/login' || path === '/setup') navigate('/', true)
+  }, [session?.authenticated, path, navigate])
+
+  useEffect(() => {
+    const module = MODULES.find((item) => item.path === path)
+    const title = path === '/settings' ? 'Settings' : module?.title ?? (path === '/' ? 'Overview' : null)
+    document.title = title ? `${title} · Pharmacy POC` : 'Pharmacy POC · Offline workspace'
+  }, [path])
+
+  const onLock = async () => {
+    await api('/auth/lock', { method: 'POST', body: {} })
+    await refresh()
+  }
+
+  const onLogout = async () => {
+    try {
+      await api('/auth/logout', { method: 'POST', body: {} })
+    } finally {
+      setCsrfToken('')
+      await refresh()
+      navigate('/login', true)
+    }
+  }
+
+  if (loading) return <BootScreen />
+  if (bootError) return <BootErrorScreen message={bootError} onRetry={() => { setLoading(true); void refresh() }} />
+  if (!session) return <BootScreen />
+
+  if (session.needsSetup) {
+    return (
+      <SetupPage
+        onCompleted={async () => {
+          await refresh()
+          navigate('/', true)
+        }}
+      />
+    )
+  }
+
+  if (session.locked) {
+    return (
+      <LockPage
+        onUnlocked={async () => {
+          await refresh()
+        }}
+        onSwitchUser={async () => {
+          await onLogout()
+        }}
+      />
+    )
+  }
+
+  if (!session.authenticated || !session.user || !session.store) {
+    return <LoginPage onLoggedIn={async () => { await refresh() }} />
+  }
+
+  const auth = session as AuthSession
+  const module = MODULES.find((item) => item.path === path)
+
+  let page
+  if (path === '/' || path === '/login' || path === '/setup') {
+    page = <DashboardPage session={{ user: auth.user, store: auth.store }} navigate={navigate} />
+  } else if (path === '/settings') {
+    page = <SettingsPage session={{ user: auth.user }} />
+  } else if (module) {
+    page = canAccess(auth.user.permissions, module.permissions) ? <ModulePage module={module} /> : <RestrictedPage onHome={() => navigate('/')} />
+  } else {
+    page = <NotFoundPage onHome={() => navigate('/')} />
+  }
+
+  return (
+    <Shell user={auth.user} storeName={auth.store.name} businessDate={auth.store.businessDate} path={path} navigate={navigate} onLock={onLock} onLogout={onLogout}>
+      {page}
+    </Shell>
+  )
+}
