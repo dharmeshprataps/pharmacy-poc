@@ -3,6 +3,7 @@ import { api, errorMessage, fiscalYearForDate, todayIso } from '../api'
 import { BrandMark } from '../components/Shell'
 import { Icon } from '../components/Icons'
 import { Alert, Field, PasswordField, Spinner } from '../components/Ui'
+import { FreshRestorePanel } from './BackupRestorePanel'
 
 interface SetupPageProps {
   onCompleted: () => Promise<void>
@@ -111,6 +112,7 @@ export default function SetupPage({ onCompleted }: SetupPageProps) {
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [serverError, setServerError] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [showRestore, setShowRestore] = useState(false)
 
   const setField = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     setForm((current) => ({ ...current, [key]: value }))
@@ -226,6 +228,19 @@ export default function SetupPage({ onCompleted }: SetupPageProps) {
 
       <main className="setup-main">
         <div className="setup-card">
+          {showRestore ? (
+            <>
+              <div className="setup-progress">
+                <span>Restore from backup</span>
+                <div className="progress-track" aria-hidden="true">
+                  <span style={{ width: '100%' }} />
+                </div>
+              </div>
+              <h2>Restore from an encrypted backup</h2>
+              <FreshRestorePanel onCancel={() => setShowRestore(false)} />
+            </>
+          ) : (
+            <>
           <div className="setup-progress">
             <span>
               Step {step + 1} of {STEPS.length}
@@ -247,6 +262,14 @@ export default function SetupPage({ onCompleted }: SetupPageProps) {
               {serverError}
             </Alert>
           )}
+
+          <div className="setup-restore-entry" data-testid="setup-restore-entry">
+            <Icon name="shield" size={16} />
+            <span>Already have an encrypted backup from another PC?</span>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowRestore(true)}>
+              Restore from a backup instead
+            </button>
+          </div>
 
           <form onSubmit={submit} noValidate>
             {step === 0 && (
@@ -352,6 +375,8 @@ export default function SetupPage({ onCompleted }: SetupPageProps) {
               </button>
             </div>
           </form>
+            </>
+          )}
         </div>
       </main>
     </div>

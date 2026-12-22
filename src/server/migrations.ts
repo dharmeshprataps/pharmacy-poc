@@ -1115,9 +1115,41 @@ CREATE TRIGGER print_events_no_delete BEFORE DELETE ON print_events
 BEGIN SELECT RAISE(ABORT, 'print_events is append-only'); END;
 `
 
+const v5 = `
+-- v5: encrypted backup / guided restore state (SYS-14).
+-- The original 'backups' table only recorded a filename and status; extend it
+-- with the archive path, failure diagnostics, a manifest summary and the
+-- scheduler trigger so the owner UI can show last success/failure and the
+-- scheduler can prove each daily/hourly slot ran at most once.
+ALTER TABLE backups ADD COLUMN archive_path TEXT;
+ALTER TABLE backups ADD COLUMN error_code TEXT;
+ALTER TABLE backups ADD COLUMN error_message TEXT;
+ALTER TABLE backups ADD COLUMN manifest_json TEXT;
+ALTER TABLE backups ADD COLUMN trigger_source TEXT;
+ALTER TABLE backups ADD COLUMN started_at TEXT;
+ALTER TABLE backups ADD COLUMN finished_at TEXT;
+CREATE INDEX idx_backups_store_created ON backups(store_id, created_at);
+CREATE INDEX idx_backups_kind_started ON backups(kind, started_at);
+
+-- One backup policy per store (the database snapshot itself covers the whole
+-- local installation; the POC is single-store). Passphrases are never stored
+-- here: only a derived key file outside the database (see services/backup.ts).
+CREATE TABLE backup_settings (
+  store_id TEXT PRIMARY KEY REFERENCES stores(id) ON DELETE RESTRICT,
+  destination_dir TEXT,
+  daily_enabled INTEGER NOT NULL DEFAULT 0 CHECK (daily_enabled IN (0, 1)),
+  daily_time TEXT NOT NULL DEFAULT '21:00',
+  hourly_enabled INTEGER NOT NULL DEFAULT 0 CHECK (hourly_enabled IN (0, 1)),
+  retain_count INTEGER NOT NULL DEFAULT 14 CHECK (retain_count BETWEEN 1 AND 365),
+  updated_by TEXT,
+  updated_at TEXT NOT NULL
+);
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'initial_schema', sql: v1 },
   { version: 2, name: 'ledger_non_negative_and_single_open_shift', sql: v2 },
   { version: 3, name: 'closed_shift_and_open_shift_guards', sql: v3 },
   { version: 4, name: 'print_events_append_only', sql: v4 },
+  { version: 5, name: 'backup_settings_and_run_diagnostics', sql: v5 },
 ]

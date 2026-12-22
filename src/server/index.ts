@@ -3,6 +3,8 @@ import { resolve } from 'node:path'
 import { openDatabase, runMigrations, assertIntegrity } from './db'
 import { createApp } from './app'
 import { setupStatus } from './services/platform'
+import { applyPendingRestore, getBackupStatus } from './services/backup'
+import { createBackupScheduler } from './services/backup-scheduler'
 
 const port = Number(process.env.PHARMACY_PORT ?? 4310)
 const host = process.env.PHARMACY_HOST ?? '127.0.0.1'
@@ -16,12 +18,44 @@ if (process.env.PHARMACY_RESET_DATA === '1') {
   }
   for (const suffix of ['', '-wal', '-shm']) rmSync(resolve(dataDir, 'pharmacy.db' + suffix), { force: true })
   rmSync(resolve(dataDir, 'attachments'), { recursive: true, force: true })
+  // A demo/test reset starts from a clean installation: stale staged restores,
+  // derived backup keys, restore logs and safety backups must not leak across
+  // runs. Only paths owned by the backup feature under the test data dir are
+  // removed.
+  for (const name of ['restore-pending.json', 'restore-staging', 'restore-requests', 'restore-rollback', 'restore-log.json', 'backup.key', 'safety-backups']) {
+    rmSync(resolve(dataDir, name), { recursive: true, force: true })
+  }
 }
 
 mkdirSync(dataDir, { recursive: true })
+
+// SYS-14: if a verified restore was staged before the last shutdown, apply it
+// BEFORE opening the database. The swap is atomic (same-volume renames) and is
+// reconciled against the backup manifest; a failure rolls back to the previous
+// data and is recorded in restore-log.json. A failed rollback stops startup
+// rather than risk running on a half-applied installation.
+try {
+  const restored = applyPendingRestore(dataDir)
+  if (restored.status === 'applied') {
+    console.log(
+      `[restore] Applied staged restore ${restored.restoreId ?? ''} (${restored.store?.name ?? 'unknown store'}); reconciliation passed ` +
+        `(${restored.counts?.lots ?? 0} lots, ${restored.counts?.sales ?? 0} invoices, ${restored.counts?.users ?? 0} users, ${restored.counts?.attachments ?? 0} attachments).` +
+        (restored.rollbackDir ? ` Rollback copy: ${restored.rollbackDir}` : ''),
+    )
+  } else if (restored.status === 'rolled_back') {
+    console.error(`[restore] Staged restore ${restored.restoreId ?? ''} failed (${restored.error ?? 'verification failed'}) and was rolled back. The previous database is active. See restore-log.json.`)
+  } else if (restored.status === 'failed') {
+    console.error(`[restore] Staged restore was NOT applied (${restored.error ?? 'verification failed'}). The existing database was left untouched. See restore-log.json.`)
+  }
+} catch (error) {
+  console.error(`[restore] CRITICAL: ${(error as Error).message}`)
+  console.error('[restore] Startup stopped because a restore could not be rolled back safely. Do not delete data files; recover from the pre-restore safety backup, then start again.')
+  process.exit(3)
+}
+
 try {
   if (existsSync(dataDir) && statfsSync(dataDir).bavail * statfsSync(dataDir).bsize < 20 * 1024 * 1024) {
-    console.warn('Low disk space: less than 20 MB available in the data directory.')
+    console.warn('Low disk space: less than 20 MB available in the data directory. Backups and postings may fail; free space before continuing.')
   }
 } catch {
   /* statfs is best effort */
@@ -29,7 +63,16 @@ try {
 
 const db = openDatabase(dbPath)
 runMigrations(db)
-assertIntegrity(db)
+try {
+  assertIntegrity(db)
+} catch (error) {
+  console.error(`[startup] Database integrity check failed: ${(error as Error).message}`)
+  console.error('[startup] The database was NOT reset or overwritten. Close the app, keep a copy of the data folder, and restore a verified backup (see docs/operations/BACKUP-RESTORE.md).')
+  try {
+    db.close()
+  } catch {}
+  process.exit(4)
+}
 
 if (process.env.PHARMACY_SEED_DEMO === '1' && setupStatus(db).needsSetup) {
   const { seedDemo } = await import('./seed')
@@ -42,9 +85,25 @@ const app = createApp({ db, dataDir, listenHost: host, listenPort: port })
 const server = app.listen(port, host, () => {
   console.log(`Pharmacy POC listening at http://${host}:${port}`)
   console.log(`Data directory: ${dataDir}`)
+  try {
+    const store = db.prepare('SELECT id FROM stores ORDER BY created_at LIMIT 1').get() as { id: string } | undefined
+    if (store) {
+      for (const warning of getBackupStatus({ db, dataDir, storeId: store.id, now: new Date() }).warnings) {
+        if (warning.severity === 'error') console.warn(`[backup] ${warning.code}: ${warning.message}${warning.action ? ` — ${warning.action}` : ''}`)
+      }
+    }
+  } catch {
+    /* startup status is diagnostic only */
+  }
 })
 
+// SYS-14 scheduler: background timer only; a failed or slow backup never blocks
+// ordinary offline use. The same deterministic tick() is used in tests.
+const scheduler = createBackupScheduler({ db, dataDir, now: () => new Date() })
+scheduler.start({ intervalMs: 60_000, runOnStart: true })
+
 function shutdown(): void {
+  scheduler.stop()
   server.close(() => {
     try {
       db.close()

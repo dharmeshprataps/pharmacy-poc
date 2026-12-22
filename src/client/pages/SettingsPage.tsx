@@ -3,6 +3,7 @@ import type { SessionInfo } from '../api'
 import { api, errorMessage, formatBusinessDate, formatDateTime, roleLabel } from '../api'
 import { Icon } from '../components/Icons'
 import { Alert, Field, PageHeader, Spinner } from '../components/Ui'
+import BackupRestorePanel from './BackupRestorePanel'
 
 interface StoreRow {
   id: string
@@ -72,7 +73,7 @@ interface AuditRow {
   created_at: string
 }
 
-type Tab = 'store' | 'series' | 'users' | 'audit'
+type Tab = 'store' | 'series' | 'users' | 'audit' | 'backup'
 const ROLE_OPTIONS = ['owner', 'pharmacist', 'cashier', 'stock_clerk', 'accountant'] as const
 
 interface StoreForm {
@@ -141,6 +142,7 @@ export default function SettingsPage({ session }: { session: Required<Pick<Sessi
   const canManageSeries = can('invoice_series.manage')
   const canManageUsers = can('users.manage')
   const canReadAudit = can('audit.read')
+  const canManageBackup = can('backup.manage')
 
   const [tab, setTab] = useState<Tab>('store')
   const [storeData, setStoreData] = useState<StoreResponse | null>(null)
@@ -373,6 +375,7 @@ export default function SettingsPage({ session }: { session: Required<Pick<Sessi
     { id: 'series', label: 'Invoice series', icon: 'invoices', count: storeData?.invoiceSeries.length },
     ...(canManageUsers ? [{ id: 'users' as Tab, label: 'Users & roles', icon: 'customers' as const, count: users.length }] : []),
     ...(canReadAudit ? [{ id: 'audit' as Tab, label: 'Audit trail', icon: 'shield' as const, count: auditTotal }] : []),
+    ...(canManageBackup ? [{ id: 'backup' as Tab, label: 'Backup & restore', icon: 'shield' as const }] : []),
   ]
 
   if (loading) {
@@ -524,9 +527,15 @@ export default function SettingsPage({ session }: { session: Required<Pick<Sessi
                   <span className="mini-coming-icon"><Icon name="shield" size={20} /></span>
                   <div>
                     <strong>Encrypted backup &amp; restore</strong>
-                    <span>Consistent local snapshots, verification and guided restore are being built in the reliability slice.</span>
+                    <span>Consistent AES-256-GCM snapshots with attachment files, retention, failure warnings and a verified guided restore are available to the owner on the Backup &amp; restore tab.</span>
                   </div>
-                  <span className="status-pill status-warn">In delivery</span>
+                  {canManageBackup ? (
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setTab('backup'); clearMessages() }}>
+                      Open backup &amp; restore
+                    </button>
+                  ) : (
+                    <span className="status-pill status-neutral">Owner only</span>
+                  )}
                 </div>
                 <div className="mini-coming-card">
                   <span className="mini-coming-icon"><Icon name="refresh" size={20} /></span>
@@ -745,6 +754,8 @@ export default function SettingsPage({ session }: { session: Required<Pick<Sessi
               )}
             </>
           )}
+
+          {tab === 'backup' && canManageBackup && <BackupRestorePanel />}
 
           {tab === 'audit' && (
             <>
