@@ -170,6 +170,23 @@ export const MODULES: ModuleDefinition[] = [
     ],
   },
   {
+    path: '/orders',
+    navLabel: 'Phone orders',
+    title: 'Phone & message orders',
+    kicker: 'CRM-04 · P1',
+    icon: 'orders',
+    permissions: ['order.manage', 'customer.read'],
+    implemented: true,
+    summary: 'Staff-entered phone and approved-messaging orders with consent, stock holds, Rx gates, pickup or delivery tracking, deposits and invoice conversion.',
+    requirements: ['CRM-04'],
+    capabilities: [
+      'Take phone or WhatsApp/SMS orders at the counter with minimal caller data and recorded contact consent',
+      'Hold ready units FEFO from shared reservations, track partly ready → ready → dispatched → completed or cancel',
+      'Block restricted lines until a verified prescription covers the quantity being fulfilled; refuse Schedule X / NDPS',
+      'Record deposits as finance customer advances and apply them to the invoice through a normal sale',
+    ],
+  },
+  {
     path: '/prescriptions',
     navLabel: 'Prescriptions',
     title: 'Prescription workspace',
@@ -275,7 +292,7 @@ export function visibleNav(permissions: string[]): NavSection[] {
   const sections: Array<{ label: string; paths: string[] }> = [
     { label: 'Workspace', paths: ['/', '/billing', '/invoices'] },
     { label: 'Stock', paths: ['/catalogue', '/inventory', '/receiving', '/imports', '/scanner'] },
-    { label: 'Operations', paths: ['/reorder', '/expiry', '/customers', '/prescriptions', '/suppliers'] },
+    { label: 'Operations', paths: ['/reorder', '/expiry', '/customers', '/orders', '/prescriptions', '/suppliers'] },
     { label: 'Finance', paths: ['/closing', '/reports'] },
     { label: 'Administration', paths: ['/settings'] },
   ]

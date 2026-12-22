@@ -1008,21 +1008,38 @@ function prepareTenders(
     if (!customerId || !customerRow) {
       throw conflict('CREDIT_CUSTOMER_REQUIRED', 'A credit sale requires a saved customer with an approved credit limit', { creditTotalPaise: creditTotal })
     }
-    if (customerRow.credit_limit_paise <= 0) {
-      throw conflict('CREDIT_NOT_ALLOWED', 'This customer has no approved credit limit', { customerId: customerRow.id, creditTotalPaise: creditTotal })
-    }
     const outstandingRow = db
       .prepare("SELECT COALESCE(SUM(amount_paise), 0) AS total FROM ledger_entries WHERE store_id = ? AND party_type = 'customer' AND party_id = ?")
       .get(storeId, customerRow.id) as { total: number }
     const outstanding = Number(outstandingRow.total ?? 0)
-    if (outstanding + creditTotal > customerRow.credit_limit_paise) {
-      throw conflict('CREDIT_LIMIT_EXCEEDED', 'The credit sale exceeds the customer credit limit', {
-        customerId: customerRow.id,
-        creditLimitPaise: customerRow.credit_limit_paise,
-        outstandingPaise: outstanding,
-        creditTotalPaise: creditTotal,
-        availablePaise: Math.max(0, customerRow.credit_limit_paise - outstanding),
-      })
+    // A prepaid customer advance (negative ledger balance) can cover a credit tender:
+    // e.g. a staff-order deposit is an advance receipt, and at completion it is applied
+    // to the new invoice as a credit tender and allocated to that invoice's ledger entry.
+    // Only the portion NOT covered by an existing advance needs an approved credit limit,
+    // so a prepaid caller without a credit limit is not blocked and no unsecured credit is
+    // extended. Without any advance this is the unchanged approved-credit-limit check.
+    const advanceCoverPaise = Math.max(0, -outstanding)
+    const unsecuredCreditPaise = Math.max(0, creditTotal - advanceCoverPaise)
+    if (unsecuredCreditPaise > 0) {
+      if (customerRow.credit_limit_paise <= 0) {
+        throw conflict('CREDIT_NOT_ALLOWED', 'This customer has no approved credit limit', {
+          customerId: customerRow.id,
+          creditTotalPaise: creditTotal,
+          advanceCoverPaise,
+          unsecuredCreditPaise,
+        })
+      }
+      if (outstanding + creditTotal > customerRow.credit_limit_paise) {
+        throw conflict('CREDIT_LIMIT_EXCEEDED', 'The credit sale exceeds the customer credit limit', {
+          customerId: customerRow.id,
+          creditLimitPaise: customerRow.credit_limit_paise,
+          outstandingPaise: outstanding,
+          creditTotalPaise: creditTotal,
+          advanceCoverPaise,
+          unsecuredCreditPaise,
+          availablePaise: Math.max(0, customerRow.credit_limit_paise - outstanding),
+        })
+      }
     }
   }
   return prepared

@@ -12,6 +12,7 @@ export type IconName =
   | 'reorder'
   | 'expiry'
   | 'customers'
+  | 'orders'
   | 'prescriptions'
   | 'suppliers'
   | 'closing'
@@ -115,6 +116,12 @@ const paths: Record<IconName, React.ReactNode> = {
       <circle cx="9" cy="8" r="3.2" />
       <path d="M2.8 20c.4-3.6 2.8-5.6 6.2-5.6s5.8 2 6.2 5.6" />
       <path d="M16 5.2a3 3 0 0 1 0 5.7M17.6 14.8c2.1.6 3.3 2.4 3.6 5.2" />
+    </>
+  ),
+  orders: (
+    <>
+      <path d="M5 4h14a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9l-5 4V5a1 1 0 0 1 1-1z" />
+      <path d="M8.5 8.5h7M8.5 12h4.5" />
     </>
   ),
   prescriptions: (

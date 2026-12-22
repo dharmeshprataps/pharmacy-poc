@@ -21,6 +21,7 @@ import { prescriptionsRouter } from './routes/prescriptions'
 import { financeRouter } from './routes/finance'
 import { ledgerRouter } from './routes/ledger'
 import { reportsRouter } from './routes/reports'
+import { staffOrdersRouter } from './routes/staff-orders'
 
 export interface AppOptions {
   db: Db
@@ -100,6 +101,7 @@ export function createApp(options: AppOptions): express.Express {
   app.use('/api', expiryRouter())
   app.use('/api', claimsRouter())
   app.use('/api', customersRouter())
+  app.use('/api', staffOrdersRouter())
   app.use('/api', importsRouter())
   app.use('/api', salesRouter())
   app.use('/api', prescriptionsRouter())

@@ -100,7 +100,7 @@ describe('database migration list', () => {
     ])
   })
 
-  it('upgrades an existing v5 database to the latest schema in place (v6 backup + v7 reservation + v8 FIN-01 follow-up), preserving v1–v5 rows', () => {
+  it('upgrades an existing v5 database to the latest schema in place (v6 backup + v7 reservation + v8 FIN-01 follow-up + v9 CRM-04 orders), preserving v1–v5 rows', () => {
     const { db } = freshDb()
     // Simulate a database created by the v5 app (main 2683edb): apply only v1–v5.
     db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)`)
@@ -125,8 +125,9 @@ describe('database migration list', () => {
       [6, 'backup_settings_and_run_diagnostics'],
       [7, 'reservation_lifecycle_links'],
       [8, 'shift_variance_acknowledgement_and_corrections'],
+      [9, 'staff_orders_pickup_delivery'],
     ])
-    // Existing migration rows are untouched; only v6, v7 and v8 are new.
+    // Existing migration rows are untouched; only v6, v7, v8 and v9 are new.
     for (const row of rows.slice(0, 5)) expect(row.applied_at).toBe(originalAppliedAt)
     expect(Number.isNaN(Date.parse(rows[5].applied_at))).toBe(false)
     expect(Number.isNaN(Date.parse(rows[6].applied_at))).toBe(false)
@@ -142,9 +143,30 @@ describe('database migration list', () => {
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'shift_corrections_no_update'").get()).toBeTruthy()
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'shift_variance_ack_no_delete'").get()).toBeTruthy()
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'shift_corrections_cash_effect'").get()).toBeTruthy()
+    // v9 CRM-04: staff orders, lines, events, deposits and sale links (plus their indexes).
+    for (const table of ['staff_orders', 'staff_order_lines', 'staff_order_events', 'staff_order_deposits', 'staff_order_sales']) {
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(table), table).toBeTruthy()
+    }
+    for (const index of ['idx_staff_orders_store_status', 'idx_staff_order_lines_order', 'idx_staff_order_deposits_order', 'idx_staff_order_sales_order']) {
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?").get(index), index).toBeTruthy()
+    }
     // Running again after the upgrade is a no-op.
     expect(runMigrations(db)).toBe(MIGRATIONS.length)
     expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(MIGRATIONS.length)
+  })
+
+  it('CRM-04 v9 is the next free slot after v8 and creates the staff-order tables with unique/constraint guards', () => {
+    const v9 = MIGRATIONS.find((migration) => migration.version === 9)
+    expect(v9?.name).toBe('staff_orders_pickup_delivery')
+    expect(v9?.sql).toContain('CREATE TABLE staff_orders')
+    expect(v9?.sql).toContain('CREATE TABLE staff_order_lines')
+    expect(v9?.sql).toContain('CREATE TABLE staff_order_deposits')
+    expect(v9?.sql).toContain('CREATE TABLE staff_order_sales')
+    expect(v9?.sql).toContain('UNIQUE (store_id, order_no)')
+    expect(v9?.sql).toContain('CHECK (status IN (\'waiting\',\'partially_ready\',\'ready\',\'dispatched\',\'completed\',\'cancelled\'))')
+    // No other migration may claim v9, and nothing after v9 exists yet (branch-local placeholder).
+    expect(MIGRATIONS.filter((migration) => migration.version === 9)).toHaveLength(1)
+    expect(MIGRATIONS.at(-1)?.version).toBe(9)
   })
 
   it('keeps the SYS-14 backup migration at v6 after the ON-02 onboarding migration v5', () => {

@@ -1316,6 +1316,121 @@ BEGIN SELECT RAISE(ABORT, 'shift_corrections is append-only'); END;
 `
 
 
+const v9 = `
+-- v9 (CRM-04): staff-entered phone/messaging orders with pickup/delivery
+-- lifecycle, catalogue lines, holds, deposits and linked invoices.
+-- Branch-local placeholder: take the next free slot on merge if another
+-- branch authors a v9 first (renumber the version + this comment only).
+--
+-- An order is staff-entered from a phone call or an approved messaging channel
+-- (WhatsApp/SMS); there is no online messaging integration or callback and no
+-- outbound message is sent. Caller name/phone are minimal contact data with an
+-- explicit contact-consent flag; the store business date is the order date.
+--
+-- Stock holds reuse the shared reservations table (source_type='staff_order',
+-- source_id=order id); a sale consumes them through the normal
+-- reservationIds consume-on-sale path. Fulfilment is tracked cumulatively
+-- through staff_order_sales links to posted invoices.
+CREATE TABLE staff_orders (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  order_no TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'phone' CHECK (source IN ('phone','whatsapp','sms','other')),
+  customer_id TEXT REFERENCES customers(id) ON DELETE RESTRICT,
+  customer_name TEXT NOT NULL,
+  customer_phone TEXT NOT NULL,
+  consent_contact INTEGER NOT NULL DEFAULT 0,
+  consent_note TEXT,
+  fulfillment_type TEXT NOT NULL DEFAULT 'pickup' CHECK (fulfillment_type IN ('pickup','delivery')),
+  delivery_address TEXT,
+  delivery_window TEXT,
+  prescription_id TEXT REFERENCES prescriptions(id) ON DELETE RESTRICT,
+  notes TEXT,
+  status TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting','partially_ready','ready','dispatched','completed','cancelled')),
+  order_date TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  ready_at TEXT,
+  dispatched_at TEXT,
+  completed_at TEXT,
+  cancelled_at TEXT,
+  cancelled_by TEXT,
+  cancel_reason TEXT,
+  sale_id TEXT REFERENCES sales(id) ON DELETE RESTRICT,
+  linked_at TEXT,
+  UNIQUE (store_id, order_no)
+);
+CREATE INDEX idx_staff_orders_store_status ON staff_orders(store_id, status);
+CREATE INDEX idx_staff_orders_customer ON staff_orders(store_id, customer_id);
+CREATE INDEX idx_staff_orders_phone ON staff_orders(store_id, customer_phone);
+CREATE INDEX idx_staff_orders_sale ON staff_orders(store_id, sale_id);
+
+CREATE TABLE staff_order_lines (
+  id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL REFERENCES staff_orders(id) ON DELETE CASCADE,
+  line_no INTEGER NOT NULL,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  unit_code TEXT NOT NULL,
+  qty_units INTEGER NOT NULL CHECK (qty_units > 0),
+  qty_base INTEGER NOT NULL CHECK (qty_base > 0),
+  ready_qty_base INTEGER NOT NULL DEFAULT 0 CHECK (ready_qty_base >= 0),
+  fulfilled_qty_base INTEGER NOT NULL DEFAULT 0 CHECK (fulfilled_qty_base >= 0),
+  sale_line_id TEXT,
+  notes TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE (order_id, line_no),
+  UNIQUE (order_id, product_id)
+);
+CREATE INDEX idx_staff_order_lines_order ON staff_order_lines(order_id);
+CREATE INDEX idx_staff_order_lines_product ON staff_order_lines(product_id);
+
+CREATE TABLE staff_order_events (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  order_id TEXT NOT NULL REFERENCES staff_orders(id) ON DELETE RESTRICT,
+  action TEXT NOT NULL,
+  actor_user_id TEXT,
+  note TEXT,
+  metadata_json TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_staff_order_events_order ON staff_order_events(order_id, created_at);
+
+-- Deposit/prepayment links: each deposit is a real finance customer receipt
+-- (ledger_entries + payments + a cash movement on the open shift for cash).
+-- Unapplied value is derived from the payment's remaining allocations, so an
+-- advance auto-allocated to older dues is never double-counted.
+CREATE TABLE staff_order_deposits (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  order_id TEXT NOT NULL REFERENCES staff_orders(id) ON DELETE RESTRICT,
+  amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
+  mode TEXT NOT NULL CHECK (mode IN ('cash','upi','card','bank')),
+  reference TEXT,
+  note TEXT,
+  payment_id TEXT NOT NULL UNIQUE REFERENCES payments(id) ON DELETE RESTRICT,
+  ledger_entry_id TEXT NOT NULL REFERENCES ledger_entries(id) ON DELETE RESTRICT,
+  received_by TEXT NOT NULL,
+  received_at TEXT NOT NULL
+);
+CREATE INDEX idx_staff_order_deposits_order ON staff_order_deposits(order_id);
+
+-- Posted invoices linked to an order (multiple partial invoices allowed).
+CREATE TABLE staff_order_sales (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  order_id TEXT NOT NULL REFERENCES staff_orders(id) ON DELETE RESTRICT,
+  sale_id TEXT NOT NULL REFERENCES sales(id) ON DELETE RESTRICT,
+  amount_paise INTEGER NOT NULL DEFAULT 0,
+  linked_by TEXT NOT NULL,
+  linked_at TEXT NOT NULL,
+  UNIQUE (order_id, sale_id)
+);
+CREATE INDEX idx_staff_order_sales_order ON staff_order_sales(order_id);
+CREATE INDEX idx_staff_order_sales_sale ON staff_order_sales(sale_id);
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'initial_schema', sql: v1 },
   { version: 2, name: 'ledger_non_negative_and_single_open_shift', sql: v2 },
@@ -1325,4 +1440,5 @@ export const MIGRATIONS: Migration[] = [
   { version: 6, name: 'backup_settings_and_run_diagnostics', sql: v6 },
   { version: 7, name: 'reservation_lifecycle_links', sql: v7 },
   { version: 8, name: 'shift_variance_acknowledgement_and_corrections', sql: v8 },
+  { version: 9, name: 'staff_orders_pickup_delivery', sql: v9 },
 ]
