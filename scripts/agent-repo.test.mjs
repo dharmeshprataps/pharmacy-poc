@@ -131,9 +131,10 @@ test('BLOCKERS.md + board: BLOCK-001 is recorded as resolved and Project sync is
   assert.equal(board.projectSync.previousBlocker, 'BLOCK-001');
   assert.equal(board.projectSync.updated, true);
   assert.equal(board.blockers[0].status, 'resolved');
-  assert.equal(board.mergeState.auditSnapshot.mainCommit, '71f2e7caa4');
-  assert.equal(board.mergeState.mainCommit, '35015ae2fe8114d4e5c4a8ac9fe54a182e996668');
-  assert.deepEqual(board.mergeState.notCoveredByAudit, ['#98', '#95']);
+  assert.equal(board.mergeState.auditSnapshot.mainCommit, 'f5b964e8759bb3b9e2d2f3da1bf13f4d6301ebe2');
+  assert.equal(board.mergeState.mainCommit, 'f5b964e8759bb3b9e2d2f3da1bf13f4d6301ebe2');
+  assert.equal(board.mergeState.previousAudit.mainCommit, '71f2e7caa4');
+  assert.deepEqual(board.mergeState.notCoveredByAudit, []);
 });
 
 test('AGENTS.md: links the agent operating system and role loop', () => {
