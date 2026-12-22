@@ -144,6 +144,24 @@ test.describe('UI phase 1 — local workspace shell', () => {
     await expect(page.locator('input[name="storeName"]')).toHaveValue('Demo Chemist & Wellness')
   })
 
+  test('lock screen can switch to another staff account and revokes the locked session', async ({ page }) => {
+    await signInOwner(page, '/login')
+    await expect(page.getByRole('heading', { name: /Good (morning|afternoon|evening), Demo\./ })).toBeVisible()
+    await page.locator('.lock-quick').click()
+    await expect(page.getByRole('heading', { name: 'This workspace is locked' })).toBeVisible()
+    await page.getByRole('button', { name: /Use another staff account/ }).click()
+    await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible()
+    await expect(page).toHaveURL(/\/login$/)
+    const session = await page.evaluate(async () => (await fetch('/api/auth/session')).json())
+    expect(session.authenticated).toBe(false)
+    expect(session.locked).toBe(false)
+    // A different staff account can immediately sign in on the same browser.
+    await page.locator('input[name="username"]').fill('cashier')
+    await page.locator('input[name="password"]').fill('Cashier#2026')
+    await page.getByRole('button', { name: /Sign in to workspace/ }).click()
+    await expect(page.getByRole('heading', { name: /Good (morning|afternoon|evening), Demo\./ })).toBeVisible()
+  })
+
   test('user menu signs out; the login form returns', async ({ page }) => {
     await signInOwner(page, '/login')
     await expect(page.getByRole('heading', { name: /Good (morning|afternoon|evening), Demo\./ })).toBeVisible()

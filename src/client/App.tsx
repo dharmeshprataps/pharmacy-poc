@@ -113,7 +113,9 @@ export default function App() {
   const refresh = useCallback(async () => {
     try {
       const next = await getSession()
-      if (next.authenticated && next.csrfToken) setCsrfToken(next.csrfToken)
+      // The session endpoint also returns the CSRF token for a locked session
+      // so the lock screen can securely sign out / switch user (R3).
+      if (next.csrfToken) setCsrfToken(next.csrfToken)
       else setCsrfToken('')
       setSession(next)
       setBootError('')

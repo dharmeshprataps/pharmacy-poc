@@ -144,7 +144,11 @@ export function authRouter(options: AuthRouteOptions): Router {
         authenticated: false,
         needsSetup: status.needsSetup,
         locked: Boolean(req.sessionRow?.locked_at),
-        ...(req.sessionRow?.locked_at ? { lockedUsername: null } : {}),
+        // A locked same-origin session still needs its CSRF token to perform
+        // the two allowed session actions: unlock (password required) and
+        // logout/switch-user. The token is not an authentication secret; the
+        // HttpOnly cookie remains the credential and no private data is returned.
+        ...(req.sessionRow?.locked_at ? { lockedUsername: null, csrfToken: req.sessionRow.csrf_token } : {}),
       }
     }),
   )

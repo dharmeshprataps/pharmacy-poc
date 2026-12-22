@@ -44,9 +44,12 @@ export default function LockPage({ onUnlocked, onSwitchUser }: LockPageProps) {
   }
 
   const switchUser = async () => {
+    setError('')
     setBusy(true)
     try {
       await onSwitchUser()
+    } catch (err) {
+      setError(errorMessage(err))
     } finally {
       setBusy(false)
     }
