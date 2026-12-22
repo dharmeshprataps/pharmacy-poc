@@ -1,0 +1,4 @@
+Source ID,SKU,Name,Pack Size,Pack Label,Base Unit,HSN,GST Rate %,Schedule,Classification Verified,Classification Source
+ERR-GOOD,ERR-SKU-1,Error Demo Product,10,Strip of 10 tablets,tablet,30049099,12,otc,Yes,synthetic opening fixture
+ERR-DUP-SKU,DEMO-PARA-500,Duplicate SKU Demo,10,Strip of 10 tablets,tablet,30049099,12,otc,Yes,synthetic opening fixture
+ERR-BAD-PACK,ERR-BADPACK-SKU,Bad Pack Demo,ten,Strip of 10 tablets,tablet,30049099,12,otc,Yes,synthetic opening fixture

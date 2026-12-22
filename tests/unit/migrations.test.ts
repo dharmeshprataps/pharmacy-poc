@@ -1,0 +1,99 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { openDatabase, runMigrations, type Db } from '../../src/server/db'
+import { MIGRATIONS } from '../../src/server/migrations'
+
+/**
+ * Migration-list integrity (SYS-13/SYS-14 integration guard).
+ *
+ * Two branches once independently authored a "v5" migration; when the second
+ * branch merged, one of them had to be renumbered. These tests keep the list
+ * contiguous and uniquely named, and `runMigrations` now refuses to treat a
+ * database whose recorded migration name differs at the same version as
+ * already migrated.
+ */
+
+const cleanups: Array<() => void> = []
+afterEach(() => {
+  while (cleanups.length) cleanups.pop()!()
+})
+
+function freshDb(): { db: Db; dir: string } {
+  const dir = mkdtempSync(join(tmpdir(), 'pharmacy-migrations-'))
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }))
+  const db = openDatabase(join(dir, 'pharmacy.db'))
+  cleanups.push(() => {
+    try {
+      db.close()
+    } catch {
+      /* already closed */
+    }
+  })
+  return { db, dir }
+}
+
+describe('database migration list', () => {
+  it('is strictly contiguous 1..N with unique versions and unique non-empty names', () => {
+    const versions = MIGRATIONS.map((migration) => migration.version)
+    expect(versions).toEqual(Array.from({ length: MIGRATIONS.length }, (_, index) => index + 1))
+    expect(new Set(versions).size).toBe(versions.length)
+    expect(versions[0]).toBe(1)
+    expect(MIGRATIONS.at(-1)?.version).toBe(MIGRATIONS.length)
+
+    const names = MIGRATIONS.map((migration) => migration.name)
+    for (const name of names) {
+      expect(typeof name).toBe('string')
+      expect(name.trim()).toBe(name)
+      expect(name.length).toBeGreaterThan(0)
+    }
+    expect(new Set(names).size).toBe(names.length)
+    for (const migration of MIGRATIONS) {
+      expect(migration.sql.trim().length).toBeGreaterThan(0)
+    }
+  })
+
+  it('applies every migration exactly once to a fresh database and records matching names', () => {
+    const { db } = freshDb()
+    const latest = runMigrations(db)
+    expect(latest).toBe(MIGRATIONS.length)
+
+    const rows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{
+      version: number
+      name: string
+      applied_at: string
+    }>
+    expect(rows.map((row) => row.version)).toEqual(MIGRATIONS.map((migration) => migration.version))
+    expect(rows.map((row) => row.name)).toEqual(MIGRATIONS.map((migration) => migration.name))
+    for (const row of rows) expect(Number.isNaN(Date.parse(row.applied_at))).toBe(false)
+
+    // Running again is a no-op: same latest version, no duplicate rows, no
+    // extra applied_at timestamps.
+    const before = rows.map((row) => `${row.version}:${row.name}:${row.applied_at}`)
+    expect(runMigrations(db)).toBe(MIGRATIONS.length)
+    const after = (db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>).map(
+      (row) => `${row.version}:${row.name}:${row.applied_at}`,
+    )
+    expect(after).toEqual(before)
+  })
+
+  it('refuses to continue when the database recorded a different migration name at the same version', () => {
+    const { db } = freshDb()
+    runMigrations(db)
+    const target = MIGRATIONS[MIGRATIONS.length - 1]
+    db.prepare('UPDATE schema_migrations SET name = ? WHERE version = ?').run('some_other_branch_migration', target.version)
+    expect(() => runMigrations(db)).toThrow(/Migration \d+ name mismatch/)
+    expect(() => runMigrations(db)).toThrow(/Refusing to continue/)
+  })
+
+  it('keeps the SYS-14 backup migration at v6 after the ON-02 onboarding migration v5', () => {
+    // Regression for the merge-time version collision: both branches once had
+    // a v5. The backup migration keeps its name and now occupies the next slot.
+    expect(MIGRATIONS.find((migration) => migration.version === 5)?.name).toBe('onboarding_import_staging')
+    const backup = MIGRATIONS.find((migration) => migration.name === 'backup_settings_and_run_diagnostics')
+    expect(backup?.version).toBe(6)
+    expect(backup?.sql).toContain('CREATE TABLE backup_settings')
+    expect(backup?.sql).toContain('ALTER TABLE backups ADD COLUMN archive_path TEXT')
+  })
+})

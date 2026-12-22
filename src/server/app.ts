@@ -13,6 +13,7 @@ import { reorderRouter } from './routes/reorder'
 import { expiryRouter } from './routes/expiry'
 import { claimsRouter } from './routes/claims'
 import { customersRouter } from './routes/customers'
+import { importsRouter } from './routes/imports'
 import { ocrRouter } from './routes/ocr'
 import { purchasingRouter } from './routes/purchasing'
 import { salesRouter } from './routes/sales'
@@ -99,6 +100,7 @@ export function createApp(options: AppOptions): express.Express {
   app.use('/api', expiryRouter())
   app.use('/api', claimsRouter())
   app.use('/api', customersRouter())
+  app.use('/api', importsRouter())
   app.use('/api', salesRouter())
   app.use('/api', prescriptionsRouter())
   app.use('/api', financeRouter())

@@ -24,7 +24,7 @@ function manifestBase(overrides: Partial<Omit<BackupManifest, 'entries'>> = {}):
     kind: 'manual',
     createdAt: '2026-12-22T09:00:00.000Z',
     appVersion: '0.1.0',
-    schemaVersion: 5,
+    schemaVersion: 6,
     store: { id: 'store-1', code: 'STORE-1', name: 'Synthetic Backup Chemist', legalName: null, stateCode: '27', gstin: null, businessDate: '2026-12-22' },
     counts: { lots: 2, sales: 1 },
     aggregates: {
@@ -51,7 +51,7 @@ function manifestBase(overrides: Partial<Omit<BackupManifest, 'entries'>> = {}):
     attachments: [],
     config: {
       appVersion: '0.1.0',
-      schemaVersion: 5,
+      schemaVersion: 6,
       createdAt: '2026-12-22T09:00:00.000Z',
       kind: 'manual',
       platform: 'test',

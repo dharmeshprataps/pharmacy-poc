@@ -369,7 +369,7 @@ backup response is a run summary (`id`, `kind`, `status`, `filename`, `archivePa
 | `src/server/services/backup-scheduler.ts` | Deterministic daily/hourly slot decisions, background tick, failure handling. |
 | `src/server/routes/backup.ts` | Owner-only `/api/backups*` + `/api/restore/*`; fresh-install `/api/setup/restore/*`. |
 | `src/server/index.ts` | Applies a pending restore before opening the DB; starts the scheduler; startup integrity/restore diagnostics. |
-| `src/server/migrations.ts` (v5) | Extends `backups` with archive path/error/manifest/trigger/start/finish columns, adds `backup_settings`. |
+| `src/server/migrations.ts` (v6) | Extends `backups` with archive path/error/manifest/trigger/start/finish columns, adds `backup_settings`. Authored as v5; renumbered to v6 when the ON-02 onboarding import migration merged as v5 first. |
 | `src/client/pages/BackupRestorePanel.tsx` | Settings → Backup & restore panel + the first-run Setup restore flow (`FreshRestorePanel`). |
 | `src/client/pages/SettingsPage.tsx`, `SetupPage.tsx`, `styles.css` | Owner-only tab, Setup entry, styles. |
 | `tests/unit/backup-archive.test.ts` | Archive/encryption roundtrip; wrong passphrase; tamper/truncate/version/checksum rejection. |
