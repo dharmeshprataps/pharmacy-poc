@@ -477,8 +477,8 @@ export default function CataloguePage({ user }: { user: User }) {
                 <tr>
                   <th>Medicine</th>
                   <th>SKU</th>
-                  <th>Classification</th>
-                  <th>Pack</th>
+                  <th className="ops-hide-narrow">Classification</th>
+                  <th className="ops-hide-narrow">Pack</th>
                   <th>Stock on hand</th>
                   <th>Rack</th>
                   <th className="table-actions">Record</th>
@@ -490,17 +490,21 @@ export default function CataloguePage({ user }: { user: User }) {
                     <td>
                       <strong>{product.name}</strong>
                       <span className="cell-sub">{[product.strength, product.dosageForm].filter(Boolean).join(' · ') || '—'}</span>
+                      {/* At 1024 / 125% the Classification and Pack columns fold away; keep the essentials here so the sticky medicine column still carries them. */}
+                      <span className="cell-sub ops-narrow-only">
+                        {product.packLabel} · {SCHEDULE_LABELS[product.rule?.schedule ?? ''] ?? 'Not classified'}
+                      </span>
                     </td>
                     <td>
                       <code className="ops-code">{product.skuCode}</code>
                     </td>
-                    <td>
+                    <td className="ops-hide-narrow">
                       <StatusPill tone={scheduleTone(product.rule?.schedule)}>{SCHEDULE_LABELS[product.rule?.schedule ?? ''] ?? 'Not classified'}</StatusPill>
                       <span className="cell-sub">
                         {product.rule ? `HSN ${product.rule.hsn} · GST ${gstLabel(product.rule.gstRateBp)}` : 'No classification rule'}
                       </span>
                     </td>
-                    <td>
+                    <td className="ops-hide-narrow">
                       {product.packLabel}
                       <span className="cell-sub">
                         {product.packSizeBase} {product.baseUnitLabel}

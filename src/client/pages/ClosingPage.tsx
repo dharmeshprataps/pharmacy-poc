@@ -18,6 +18,8 @@ interface Notice {
   tone: 'success' | 'info' | 'warning'
   title: string
   message: string
+  /** Shift whose closed summary the notice refers to; adds a "View closed-shift summary" jump. */
+  summaryShiftId?: string
 }
 
 interface ServerVariance {
@@ -91,6 +93,8 @@ export default function ClosingPage({ user, businessDate, navigate }: ClosingPag
   const [serverVariance, setServerVariance] = useState<ServerVariance | null>(null)
   const [drawerRefreshedAt, setDrawerRefreshedAt] = useState<string | null>(null)
   const closeKey = useRef<{ sig: string; key: string } | null>(null)
+  const detailSectionRef = useRef<HTMLElement | null>(null)
+  const pendingDetailScroll = useRef(false)
 
   const openShiftId = current?.shift?.id ?? null
 
@@ -292,10 +296,12 @@ export default function ClosingPage({ user, businessDate, navigate }: ClosingPag
       setServerVariance(null)
       setSelectedId(openShiftId)
       setDetail(closed)
+      const reasonNote = closed.varianceReason?.trim() ? ` Reason: “${closed.varianceReason.trim()}”.` : ''
       setNotice({
         tone: closed.variancePaise === 0 ? 'success' : 'warning',
         title: closed.variancePaise === 0 ? 'Shift closed — drawer balanced' : 'Shift closed with a recorded variance',
-        message: `Expected ${formatPaise(closed.expectedCashPaise)}, counted ${formatPaise(closed.countedCashPaise)}, variance ${formatVariancePaise(closed.variancePaise)}. The shift is now immutable; its full summary is shown below.`,
+        message: `Expected ${formatPaise(closed.expectedCashPaise)}, counted ${formatPaise(closed.countedCashPaise)}, variance ${formatVariancePaise(closed.variancePaise)}.${reasonNote} The shift is now immutable. Its closed summary is open below the Recent shifts list.`,
+        summaryShiftId: openShiftId,
       })
       await refresh(true)
     } catch (error) {
@@ -322,7 +328,8 @@ export default function ClosingPage({ user, businessDate, navigate }: ClosingPag
         setNotice({
           tone: 'info',
           title: 'The shift was already closed by another action',
-          message: 'The drawer has been refreshed from the server and the close form is no longer open. The closed shift summary is shown below if it is still in the recent-shifts list.',
+          message: 'The drawer has been refreshed from the server and the close form is no longer open. Its closed summary is open below the Recent shifts list.',
+          summaryShiftId: openShiftId,
         })
         closeKey.current = null
         setServerVariance(null)
@@ -340,6 +347,20 @@ export default function ClosingPage({ user, businessDate, navigate }: ClosingPag
 
   const selectedShift = selectedId ? shifts.find((shift) => shift.id === selectedId) ?? null : null
   const showDetail = Boolean(selectedId) && selectedId !== openShiftId
+
+  // When a summary is picked from Recent shifts (or the close notice asks for it), bring the loaded
+  // summary into view and focus its section so keyboard/screen-reader users land on the final result.
+  useEffect(() => {
+    if (!pendingDetailScroll.current) return
+    if (!showDetail || detailLoading || !detail || !selectedId || detail.shift.id !== selectedId) return
+    const section = detailSectionRef.current
+    if (!section) return
+    pendingDetailScroll.current = false
+    window.requestAnimationFrame(() => {
+      section.scrollIntoView({ block: 'start' })
+      section.focus({ preventScroll: true })
+    })
+  }, [showDetail, detail, detailLoading, selectedId])
 
   const header = (
     <PageHeader
@@ -416,6 +437,25 @@ export default function ClosingPage({ user, businessDate, navigate }: ClosingPag
           {notice && (
             <Alert tone={notice.tone} title={notice.title} onDismiss={clearNotice}>
               {notice.message}
+              {notice.summaryShiftId && (
+                <div className="fin-notice-action">
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => {
+                      const section = detailSectionRef.current
+                      if (section) {
+                        section.scrollIntoView({ block: 'start' })
+                        section.focus({ preventScroll: true })
+                      } else {
+                        pendingDetailScroll.current = true
+                      }
+                    }}
+                  >
+                    <Icon name="arrowRight" size={14} /> View closed-shift summary
+                  </button>
+                </div>
+              )}
             </Alert>
           )}
 
@@ -768,6 +808,7 @@ export default function ClosingPage({ user, businessDate, navigate }: ClosingPag
                                 className="btn btn-secondary btn-xs"
                                 aria-pressed={selectedId === shift.id}
                                 onClick={() => {
+                                  pendingDetailScroll.current = true
                                   setSelectedId(shift.id)
                                   setDetailReloadKey((value) => value + 1)
                                 }}
@@ -789,7 +830,7 @@ export default function ClosingPage({ user, businessDate, navigate }: ClosingPag
           </section>
 
           {showDetail && (
-            <section className="panel fin-panel" aria-label="Selected shift summary" data-testid="shift-detail">
+            <section className="panel fin-panel" aria-label="Selected shift summary" data-testid="shift-detail" ref={detailSectionRef} tabIndex={-1}>
               <div className="fin-detail-bar">
                 <button type="button" className="text-button" onClick={() => setSelectedId(null)}>
                   <Icon name="arrowLeft" size={15} /> Back to recent shifts

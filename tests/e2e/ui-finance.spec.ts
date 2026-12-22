@@ -120,6 +120,9 @@ test.describe('UI phase 2d — daily close (FIN-01 / FIN-03)', () => {
     await expect(closedRow).toContainText('Closed')
     await closedRow.getByRole('button', { name: /View summary/ }).click()
     await page.waitForSelector('[data-testid="shift-detail"]')
+    // PR109 follow-up: choosing View summary scrolls the loaded summary into view and focuses it.
+    await expect(page.locator('[data-testid="shift-detail"]').getByRole('heading', { name: /Shift opened/ })).toBeInViewport()
+    await expect(page.locator('[data-testid="shift-detail"]')).toBeFocused()
     await expect(page.locator('[data-testid="shift-detail"]')).toContainText('Short change given without a bill')
     await expect(page.locator('[data-testid="shift-detail"]')).toContainText('₹890.00')
     await expect(page.locator('[data-testid="shift-detail"]')).toContainText('Expenses in this shift')

@@ -22,6 +22,9 @@ function arg(name, fallback) {
 }
 const base = (arg('base-url', process.env.BASE_URL) ?? 'http://127.0.0.1:4321').replace(/\/$/, '')
 const outDir = arg('out', 'docs/agent-ops/screens/pr-0')
+// Optional comma-separated screen-id allow-list (used by the PR109 follow-up / task-61 to recapture only
+// the screens touched by a polish change). The whole journey still runs so data/states are real.
+const only = new Set((arg('only', '') ?? '').split(',').map((value) => value.trim()).filter(Boolean))
 mkdirSync(outDir, { recursive: true })
 const evidence = `node scripts/capture-ui-chemist-ux.mjs --base-url ${base} --out ${outDir} (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server)`
 
@@ -35,6 +38,7 @@ const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR',
 const formatPaise = (paise) => inr.format(paise / 100)
 
 async function shot(id, title, route, viewport, notes) {
+  if (only.size > 0 && !only.has(id)) return
   await page.waitForTimeout(260)
   const image = `${id}.png`
   await page.screenshot({ path: join(outDir, image), animations: 'disabled' })
@@ -155,7 +159,7 @@ try {
     route: '/',
     readySelector: '[data-testid="ov-card-sales"]',
     notes:
-      'Owner Overview after three real sales (₹388.00 incl. GST; ₹132.00 confirmed cash, ₹256.00 pending UPI) and a ₹100 Cleaning expense. All 8 live cards sit above the fold at 1024×768 and at the 125% equivalent (1093×614); the oversized readiness banner/cards are removed. Each card is a button that opens its filtered source (sales → /reports?tab=sales, expiry → /expiry?window=30, shift → /closing, shortages → /reorder). Quick actions come first: New bill, Medicine lookup, Receive stock, Shortage book, Expiry review, Daily close.',
+      'Owner Overview after three real sales (₹388.00 incl. GST; ₹132.00 confirmed cash, ₹256.00 pending UPI) and a ₹100 Cleaning expense. All 8 live cards sit above the fold at 1024×768 and at the 125% equivalent (1093×614); the oversized readiness banner/cards are removed. At 1093 the topbar keeps the full store name “Demo Chemist & Wellness” (the decorative BUSINESS DAY eyebrow folds away up to 1120px, so the added nav/guide buttons and user chip no longer truncate it). Each card is a button that opens its filtered source (sales → /reports?tab=sales, expiry → /expiry?window=30, shift → /closing, shortages → /reorder). Quick actions come first: New bill, Medicine lookup, Receive stock, Shortage book, Expiry review, Daily close.',
   })
 
   // Collapsed navigation (persisted, icon rail + accessible names/tooltips).
@@ -234,15 +238,16 @@ try {
   await page.keyboard.press('Enter')
   await page.getByText('Shift closed with a recorded variance').waitFor({ timeout: 15000 })
   await page.waitForSelector('[data-testid="shift-detail"]')
-  await page.locator('[data-testid="shift-detail"] .fin-variance').scrollIntoViewIfNeeded()
-  await page.evaluate(() => window.scrollBy(0, -180))
-  await page.waitForTimeout(300)
+  // Follow the notice's "View closed-shift summary" jump: it scrolls the loaded summary into view and focuses its section.
+  await page.getByRole('button', { name: /View closed-shift summary/ }).click()
+  await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'shift-detail', null, { timeout: 10000 })
+  await page.waitForTimeout(400)
   await shot(
     'closing-closed-variance-1366',
     'Daily close — closed shift summary with recorded variance, reason and tender totals',
     '/closing',
     '1366x768',
-    'Closed shift summary after the stale-race close: server expected ₹1,932.00, counted ₹2,032.00, variance +₹100.00 with the reason; tender totals separate pending UPI; cash movements, expense rows, COGS and post-close reconciliation are shown from GET /shifts/:id/summary.',
+    'Closed shift summary after the stale-race close, reached via the notice’s “View closed-shift summary” jump: it scrolls the loaded summary into view and focuses the section (View summary in Recent shifts does the same). Server expected ₹1,932.00, counted ₹2,032.00, variance +₹100.00 with the reason; tender totals separate pending UPI; cash movements, expense rows, COGS and post-close reconciliation are shown from GET /shifts/:id/summary.',
   )
   await page.evaluate(() => window.scrollTo(0, 0))
   await page.waitForTimeout(250)
@@ -251,11 +256,13 @@ try {
     'Daily close — no open shift after close; opening-cash form autofocused',
     '/closing',
     '1366x768',
-    'After the close the page shows the honest “no cash shift open” state with the opening-cash form (autofocus on opening cash; Enter opens the next shift). No drawer totals are shown until a shift opens.',
+    'After the close the page shows the honest “no cash shift open” state with the opening-cash form (autofocus on opening cash; Enter opens the next shift). The notice now states where the result really is (“Its closed summary is open below the Recent shifts list”), repeats the recorded variance reason inline, and offers a “View closed-shift summary” jump that scrolls/focuses the summary section; the notice no longer claims the summary is shown directly below.',
   )
 
-  // Open the next shift by keyboard only.
+  // Open the next shift by keyboard only. (The jump above moved focus to the summary, so return to the
+  // opening-cash field explicitly; a plain close leaves focus there via autofocus.)
   await page.getByLabel(/Opening cash/).waitFor()
+  await page.getByLabel(/Opening cash/).focus()
   await page.keyboard.type('1000')
   await page.keyboard.press('Enter')
   await page.waitForSelector('[data-testid="current-shift"]')
@@ -326,7 +333,7 @@ try {
     route: '/catalogue',
     readySelector: 'input[type="search"]',
     notes:
-      'Catalogue lookup at 1366, 1024 and 1093×614. Search is autofocused; `/` focuses it; Enter runs the search; ArrowDown moves from the search box into the result rows (and Arrow Up/Down/Home/End move between row actions); the focused row is visibly highlighted; Enter opens the record and Escape clears the search.',
+      'Catalogue lookup at 1366, 1024 and 1093×614. Search is autofocused; `/` focuses it; Enter runs the search; ArrowDown moves from the search box into the first result row action (Arrow Up/Down/Home/End move between rows); Enter opens the record and Escape clears the search. At 1024/125% the table no longer scrolls sideways when ArrowDown focuses the far-right View button: the Classification and Pack columns fold into the sticky Medicine cell (pack · classification shown under the name), so Medicine and SKU stay on screen and the table fits the panel. The focused row carries a full-strength mint tint (#d9f0e8), a 2px accent rule top/bottom and a 3px accent edge on the first/last cell, with a high-contrast ring on the focused View button.',
     prepare: async () => {
       await page.waitForTimeout(400)
       await page.keyboard.type('Demo Para')
@@ -393,7 +400,7 @@ try {
       `Receive stock — keyboard-opened purchase draft form (${width === 1093 ? '125% equivalent 1093×614' : `${width}×${height}`})`,
       '/receiving',
       `${width}x${height}`,
-      'The New purchase draft form opened from the keyboard: the Supplier select is autofocused, native type-ahead selects the supplier, Tab moves to the supplier invoice number (that field is focused and accepts keyboard input — verified in E2E). The line lookup and existing draft validation/posting flows are unchanged; a complete keyboard-only purchase entry/post journey is not yet automated (see PR gaps).',
+      'The purchase draft opened from the keyboard with New purchase draft (now PR111’s keyboard-first purchase grid): the Supplier select is autofocused, native type-ahead selects the supplier, Tab moves to the supplier invoice number (that field is focused and accepts keyboard input — verified in E2E). PR111 covers the full grid keyboard journey (Enter/Shift+Enter cell moves, inline medicine lookup, Ctrl+Enter save & validate, two-step post) in ui-supply E2E and docs/agent-ops/screens/pr-111; this capture records the shell/autofocus hand-off at 1366, 1024 and 125%.',
     )
   }
 
@@ -411,7 +418,7 @@ try {
       `Reports — owner dashboard (${width === 1093 ? '125% equivalent 1093×614' : `${width}×${height}`})`,
       '/reports?tab=dashboard',
       `${width}x${height}`,
-      'Reports & exports owner dashboard at 1366, 1024 and the 125% equivalent: “Sales billed (incl. GST)” replaces the ambiguous “Net sales” label (it is the sum of posted bill totals incl. GST, not net of returns); the seven permission-filtered report tabs, date presets and role/export note reflow without page-level horizontal overflow.',
+      'Reports & exports owner dashboard at 1366, 1024 and the 125% equivalent (full store name in the topbar at 1093; no page-level horizontal overflow): “Sales billed (incl. GST)” replaces the ambiguous “Net sales” label (it is the sum of posted bill totals incl. GST, not net of returns); the seven permission-filtered report tabs, date presets and role/export note reflow without page-level horizontal overflow.',
     )
   }
 
