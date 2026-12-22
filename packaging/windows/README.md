@@ -6,10 +6,11 @@ bundle using built-in `node:sqlite` — no native SQLite DLL), the built web UI,
 launcher, a per-user PowerShell installer/uninstaller and a smoke-check script.
 No admin rights, no runtime internet access, no separate Node install, no MSI.
 
-> **Verification status (2026-12-22):** the zip was built and structurally
-> verified on macOS (hash/contents/PE/node.exe hash/script invariants) and the
-> launcher+server were smoke-run from the extracted package with Node 26.8.1 on
-> macOS. **Windows execution is NOT verified here** — there is no Windows PC,
+> **Verification status (2026-12-22):** the zip was rebuilt from the head synced
+> with `main` at `71f2e7c` (real React UI + full server bundle), structurally
+> verified on macOS (hash/contents/PE/node.exe hash/Vite UI/script invariants) and
+> the launcher+server+UI were smoke-run from the extracted package with Node 26.8.1
+> on macOS. **Windows execution is NOT verified here** — there is no Windows PC,
 > Wine or Windows VM on the build machine and `pwsh` is not installed (so the
 > `.ps1` files were reviewed by hand, not parse-checked). `verify-windows.ps1`
 > plus the checklist below is the gate before pilot use. See
@@ -75,12 +76,16 @@ as the UI.
 
 ```bash
 node scripts/verify-package.mjs
-# PASS: unzip -t, sidecar SHA-256, 13 entries / single top-level folder, required files,
+# PASS: unzip -t, sidecar SHA-256, 16 entries / single top-level folder, required files,
 #       per-file manifest hashes+sizes, node.exe pinned hash/size/PE32+ x86-64,
+#       Vite-build UI (<script src> present; not the fallback page),
 #       script invariants (data dir, shortcuts, no internet fetch, uninstall data handling).
 ```
 
-`--allow-fallback` makes the fallback-UI warning an explicit expected condition.
+`--allow-fallback` only applies to foundation-only builds using
+`--allow-missing-web`; it makes the fallback-UI warning an explicit expected
+condition. The current artifact has the real UI (`manifest.webUi=vite-build`) and
+passes without it.
 
 ## Install on Windows (per user, no admin)
 
@@ -148,13 +153,13 @@ build, browser used, and any SmartScreen/AV prompts. Do not claim Windows
 support until this is complete.
 
 - [ ] SHA-256 of the zip matches the published `.sha256`; extraction has the
-      single folder `pharmacy-poc-win-x64-portable` and all 13 entries.
+      single folder `pharmacy-poc-win-x64-portable` and all 16 entries.
 - [ ] `certutil -hashfile ...\node.exe SHA256` = `5cba0ea9…e8e5` (or rely on manifest).
 - [ ] **Portable run:** double-click `start-pharmacy.cmd` in the extracted folder
       with internet disconnected → launcher window shows URL; default browser
       opens the app within ~30 s; no admin prompt / firewall prompt.
 - [ ] `GET http://127.0.0.1:<port>/api/health` → `{"ok":true,"service":"pharmacy-poc",…}`
-      (or the fallback “server is up” page in a foundation-only zip).
+      and `/` shows the real Pharmacy POC UI (`<title>Pharmacy POC · Offline workspace`).
 - [ ] `%LOCALAPPDATA%\PharmacyPOC\data\pharmacy.db` is created; `GET /api/setup/status`
       shows `needsSetup:true` on a fresh data dir; complete setup/login with the
       demo store (synthetic data) if the UI is bundled; restart and confirm data persists.
@@ -184,30 +189,33 @@ support until this is complete.
       USB export import fallback. (This branch’s Android evidence uses the mock host.)
 - [ ] Record results in the PR / pilot notes; attach `verify-windows.ps1` output.
 
-## This build (2026-12-22) — what was actually verified
+## This build (2026-12-22, rebuilt after syncing with `main`) — what was actually verified
 
-Built on macOS arm64 from `feat/platform-delivery` (foundation server, no
-`src/client` on this branch), using the cached official `node.exe`:
+Built on macOS arm64 from `feat/platform-delivery` synced with `main` at `71f2e7c`
+(merge commit `d4e389c`: foundation #89, catalog #91, ops #92, UI #94), using the
+cached official `node.exe`:
 
 | Item | Value |
 |---|---|
-| Zip | `dist/pharmacy-poc-win-x64-portable.zip` — 39,177,129 B / **37.36 MB** (target ≤ 150 MB) |
-| Zip SHA-256 | `a3e33d6911086f3aa36af4be9b44db0df89f1878af7da45c19c7857a10ec66d2` |
-| Entries | 13 (9 hashed files + manifest.json + 3 directory entries), single top-level folder |
+| Zip | `dist/pharmacy-poc-win-x64-portable.zip` — 39,333,757 B / **37.51 MB** (target ≤ 150 MB) |
+| Zip SHA-256 | `6440d12ee8d31754518a246ee0b6669d47ac69e898889457f4aa99982b03f3ed` |
+| Entries | 16 (11 hashed files + manifest.json + 4 directory entries), single top-level folder |
 | node.exe | official v26.8.1 win-x64, 103,747,400 B, SHA-256 `5cba0ea9…e8e5`, PE32+ x86-64; matches nodejs.org SHASUMS256 |
-| App bundle | `server.mjs` 1,443,480 B (esbuild bundle, `node:sqlite` external built-in) |
-| Web UI | **fallback page** (`manifest.webUi = fallback-placeholder`) — no React UI on this branch |
-| Verifier | `node scripts/verify-package.mjs --allow-fallback` → PASS (warn fallback); exit 0 |
-| macOS launcher smoke | staged package run with Node 26.8.1: `/api/health` ok, `/` 200 fallback page (3,030 B), `/api/setup/status` `needsSetup:true`, DB created, 2nd instance picked 4311, SIGTERM stopped both children |
+| App bundle | `server.mjs` 1,769,083 B (esbuild bundle including catalog/inventory/ops routes; `node:sqlite` external built-in) |
+| Web UI | **real Vite build** (`manifest.webUi = vite-build`): `dist/public/index.html` 852 B + `assets/index-WCOAUfLA.css` 43,232 B + `assets/index-DjZfq0KC.js` 268,765 B |
+| Verifier | `node scripts/verify-package.mjs` → PASS (real-UI assertion passes; exit 0) |
+| macOS launcher smoke | staged package run with Node 26.8.1: `/api/health` ok; `/` 200 real app HTML (852 B, `Pharmacy POC · Offline workspace`, JS+CSS assets); `/api/setup/status` `needsSetup:true`; DB created; 2nd instance picked 4311; SIGTERM stopped both children |
 | Windows run | **NOT DONE** |
 
-Build log summary: `[build] npm run build:server ...`, `[node] using supplied node.exe
-(103747400 bytes, SHA-256 verified)`, `[stage] node --check passed`, `[stage] staged
-10 files, 100.3 MB uncompressed`, `[zip] size: 39177129 bytes (37.36 MB)`, verifier PASS.
-The zip itself is not committed (git-ignored); the PR records hash/size and the
-build command for reproduction.
+Build log summary: `[build] npm run build:web ...` (40 modules, Vite build OK),
+`[build] npm run build:server ...`, `[node] using supplied node.exe (103747400 bytes,
+SHA-256 verified)`, `[stage] node --check passed`, `[stage] staged 12 files, 101.0 MB
+uncompressed`, `[zip] size: 39333757 bytes (37.51 MB)`, `web UI: vite-build`, verifier
+PASS. The zip itself is not committed (git-ignored); the PR records hash/size and
+the build command for reproduction.
 
-To rebuild from `main` **with the real UI** once the UI branch is merged:
+To reproduce on any machine with the repo and `zip`/`unzip` (network needed only to
+download the pinned official `node.exe` unless cached):
 
 ```bash
 node scripts/build-windows.mjs            # downloads/verifies node.exe if not cached
@@ -224,14 +232,17 @@ node scripts/verify-package.mjs           # requires webUi=vite-build and a real
 - **PowerShell scripts were not run or parse-checked** on this Mac (`pwsh` is not
   installed). They were written for Windows PowerShell 5.1 and reviewed by hand;
   the verifier only asserts text invariants. Run them on Windows first.
-- **No React UI in this artifact**: built from a branch without `src/client`; the
-  zip serves a labelled fallback page + real API. Rebuild after the UI merge.
+- The rebuilt zip includes the real UI and the server routes merged into `main`
+  through `71f2e7c`; it has **not** been executed on Windows, and it was not rebuilt
+  after any later `main` changes. Rebuild from the final branch head before pilot use.
 - No code signing / certificate; unsigned zip + node.exe will likely trigger
   SmartScreen in downloaded form. No MSI/NSIS/auto-update/tray; portable zip +
   per-user PowerShell install is the POC path chosen after the feasibility spike
   rejected electron-builder (needs Wine) and SEA (99 MB, unsigned modified exe).
-- The server on this branch does not yet include the host OCR/pairing routes
-  (task-5) or the UI; the Android evidence therefore uses a local mock host.
-- No Windows CI workflow was added here (lead-owned `.github/`); wiring a
-  `windows-latest` job to run `verify-windows.ps1` would turn most of the
-  checklist into automated evidence.
+- The server does not yet include the host OCR/pairing routes (task-5); the Android
+  evidence therefore uses a local mock host.
+- The `windows-latest` workflow on `main` runs `npm run typecheck`, `npm test` and
+  `npm run build`, then starts the built server on Windows and probes `/api/health`.
+  It does **not** run `install.ps1`/`uninstall.ps1`/`verify-windows.ps1`, so
+  PowerShell install, shortcuts, uninstall, Defender/SmartScreen and offline
+  browser/installer checks remain manual gates from the checklist above.

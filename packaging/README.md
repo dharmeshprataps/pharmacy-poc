@@ -8,7 +8,7 @@ offline scanner companion lives in [`../android/`](../android/README.md).
 | Windows portable package builder | `scripts/build-windows.mjs` | Built + verified on macOS |
 | Windows package verifier | `scripts/verify-package.mjs` | PASS on the built zip |
 | Windows package templates (launcher, installer, uninstaller, smoke check, README) | [`windows/`](windows/README.md) | Text/syntax reviewed; **not executed on Windows** |
-| Actual portable zip (git-ignored build output) | `dist/pharmacy-poc-win-x64-portable.zip` | Built 2026-12-22; **37.36 MB**, SHA-256 below |
+| Actual portable zip (git-ignored build output) | `dist/pharmacy-poc-win-x64-portable.zip` | Rebuilt 2026-12-22 from synced head; **37.51 MB**, real UI, SHA-256 below |
 | Android offline scanner + emulator evidence | [`../android/`](../android/README.md) | Built APK + emulator smoke PASS (synthetic invoice, mock host) |
 | Contract/static unit tests | `tests/unit/platform-delivery.test.ts` | 13 tests PASS |
 
@@ -38,34 +38,39 @@ Useful options: `--skip-build` (reuse existing `dist/`), `--allow-missing-web`
 page instead of failing), `--public <dir>` (stage a UI built elsewhere),
 `--node-exe <path>`, `--out <zip>`, `--skip-verify`.
 
-### This branch’s artifact (2026-12-22)
+### This branch’s artifact (rebuilt 2026-12-22 after syncing with `main`)
 
-`src/client` is not merged on `feat/platform-delivery`, so the zip was built with
-`--allow-missing-web`:
+The branch is synced with `main` at `71f2e7c` (foundation #89, catalog #91, ops #92,
+UI #94) via merge commit `d4e389c`, so `src/client` and the full server route set
+are present. The zip was rebuilt **without** `--allow-missing-web`:
 
 ```bash
-node scripts/build-windows.mjs --allow-missing-web \
+node scripts/build-windows.mjs \
   --node-exe /tmp/pharmacy-spikes/win-spike/node-v26.8.1-win-x64/node.exe
 ```
 
-- `dist/pharmacy-poc-win-x64-portable.zip` — **39,177,129 bytes (37.36 MB)** (target ≤ 150 MB)
-- SHA-256 `a3e33d6911086f3aa36af4be9b44db0df89f1878af7da45c19c7857a10ec66d2`
+- `dist/pharmacy-poc-win-x64-portable.zip` — **39,333,757 bytes (37.51 MB)** (target ≤ 150 MB)
+- SHA-256 `6440d12ee8d31754518a246ee0b6669d47ac69e898889457f4aa99982b03f3ed`
   (also in `dist/pharmacy-poc-win-x64-portable.zip.sha256`)
 - `manifest.appVersion=0.1.0`, `manifest.nodeVersion=v26.8.1`,
-  `manifest.webUi=fallback-placeholder`; 13 zip entries / 9 hashed files.
-- The bundle is the real foundation server (health/setup/auth APIs, SQLite) but
-  **does not contain the React UI**; `dist/public/index.html` is a clearly
-  labelled fallback page that says the web UI is not bundled. Once the UI branch
-  is merged to `main`, rerun `node scripts/build-windows.mjs` **without**
-  `--allow-missing-web`; it will package the real UI (the verifier asserts a
-  built Vite app when `manifest.webUi=vite-build`).
+  **`manifest.webUi=vite-build`**; 16 zip entries / 11 hashed files + `manifest.json`
+  + 4 directory entries. Staged UI: `dist/public/index.html` (852 B),
+  `assets/index-WCOAUfLA.css` (43,232 B), `assets/index-DjZfq0KC.js` (268,765 B).
+- The zip contains the full server bundle from the synced head — health/setup/auth,
+  catalog/inventory, ops (reorder, expiry, claims, customers) and static UI — plus
+  the real React shell. The host OCR/pairing routes (task-5) are still not on
+  `main`, so the Android evidence uses the local mock host.
 
-`scripts/verify-package.mjs` output for this zip: `PASS` — zip integrity
-(`unzip -t`), sidecar hash match, 13 entries, single top-level folder, required
-files present, manifest SHA-256/size for every file, `node.exe` pinned hash +
-size + PE32+ x86-64 header, script invariants (data dir, shortcuts, no internet
-fetch in launcher/cmd, uninstall `-RemoveData`, verify polls `/api/health`).
-It prints a warning that the web UI is the fallback page.
+`scripts/verify-package.mjs` output for this zip: **PASS** (no `--allow-fallback`
+warning) — zip integrity (`unzip -t`), sidecar hash match, 16 entries, single
+top-level folder, required files present, manifest SHA-256/size for every file,
+`node.exe` pinned hash + size + PE32+ x86-64 header, Vite-build UI check
+(`<script src>` present, not the fallback page), script invariants (data dir,
+shortcuts, no internet fetch in launcher/cmd, uninstall `-RemoveData`, verify polls
+`/api/health`). A branch without `src/client` can still be packaged with
+`--allow-missing-web`; that stages `fallback-public/index.html`
+(`manifest.webUi=fallback-placeholder`) and the verifier only accepts that with
+`--allow-fallback`.
 
 ### Local (macOS) smoke of the staged package
 
@@ -74,10 +79,11 @@ the same Node **v26.8.1** version. Running the staged `launcher.mjs` with the
 host Node 26.8.1 from the extracted package folder gave:
 
 - `GET /api/health` → `{"ok":true,"service":"pharmacy-poc",…}`
-- `GET /` → HTTP 200 fallback page; `GET /api/setup/status` →
+- `GET /` → HTTP 200 real app HTML (852 B, `<title>Pharmacy POC · Offline workspace`,
+  `assets/index-DjZfq0KC.js` + `assets/index-WCOAUfLA.css`); `GET /api/setup/status` →
   `{"needsSetup":true,"hasStore":false,"hasUsers":false,"storeName":null}`
 - SQLite DB created under the supplied `PHARMACY_DATA_DIR` (`pharmacy.db` + WAL)
-- second launcher instance picked the next free port (4310 → 4311)
+- second launcher instance picked the next free port (4310 → 4311) (re-tested on this build)
 - SIGTERM to the launcher stopped its child server (both ports closed)
 
 This validates launcher/server/health/SQLite/port-fallback on Node 26.8.1, **not**
@@ -91,13 +97,15 @@ zip or `node.exe`; distribute via a trusted internal share, publish the SHA-256
 sidecar and verify it before running. Code signing needs an organisation
 certificate and is out of scope for the POC.
 
-## Cross-cutting fix found while testing
+## Cross-cutting fix found while testing (now also in `main`)
 
-`src/server/app.ts`: Express `res.sendFile(indexFile)` for the SPA fallback
-returns 404/500 when the app runs from a path containing a dot-directory (all
-git worktrees under `.worktrees/`). Fixed with `res.sendFile(indexFile, { dotfiles: 'allow' })`.
-This is a one-line change outside the packaging scope; it only affects
-development-from-worktree/deep-link serving, not the Windows install path.
+`src/server/app.ts`: Express `res.sendFile(indexFile)` for the SPA fallback returned
+404/500 when the app runs from a path containing a dot-directory (all git worktrees
+under `.worktrees/`). This PR added `res.sendFile(indexFile, { dotfiles: 'allow' })`.
+`main` now carries the same line (present at `71f2e7c`), and the sync merge
+(`d4e389c`) took main’s full `app.ts` — all route mounts, CSRF/auth/error handling
+and the dotfiles fix. There is no remaining diff between this branch’s `app.ts`
+and `main`’s.
 
 ## Desired npm scripts (for lead to wire in package.json — not edited here)
 
@@ -108,8 +116,8 @@ development-from-worktree/deep-link serving, not the Windows install path.
 "test:platform": "vitest run tests/unit/platform-delivery.test.ts"
 ```
 
-`build:win` should only be wired after the UI is merged (or with the
-`--allow-missing-web` caveat documented above). The zip/outputs under `dist/` are
+`build:win` can now be wired as-is: the UI is on the branch, so the builder
+produces a real-UI zip without extra flags. The zip/outputs under `dist/` are
 git-ignored and are not committed; the `.sha256` and build log are recorded in the
 PR.
 
@@ -137,11 +145,12 @@ scripts/verify-package.mjs  artifact verifier
   execution/policy, shortcut creation, default-browser launch, NTFS/WAL, Defender
   and SmartScreen are **unverified** until the checklist in
   [`windows/README.md`](windows/README.md) is run on real Windows 10/11 x64.
-- This artifact has no React UI (fallback page) because `src/client` is not on
-  this branch; rebuild after the UI merge.
+- The rebuilt zip includes the real UI and the server routes merged into `main`
+  through `71f2e7c`; it has **not** been executed on Windows, and it was not rebuilt
+  after any later `main` changes. Rebuild from the final branch head before pilot use.
 - No MSI/NSIS installer, code signing, auto-update, tray icon or native desktop
   shell; the portable zip + `install.ps1`/`uninstall.ps1` is the POC delivery
   mechanism chosen in the feasibility spike (electron-builder/Wine rejected).
-- The host OCR/pairing routes came from task-5 and were not on this branch; the
-  Android evidence uses the local mock host. Re-run the Android smoke against the
-  merged host.
+- The host OCR/pairing routes (task-5) are still not on `main`; the Android evidence
+  uses the local mock host. Re-run the Android smoke against the merged host once
+  task-5 lands.
