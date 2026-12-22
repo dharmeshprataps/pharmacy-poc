@@ -2318,8 +2318,16 @@ function buildReturnView(db: Db, storeId: string, returnId: string): ReturnView 
   const auditEvents = db
     .prepare("SELECT * FROM audit_events WHERE store_id = ? AND entity_type = 'sale_return' AND entity_id = ? ORDER BY created_at, rowid")
     .all(storeId, returnId) as Array<Record<string, any>>
+  // Derived invoice round-off reversal (not stored separately): finance #93's
+  // tax reconciliation derives the same value as refund_total_paise -
+  // SUM(sale_return_lines.total_reversed_paise). Exposed on the API view so
+  // clients can show/reconcile the credit note: line totals + round-off =
+  // refund total, and taxable + tax = line total (credit-note value excludes
+  // round-off).
+  const lineTotalReversed = lines.reduce((sum, l) => sum + Number(l.total_reversed_paise ?? 0), 0)
+  const roundoffReversed = Number(ret.refund_total_paise) - lineTotalReversed
   return {
-    return: ret,
+    return: { ...ret, roundoff_reversed_paise: roundoffReversed },
     lines: lines.map((l) => ({ ...l, lots: lots.filter((x) => x.return_line_id === l.id) })),
     sale,
     auditEvents,
@@ -2546,15 +2554,17 @@ function postSaleReturn(ctx: ServiceContext, saleId: string, input: SaleReturnRe
   const taxReversed = sumPlans((p) => p.reversal.cgstPaise + p.reversal.sgstPaise + p.reversal.igstPaise)
   const cogsReversed = sumPlans((p) => p.cogsReversedPaise)
 
-  // `roundoff_reversed_paise` is stored explicitly (migration v4) so finance
-  // can reconcile a credit note: refund_total_paise = SUM(line total_reversed)
-  // + roundoff_reversed_paise. A full return of a 299 +1 round-off sale refunds
-  // 300 with line totals 299 and round-off reversal 1. Tax/credit-note value
-  // (taxable + tax) stays the sum of the line reversals; round-off is separate.
+  // Round-off reversal is not a per-line tax bucket: it is folded into
+  // refund_total_paise, so refund_total = SUM(sale_return_lines.total_reversed)
+  // + roundoff. Finance tax reconciliation (#93) derives
+  // roundoff_reversed = refund_total_paise - SUM(line total_reversed); a full
+  // return of a 299 +1 round-off sale therefore refunds 300 with line totals 299
+  // and a derived round-off of 1. The credit-note/tax value (taxable + tax) is
+  // the line total only; round-off is reported separately by that derivation.
   db.prepare(
     `INSERT INTO sale_returns(id, store_id, return_no, sale_id, business_date, reason, notes, refund_mode, refund_total_paise, taxable_reversed_paise,
-       tax_reversed_paise, cogs_reversed_paise, roundoff_reversed_paise, created_by, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       tax_reversed_paise, cogs_reversed_paise, created_by, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     returnId,
     storeId,
@@ -2568,7 +2578,6 @@ function postSaleReturn(ctx: ServiceContext, saleId: string, input: SaleReturnRe
     taxableReversed,
     taxReversed,
     cogsReversed,
-    roundoffReversal,
     ctx.actor.userId,
     nowStr,
   )

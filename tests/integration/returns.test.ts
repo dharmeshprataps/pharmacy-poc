@@ -375,8 +375,8 @@ describe('POS-09 round-off reversal on returns (FIN-04 reconciliation)', () => {
     expect(sale.status).toBe(200)
     expect(sale.body.sale).toMatchObject({ gross_paise: 897, taxable_paise: 801, cgst_paise: 48, sgst_paise: 48, roundoff_paise: 3, total_paise: 900 })
     expect(sale.body.lines[0]).toMatchObject({ gross_paise: 897, line_total_paise: 897 })
-    // Migration v4 adds the explicit round-off reversal column.
-    expect((h.db.prepare('PRAGMA table_info(sale_returns)').all() as Array<{ name: string }>).some((c) => c.name === 'roundoff_reversed_paise')).toBe(true)
+    // Round-off is not stored as a per-line bucket: the return view exposes the derived
+    // reversal (refund_total - SUM(line totals)), the same derivation finance #93 reconciles.
     const lineId = sale.body.lines[0].id
     const saleId = sale.body.sale.id
 
@@ -432,8 +432,12 @@ describe('POS-09 round-off reversal on returns (FIN-04 reconciliation)', () => {
     expect(full.body.return).toMatchObject({ refund_total_paise: 300, roundoff_reversed_paise: 1, taxable_reversed_paise: 267, tax_reversed_paise: 32 })
     expect(full.body.lines[0]).toMatchObject({ total_reversed_paise: 299, gross_reversed_paise: 299, taxable_reversed_paise: 267, cgst_reversed_paise: 16, sgst_reversed_paise: 16 })
     expect(full.body.lines[0].total_reversed_paise + full.body.return.roundoff_reversed_paise).toBe(full.body.return.refund_total_paise)
-    const stored = h.db.prepare('SELECT refund_total_paise, roundoff_reversed_paise FROM sale_returns WHERE id = ?').get(full.body.return.id) as { refund_total_paise: number; roundoff_reversed_paise: number }
-    expect(stored).toEqual({ refund_total_paise: 300, roundoff_reversed_paise: 1 })
+    const stored = h.db.prepare('SELECT refund_total_paise FROM sale_returns WHERE id = ?').get(full.body.return.id) as { refund_total_paise: number }
+    expect(stored).toEqual({ refund_total_paise: 300 })
+    const storedLine = h.db.prepare('SELECT total_reversed_paise FROM sale_return_lines WHERE return_id = ?').get(full.body.return.id) as { total_reversed_paise: number }
+    expect(storedLine.total_reversed_paise).toBe(299)
+    // Finance #93 derives round-off the same way: refund_total (300) - line totals (299) = 1.
+    expect(stored.refund_total_paise - storedLine.total_reversed_paise).toBe(1)
   })
 })
 
