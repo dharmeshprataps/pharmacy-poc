@@ -63,6 +63,8 @@ const CustomerRequestCreate = z.object({
 const CustomerRequestUpdate = z.object({
   status: z.enum(['waiting', 'partially_ready', 'ready', 'completed', 'cancelled']).optional(),
   readyQtyBase: z.number().int().nonnegative().optional(),
+  /** Optional reservation expiry (ISO timestamp); re-reserves existing holds with the new deadline. */
+  expiresAt: z.string().max(40).optional().nullable(),
   notes: z.string().max(1000).optional().nullable(),
   customerName: z.string().max(120).optional().nullable(),
   customerPhone: z.string().max(30).optional().nullable(),

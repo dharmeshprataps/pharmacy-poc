@@ -90,11 +90,18 @@ import {
   planSaleAllocations,
   appendStockMovement,
   moveStockState,
+  type LotRow,
   type ProductRow,
   type ProductUnitRow,
   type ProductRuleRow,
   type SaleAllocation,
 } from './inventory-core'
+import {
+  applyReservationConsumption,
+  resolveSaleReservations,
+  type LinkedCustomerRequestInfo,
+} from './inventory'
+import { reconcileCustomerRequestAfterSale } from './customers'
 import {
   priceBill,
   computeReturnReversal,
@@ -155,6 +162,10 @@ const saleCoreSchema = z.object({
   customerId: z.string().trim().min(1).optional(),
   customer: saleCustomerSchema.optional(),
   prescriptionId: z.string().trim().min(1).optional(),
+  /** CRM-02: link this sale to a customer request; its held stock is consumed and the request progresses. */
+  customerRequestId: z.string().trim().min(1).optional(),
+  /** Explicit reservations to consume at sale commit (generic/manual holds or a request's holds). */
+  reservationIds: z.array(z.string().trim().min(1)).max(100).optional(),
   items: z.array(saleItemSchema).min(1).max(200),
   billDiscountPaise: z.number().int().nonnegative().optional(),
   roundOff: z.boolean().optional(),
@@ -170,6 +181,8 @@ export const saleQuoteSchema = z.object({
   customerId: z.string().trim().min(1).optional(),
   customer: saleCustomerSchema.optional(),
   prescriptionId: z.string().trim().min(1).optional(),
+  customerRequestId: z.string().trim().min(1).optional(),
+  reservationIds: z.array(z.string().trim().min(1)).max(100).optional(),
   items: z.array(saleItemSchema).min(1).max(200),
   billDiscountPaise: z.number().int().nonnegative().optional(),
   roundOff: z.boolean().optional(),
@@ -289,6 +302,7 @@ interface SaleRow {
   voided_by: string | null
   idempotency_key: string | null
   source_draft_id: string | null
+  customer_request_id: string | null
 }
 
 interface SaleLineRow {
@@ -598,6 +612,10 @@ interface PreparedLine {
   unit: ProductUnitRow
   rule: ProductRuleRow
   allocations: SaleAllocation[]
+  /** Aligned with `allocations`: which stock-state bucket each lot slice comes out of. */
+  allocationSources: Array<'saleable' | 'reserved'>
+  /** Reservation rows consumed by this line (applied after the named sale line exists). */
+  reservationTake: Array<{ reservationId: string; qtyBase: number }>
   qtyBase: number
   requiresPrescription: boolean
   h1: boolean
@@ -617,11 +635,16 @@ interface PreparedSale {
   lines: PreparedLine[]
   priced: PricedBill
   thresholds: PricingThresholds
+  /** Customer request linked to this sale (explicit customerRequestId or unambiguous auto-link). */
+  linkedRequest: LinkedCustomerRequestInfo | null
 }
 
 function prepareSale(
   ctx: ServiceContext,
-  input: Pick<SaleQuoteRequest, 'customerId' | 'customer' | 'items' | 'billDiscountPaise' | 'roundOff'> & { shiftId?: string; prescriptionId?: string },
+  input: Pick<SaleQuoteRequest, 'customerId' | 'customer' | 'items' | 'billDiscountPaise' | 'roundOff' | 'customerRequestId' | 'reservationIds'> & {
+    shiftId?: string
+    prescriptionId?: string
+  },
   options: { requireShift: boolean },
 ): PreparedSale {
   const db = ctx.db
@@ -632,6 +655,21 @@ function prepareSale(
   const resolved = resolveCustomer(db, storeId, input.customerId, input.customer)
   const custState = typeof resolved.snapshot.stateCode === 'string' ? resolved.snapshot.stateCode : null
   const interState = Boolean(custState && store.state_code && custState !== store.state_code)
+  // CRM-02 consume-on-sale: sweep elapsed holds, resolve matching reservations (FEFO) and
+  // validate linked customer request/customer/reservation selection before allocating lots.
+  const reservationPlan = resolveSaleReservations(ctx, {
+    customerId: resolved.customerId,
+    customerRequestId: input.customerRequestId,
+    reservationIds: input.reservationIds,
+    productIds: input.items.map((item) => item.productId),
+    explicitLotProductIds: input.items.filter((item) => item.lots && item.lots.length > 0).map((item) => item.productId),
+  })
+  const reservationPools = new Map<string, Array<{ reservationId: string; lot: LotRow; remainingBase: number }>>()
+  for (const candidate of reservationPlan.candidates) {
+    const pool = reservationPools.get(candidate.reservation.product_id) ?? []
+    pool.push({ reservationId: candidate.reservation.id, lot: candidate.lot, remainingBase: Number(candidate.reservation.qty_base) })
+    reservationPools.set(candidate.reservation.product_id, pool)
+  }
   const lines: PreparedLine[] = []
   const pricingInputs: PricingLineInput[] = []
   for (let index = 0; index < input.items.length; index++) {
@@ -677,13 +715,36 @@ function prepareSale(
         classificationVerified: Boolean(rule.classification_verified),
       })
     }
-    const allocations = planSaleAllocations(db, {
-      storeId,
-      productId: product.id,
-      qtyBase,
-      businessDate: bizDate,
-      explicit: item.lots,
-    })
+    // Consume matching reservations first (they are already out of the saleable pool), then
+    // allocate the remainder from saleable stock via the normal FEFO/explicit planner.
+    const pool = reservationPools.get(product.id) ?? []
+    let remainingToAllocate = qtyBase
+    const reservationAllocations: SaleAllocation[] = []
+    const reservationTake: Array<{ reservationId: string; qtyBase: number }> = []
+    for (const candidate of pool) {
+      if (remainingToAllocate <= 0) break
+      const take = Math.min(remainingToAllocate, candidate.remainingBase)
+      if (take <= 0) continue
+      candidate.remainingBase -= take
+      remainingToAllocate -= take
+      reservationTake.push({ reservationId: candidate.reservationId, qtyBase: take })
+      reservationAllocations.push({
+        lot: { ...candidate.lot, saleable: 0, rack_display: candidate.lot.rack ?? '', active_recall_id: null },
+        qtyBase: take,
+        mrpPaise: candidate.lot.mrp_paise,
+        packSizeBase: candidate.lot.pack_size_base,
+        unitCostMicros: candidate.lot.landed_cost_micros,
+      })
+    }
+    const saleableAllocations =
+      remainingToAllocate > 0
+        ? planSaleAllocations(db, { storeId, productId: product.id, qtyBase: remainingToAllocate, businessDate: bizDate, explicit: item.lots })
+        : []
+    const allocations: SaleAllocation[] = [...reservationAllocations, ...saleableAllocations]
+    const allocationSources: Array<'saleable' | 'reserved'> = [
+      ...reservationAllocations.map(() => 'reserved' as const),
+      ...saleableAllocations.map(() => 'saleable' as const),
+    ]
     const requiresPrescription = rule.schedule === 'h' || rule.schedule === 'h1' || rule.prescription_required === 1
     const pricingAllocations: PricingAllocationInput[] = allocations.map((a) => ({
       lotId: a.lot.id,
@@ -712,6 +773,8 @@ function prepareSale(
       unit,
       rule,
       allocations,
+      allocationSources,
+      reservationTake,
       qtyBase,
       requiresPrescription,
       h1: rule.schedule === 'h1',
@@ -736,6 +799,7 @@ function prepareSale(
     lines,
     priced,
     thresholds,
+    linkedRequest: reservationPlan.linkedRequest,
   }
 }
 
@@ -1006,8 +1070,8 @@ function postSale(ctx: ServiceContext, input: SaleRequest, options: PostSaleOpti
   db.prepare(
     `INSERT INTO sales(id, store_id, invoice_series, invoice_number, invoice_no, status, business_date, sold_at, customer_id, customer_snapshot_json,
        seller_snapshot_json, shift_id, prescription_id, gross_paise, discount_paise, taxable_paise, cgst_paise, sgst_paise, igst_paise, roundoff_paise,
-       total_paise, cogs_paise, notes, created_by, created_at, idempotency_key, source_draft_id)
-     VALUES (?, ?, ?, ?, ?, 'posted', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       total_paise, cogs_paise, notes, created_by, created_at, idempotency_key, source_draft_id, customer_request_id)
+     VALUES (?, ?, ?, ?, ?, 'posted', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     saleId,
     storeId,
@@ -1035,6 +1099,7 @@ function postSale(ctx: ServiceContext, input: SaleRequest, options: PostSaleOpti
     nowStr,
     input.idempotencyKey,
     options.sourceDraftId ?? null,
+    prep.linkedRequest?.id ?? null,
   )
 
   const consumptionByIndex = new Map<number, RxConsumption>()
@@ -1096,7 +1161,8 @@ function postSale(ctx: ServiceContext, input: SaleRequest, options: PostSaleOpti
       nowStr,
     )
     const lineGroupId = newId()
-    for (const alloc of pricedLine.allocations) {
+    for (let allocIndex = 0; allocIndex < pricedLine.allocations.length; allocIndex++) {
+      const alloc = pricedLine.allocations[allocIndex]
       db.prepare(
         `INSERT INTO sale_line_lots(id, sale_line_id, sale_id, lot_id, product_id, qty_base, unit_cost_micros, cogs_paise, mrp_snapshot_paise, expiry_snapshot, batch_snapshot, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -1114,23 +1180,37 @@ function postSale(ctx: ServiceContext, input: SaleRequest, options: PostSaleOpti
         line.allocations.find((a) => a.lot.id === alloc.lotId)?.lot.batch_no ?? null,
         nowStr,
       )
+      // Reservation-backed slices were written out of the `reserved` state; the rest from saleable.
+      // (A reservation row is only marked consumed after its reserved outflow is in the ledger.)
       appendStockMovement(db, {
         storeId,
         lotId: alloc.lotId,
         productId: line.product.id,
         movementGroupId: lineGroupId,
         type: 'sale',
-        state: 'saleable',
+        state: line.allocationSources[allocIndex] ?? 'saleable',
         qtyDelta: -alloc.qtyBase,
         sourceType: 'sale',
         sourceId: saleId,
-        reason: `Sale ${invoice.invoiceNo}`,
+        reason: `Sale ${invoice.invoiceNo}${line.allocationSources[allocIndex] === 'reserved' ? ' (reserved hold)' : ''}`,
         actorUserId: actor.userId,
         businessDate: bizDate,
         now,
       })
     }
   })
+
+  // ── Consume the reservations matched to this sale (CRM-02) ────────────────
+  // The ledger outflows above already left the `reserved` state; now mark the matched
+  // reservation rows consumed (or split off a consumed row and keep the active remainder),
+  // then reconcile the linked customer request. Everything shares this transaction, so a
+  // failure anywhere rolls the sale, ledger movements and reservation rows back together.
+  const reservationTakes = prep.lines.flatMap((line) => line.reservationTake)
+  const reservationConsumption = applyReservationConsumption(ctx, { saleId, takes: reservationTakes, now })
+  let linkedRequestResult: ReturnType<typeof reconcileCustomerRequestAfterSale> | null = null
+  if (prep.linkedRequest) {
+    linkedRequestResult = reconcileCustomerRequestAfterSale(ctx, { requestId: prep.linkedRequest.id, saleId, now })
+  }
 
   // Tenders, cash movements and credit ledger.
   let cashConfirmedPaise = 0
@@ -1274,9 +1354,13 @@ function postSale(ctx: ServiceContext, input: SaleRequest, options: PostSaleOpti
       shiftId: prep.shift?.id ?? null,
       prescriptionId: rxPlan.prescription?.id ?? null,
       sourceDraftId: options.sourceDraftId ?? null,
+      customerRequestId: prep.linkedRequest?.id ?? null,
     },
     metadata: {
       warnings,
+      customerRequestId: prep.linkedRequest?.id ?? null,
+      reservationConsumption,
+      linkedRequestResult,
       discountOverride:
         prep.priced.discountViolations.length > 0
           ? { by: actor.userId, violations: prep.priced.discountViolations }
@@ -1357,17 +1441,24 @@ export function quoteSale(ctx: ServiceContext, input: SaleQuoteRequest): QuoteVi
       schedule: prep.lines[i]?.schedule ?? null,
       requiresPrescription: prep.lines[i]?.requiresPrescription ?? false,
       h1: prep.lines[i]?.h1 ?? false,
-      lots: prep.lines[i]?.allocations.map((a) => ({
+      reservationQtyBase: prep.lines[i]?.reservationTake.reduce((sum, t) => sum + t.qtyBase, 0) ?? 0,
+      lots: prep.lines[i]?.allocations.map((a, allocIndex) => ({
         lotId: a.lot.id,
         batchNo: a.lot.batch_no,
         expiryDate: a.lot.expiry_date,
         qtyBase: a.qtyBase,
         mrpPaise: a.mrpPaise,
         packSizeBase: a.packSizeBase,
+        /** 'reserved' when this slice is consumed from a matched hold; 'saleable' otherwise. */
+        state: prep.lines[i]?.allocationSources[allocIndex] ?? 'saleable',
       })),
     })),
     totals: prep.priced.totals,
     warnings: prep.priced.warnings,
+    reservation: {
+      linkedRequestId: prep.linkedRequest?.id ?? null,
+      reservedQtyBase: prep.lines.reduce((sum, line) => sum + line.reservationTake.reduce((s, t) => s + t.qtyBase, 0), 0),
+    },
     discount: {
       thresholds: prep.thresholds,
       violations: prep.priced.discountViolations,
@@ -1396,6 +1487,8 @@ export interface QuoteView {
   interState: boolean
   customer: Record<string, unknown>
   customerId: string | null
+  /** CRM-02 reservation preview: which request is linked and how many base units would come from held stock. */
+  reservation: { linkedRequestId: string | null; reservedQtyBase: number }
   lines: Array<Record<string, unknown>>
   totals: PricedBill['totals']
   warnings: PricedBill['warnings']

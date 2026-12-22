@@ -13,9 +13,16 @@ This record documents the two FIN-01 service gaps left open after PR #93:
    after close is recorded through an explicit append-only correction linked to the original shift,
    with reason, reference, audit, and correctly attributed cash/ledger effects.
 
-Migration **v5** (`shift_variance_acknowledgement_and_corrections`) in `src/server/migrations.ts`
-adds `shift_variance_acknowledgements`, `shift_corrections` and their triggers. Existing databases
-upgrade on next start (v1–v4 unchanged; no seed changes; restart-safe — tables/rows are durable).
+Migration **v8** (`shift_variance_acknowledgement_and_corrections`) in `src/server/migrations.ts`
+adds `shift_variance_acknowledgements`, `shift_corrections`, their indexes and **8 triggers** (ack insert /
+ack update / ack delete / correction original-closed / correction cash-effect / correction ledger-party /
+correction update / correction delete). The merged chain is v1–v4 → v5 `onboarding_import_staging` →
+v6 `backup_settings_and_run_diagnostics` → v7 `reservation_lifecycle_links` → **v8**
+`shift_variance_acknowledgement_and_corrections`; v8 is additive-only (no existing table/column
+altered). Existing v7 databases upgrade on next start (no seed changes; restart-safe — tables/rows are
+durable). `tests/integration/migrations.test.ts` guards version/name uniqueness and 1..N contiguity,
+fresh-database apply + reopen no-op, and the v7→v8 upgrade (only v8 applied; earlier `schema_migrations`
+rows/timestamps untouched; pre-existing schema preserved; v8 tables/triggers live on the upgraded DB).
 
 ## Workflow state (explicit)
 
@@ -72,7 +79,7 @@ a mistake is reversed by another linked correction, never edited/deleted.
 - Effects written in one transaction: a `cash_movements` row on the **effect shift** with
   `type='shift_correction'`, signed amount, `reference_type='shift_correction'`,
   `reference_id=<correction id>`, note with correction no + reason + operator, and the
-  `shift_corrections` row (`effect_shift_id`, `cash_movement_id`). Migration v5 triggers require a
+  `shift_corrections` row (`effect_shift_id`, `cash_movement_id`). Migration v8 triggers require a
   cash correction to carry its movement and target an open effect shift in the same store; migration
   v3 still rejects any cash movement on the original closed shift.
 - **The closed original shift's recorded expected/counted/variance do not change.** Its summary adds
@@ -131,7 +138,7 @@ a mistake is reversed by another linked correction, never edited/deleted.
 `SHIFT_NOT_CLOSED` (ack on an open shift), `VARIANCE_ACK_NOT_REQUIRED`,
 `VARIANCE_ALREADY_ACKNOWLEDGED`, `VARIANCE_ACK_NOTE_REQUIRED`, `ORIGINAL_SHIFT_NOT_CLOSED`,
 `INVALID_CORRECTION`, plus existing `NO_OPEN_SHIFT`, `SHIFT_CLOSED`, `IDEMPOTENCY_CONFLICT`,
-`VALIDATION_ERROR`, `INVALID_AMOUNT`, `FORBIDDEN`. Migration v5 trigger aborts map in `app.ts` to
+`VALIDATION_ERROR`, `INVALID_AMOUNT`, `FORBIDDEN`. Migration v8 trigger aborts map in `app.ts` to
 stable 409/400 codes as a safety net for direct writers.
 
 ## Test evidence

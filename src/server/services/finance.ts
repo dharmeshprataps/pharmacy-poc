@@ -904,7 +904,7 @@ export interface CreateShiftCorrectionInput {
 }
 
 /**
- * Linked, authorized post-close correction (FIN-01). The closed original shift is never edited (v3 + v5
+ * Linked, authorized post-close correction (FIN-01). The closed original shift is never edited (v3 + v8
  * triggers). A cash correction posts a signed `shift_correction` cash movement to the CURRENT OPEN effect shift
  * (its expected cash includes it) and stays attributed to the closed original shift for the analytical
  * adjusted-variance view. A ledger correction posts a signed `shift_correction` ledger entry for a customer or

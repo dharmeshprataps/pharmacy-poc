@@ -156,7 +156,7 @@ export function createApp(options: AppOptions): express.Express {
       res.status(409).json({ error: { code: 'NO_OPEN_SHIFT', message: 'An open shift is required for cash-affecting postings' }, requestId })
       return
     }
-    // Migration v5 FIN-01 follow-up triggers (variance acknowledgements, post-close corrections).
+    // Migration v8 FIN-01 follow-up triggers (variance acknowledgements, post-close corrections).
     if (/ORIGINAL_SHIFT_NOT_CLOSED/.test(message)) {
       res.status(409).json({ error: { code: 'ORIGINAL_SHIFT_NOT_CLOSED', message: 'Post-close corrections require a closed original shift' }, requestId })
       return
