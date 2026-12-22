@@ -131,9 +131,9 @@ test('BLOCKERS.md + board: BLOCK-001 is recorded as resolved and Project sync is
   assert.equal(board.projectSync.previousBlocker, 'BLOCK-001');
   assert.equal(board.projectSync.updated, true);
   assert.equal(board.blockers[0].status, 'resolved');
-  assert.equal(board.mergeState.auditSnapshot.mainCommit, '9a23b25b87056aa727da1e262b92f43a2933e618');
-  assert.equal(board.mergeState.mainCommit, '9a23b25b87056aa727da1e262b92f43a2933e618');
-  assert.equal(board.mergeState.previousAudit.mainCommit, '7e75c50639d3263a7914a85296ea8d576ad6916a');
+  assert.equal(board.mergeState.auditSnapshot.mainCommit, 'f6ee2df506709250919fa6a79c886fc98667425a');
+  assert.equal(board.mergeState.mainCommit, 'f6ee2df506709250919fa6a79c886fc98667425a');
+  assert.equal(board.mergeState.previousAudit.mainCommit, '9a23b25b87056aa727da1e262b92f43a2933e618');
   assert.deepEqual(board.mergeState.notCoveredByAudit, []);
   assert.equal(board.ownerUxUpdate.updatedIssues.length, 17);
   assert.equal(board.ownerUxUpdate.gapsReport, 'docs/agent-ops/audits/2026-12-22-owner-ux-acceptance-update.md');

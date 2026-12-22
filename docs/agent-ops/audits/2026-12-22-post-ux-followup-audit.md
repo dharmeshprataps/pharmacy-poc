@@ -1,17 +1,18 @@
-# Post-UX follow-up acceptance audit — 22 Dec 2026 (main `9a23b25`)
+# Post-UX follow-up acceptance audit — 22 Dec 2026 (main `f6ee2df`)
 
-**Recorded:** 22 Dec 2026, 20:35 UTC · **main:** `9a23b25b87056aa727da1e262b92f43a2933e618` · **task:** task-66 · **owner:** conductor
+**Recorded:** 22 Dec 2026, 20:55 UTC · **main:** `f6ee2df506709250919fa6a79c886fc98667425a` · **task:** task-66 · **owner:** conductor
 
 Audit of the owner-directed chemist UX follow-up batch merged after the
 19:30Z owner update record: Android scanner UX (#108), #72 shell/keyboard/
 overview + closing findings (#109), POS keyboard/holds/recovery (#110),
-compact purchase grid + OCR review workspace (#111) and the PR109 polish (#112).
-It re-reads the updated issue bodies, the merged evidence on `main`, the
-conductor screen approvals and the merged PRs' recorded gaps.
+compact purchase grid + OCR review workspace (#111), the PR109 polish (#112)
+and the host `/scanner` follow-up (#113, task-60). It re-reads the updated
+issue bodies, the merged evidence on `main`, the conductor screen approvals
+and the merged PRs' recorded gaps.
 
 > **Supersedes counts:** the [owner UX acceptance update record](2026-12-22-owner-ux-acceptance-update.md)
 > at main `7e75c50` recorded **6 Done / 56 In Progress / 26 Todo** with no new Done.
-> This record is at main `9a23b25`: **7 Done / 55 In Progress / 26 Todo** —
+> This record is at main `f6ee2df`: **7 Done / 55 In Progress / 26 Todo** —
 > **#35 PUR-02 is newly Done**; **#45 PUR-12 stays In Progress** (exact-match
 > accuracy, real supplier formats and review timing are not measured).
 
@@ -24,15 +25,15 @@ conductor screen approvals and the merged PRs' recorded gaps.
 | #110 | #7/#18/#19/#23/#24/#72 POS keyboard checkout, held bills, payment/receipt recovery, B1 fix (task-53) | `6f62962` → `5a76ad0` 20:23:02Z | 17/17 at `6f62962` (capture `3048823`) |
 | #111 | #35/#45 PUR-02/PUR-12 compact purchase grid + OCR review workspace (task-51) | `183eb65` → `bc1dc27` 20:13:48Z | 16/16 at `183eb65` (capture `6690b1e`) |
 | #112 | PR109 polish: catalogue 1024/125% sticky+focused rows, closing wording/jump, 125% topbar (task-61) | `cb9548c` → `9a23b25` 20:24:58Z | 11/11 at `cb9548c` (capture `070228b`) |
+| #113 | host `/scanner`: USB/local Import file, LAN address + pairing copy, OCR tax parity/prefill/Shift+Enter/name mapping (task-60) | `16b352b` → `f6ee2df` 20:52:47Z | 16/16 at `16b352b` (capture `52ad52c`) |
 | #107 | owner UX acceptance update record (task-49) | `318f77f` → `7cdbc05` 19:43:30Z | n/a (docs) |
 
-All five UI/Android follow-up PRs were conductor-approved per screen at the
+All six UI/Android follow-up PRs were conductor-approved per screen at the
 exact frozen heads, reviewed (`review:approved`), gated (`merge:approved`) and
-merged by the reviewer-owned gate with green required checks. No open PRs at
-this snapshot. A **new host `/scanner` follow-up (task-60, coder-ui-6) is in
-progress but not merged** — see “Still pending” below.
+merged by the reviewer-owned gate with green required checks. **No open PRs**
+at this snapshot; the host `/scanner` follow-up (#113, task-60) is merged.
 
-## Verification at `9a23b25`
+## Verification at `f6ee2df`
 
 - #111 at code head `6690b1e`: tsc clean; vitest **27 files / 236 tests**;
   Playwright **50/50** (9 `ui-supply` journeys + 9 chemist-UX + rest); 16-screen
@@ -45,7 +46,14 @@ progress but not merged** — see “Still pending” below.
   valid.
 - #108: Android JVM unit tests updated (7 JUnit), tsc clean, vitest 26/231,
   build OK; 20-screen emulator manifest valid; capture head bound.
-- This audit pass: `agent-screens validate --pr 108|109|110|111|112` all OK at
+- #113 at code head `52ad52c`: tsc clean; vitest **28 files / 241 tests**
+  (new `pairing-info.test.ts` 4 tests; extended `ocr-review.test.ts` 6);
+  Playwright **65/65** (`ui-supply` 12/12 incl. host USB import, host pairing
+  address/copy/device name, OCR prefill + Shift+Enter); 16-screen manifest
+  valid; capture was run against two fresh seeded servers (LAN-bound
+  `0.0.0.0:4511` → `192.168.1.5:4511`, loopback `127.0.0.1:4512` warning);
+  Windows x64 CI pass 6m34s.
+- This audit pass: `agent-screens validate --pr 108|109|110|111|112|113` all OK at
   their heads; `node --test scripts/agent-board.test.mjs scripts/agent-repo.test.mjs`
   run after the board/test updates in this PR (green).
 - All merged PRs had green required checks (`verify`, `Windows x64 build and
@@ -105,6 +113,17 @@ mismatch/rollback/repeat/role gates covered in `tests/integration/ocr-review.tes
 No unreviewed stock: create-draft never posts stock; posting is a separate
 owner-only action.
 
+**Added by PR #113 (host `/scanner` follow-up, 16/16 screens at `16b352b`):**
+host USB/local **Import file** wired to `POST /api/ocr/import` (empty state,
+NOT_JSON error, imported → review, duplicate no-op, USB row in scan list);
+review-preview ↔ create-draft **tax parity** (omitted tax uses the effective
+dated GST rule; explicit zero stays zero; `effectiveTaxRateBp`/`effectiveHsn`);
+OCR product pick **prefill** of GST/HSN (and MRP when blank, keeping a
+scanned MRP); Shift+Enter E2E; mapping result now shows product name + SKU +
+unit; review-preview tax parity covered in `ocr-review.test.ts`; host E2E
+`ui-supply` 12/12. These close the host-side dead-ends and PR111 review
+follow-ups, but do not change the accuracy/timing gaps below.
+
 **Why not Done — concrete remaining gaps:**
 
 - **95% exact-match per critical field on held-out clean supported layouts is
@@ -145,21 +164,34 @@ manual touch crop/perspective; emulator + synthetic + mock host only. Real
 phone remains the gate for #43.
 
 ### #44 PUR-11 Secure Android-to-Windows pairing and transfer — In Progress
-**Now met (PR #108):** typed 8-character pairing code, paired shop/device
-name, connected/queued/sending/sent/needs-attention states, wrong/expired/
-already-used code messages, revoked-device re-pairing, rescan without losing
-queued invoices, send retry/idempotency, local file/USB export with plain
-instructions and acknowledgement, emulator captures. **Remaining:** host
-`/scanner` gaps (no desktop `Import file` control for the USB/local file path;
-pairing screen does not show the PC's reachable LAN address; stale host
-copy/device naming) are **task-60 in progress**; real phone-to-PC transfer
-over a real LAN/hotspot was not exercised (emulator + mock host
-`10.0.2.2:18787` only); real removable USB/SD + host-side import not tested;
+**Now met (PR #108 + PR #113):** typed 8-character pairing code, paired
+shop/device name, connected/queued/sending/sent/needs-attention states,
+wrong/expired/already-used code messages, revoked-device re-pairing, rescan
+without losing queued invoices, send retry/idempotency, local file/USB export
+with plain instructions and acknowledgement, emulator captures. **Host
+follow-up #113 (task-60) delivered:** desktop **Import file** control for the
+phone's `invoice-<date>-<shortid>.json` export wired to `POST /api/ocr/import`
+(empty/instructions, NOT_JSON error, imported → reviewed rows, duplicate
+no-op); new `GET /api/devices/pairing-info` (auth + `device.manage`; returns
+bind host/port and recommended private LAN address, Android allow-list
+filtering, loopback / no-LAN honest warnings) shown as “This computer's
+address” + port; Android-aligned steps (“Pair phone”; phone sends its own
+device name; actual `address:port` repeated; no QR is shown and copy says so);
+paired phone shown by sent name; 1024 + 125% captures.
+**Remaining:** real phone-to-PC transfer over a real LAN/hotspot was not
+exercised (emulator + mock host `10.0.2.2:18787`; #113 used a synthetic
+Android export JSON via the real `/api/ocr/import` and two capture servers on
+loopback/LAN bind); real removable USB/SD + host-side import not tested;
 actual phone→real-Windows validation must be recorded separately from
-emulation. Keeping In Progress even after task-60.
+emulation; the default `PHARMACY_HOST` stays `127.0.0.1` for a safe local
+default (operator must restart with `PHARMACY_HOST=0.0.0.0`/LAN address —
+stated honestly in the UI); address discovery is OS-interface based (no mDNS/
+QR); Android copy still says “ask the operator for the local address” (a later
+Android pass); real NIC/hardware. Keeping In Progress until real-device
+transfer validation exists.
 
 ### #72 SYS-02 Low-resolution keyboard-first Windows UI — In Progress
-**Now met across #108–#112:** collapsible persisted nav rail; compact shell;
+**Now met across #108–#113:** collapsible persisted nav rail; compact shell;
 published shortcut guide (topbar/`?`/F1/Alt+Shift+K; POS group derived from
 `pos-shortcuts.ts`; B1-aware Ctrl+Enter text); primary-input autofocus;
 keyboard-selectable result rows with visible focus; keyboard-only 3-line
@@ -168,15 +200,18 @@ post); hold/resume/reload; failed post/print recovery and B1 conflict
 handling; keyboard purchase grid (Enter/Shift+Enter/Ctrl+Enter, jump-to-error);
 shortage/receiving/reports 1024/125% evidence; slow-machine local-only
 workload (4× CPU-throttled Chromium, 11 steps, 2590 ms total, 0 external
-requests — `2026-12-22-ui-chemist-ux-workload.md`); all 5 UI PRs' Playwright
-journeys. **Remaining:** no scanner-emulation (barcode-wedge) journey;
+requests — `2026-12-22-ui-chemist-ux-workload.md`); all 6 UI PRs' Playwright
+journeys (65 after #113, incl. host USB import + pairing/address + OCR
+prefill/Shift+Enter). **Remaining:** no scanner-emulation (barcode-wedge)
+journey;
 full keyboard-only invoice search/detail/returns not automated; no per-section
 collapsible nav or density control; no persisted Reports date range, Closing
 selection, invoice search or scroll position; primary task/result/action at
 125% is only verified for Overview/Closing/Billing (receiving/reorder/expiry
 only no-overflow); no physical Windows 125% display, 4 GB/HDD baseline, real
 printer/scanner; #80 benchmark, #13/#46/#48/#51 compact UX, #67/#60 residual
-gaps; real hardware validation. See PR109 risks.
+gaps; real hardware validation; #113's 125% pairing screen needs vertical
+scroll for Generate/Paired devices. See PR109 risks.
 
 ### #67 RPT-01 Actionable owner dashboard and drill-downs — In Progress
 **Now met (PR #109, screens + `ui-ux-chemist`):** oversized readiness banner/
@@ -293,9 +328,17 @@ their prior comments stand (still In Progress, ops-queue follow-up).
 - #110: generic “server not reachable” copy on aborted post/receipt requests
   (could distinguish timeout/abort); highlighted lookup row partly under the
   fixed bottom bar.
-- #111: mapping result table shows raw product UUIDs instead of medicine
-  name/SKU; CSV/XLSX has no column-mapping UI; `.xlsx` not E2E; no standalone
-  save of an in-progress OCR review.
+- #111: mapping result table showed raw product UUIDs instead of medicine
+  name/SKU — **fixed by #113** (now name + SKU + unit); CSV/XLSX has no
+  column-mapping UI; `.xlsx` not E2E; no standalone save of an in-progress
+  OCR review.
+- #113: at 1093×614 the `Generate pairing code` button and the Paired devices
+  panel are below the fold (vertical scroll only; no page-level horizontal
+  overflow) while the 125% capture note said the paired phone remains
+  “inside the viewport” — coder-ui-6 clarified the wording in the PR body and
+  recorded a compact/reword follow-up; the capture is labelled
+  viewport-equivalent only. No QR is shown and the screen says so; host
+  `PHARMACY_HOST` default remains `127.0.0.1` (restart hint shown).
 - #108: privacy line clipped under the fixed header in scrolled captures;
   emulator model name and `10.0.2.2:18787` mock host are expected; real phone
   and real host were not run.
@@ -307,13 +350,15 @@ their prior comments stand (still In Progress, ops-queue follow-up).
 
 ## Still pending (follow-up, not part of this snapshot)
 
-- **task-60 (coder-ui-6, in progress): host `/scanner` gaps** — desktop
-  `Import file` control for the USB/local-file path, reachable LAN address/
-  port display, copy/device-name alignment with Android; plus PR111
-  follow-ups (review-preview tax parity, OCR product prefill, Shift+Enter E2E).
-  A follow-up audit will re-check #44/#45 (and screen approvals) when its PR
-  merges. **#44 remains In Progress regardless** until real phone-to-PC
-  validation is recorded.
+- **task-60 host `/scanner` follow-up is merged (#113, `f6ee2df`, 16/16 at
+  `16b352b`):** desktop `Import file`, LAN address/port display, Android copy
+  alignment and the PR111 follow-ups (tax parity, OCR prefill, Shift+Enter,
+  product-name mapping) are delivered and inspected. **#44 remains In
+  Progress** until real phone-to-PC LAN/hotspot transfer, real removable USB
+  + host import and real-Windows validation are recorded; tightening the
+  Android “ask the operator for the local address” hint is a later Android
+  pass (would need JVM tests + emulator recapture); the default
+  `PHARMACY_HOST=127.0.0.1` remains the safe default.
 - **#45 accuracy/field evidence:** 95% exact-match per critical field on
   held-out clean supported layouts, 2–3 real recurring supplier formats,
   two-page sample, review/correction time, real Android OCR accuracy/latency.
@@ -326,3 +371,22 @@ their prior comments stand (still In Progress, ops-queue follow-up).
   countdown, UUID display, error copy, `/invoices` tender confirm).
 - **FIN-01 (#60):** owner acknowledgement of variance and linked post-close
   correction (original service gaps) remain unimplemented.
+
+## Records written in this pass
+
+- **Project README refreshed** (22 Dec 2026, 20:55 UTC; main `f6ee2df`):
+  counts **7 Done / 55 In Progress / 26 Todo**, batch #108–#113 merged,
+  #35 Done, #45/#43/#44/#72/#67/#60/#7/#18/#19/#23/#24/#80 remaining gaps,
+  task-60 landed, no open PRs.
+- **GitHub Project statuses:** #35 PUR-02 → Done (issue closed `completed`,
+  `status:done` label; Project status verified Done); all 88 items re-read:
+  7 Done / 55 In Progress / 26 Todo. No other status changes.
+- **Issue comments (16 total):** #35 (Done evidence + scope caveat), then
+  evidence/gap comments on #45, #43, #44, #72, #67, #60, #7, #18, #19, #23,
+  #24, #80; post-#113 updates on #44, #45, #72.
+- **`docs/agent-ops/board.json`:** mergeState to main `f6ee2df…`
+  (`previousAudit` = 9a23b25), merged #90…#113 (25 PRs incl. #107–#113),
+  inReview [], lastAudit counts 7/55/26 & Done list, `postUxAudit` record.
+- **Docs PR:** `docs/post-ux-followup-audit` — this audit note, README/LOOP
+  state, board.json and agent-board/repo test expectations (132/132 script
+  tests green; `board sync --check` OK). No application code changed.

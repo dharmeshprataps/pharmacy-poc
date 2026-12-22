@@ -27,10 +27,10 @@ This is process tooling — no application code or app architecture lives here
 
 - **88 issues** from [ISSUE_INDEX.md](../../ISSUE_INDEX.md) with dependency IDs;
   `board.next = [71, 79]` (SYS-01, SYS-09; SYS-06 #76 is Done). Counts after
-  the post-UX follow-up audit at main `9a23b25`: **7 Done (INV-05 #14,
+  the post-UX follow-up audit at main `f6ee2df`: **7 Done (INV-05 #14,
   SYS-06 #76, PUR-02 #35, PUR-04 #37, PUR-07 #40, RX-02 #30, RX-04 #32) ·
   55 In Progress · 26 Todo**. **#35 PUR-02 became Done** after the merged
-  owner-UX follow-up batch (#108–#112); **#45 PUR-12, #43/#44, #72/#67/#60**
+  owner-UX follow-up batch (#108–#113); **#45 PUR-12, #43/#44, #72/#67/#60**
   and the other updated requirements remain In Progress with recorded gaps. See
   [audits/2026-12-22-post-ux-followup-audit.md](audits/2026-12-22-post-ux-followup-audit.md),
   [audits/2026-12-22-owner-ux-acceptance-update.md](audits/2026-12-22-owner-ux-acceptance-update.md)
@@ -42,26 +42,27 @@ This is process tooling — no application code or app architecture lives here
   remain the durable mirror;
   **never claim a GitHub Project update without an actual verified write**.
   See [BLOCKERS.md](BLOCKERS.md).
-- **All code and UI slices are merged** on main `9a23b25`: agent-ops
+- **All code and UI slices are merged** on main `f6ee2df`: agent-ops
   #90/#97/#99/#107, foundation #89, catalog/inventory #91, ops #92, finance #93,
   UI phase 1 #94, purchasing/OCR #95, sales/Rx #96, platform #98, demo #100,
   audit refresh #101, integration tests #102, UI phase 2a #103, UI phase 2b
   #104, UI phase 2c #106, UI phase 2d #105, and the owner-UX follow-ups #108
   (Android), #109 (shell/shortcut/overview + closing findings), #110 (POS
-  keyboard/holds/recovery), #111 (purchase grid + OCR review) and #112
-  (catalogue/closing/topbar polish). **No open PRs** at this record; the host
-  `/scanner` follow-up (task-60) was in progress and unmerged.
+  keyboard/holds/recovery), #111 (purchase grid + OCR review), #112
+  (catalogue/closing/topbar polish) and #113 (host `/scanner` USB import, LAN
+  address display + OCR follow-ups, task-60). **No open PRs** at this record.
 - **Owner-directed chemist UX acceptance update (19:00Z 22 Dec 2026):**
   mandatory criteria were added to **17 requirements** (#7, #13, #18, #19, #23,
   #24, #35, #43, #44, #45, #46, #48, #51, #60, #67, #72, #80; #72 is the
-  cross-module contract). Follow-up tasks **50–53** and the PR109 polish
-  (task-61) are merged as **PRs #108–#112**: Android state UX + USB fallback,
+  cross-module contract). Follow-up tasks **50–53**, the PR109 polish
+  (task-61) and the host scanner follow-up (task-60) are merged as **PRs
+  #108–#113**: Android state UX + USB fallback,
   collapsible shell / shortcut guide / keyboard journeys / actionable
   overview, POS keyboard checkout + held bills + payment/receipt recovery,
-  compact keyboard purchase grid + OCR review workspace, and the
-  catalogue/closing/topbar polish. **#35 PUR-02 is Done**; **#45, #43/#44
-  (real phone + host `/scanner` task-60), #72/#67/#60 and #7/#18/#19/#23/#24,
-  #80 remain In Progress** with exact gaps in the audit. Hardware/benchmark
+  compact keyboard purchase grid + OCR review workspace, host USB import +
+  LAN pairing address, and the catalogue/closing/topbar polish. **#35 PUR-02
+  is Done**; **#45, #43/#44 (real phone + real USB/NIC), #72/#67/#60 and
+  #7/#18/#19/#23/#24, #80 remain In Progress** with exact gaps in the audit. Hardware/benchmark
   gaps remain (real Windows/phone, physical printer/scanner, 25k P95,
   low-end 4 GB/HDD).
 - Under user-delegated merge authority the **reviewer** owns merge after

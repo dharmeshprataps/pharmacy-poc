@@ -5,7 +5,7 @@
 > **Superseded counts:** this is the `7e75c50` record (6 Done / 56 In Progress /
 > 26 Todo; follow-up tasks 50–53 open). See the
 > [post-UX follow-up audit](2026-12-22-post-ux-followup-audit.md) at main
-> `9a23b25` for the merged follow-up batch (#108–#112), the new Done (#35) and
+> `f6ee2df` for the merged follow-up batch (#108–#113, incl. the host scanner follow-up), the new Done (#35) and
 > the current counts (7 Done / 55 In Progress / 26 Todo).
 
 ## What changed (owner, 22 Dec 2026, 19:00Z)

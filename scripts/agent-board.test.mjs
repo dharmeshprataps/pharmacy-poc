@@ -160,13 +160,13 @@ test('board: real docs/agent-ops/board.json is in sync with ISSUE_INDEX.md and r
   assert.equal(board.projectSync.status, 'active');
   assert.equal(board.projectSync.updated, true);
   assert.ok(board.blockers[0].evidence.some((line) => /read:project/.test(line)));
-  assert.deepEqual(board.mergeState.merged, ['#90', '#97', '#89', '#91', '#92', '#93', '#94', '#95', '#96', '#98', '#99', '#100', '#101', '#102', '#103', '#104', '#105', '#106', '#107', '#108', '#109', '#110', '#111', '#112']);
-  assert.equal(board.mergeState.mainCommit, '9a23b25b87056aa727da1e262b92f43a2933e618');
-  assert.equal(board.mergeState.auditSnapshot.mainCommit, '9a23b25b87056aa727da1e262b92f43a2933e618');
-  assert.equal(board.mergeState.previousAudit.mainCommit, '7e75c50639d3263a7914a85296ea8d576ad6916a');
+  assert.deepEqual(board.mergeState.merged, ['#90', '#97', '#89', '#91', '#92', '#93', '#94', '#95', '#96', '#98', '#99', '#100', '#101', '#102', '#103', '#104', '#105', '#106', '#107', '#108', '#109', '#110', '#111', '#112', '#113']);
+  assert.equal(board.mergeState.mainCommit, 'f6ee2df506709250919fa6a79c886fc98667425a');
+  assert.equal(board.mergeState.auditSnapshot.mainCommit, 'f6ee2df506709250919fa6a79c886fc98667425a');
+  assert.equal(board.mergeState.previousAudit.mainCommit, '9a23b25b87056aa727da1e262b92f43a2933e618');
   assert.deepEqual(board.mergeState.inReview, []);
   assert.deepEqual(board.mergeState.notCoveredByAudit, []);
-  assert.match(board.mergeState.note, /Owner-UX follow-up batch merged/);
+  assert.match(board.mergeState.note, /Owner-UX follow-up batch and host scanner follow-up merged/);
   assert.match(board.blockers[0].title, /RESOLVED/);
   assert.deepEqual(board.projectSync.lastAudit.done, [14, 30, 32, 35, 37, 40, 76]);
   assert.deepEqual(board.projectSync.lastAudit.statusCounts, { done: 7, 'in-progress': 55, todo: 26 });

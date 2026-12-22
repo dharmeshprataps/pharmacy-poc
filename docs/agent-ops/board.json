@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "project": "pharmacy-poc",
   "source": "ISSUE_INDEX.md",
-  "generatedAt": "2026-12-22T20:30:32.312Z",
+  "generatedAt": "2026-12-22T20:53:50.719Z",
   "sourceIssueCount": 88,
   "statusModel": {
     "open": "No status label. Not claimed; may or may not have satisfied prerequisites (eligibility is computed in `next`).",
@@ -18,11 +18,11 @@
     "previousBlocker": "BLOCK-001",
     "mode": "github-project+labels+board.json",
     "updated": true,
-    "lastSyncedAt": "2026-12-22T20:30:32.312Z",
+    "lastSyncedAt": "2026-12-22T20:53:50.719Z",
     "note": "GitHub Project V2 sync active (BLOCK-001 resolved). Post-UX follow-up audit at main 9a23b25 updated Project Status (#35 PUR-02 -> Done) and verified 7 Done / 55 In Progress / 26 Todo; see docs/agent-ops/audits/2026-12-22-post-ux-followup-audit.md. Never claim a Project change without an actual verified write.",
     "lastAudit": {
-      "at": "2026-12-22T20:30:32.312Z",
-      "mainCommit": "9a23b25b87056aa727da1e262b92f43a2933e618",
+      "at": "2026-12-22T20:53:50.719Z",
+      "mainCommit": "f6ee2df506709250919fa6a79c886fc98667425a",
       "previousReport": "docs/agent-ops/audits/2026-12-22-owner-ux-acceptance-update.md",
       "report": "docs/agent-ops/audits/2026-12-22-post-ux-followup-audit.md",
       "done": [
@@ -124,7 +124,7 @@
         "in-progress": 55,
         "todo": 26
       },
-      "note": "Post-UX follow-up audit (main 9a23b25): #35 PUR-02 newly Done; 7 Done / 55 In Progress / 26 Todo; Project Statuses re-read and verified. #45 accuracy/real-format gaps, #43/#44 real-phone + host task-60, #72/#67/#60 residuals, #80 benchmark remain."
+      "note": "Post-UX follow-up audit (main f6ee2df, incl. host follow-up #113): #35 PUR-02 newly Done; 7 Done / 55 In Progress / 26 Todo; Project Statuses re-read and verified. #45 accuracy/real-format gaps, #43/#44 real phone/USB/NIC, #72/#67/#60 residuals, #80 benchmark remain."
     }
   },
   "next": [
@@ -2729,15 +2729,15 @@
     }
   ],
   "mergeState": {
-    "recordedAt": "2026-12-22T20:30:32.312Z",
-    "mainCommit": "9a23b25b87056aa727da1e262b92f43a2933e618",
+    "recordedAt": "2026-12-22T20:53:50.719Z",
+    "mainCommit": "f6ee2df506709250919fa6a79c886fc98667425a",
     "auditSnapshot": {
-      "mainCommit": "9a23b25b87056aa727da1e262b92f43a2933e618",
-      "recordedAt": "2026-12-22T20:30:32.312Z"
+      "mainCommit": "f6ee2df506709250919fa6a79c886fc98667425a",
+      "recordedAt": "2026-12-22T20:53:50.719Z"
     },
     "previousAudit": {
-      "mainCommit": "7e75c50639d3263a7914a85296ea8d576ad6916a",
-      "recordedAt": "2026-12-22T19:31:44.722Z"
+      "mainCommit": "9a23b25b87056aa727da1e262b92f43a2933e618",
+      "recordedAt": "2026-12-22T20:30:11.004Z"
     },
     "merged": [
       "#90",
@@ -2763,12 +2763,13 @@
       "#109",
       "#110",
       "#111",
-      "#112"
+      "#112",
+      "#113"
     ],
     "inReview": [],
     "notCoveredByAudit": [],
-    "note": "Owner-UX follow-up batch merged after the 7e75c50 owner update: #107 record (7cdbc05), #108 Android UX (eeae9cd), #109 #72 shell/shortcut/overview + closing findings (a478fed), #110 POS keyboard/holds/recovery (5a76ad0), #111 purchase grid + OCR review (bc1dc27), #112 polish (9a23b25). All 5 UI/Android PRs conductor screen-approved at frozen heads, reviewer-reviewed and gate-merged; no open PRs. Post-UX follow-up audit at main 9a23b25: #35 PUR-02 newly Done (7 Done / 55 In Progress / 26 Todo); #45, #43, #44, #72, #67, #60, #7, #18, #19, #23, #24, #80 remain In Progress. See docs/agent-ops/audits/2026-12-22-post-ux-followup-audit.md. task-60 host /scanner follow-up was still in progress at this snapshot.",
-    "updatedAt": "2026-12-22T20:30:32.312Z"
+    "note": "Owner-UX follow-up batch and host scanner follow-up merged after the 7e75c50 owner update: #107 record (7cdbc05), #108 Android UX (eeae9cd), #109 #72 shell/shortcut/overview + closing findings (a478fed), #110 POS keyboard/holds/recovery (5a76ad0), #111 purchase grid + OCR review (bc1dc27), #112 polish (9a23b25), #113 host /scanner USB import + LAN pairing address + OCR follow-ups (f6ee2df). All six UI/Android follow-up PRs conductor screen-approved at frozen heads, reviewer-reviewed and gate-merged; no open PRs. Post-UX follow-up audit at main f6ee2df: #35 PUR-02 newly Done (7 Done / 55 In Progress / 26 Todo); #45, #43, #44, #72, #67, #60, #7, #18, #19, #23, #24, #80 remain In Progress. See docs/agent-ops/audits/2026-12-22-post-ux-followup-audit.md.",
+    "updatedAt": "2026-12-22T20:53:50.719Z"
   },
   "ownerUxUpdate": {
     "recordedAt": "2026-12-22T19:31:44.722Z",
@@ -2803,8 +2804,8 @@
     "followUpNote": "task-50 Android UX (#43/#44); task-51 receiving grid + OCR review (#35/#45); task-52 #72 shell/keyboard/overview; task-53 POS keyboard/holds (#7/#18/#19/#23/#24). Proposed: ops queue compact UX (#13/#46/#48/#51), #80 benchmark, hardware validation."
   },
   "postUxAudit": {
-    "recordedAt": "2026-12-22T20:30:32.312Z",
-    "mainCommit": "9a23b25b87056aa727da1e262b92f43a2933e618",
+    "recordedAt": "2026-12-22T20:53:50.719Z",
+    "mainCommit": "f6ee2df506709250919fa6a79c886fc98667425a",
     "report": "docs/agent-ops/audits/2026-12-22-post-ux-followup-audit.md",
     "newlyDone": [
       35
@@ -2819,12 +2820,11 @@
       51,
       52,
       53,
+      60,
       61
     ],
-    "followUpTasksInProgress": [
-      60
-    ],
-    "followUpTasksNote": "task-50 Android UX -> #108; task-51 purchase grid + OCR review -> #111; task-52 #72 shell/overview -> #109; task-53 POS keyboard/holds/recovery -> #110; task-61 PR109 polish -> #112. task-60 host /scanner + PR111 follow-ups in progress at snapshot.",
-    "note": "Owner-UX follow-up batch (#107-#112) audited at main 9a23b25. #35 PUR-02 newly Done; #45 NOT Done (95% exact-match accuracy/held-out layouts, 2-3 real supplier formats, two-page sample, review/correction time, real Android OCR remain unmeasured). #43/#44 real-phone + host task-60; #72/#67/#60 residuals; #80 benchmark remain In Progress. Cross-cutting physical Windows/4GB/25k benchmark not claimed."
+    "followUpTasksInProgress": [],
+    "followUpTasksNote": "task-50 Android UX -> #108; task-51 purchase grid + OCR review -> #111; task-52 #72 shell/overview -> #109; task-53 POS keyboard/holds/recovery -> #110; task-60 host /scanner USB import + LAN address + OCR follow-ups -> #113; task-61 PR109 polish -> #112.",
+    "note": "Owner-UX follow-up batch (#107-#113) audited at main f6ee2df; task-60 host /scanner follow-up merged as #113 (16/16 at 16b352b). #35 PUR-02 newly Done; #45 NOT Done (95% exact-match accuracy/held-out layouts, 2-3 real supplier formats, two-page sample, review/correction time, real Android OCR remain unmeasured). #43/#44 real phone/USB/NIC; #72/#67/#60 residuals; #80 benchmark remain In Progress. Cross-cutting physical Windows/4GB/25k benchmark not claimed."
   }
 }
