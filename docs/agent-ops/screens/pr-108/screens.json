@@ -6,9 +6,9 @@
       "route": "android://invoice-scanner/capture-start",
       "viewport": "1080x2400",
       "image": "scanner-capture-start.png",
-      "capturedAt": "2026-12-22T19:28:16Z",
+      "capturedAt": "2026-12-22T19:58:34Z",
       "evidence": "python3 android/scripts/emulator-smoke.py --evidence-dir android/evidence --host http://10.0.2.2:18787 --mock-state-url http://127.0.0.1:18787 (real UI on emulator Medium_Phone_API_37.0, synthetic invoice, local mock host); screenshot via `adb exec-out screencap -p`",
-      "notes": "Initial state after app data reset. Header + privacy line, four-step chips (1 Photo active), 'Step 1 of 4 — Add a photo of the invoice.', photo tips, Take photo / Choose photo / Sample invoice, and the store-computer pairing steps below. Emulator, synthetic data only."
+      "notes": "Initial state after app data reset. Header + privacy line, four-step chips (1 Photo active), 'Step 1 of 4 — Add a photo of the invoice.', photo tips, Take photo / Choose photo / Sample invoice, and the four store-computer pairing steps below, matching the real host labels: Invoice scanner → Devices & pairing; under 'Pair a shop Android phone' choose Generate pairing code; type the code and tap Pair phone; ask the operator for the PC's local address (the pairing screen shows only the port). Emulator, synthetic data only."
     },
     {
       "id": "scanner-photo-clear",
@@ -16,7 +16,7 @@
       "route": "android://invoice-scanner/photo-clear",
       "viewport": "1080x2400",
       "image": "scanner-photo-clear.png",
-      "capturedAt": "2026-12-22T19:29:08Z",
+      "capturedAt": "2026-12-22T19:59:28Z",
       "evidence": "python3 android/scripts/emulator-smoke.py --evidence-dir android/evidence --host http://10.0.2.2:18787 --mock-state-url http://127.0.0.1:18787 (real UI on emulator Medium_Phone_API_37.0, synthetic invoice, local mock host); screenshot via `adb exec-out screencap -p`",
       "notes": "Bundled synthetic invoice loaded (Step 2). Large photo preview, 'Photo looks clear — ready to read.', Take/Choose/Sample, Rotate left/right, Trim edges, Reset edits, Read invoice text primary. Airplane mode was on."
     },
@@ -26,7 +26,7 @@
       "route": "android://invoice-scanner/quality-blur",
       "viewport": "1080x2400",
       "image": "scanner-quality-blur.png",
-      "capturedAt": "2026-12-22T19:28:33Z",
+      "capturedAt": "2026-12-22T19:58:54Z",
       "evidence": "python3 android/scripts/emulator-smoke.py --evidence-dir android/evidence --host http://10.0.2.2:18787 --mock-state-url http://127.0.0.1:18787 (real UI on emulator Medium_Phone_API_37.0, synthetic invoice, local mock host); screenshot via `adb exec-out screencap -p`",
       "notes": "Debug-only `--es debugSample invoice_blur.png` (Gaussian radius 3.2; synthetic degraded asset). Amber guidance: 'Photo is blurry — retake' and 'Glare detected — move away from light' with short hints; reading is still allowed. Raw thresholds are not shown here — they are under Diagnostic details."
     },
@@ -36,7 +36,7 @@
       "route": "android://invoice-scanner/quality-glare",
       "viewport": "1080x2400",
       "image": "scanner-quality-glare.png",
-      "capturedAt": "2026-12-22T19:28:49Z",
+      "capturedAt": "2026-12-22T19:59:09Z",
       "evidence": "python3 android/scripts/emulator-smoke.py --evidence-dir android/evidence --host http://10.0.2.2:18787 --mock-state-url http://127.0.0.1:18787 (real UI on emulator Medium_Phone_API_37.0, synthetic invoice, local mock host); screenshot via `adb exec-out screencap -p`",
       "notes": "Debug-only `--es debugSample invoice_glare.png` (synthetic overexposed band + haze). Amber guidance: 'Glare detected — move away from light.' with hint; no raw metric text."
     },
@@ -46,7 +46,7 @@
       "route": "android://invoice-scanner/photo-edited",
       "viewport": "1080x2400",
       "image": "scanner-photo-edited.png",
-      "capturedAt": "2026-12-22T19:29:20Z",
+      "capturedAt": "2026-12-22T19:59:40Z",
       "evidence": "python3 android/scripts/emulator-smoke.py --evidence-dir android/evidence --host http://10.0.2.2:18787 --mock-state-url http://127.0.0.1:18787 (real UI on emulator Medium_Phone_API_37.0, synthetic invoice, local mock host); screenshot via `adb exec-out screencap -p`",
       "notes": "Trim edges auto-cropped blank margins to the ink box (trimmed 1097×525 preview visible) and the notice says 'Empty edges trimmed. Check the photo, then read the invoice again.'; Reset edits was tapped next to return to the original 1140×1350 photo."
     },
@@ -56,7 +56,7 @@
       "route": "android://invoice-scanner/reading",
       "viewport": "1080x2400",
       "image": "scanner-reading.png",
-      "capturedAt": "2026-12-22T19:29:30Z",
+      "capturedAt": "2026-12-22T19:59:51Z",
       "evidence": "python3 android/scripts/emulator-smoke.py --evidence-dir android/evidence --host http://10.0.2.2:18787 --mock-state-url http://127.0.0.1:18787 (real UI on emulator Medium_Phone_API_37.0, synthetic invoice, local mock host); screenshot via `adb exec-out screencap -p`",
       "notes": "Captured in-progress: chip 3 Read active, 'Step 3 of 4 — Reading the invoice on this phone…', progress bar, disabled 'Reading…' button and Cancel, plus 'Reading the invoice on this phone… You can cancel at any time.' OCR ran with airplane mode on."
     },
@@ -66,7 +66,7 @@
       "route": "android://invoice-scanner/awaiting-verification",
       "viewport": "1080x2400",
       "image": "scanner-awaiting-verification.png",
-      "capturedAt": "2026-12-22T19:29:39Z",
+      "capturedAt": "2026-12-22T20:00:03Z",
       "evidence": "python3 android/scripts/emulator-smoke.py --evidence-dir android/evidence --host http://10.0.2.2:18787 --mock-state-url http://127.0.0.1:18787 (real UI on emulator Medium_Phone_API_37.0, synthetic invoice, local mock host); screenshot via `adb exec-out screencap -p`",
       "notes": "Result card: 'Invoice read — awaiting verification', 'Office staff must check the product, batch, expiry, quantity, price and tax on the store computer before anything is posted to stock. Nothing is posted from this phone.', '10 text rows recognised · saved on this phone', 'See what was read'. Send card: '1 invoice saved on this phone — pair the computer to send'."
     },
@@ -76,7 +76,7 @@
       "route": "android://invoice-scanner/what-was-read",
       "viewport": "1080x2400",
       "image": "scanner-what-was-read.png",
-      "capturedAt": "2026-12-22T19:29:48Z",
+      "capturedAt": "2026-12-22T20:00:12Z",
       "evidence": "python3 android/scripts/emulator-smoke.py --evidence-dir android/evidence --host http://10.0.2.2:18787 --mock-state-url http://127.0.0.1:18787 (real UI on emulator Medium_Phone_API_37.0, synthetic invoice, local mock host); screenshot via `adb exec-out screencap -p`",
       "notes": "After tapping 'See what was read': the 10 numbered row candidates (e.g. '1 | Paracetamol 500mg | PC-2401 | 08/2027 | 10 | 25.50 | 255.00') in a monospaced box with 'These are the lines the phone read. Office staff check them on the store computer.' No scan id, payload sizes or raw metrics here."
     },
@@ -86,9 +86,9 @@
       "route": "android://invoice-scanner/usb-fallback",
       "viewport": "1080x2400",
       "image": "scanner-usb-fallback.png",
-      "capturedAt": "2026-12-22T19:30:38Z",
+      "capturedAt": "2026-12-22T20:01:03Z",
       "evidence": "python3 android/scripts/emulator-smoke.py --evidence-dir android/evidence --host http://10.0.2.2:18787 --mock-state-url http://127.0.0.1:18787 (real UI on emulator Medium_Phone_API_37.0, synthetic invoice, local mock host); screenshot via `adb exec-out screencap -p`",
-      "notes": "After 'Save copies on this phone': fallback box 'No connection? Save a copy for USB' with the USB/import instructions, 'Save invoice for USB' + 'Save copies on this phone' buttons, and confirmation 'Copy saved on this phone…'. The exported JSON+JPEG were pulled to android/evidence/exports and validated."
+      "notes": "After 'Save copies on this phone': fallback box 'No connection? Save a copy for USB' with corrected instructions ('…hand it to office staff to import on the store computer. An imported invoice still needs the same review and is added only once.'), 'Save invoice for USB' + 'Save copies on this phone' buttons, and confirmation 'Copy saved on this phone…'. The exported invoice-20261223-0131-f067e9af.json + .jpg were pulled to android/evidence/exports and validated. No nonexistent host 'Import file' control is named."
     },
     {
       "id": "scanner-pairing-error",
@@ -96,7 +96,7 @@
       "route": "android://invoice-scanner/pairing-error",
       "viewport": "1080x2400",
       "image": "scanner-pairing-error.png",
-      "capturedAt": "2026-12-22T19:31:05Z",
+      "capturedAt": "2026-12-22T20:01:31Z",
       "evidence": "python3 android/scripts/emulator-smoke.py --evidence-dir android/evidence --host http://10.0.2.2:18787 --mock-state-url http://127.0.0.1:18787 (real UI on emulator Medium_Phone_API_37.0, synthetic invoice, local mock host); screenshot via `adb exec-out screencap -p`",
       "notes": "After typing EXPIRED1 and tapping Pair phone: 'That code has expired. Ask the computer to show a new code — codes last 5 minutes.' (mock 410 PAIRING_CODE_EXPIRED); the wrong and used code messages were also exercised and saved in android/evidence/pairing-*.txt."
     },
@@ -106,9 +106,9 @@
       "route": "android://invoice-scanner/paired-connected",
       "viewport": "1080x2400",
       "image": "scanner-paired-connected.png",
-      "capturedAt": "2026-12-22T19:31:40Z",
+      "capturedAt": "2026-12-22T20:02:06Z",
       "evidence": "python3 android/scripts/emulator-smoke.py --evidence-dir android/evidence --host http://10.0.2.2:18787 --mock-state-url http://127.0.0.1:18787 (real UI on emulator Medium_Phone_API_37.0, synthetic invoice, local mock host); screenshot via `adb exec-out screencap -p`",
-      "notes": "After pairing with a valid single-use code: 'Connected — 1 invoice waiting to send', 'Connected to Shree Medical Store, Pune' (from the computer's public setup status), 'Paired as “Pharmacy Scanner (sdk_gphone64_arm64)”.', Forget this computer, Send invoice now and the pending invoice line."
+      "notes": "After pairing with a valid single-use code: 'Connected — 1 invoice waiting to send', 'Connected to Shree Medical Store, Pune' (from the computer's public setup status), 'Paired as “Pharmacy Scanner (sdk_gphone64_arm64)”.', Forget this computer, Send invoice now and the pending invoice line. Pairing steps now read: Invoice scanner → Devices & pairing → under 'Pair a shop Android phone' choose Generate pairing code → Pair phone."
     },
     {
       "id": "scanner-send-failed",
@@ -116,7 +116,7 @@
       "route": "android://invoice-scanner/send-failed",
       "viewport": "1080x2400",
       "image": "scanner-send-failed.png",
-      "capturedAt": "2026-12-22T19:31:51Z",
+      "capturedAt": "2026-12-22T20:02:17Z",
       "evidence": "python3 android/scripts/emulator-smoke.py --evidence-dir android/evidence --host http://10.0.2.2:18787 --mock-state-url http://127.0.0.1:18787 (real UI on emulator Medium_Phone_API_37.0, synthetic invoice, local mock host); screenshot via `adb exec-out screencap -p`",
       "notes": "Mock returned 503 on the first send. 'Needs attention — 1 invoice still saved on this phone'; pending line 'Needs attention — could not send' with the retry hint; attempts=1/lastError persisted (pending-meta-after-failure.json). Send invoice now remains available."
     },
@@ -126,7 +126,7 @@
       "route": "android://invoice-scanner/rescan-two-queued",
       "viewport": "1080x2400",
       "image": "scanner-rescan-two-queued.png",
-      "capturedAt": "2026-12-22T19:32:22Z",
+      "capturedAt": "2026-12-22T20:03:08Z",
       "evidence": "python3 android/scripts/emulator-smoke.py --evidence-dir android/evidence --host http://10.0.2.2:18787 --mock-state-url http://127.0.0.1:18787 (real UI on emulator Medium_Phone_API_37.0, synthetic invoice, local mock host); screenshot via `adb exec-out screencap -p`",
       "notes": "After the failed send, Sample invoice + Read again produced a second scan: 'Needs attention — 1 invoice still saved on this phone' while the list shows the new 'Invoice from 19:18 UTC — Waiting to send' and the earlier failed invoice, with 'Send 2 invoices now'. Demonstrates rescan without losing queued invoices."
     },
@@ -136,9 +136,9 @@
       "route": "android://invoice-scanner/revoked-needs-attention",
       "viewport": "1080x2400",
       "image": "scanner-revoked-needs-attention.png",
-      "capturedAt": "2026-12-22T19:32:32Z",
+      "capturedAt": "2026-12-22T20:03:20Z",
       "evidence": "python3 android/scripts/emulator-smoke.py --evidence-dir android/evidence --host http://10.0.2.2:18787 --mock-state-url http://127.0.0.1:18787 (real UI on emulator Medium_Phone_API_37.0, synthetic invoice, local mock host); screenshot via `adb exec-out screencap -p`",
-      "notes": "Retry accepted scan1 and the mock auto-revoked the device; scan2 got 401 DEVICE_REVOKED. UI: pairing cleared (steps + code/address shown again), pending line 'Needs attention — pair the computer again' with 'The invoice stays on this phone.'; 'Send invoice now' hidden until paired again."
+      "notes": "Retry accepted scan1 (f067e9af…) and the mock auto-revoked the device; scan2 (22ff617c…) got 401 DEVICE_REVOKED. UI: pairing cleared (corrected steps + code/address shown again), pending line 'Needs attention — pair the computer again' with 'The invoice stays on this phone.'; 'Send invoice now' hidden until paired again."
     },
     {
       "id": "scanner-sent-desktop-review",
@@ -146,7 +146,7 @@
       "route": "android://invoice-scanner/sent-desktop-review",
       "viewport": "1080x2400",
       "image": "scanner-sent-desktop-review.png",
-      "capturedAt": "2026-12-22T19:32:56Z",
+      "capturedAt": "2026-12-22T20:03:48Z",
       "evidence": "python3 android/scripts/emulator-smoke.py --evidence-dir android/evidence --host http://10.0.2.2:18787 --mock-state-url http://127.0.0.1:18787 (real UI on emulator Medium_Phone_API_37.0, synthetic invoice, local mock host); screenshot via `adb exec-out screencap -p`",
       "notes": "Fresh code from the mock → re-paired → sent. 'Sent — received for desktop review', 'Connected — nothing waiting to send', recent-send lines '✓ Sent 19:32 UTC — received for desktop review' with the office-verification explanation; both invoices were received by the mock (mock-state-final.json)."
     },
@@ -156,7 +156,7 @@
       "route": "android://invoice-scanner/camera-denied",
       "viewport": "1080x2400",
       "image": "scanner-camera-denied.png",
-      "capturedAt": "2026-12-22T19:34:20Z",
+      "capturedAt": "2026-12-22T20:06:20Z",
       "evidence": "python3 android/scripts/emulator-smoke.py --evidence-dir android/evidence --host http://10.0.2.2:18787 --mock-state-url http://127.0.0.1:18787 (real UI on emulator Medium_Phone_API_37.0, synthetic invoice, local mock host); screenshot via `adb exec-out screencap -p`",
       "notes": "After `pm revoke CAMERA` and tapping Take photo, the system permission dialog was denied ('Don’t allow'): notice 'Camera isn’t allowed. Choose a photo from the gallery instead.' + banner; Choose photo opened the system picker and Sample invoice still loaded a photo afterwards (run-state.json.cameraDenied/galleryPickerOpened)."
     },
@@ -166,7 +166,7 @@
       "route": "android://invoice-scanner/diagnostics",
       "viewport": "1080x2400",
       "image": "scanner-diagnostics.png",
-      "capturedAt": "2026-12-22T19:33:57Z",
+      "capturedAt": "2026-12-22T20:05:49Z",
       "evidence": "python3 android/scripts/emulator-smoke.py --evidence-dir android/evidence --host http://10.0.2.2:18787 --mock-state-url http://127.0.0.1:18787 (real UI on emulator Medium_Phone_API_37.0, synthetic invoice, local mock host); screenshot via `adb exec-out screencap -p`",
       "notes": "After opening 'Diagnostic details (support)': raw scan id, sha-256, image/package bytes, block/line/element counts, blur/contrast/p2/highlight metrics, pairing device id/address, storage paths and technical log. 'Scan ID:' was absent from the UI hierarchy before opening (diagnosticsHiddenByDefault=true)."
     },
@@ -176,7 +176,7 @@
       "route": "android://invoice-scanner/ocr-cancelled",
       "viewport": "1080x2400",
       "image": "scanner-ocr-cancelled.png",
-      "capturedAt": "2026-12-22T19:43:50Z",
+      "capturedAt": "2026-12-22T20:07:47Z",
       "evidence": "targeted follow-up on freshly cleared app data after the main run: tap Read invoice text then Cancel (right half of the button row; busy layout shifts the row, so candidate y offsets were tapped); OCR_CANCELLED in logcat; `adb exec-out screencap -p` (see android/evidence/ocr-cancelled.txt, run-state.json.cancel)",
       "notes": "Targeted follow-up on freshly cleared app data: Cancel pressed while reading. 'Reading cancelled. Nothing was saved; invoices already on this phone are unchanged.'; Step 2 of 4; pending list identical before/after (empty); OCR_CANCELLED logged."
     },
@@ -186,9 +186,9 @@
       "route": "android://invoice-scanner/usb-picker",
       "viewport": "1080x2400",
       "image": "scanner-usb-picker.png",
-      "capturedAt": "2026-12-22T19:45:30Z",
+      "capturedAt": "2026-12-22T20:08:53Z",
       "evidence": "targeted follow-up after the main run: `Save invoice for USB` opened the Android system file picker (DocumentsUI Save to Downloads) and SAVE was tapped; USB_SAVE_DONE count=1 in logcat (see run-state.json.usbPicker)",
-      "notes": "Targeted follow-up: Android DocumentsUI 'Save to Downloads' opened by Save invoice for USB, suggested file invoice-20261223-0115-d6bf7069.json, SAVE button. Fake/synthetic invoice file only."
+      "notes": "Targeted follow-up: Android DocumentsUI 'Save to Downloads' opened by Save invoice for USB, suggested file invoice-20261223-0138-6929dfda.json (an earlier synthetic invoice file from the same test session is also visible in Downloads), SAVE button. Synthetic invoice file only."
     },
     {
       "id": "scanner-usb-saved",
@@ -196,9 +196,9 @@
       "route": "android://invoice-scanner/usb-saved",
       "viewport": "1080x2400",
       "image": "scanner-usb-saved.png",
-      "capturedAt": "2026-12-22T19:46:15Z",
+      "capturedAt": "2026-12-22T20:09:06Z",
       "evidence": "targeted follow-up after the main run: `Save invoice for USB` opened the Android system file picker (DocumentsUI Save to Downloads) and SAVE was tapped; USB_SAVE_DONE count=1 in logcat (see run-state.json.usbPicker)",
-      "notes": "Targeted follow-up: after SAVE, the fallback box shows 'Invoice file saved. Copy it to a USB stick and import it on the store computer (Scanner → Import file).' and Recent activity 'Saved 1 invoice file for USB.' (USB_SAVE_DONE count=1). The file was written to Downloads on the emulator; a real USB drive was not tested."
+      "notes": "Targeted follow-up: after SAVE, the fallback box shows 'Invoice file saved. Copy it to a USB stick and hand it to office staff to import on the store computer. An imported invoice still needs the same review.' and Recent activity 'Saved 1 invoice file for USB.' (USB_SAVE_DONE count=1). The file was written to Downloads on the emulator; a real USB drive and the host-side Import-file control were not tested (host follow-up)."
     }
   ]
 }
