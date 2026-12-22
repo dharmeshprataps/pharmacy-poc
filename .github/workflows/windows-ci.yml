@@ -101,7 +101,7 @@ jobs:
           Get-ChildItem -LiteralPath 'dist' | Select-Object Name, Length
 
       - name: Start built server and probe health endpoint on Windows
-        if: steps.detect.outputs.has_app == 'true' && (Test-Path -LiteralPath 'dist/server.mjs')
+        if: steps.detect.outputs.has_app == 'true' && contains(steps.detect.outputs.scripts, 'build')
         shell: pwsh
         env:
           PHARMACY_PORT: '4371'
