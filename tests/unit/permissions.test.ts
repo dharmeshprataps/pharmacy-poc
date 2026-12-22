@@ -64,6 +64,23 @@ describe('SYS-01 permission matrix', () => {
     // Ownership is additive: an owner who is also a pharmacist still holds the owner-only permission.
     expect(hasPermission(['owner', 'pharmacist'], 'shift.variance.acknowledge')).toBe(true)
   })
+  it('INV-08 cold storage: stock clerk can log readings but only owner/pharmacist can review and resolve excursions', () => {
+    for (const role of ['owner', 'pharmacist', 'stock_clerk']) {
+      expect(hasPermission([role], 'inventory.temperature.manage'), role).toBe(true)
+    }
+    for (const role of ['cashier', 'accountant']) {
+      expect(hasPermission([role], 'inventory.temperature.manage'), role).toBe(false)
+      expect(hasPermission([role], 'inventory.read'), role).toBe(true)
+    }
+    for (const role of ['owner', 'pharmacist']) {
+      expect(hasPermission([role], 'inventory.temperature.review'), role).toBe(true)
+    }
+    for (const role of ['stock_clerk', 'cashier', 'accountant']) {
+      expect(hasPermission([role], 'inventory.temperature.review'), role).toBe(false)
+    }
+    // Recording a reading never confers review authority, even if a user holds both roles additively.
+    expect(hasPermission(['stock_clerk', 'cashier'], 'inventory.temperature.review')).toBe(false)
+  })
   it('multiple roles union their permissions and unknown roles add none', () => {
     expect(hasPermission(['cashier', 'pharmacist'], 'rx.verify')).toBe(true)
     expect(hasPermission(['cashier', 'pharmacist'], 'inventory.adjust')).toBe(true)

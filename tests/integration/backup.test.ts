@@ -192,7 +192,7 @@ describe('SYS-14 consistent encrypted backup → guided restore on a fresh insta
     expect(summary.freshInstallation).toBe(true)
     expect(summary.store.name).toBe('Backup Restore Chemist (Synthetic)')
     expect(summary.archive.sha256).toBe(created.body.archiveSha256)
-    // The archive is stamped with the current schema version: v8 after the FIN-01 follow-up migration.
+    // The archive is stamped with the current schema version: v9 after the INV-08 cold-storage migration.
     expect(summary.archive.schemaVersion).toBe(MIGRATIONS.length)
     // The snapshot is taken before the backup's own run row + audit event are
     // recorded, so the archive excludes exactly those two rows.

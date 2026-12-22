@@ -1316,6 +1316,125 @@ BEGIN SELECT RAISE(ABORT, 'shift_corrections is append-only'); END;
 `
 
 
+const v9 = `
+-- v9: INV-08 cold-storage locations, temperature logs and excursion quarantine.
+-- Branch-local placeholder: authored as v9 on top of main v1..v8 (v8 FIN-01
+-- follow-up). If another branch merges with a v9, renumber this migration and
+-- keep the list contiguous/unique (tests/unit/migrations.test.ts enforces it).
+--
+-- Storage locations carry approved temperature limits in milli-degrees Celsius
+-- (2000 = 2.000 C, 8000 = 8.000 C). Each log snapshots the limits in force at
+-- recording time so later limit edits do not rewrite history. An out-of-range
+-- reading opens a temperature_excursions review row and quarantines the
+-- saleable stock of affected lots (lots explicitly assigned to the location, or
+-- lots with no explicit location whose effective product rule storage_class
+-- matches the location class; saleable -> quarantined via the existing ledger).
+-- A lot's storage_location_id is metadata only; it never changes stock.
+CREATE TABLE storage_locations (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  storage_class TEXT NOT NULL,
+  min_temp_milli_c INTEGER NOT NULL,
+  max_temp_milli_c INTEGER NOT NULL,
+  rack TEXT,
+  active INTEGER NOT NULL DEFAULT 1,
+  notes TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (store_id, code),
+  CHECK (min_temp_milli_c <= max_temp_milli_c)
+);
+CREATE INDEX idx_storage_locations_store ON storage_locations(store_id, active);
+
+ALTER TABLE lots ADD COLUMN storage_location_id TEXT REFERENCES storage_locations(id);
+CREATE INDEX idx_lots_storage_location ON lots(store_id, storage_location_id);
+
+CREATE TABLE temperature_logs (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  location_id TEXT NOT NULL REFERENCES storage_locations(id) ON DELETE RESTRICT,
+  observed_at TEXT NOT NULL,
+  recorded_at TEXT NOT NULL,
+  temp_milli_c INTEGER NOT NULL,
+  min_temp_milli_c INTEGER NOT NULL,
+  max_temp_milli_c INTEGER NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('manual','sensor_import')),
+  sensor_id TEXT NOT NULL,
+  operator_user_id TEXT NOT NULL,
+  notes TEXT,
+  status TEXT NOT NULL DEFAULT 'recorded' CHECK (status IN ('recorded','superseded')),
+  corrects_log_id TEXT REFERENCES temperature_logs(id) ON DELETE RESTRICT,
+  correction_reason TEXT,
+  superseded_by_log_id TEXT,
+  external_ref TEXT,
+  created_at TEXT NOT NULL,
+  CHECK (min_temp_milli_c <= max_temp_milli_c)
+);
+CREATE INDEX idx_temperature_logs_location_time ON temperature_logs(store_id, location_id, observed_at);
+CREATE INDEX idx_temperature_logs_store_time ON temperature_logs(store_id, observed_at);
+CREATE UNIQUE INDEX uq_temperature_logs_external ON temperature_logs(store_id, source, external_ref) WHERE external_ref IS NOT NULL;
+
+CREATE TABLE temperature_excursions (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  location_id TEXT NOT NULL REFERENCES storage_locations(id) ON DELETE RESTRICT,
+  log_id TEXT NOT NULL REFERENCES temperature_logs(id) ON DELETE RESTRICT,
+  status TEXT NOT NULL DEFAULT 'pending_review' CHECK (status IN ('pending_review','resolved')),
+  observed_at TEXT NOT NULL,
+  temp_milli_c INTEGER NOT NULL,
+  min_temp_milli_c INTEGER NOT NULL,
+  max_temp_milli_c INTEGER NOT NULL,
+  deviation_milli_c INTEGER NOT NULL DEFAULT 0,
+  review_owner_user_id TEXT,
+  resolution_disposition TEXT CHECK (resolution_disposition IN ('released_saleable','disposed','supplier_return','mixed','no_affected_lots')),
+  resolution_reason TEXT,
+  resolved_by TEXT,
+  resolved_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX idx_temperature_excursions_store_status ON temperature_excursions(store_id, status, created_at);
+
+CREATE TABLE temperature_excursion_lots (
+  id TEXT PRIMARY KEY,
+  excursion_id TEXT NOT NULL REFERENCES temperature_excursions(id) ON DELETE CASCADE,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  lot_id TEXT NOT NULL REFERENCES lots(id) ON DELETE RESTRICT,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  qty_base INTEGER NOT NULL CHECK (qty_base > 0),
+  quarantine_movement_group_id TEXT,
+  disposition TEXT NOT NULL DEFAULT 'pending' CHECK (disposition IN ('pending','released_saleable','disposed','supplier_return')),
+  disposition_reason TEXT,
+  disposition_by TEXT,
+  disposition_at TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE (excursion_id, lot_id)
+);
+CREATE INDEX idx_temperature_excursion_lots_excursion ON temperature_excursion_lots(excursion_id);
+CREATE INDEX idx_temperature_excursion_lots_lot ON temperature_excursion_lots(store_id, lot_id);
+
+CREATE TABLE temperature_excursion_events (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  excursion_id TEXT NOT NULL REFERENCES temperature_excursions(id) ON DELETE CASCADE,
+  type TEXT NOT NULL,
+  disposition TEXT,
+  qty_base INTEGER NOT NULL DEFAULT 0,
+  lot_id TEXT,
+  reason TEXT,
+  actor_user_id TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_temperature_excursion_events_excursion ON temperature_excursion_events(excursion_id, created_at);
+CREATE TRIGGER temperature_excursion_events_no_update BEFORE UPDATE ON temperature_excursion_events
+BEGIN SELECT RAISE(ABORT, 'temperature_excursion_events is append-only'); END;
+CREATE TRIGGER temperature_excursion_events_no_delete BEFORE DELETE ON temperature_excursion_events
+BEGIN SELECT RAISE(ABORT, 'temperature_excursion_events is append-only'); END;
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'initial_schema', sql: v1 },
   { version: 2, name: 'ledger_non_negative_and_single_open_shift', sql: v2 },
@@ -1325,4 +1444,5 @@ export const MIGRATIONS: Migration[] = [
   { version: 6, name: 'backup_settings_and_run_diagnostics', sql: v6 },
   { version: 7, name: 'reservation_lifecycle_links', sql: v7 },
   { version: 8, name: 'shift_variance_acknowledgement_and_corrections', sql: v8 },
+  { version: 9, name: 'cold_storage_temperature_logs_and_excursions', sql: v9 },
 ]

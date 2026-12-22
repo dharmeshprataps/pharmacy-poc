@@ -87,6 +87,23 @@ export const MODULES: ModuleDefinition[] = [
     ],
   },
   {
+    path: '/cold-chain',
+    navLabel: 'Cold chain',
+    title: 'Cold chain & temperature',
+    kicker: 'INV-08',
+    icon: 'thermometer',
+    permissions: ['inventory.read'],
+    implemented: true,
+    summary: 'Log fridge and room temperatures against approved limits, quarantine affected lots when a reading is out of range, and keep the pharmacist review and disposition history.',
+    requirements: ['INV-08'],
+    capabilities: [
+      'Configured storage locations with approved temperature ranges and storage classes',
+      'Manual readings and bulk sensor-import logs with sensor, operator, timestamp and limit snapshots',
+      'Out-of-range excursions quarantine affected saleable lots and await pharmacist assessment',
+      'Per-lot release, disposal or supplier-return disposition with dated action-owner and reason history',
+    ],
+  },
+  {
     path: '/receiving',
     navLabel: 'Receive stock',
     title: 'Receive stock',
@@ -274,7 +291,7 @@ export function canAccess(permissions: string[], required?: string[]): boolean {
 export function visibleNav(permissions: string[]): NavSection[] {
   const sections: Array<{ label: string; paths: string[] }> = [
     { label: 'Workspace', paths: ['/', '/billing', '/invoices'] },
-    { label: 'Stock', paths: ['/catalogue', '/inventory', '/receiving', '/imports', '/scanner'] },
+    { label: 'Stock', paths: ['/catalogue', '/inventory', '/cold-chain', '/receiving', '/imports', '/scanner'] },
     { label: 'Operations', paths: ['/reorder', '/expiry', '/customers', '/prescriptions', '/suppliers'] },
     { label: 'Finance', paths: ['/closing', '/reports'] },
     { label: 'Administration', paths: ['/settings'] },
