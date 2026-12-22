@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "pr": 98,
-  "head": "fc5f7350cba809c4271032479a40749fa166d268",
-  "generatedAt": "2026-12-22T17:45:44.310Z",
+  "head": "94a6cd7006de347f4ea8ed84bd86c0c4f5e0edb5",
+  "generatedAt": "2026-12-22T17:56:52.004Z",
   "generator": "scripts/agent-screens.mjs manifest",
   "screens": [
     {
