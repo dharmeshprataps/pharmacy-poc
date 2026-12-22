@@ -1,0 +1,265 @@
+import type { IconName } from './components/Icons'
+
+export interface ModuleDefinition {
+  path: string
+  navLabel: string
+  title: string
+  kicker: string
+  icon: IconName
+  permissions?: string[]
+  summary: string
+  requirements: string[]
+  capabilities: string[]
+}
+
+export const MODULES: ModuleDefinition[] = [
+  {
+    path: '/billing',
+    navLabel: 'Counter billing',
+    title: 'Counter billing',
+    kicker: 'POS-01 – POS-10 · RX-02',
+    icon: 'billing',
+    permissions: ['sale.create'],
+    summary: 'A focused counter workspace for searching medicines, confirming the physical lot, clearing prescription gates and taking payment.',
+    requirements: ['POS-01', 'POS-03', 'POS-04', 'POS-06', 'POS-07', 'RX-02'],
+    capabilities: [
+      'Keyboard-first search by name, strength, barcode or rack with explicit variant choices',
+      'FEFO lot suggestions, physical lot confirmation and split allocations',
+      'Prescription verification gate with H1 register capture at commit',
+      'Split cash, UPI, card and credit tenders with an idempotent invoice and printable receipt',
+    ],
+  },
+  {
+    path: '/invoices',
+    navLabel: 'Invoices & returns',
+    title: 'Invoices & returns',
+    kicker: 'POS-07 – POS-10',
+    icon: 'invoices',
+    permissions: ['sale.reprint', 'report.financial', 'rx.read'],
+    summary: 'Search immutable invoices, reprint an original receipt, and reverse a sale only through linked, auditable records.',
+    requirements: ['POS-08', 'POS-09', 'POS-10'],
+    capabilities: [
+      'Filter by invoice number, date, customer or operator with line and lot detail',
+      'Reprint the original invoice without touching stock or totals',
+      'Invoice-linked partial returns with exact proportional tax, discount and COGS reversal',
+      'Pharmacist-approved disposition of returned medicine from quarantine',
+    ],
+  },
+  {
+    path: '/catalogue',
+    navLabel: 'Medicine catalogue',
+    title: 'Medicine catalogue',
+    kicker: 'MD-01 – MD-04 · SYS-11',
+    icon: 'catalogue',
+    permissions: ['catalog.read'],
+    summary: 'One record per saleable variant: strength, dosage form, pack hierarchy, identifiers, classification and supplier aliases.',
+    requirements: ['MD-01', 'MD-02', 'MD-03', 'MD-04', 'SYS-11'],
+    capabilities: [
+      'Distinct SKUs for different strengths, forms and pack sizes',
+      'Effective-dated HSN, GST, schedule and storage classification with provenance',
+      'Exact pack-to-base conversions with non-splittable products kept whole',
+      'Indexed search that leads with exact identifiers and keeps look-alikes explicit',
+    ],
+  },
+  {
+    path: '/inventory',
+    navLabel: 'Inventory & lots',
+    title: 'Inventory & lots',
+    kicker: 'INV-01 – INV-06',
+    icon: 'inventory',
+    permissions: ['inventory.read'],
+    summary: 'An append-only, batch-level stock ledger: every unit is traceable from receipt to sale, return or disposal.',
+    requirements: ['INV-01', 'INV-02', 'INV-03', 'INV-04', 'INV-05', 'INV-06'],
+    capabilities: [
+      'Per-lot saleable, reserved, quarantined, returned and recalled quantities',
+      'Expiry-aware FEFO eligibility with hard commit-time gates',
+      'Rack locations visible during lookup and picking',
+      'Cycle counts, approvals, recall trace-back and quarantine actions with full audit',
+    ],
+  },
+  {
+    path: '/receiving',
+    navLabel: 'Receive stock',
+    title: 'Receive stock',
+    kicker: 'PUR-01 – PUR-07 · PUR-12',
+    icon: 'receiving',
+    permissions: ['purchase.read'],
+    summary: 'Turn a distributor bill into a validated purchase draft — manual entry, spreadsheet import or reviewed Android scan.',
+    requirements: ['PUR-02', 'PUR-03', 'PUR-04', 'PUR-05', 'PUR-07', 'PUR-12'],
+    capabilities: [
+      'Supplier invoice header, scheme quantities, batch, expiry, rate and tax reconciliation',
+      'Row-level validation, duplicate-invoice blocks and physical receipt checks',
+      'Offline CSV/XLSX preview with supplier code mappings and source row evidence',
+      'Atomic posting of accepted lots, stock movements and supplier payable',
+    ],
+  },
+  {
+    path: '/scanner',
+    navLabel: 'Invoice scanner',
+    title: 'Android invoice scanner',
+    kicker: 'PUR-10 – PUR-12',
+    icon: 'scanner',
+    permissions: ['device.manage', 'ocr.review'],
+    summary: 'Pair a shop Android phone, collect offline OCR packages and review the original page beside the extracted fields.',
+    requirements: ['PUR-10', 'PUR-11', 'PUR-12'],
+    capabilities: [
+      'Short-lived QR pairing with per-device revoke',
+      'Original image plus positioned OCR text stored as a private scan package',
+      'Deduplicated intake over local Wi-Fi or USB file import',
+      'Human review of every critical field before any stock is posted',
+    ],
+  },
+  {
+    path: '/reorder',
+    navLabel: 'Short book & orders',
+    title: 'Short book & purchase orders',
+    kicker: 'ORD-01 – ORD-04',
+    icon: 'reorder',
+    permissions: ['shortage.manage', 'reorder.manage', 'purchase_order.manage'],
+    summary: 'Capture unmet demand, explain every reorder proposal, and turn it into supplier-grouped purchase orders.',
+    requirements: ['ORD-01', 'ORD-02', 'ORD-03', 'ORD-04'],
+    capabilities: [
+      'Digital shortage book aggregating counter, manual and low-stock requests',
+      'Transparent reorder points built from demand, lead time, safety stock and confirmed inbound',
+      'Supplier-grouped draft orders with pack multiples and editable quantities',
+      'Order lifecycle from placed to partial receipt, with local exports',
+    ],
+  },
+  {
+    path: '/expiry',
+    navLabel: 'Expiry & claims',
+    title: 'Expiry & supplier returns',
+    kicker: 'EXP-01 – EXP-04',
+    icon: 'expiry',
+    permissions: ['expiry.read'],
+    summary: 'See value at risk before it is lost, quarantine eligible stock and chase every supplier claim to settlement.',
+    requirements: ['EXP-01', 'EXP-02', 'EXP-03', 'EXP-04'],
+    capabilities: [
+      '30/60/90-day and expired queues with supplier return deadlines and cost value',
+      'Quarantine and supplier return slips linked to the original purchase and lot',
+      'Partial acknowledgement, rejection, credit note and replacement tracking',
+      'Claim settlement reconciled separately from physical stock movement',
+    ],
+  },
+  {
+    path: '/customers',
+    navLabel: 'Customers & requests',
+    title: 'Customers & requests',
+    kicker: 'CRM-01 – CRM-02 · FIN-02',
+    icon: 'customers',
+    permissions: ['customer.read'],
+    summary: 'Minimal customer profiles, credit balances and a request queue that follows every shortage through to fulfilment.',
+    requirements: ['CRM-01', 'CRM-02', 'FIN-02'],
+    capabilities: [
+      'Search by approved identifiers without exposing unnecessary clinical history',
+      'Customer request tracking from waiting to ready and completed',
+      'Bill-wise outstanding balance with partial receipts and credit allocations',
+      'Role-scoped views so counter staff cannot export protected prescription records',
+    ],
+  },
+  {
+    path: '/prescriptions',
+    navLabel: 'Prescriptions',
+    title: 'Prescription workspace',
+    kicker: 'RX-01 – RX-04',
+    icon: 'prescriptions',
+    permissions: ['rx.read'],
+    summary: 'A pharmacist-led verification record for every restricted supply, with H1 register export and partial fulfilment control.',
+    requirements: ['RX-01', 'RX-02', 'RX-03', 'RX-04'],
+    capabilities: [
+      'Capture patient, prescriber, date and line-level authorised quantities',
+      'Protected prescription attachments with audited access',
+      'Pharmacist verification of actual product, strength and quantity',
+      'H1 register export, partial fulfilment balances and hard blocks for unsupported controlled drugs',
+    ],
+  },
+  {
+    path: '/suppliers',
+    navLabel: 'Suppliers & payables',
+    title: 'Suppliers & payables',
+    kicker: 'PUR-01 · FIN-02 · EXP-04',
+    icon: 'suppliers',
+    permissions: ['supplier.read'],
+    summary: 'Supplier terms, bill-wise payables and settlements — with the original receipt terms kept on every historical document.',
+    requirements: ['PUR-01', 'FIN-02', 'EXP-04'],
+    capabilities: [
+      'Licence, tax, contact and payment/return terms with active and archived states',
+      'Bill-wise outstanding, partial payments and unapplied receipts',
+      'Credit notes linked to supplier claims reduce payable only when recorded',
+      'Overdue aging with drill-down to the source purchase or return',
+    ],
+  },
+  {
+    path: '/closing',
+    navLabel: 'Daily close',
+    title: 'Daily close',
+    kicker: 'FIN-01 · FIN-03',
+    icon: 'closing',
+    permissions: ['shift.open', 'shift.close', 'report.financial'],
+    summary: 'Open the cash shift, record expenses and reconcile expected cash against the actual drawer at closing.',
+    requirements: ['FIN-01', 'FIN-03'],
+    capabilities: [
+      'Opening cash, cash receipts, refunds, payouts and expenses in one shift view',
+      'Expected cash from recorded movements, with counted amount and variance reason',
+      'Tender totals shown separately, pending digital payments excluded from cash',
+      'Closed shifts stay immutable; corrections use linked adjustments',
+    ],
+  },
+  {
+    path: '/reports',
+    navLabel: 'Reports',
+    title: 'Reports & exports',
+    kicker: 'RPT-01 – RPT-03 · FIN-04 – FIN-05',
+    icon: 'reports',
+    permissions: ['report.dashboard', 'report.financial'],
+    summary: 'Owner oversight of sales, margin, stock value, tax and operator activity — all derived from committed records.',
+    requirements: ['RPT-01', 'RPT-02', 'RPT-03', 'FIN-04', 'FIN-05'],
+    capabilities: [
+      'Actionable owner dashboard with drill-downs to source documents',
+      'Inventory valuation and movement reconciliation',
+      'GST registers and COGS / gross-profit reporting from historic snapshots',
+      'Audit, reprint, void and cash-variance reports with date and operator filters',
+    ],
+  },
+]
+
+export interface NavItem {
+  path: string
+  label: string
+  icon: IconName
+  permissions?: string[]
+}
+
+export interface NavSection {
+  label: string
+  items: NavItem[]
+}
+
+export function canAccess(permissions: string[], required?: string[]): boolean {
+  if (!required || required.length === 0) return true
+  return required.some((permission) => permissions.includes(permission))
+}
+
+export function visibleNav(permissions: string[]): NavSection[] {
+  const sections: Array<{ label: string; paths: string[] }> = [
+    { label: 'Workspace', paths: ['/', '/billing', '/invoices'] },
+    { label: 'Stock', paths: ['/catalogue', '/inventory', '/receiving', '/scanner'] },
+    { label: 'Operations', paths: ['/reorder', '/expiry', '/customers', '/prescriptions', '/suppliers'] },
+    { label: 'Finance', paths: ['/closing', '/reports'] },
+    { label: 'Administration', paths: ['/settings'] },
+  ]
+  const all: Array<NavItem & { path: string }> = [
+    { path: '/', label: 'Overview', icon: 'dashboard' },
+    ...MODULES.map((module) => ({ path: module.path, label: module.navLabel, icon: module.icon, permissions: module.permissions })),
+  ]
+  const byPath = new Map(all.map((item) => [item.path, item]))
+  return sections
+    .map((section) => ({
+      label: section.label,
+      items: section.paths
+        .map((path) => byPath.get(path))
+        .filter((item): item is NavItem => Boolean(item))
+        .filter((item) => canAccess(permissions, item.permissions)),
+    }))
+    .filter((section) => section.items.length > 0)
+}
