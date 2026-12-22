@@ -1,22 +1,49 @@
-import { spawn, type ChildProcess } from 'node:child_process'
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 // The Android validator is a plain ESM .mjs under android/tools (outside the TS
-// project), so load it through a non-literal dynamic import and type it locally.
+// project). Do NOT dynamic-import it through Vite/Vitest: `import(pathToFileURL(...))`
+// throws SyntaxError for a file: URL .mjs under the Vitest module runner on Windows
+// (windows-latest CI). Instead run the validator CLI in a child node process with
+// `--json`; this has no bundler/ESM-runner dependence and behaves the same on every OS.
 const VALIDATOR_PATH = fileURLToPath(new URL('../../android/tools/validate-scan-package.mjs', import.meta.url))
 const MOCK_HOST_PATH = fileURLToPath(new URL('../../android/tools/mock-host.mjs', import.meta.url))
-const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url))
+const REPO_ROOT = resolve(fileURLToPath(new URL('../../', import.meta.url)))
 
 type Validation = { ok: boolean; errors: string[]; warnings: string[]; meta: Record<string, unknown> }
-type Validator = (pkg: unknown) => Validation
-let validateScanPackage: Validator
 
-beforeAll(async () => {
-  const mod = (await import(/* @vite-ignore */ pathToFileURL(VALIDATOR_PATH).href)) as { validateScanPackage: Validator }
-  validateScanPackage = mod.validateScanPackage
+let validatorTmpDir: string | null = null
+
+/** Run the validator CLI as a child process (cross-platform, incl. Windows). */
+function validateScanPackage(pkg: unknown): Validation {
+  if (!validatorTmpDir) validatorTmpDir = mkdtempSync(join(tmpdir(), 'pharmacy-validate-'))
+  const file = join(validatorTmpDir, `package-${randomUUID()}.json`)
+  writeFileSync(file, JSON.stringify(pkg), 'utf8')
+  const res = spawnSync(process.execPath, [VALIDATOR_PATH, file, '--json'], { encoding: 'utf8', timeout: 30000 })
+  if (res.error) throw res.error
+  let parsed: { ok?: boolean; results?: Validation[] } | null = null
+  try {
+    parsed = JSON.parse((res.stdout ?? '').trim()) as { ok?: boolean; results?: Validation[] }
+  } catch {
+    parsed = null
+  }
+  if (!parsed || !Array.isArray(parsed.results) || parsed.results.length !== 1) {
+    throw new Error(`validator CLI did not return JSON (status ${String(res.status)}): ${String(res.stderr ?? '').slice(0, 500)}`)
+  }
+  return parsed.results[0]
+}
+
+afterAll(() => {
+  if (validatorTmpDir) {
+    rmSync(validatorTmpDir, { recursive: true, force: true })
+    validatorTmpDir = null
+  }
 })
 
 function sha256(buf: Buffer): string {
@@ -66,10 +93,10 @@ function validPackage(scanId = randomUUID()): Record<string, any> {
 
 describe('Android scan package validator (schemaVersion 1, host OCR contract)', () => {
   it('accepts the real package exported by the emulator run', () => {
-    const dir = `${REPO_ROOT}android/evidence/exports`
+    const dir = join(REPO_ROOT, 'android', 'evidence', 'exports')
     const files = readdirSync(dir).filter((f) => /^scan-.*\.json$/.test(f))
     expect(files.length).toBeGreaterThanOrEqual(1)
-    const pkg = JSON.parse(readFileSync(`${dir}/${files[0]}`, 'utf8'))
+    const pkg = JSON.parse(readFileSync(join(dir, files[0]), 'utf8'))
     const result = validateScanPackage(pkg)
     expect(result.errors).toEqual([])
     expect(result.ok).toBe(true)
@@ -140,15 +167,29 @@ describe('Android scan package validator (schemaVersion 1, host OCR contract)', 
   })
 })
 
+function getFreePort(): Promise<number> {
+  return new Promise((resolvePort, reject) => {
+    const srv = createServer()
+    srv.once('error', reject)
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address()
+      const port = typeof addr === 'object' && addr ? addr.port : 0
+      srv.close((err) => (err ? reject(err) : resolvePort(port)))
+    })
+  })
+}
+
 describe('mock OCR host contract (test double aligned with task-5)', () => {
-  const PORT = 18991
-  const base = `http://127.0.0.1:${PORT}`
+  let base = ''
   let child: ChildProcess | undefined
 
   beforeAll(async () => {
+    // Pick a free loopback port (works on shared/Windows CI runners too).
+    const port = await getFreePort()
+    base = `http://127.0.0.1:${port}`
     child = spawn(
       process.execPath,
-      [MOCK_HOST_PATH, '--port', String(PORT), '--host', '127.0.0.1', '--code', 'PAIR2026', '--expired-code', 'EXPIRED1', '--used-code', 'USED0001'],
+      [MOCK_HOST_PATH, '--port', String(port), '--host', '127.0.0.1', '--code', 'PAIR2026', '--expired-code', 'EXPIRED1', '--used-code', 'USED0001'],
       { cwd: REPO_ROOT, stdio: 'ignore' },
     )
     const deadline = Date.now() + 10000
@@ -168,8 +209,17 @@ describe('mock OCR host contract (test double aligned with task-5)', () => {
     if (!healthy) throw new Error('mock host did not become healthy on test port')
   })
 
-  afterAll(() => {
-    child?.kill('SIGTERM')
+  afterAll(async () => {
+    if (child && child.exitCode === null) {
+      child.kill('SIGTERM')
+      await new Promise<void>((done) => {
+        const timer = setTimeout(done, 3000)
+        child!.once('exit', () => {
+          clearTimeout(timer)
+          done()
+        })
+      })
+    }
   })
 
   async function post(path: string, body: unknown, token?: string) {
@@ -240,23 +290,23 @@ describe('mock OCR host contract (test double aligned with task-5)', () => {
 })
 
 describe('Windows portable package sources (static; Windows execution is verified separately)', () => {
-  const winDir = `${REPO_ROOT}packaging/windows`
+  const winDir = join(REPO_ROOT, 'packaging', 'windows')
 
   it('ships launcher, per-user installer, uninstaller, smoke check and README', () => {
     for (const file of ['start-pharmacy.cmd', 'launcher.mjs', 'install.ps1', 'uninstall.ps1', 'verify-windows.ps1', 'README.txt', 'fallback-public/index.html']) {
-      expect(existsSync(`${winDir}/${file}`), `missing packaging/windows/${file}`).toBe(true)
+      expect(existsSync(join(winDir, file)), `missing packaging/windows/${file}`).toBe(true)
     }
-    expect(existsSync(`${REPO_ROOT}scripts/build-windows.mjs`)).toBe(true)
-    expect(existsSync(`${REPO_ROOT}scripts/verify-package.mjs`)).toBe(true)
+    expect(existsSync(join(REPO_ROOT, 'scripts', 'build-windows.mjs'))).toBe(true)
+    expect(existsSync(join(REPO_ROOT, 'scripts', 'verify-package.mjs'))).toBe(true)
   })
 
   it('launcher and cmd use the persistent per-user data folder and never a remote origin', () => {
-    const cmd = readFileSync(`${winDir}/start-pharmacy.cmd`, 'utf8')
+    const cmd = readFileSync(join(winDir, 'start-pharmacy.cmd'), 'utf8')
     expect(cmd).toContain('node.exe')
     expect(cmd).toContain('launcher.mjs')
     expect(cmd).toContain('%LOCALAPPDATA%\\PharmacyPOC\\data')
     expect(cmd).not.toMatch(/https?:\/\//)
-    const launcher = readFileSync(`${winDir}/launcher.mjs`, 'utf8')
+    const launcher = readFileSync(join(winDir, 'launcher.mjs'), 'utf8')
     expect(launcher).toContain('PHARMACY_DATA_DIR')
     expect(launcher).toContain("127.0.0.1")
     expect(launcher).toContain('/api/health')
@@ -264,7 +314,7 @@ describe('Windows portable package sources (static; Windows execution is verifie
   })
 
   it('installer creates shortcuts, keeps data outside app/ and never deletes data; uninstaller preserves data by default', () => {
-    const install = readFileSync(`${winDir}/install.ps1`, 'utf8')
+    const install = readFileSync(join(winDir, 'install.ps1'), 'utf8')
     expect(install).toMatch(/startmenu/i)
     expect(install).toMatch(/desktop/i)
     expect(install).toMatch(/getfolderpath/i)
@@ -272,13 +322,13 @@ describe('Windows portable package sources (static; Windows execution is verifie
     expect(install).toContain("Join-Path $InstallDir 'app'")
     expect(install).toContain('NEVER touches')
     expect(install).not.toMatch(/Remove-Item[^\r\n]*\$dataDir/i)
-    const uninstall = readFileSync(`${winDir}/uninstall.ps1`, 'utf8')
+    const uninstall = readFileSync(join(winDir, 'uninstall.ps1'), 'utf8')
     expect(uninstall).toContain('-RemoveData')
     expect(uninstall).toContain('PRESERVED')
   })
 
   it('fallback page is clearly labelled as a non-UI build (never pretends to be the app)', () => {
-    const html = readFileSync(`${winDir}/fallback-public/index.html`, 'utf8')
+    const html = readFileSync(join(winDir, 'fallback-public', 'index.html'), 'utf8')
     expect(html).toContain('This build has no web UI bundled')
     expect(html).toContain('/api/health')
     expect(html).not.toMatch(/https?:\/\//)

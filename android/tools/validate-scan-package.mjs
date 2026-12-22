@@ -11,6 +11,7 @@
 // CLI: node android/tools/validate-scan-package.mjs <package.json> [...]
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
 
 const MIME_EXT = { 'image/jpeg': 'jpg', 'image/png': 'png' }
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -202,32 +203,50 @@ export function validateScanPackage(pkg) {
   return { ok: errors.length === 0, errors, warnings, meta }
 }
 
-/** Convenience CLI: validate one or more package files, print a summary, exit 1 on any failure. */
-if (import.meta.url === `file://${process.argv[1]}`) {
-  const files = process.argv.slice(2)
+/**
+ * Convenience CLI: validate one or more package files, print a summary, exit 1
+ * on any failure. `--json` prints a single JSON object
+ * `{ ok, results: [{ file, ok, errors, warnings, meta }] }` instead, which lets
+ * the test suite call the validator in a child node process on every OS
+ * (no Vite/Vitest ESM dynamic-import or bundler dependence — dynamic import of a
+ * file: URL to .mjs fails on Windows under Vitest).
+ *
+ * Entry-point detection uses pathToFileURL so the CLI also runs on Windows,
+ * where `import.meta.url` ('file:///C:/...') never equals `file://${argv[1]}`.
+ */
+const isMain = Boolean(process.argv[1]) && import.meta.url === pathToFileURL(process.argv[1]).href
+if (isMain) {
+  const args = process.argv.slice(2)
+  const asJson = args.includes('--json')
+  const files = args.filter((arg) => arg !== '--json')
   if (files.length === 0) {
-    console.error('Usage: node android/tools/validate-scan-package.mjs <package.json> [...]')
+    console.error('Usage: node android/tools/validate-scan-package.mjs [--json] <package.json> [...]')
     process.exit(2)
   }
+  const results = []
   let bad = 0
   for (const file of files) {
     let pkg
     try {
       pkg = JSON.parse(readFileSync(file, 'utf8'))
     } catch (error) {
-      console.error(`FAIL ${file}: cannot read/parse: ${error.message}`)
       bad++
+      results.push({ file, ok: false, errors: [`cannot read/parse: ${error.message}`], warnings: [], meta: {} })
+      if (!asJson) console.error(`FAIL ${file}: cannot read/parse: ${error.message}`)
       continue
     }
     const r = validateScanPackage(pkg)
+    results.push({ file, ok: r.ok, errors: r.errors, warnings: r.warnings, meta: r.meta })
+    if (!r.ok) bad++
+    if (asJson) continue
     if (r.ok) {
       console.log(`PASS ${file}: scanId=${pkg.scanId} blocks=${r.meta.blocks} imageBytes=${r.meta.imageBytes ?? '?'} warnings=${r.warnings.length}`)
       for (const w of r.warnings) console.log(`  WARN: ${w}`)
     } else {
-      bad++
       console.error(`FAIL ${file}:`)
       for (const e of r.errors) console.error(`  - ${e}`)
     }
   }
+  if (asJson) process.stdout.write(`${JSON.stringify({ ok: bad === 0, results })}\n`)
   process.exit(bad === 0 ? 0 : 1)
 }
