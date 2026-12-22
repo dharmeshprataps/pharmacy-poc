@@ -18,9 +18,17 @@ export interface AppOptions {
   now?: () => Date
 }
 
-const CSRF_EXEMPT_PREFIXES = ['/api/health', '/api/setup', '/api/auth/login', '/api/auth/unlock', '/api/devices/pair', '/api/ocr/scans']
+const CSRF_EXEMPT_PREFIXES = ['/api/health', '/api/setup', '/api/auth/login', '/api/auth/unlock', '/api/devices/pair']
 
-function isCsrfExempt(path: string): boolean {
+function isCsrfExempt(req: Request): boolean {
+  const path = (req.originalUrl || req.url || '').split('?')[0]
+  // Device-token scan uploads are authenticated by a Bearer token, not by a
+  // browser session. A cookie-authenticated scan upload/import must still send
+  // a CSRF token; only requests that actually present a device Bearer token
+  // are exempt, and only on the scan-upload route (not /api/ocr/import).
+  if (path === '/api/ocr/scans' || path.startsWith('/api/ocr/scans/')) {
+    return Boolean(req.header('authorization')?.startsWith('Bearer '))
+  }
   return CSRF_EXEMPT_PREFIXES.some((p) => path === p || path.startsWith(p + '/'))
 }
 
@@ -44,9 +52,9 @@ export function createApp(options: AppOptions): express.Express {
   app.use('/api', authRouter(authOptions))
   app.use('/api', (req: Request, res: Response, next: NextFunction) => {
     // req.path is mount-relative inside `app.use('/api', ...)`; the exemption
-    // list is written against the full API path, so compare originalUrl.
-    const fullPath = (req.originalUrl || req.url || '').split('?')[0]
-    if (isCsrfExempt(fullPath)) return next()
+    // helper compares the full URL path (and requires a device Bearer token for
+    // the scan-upload route).
+    if (isCsrfExempt(req)) return next()
     requireCsrf(req, res, next)
   })
   app.use('/api', platformRouter())
@@ -93,6 +101,14 @@ export function createApp(options: AppOptions): express.Express {
     }
     if (/FOREIGN KEY constraint failed/i.test(message)) {
       res.status(409).json({ error: { code: 'REFERENCE_CONFLICT', message: 'A referenced record is missing or still in use', details: message }, requestId })
+      return
+    }
+    if (/would make state balance negative/i.test(message)) {
+      res.status(409).json({ error: { code: 'STOCK_CONFLICT', message: 'The stock ledger rejected a movement that would make a state balance negative' }, requestId })
+      return
+    }
+    if (/append-only/i.test(message)) {
+      res.status(409).json({ error: { code: 'IMMUTABLE_RECORD', message: 'This record is append-only and cannot be modified or deleted' }, requestId })
       return
     }
     if (/database is locked|SQLITE_BUSY/i.test(message)) {

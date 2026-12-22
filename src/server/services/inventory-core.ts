@@ -4,7 +4,7 @@
  * balances are always derived from the append-only stock_movements table.
  */
 import type { Db } from '../db'
-import { newId } from '../db'
+import { newId, withImmediate } from '../db'
 import type { ServiceContext } from '../context'
 import { badRequest, conflict, notFound } from '../../shared/errors'
 import { normalizeExpiry } from '../../shared/dates'
@@ -179,6 +179,10 @@ export interface MovementInput {
 
 /** Append one immutable movement. Never updates an existing quantity. */
 export function appendStockMovement(db: Db, input: MovementInput): { id: string; movementGroupId: string } {
+  return withImmediate(db, () => appendStockMovementInTransaction(db, input))
+}
+
+function appendStockMovementInTransaction(db: Db, input: MovementInput): { id: string; movementGroupId: string } {
   if (!Number.isInteger(input.qtyDelta) || input.qtyDelta === 0) throw badRequest('INVALID_STOCK_DELTA', 'Stock movement quantity must be a non-zero whole base unit')
   if (!STOCK_STATES.includes(input.state)) throw badRequest('INVALID_STOCK_STATE', `Unknown stock state: ${input.state}`)
   if (!input.businessDate) throw badRequest('VALIDATION_ERROR', 'Business date is required for a stock movement')
@@ -224,6 +228,13 @@ export function appendStockMovement(db: Db, input: MovementInput): { id: string;
 
 /** Move units between state buckets atomically (two ledger rows, one group). */
 export function moveStockState(
+  db: Db,
+  input: Omit<MovementInput, 'state' | 'qtyDelta'> & { qtyBase: number; from: StockState; to: StockState },
+): string {
+  return withImmediate(db, () => moveStockStateInTransaction(db, input))
+}
+
+function moveStockStateInTransaction(
   db: Db,
   input: Omit<MovementInput, 'state' | 'qtyDelta'> & { qtyBase: number; from: StockState; to: StockState },
 ): string {
