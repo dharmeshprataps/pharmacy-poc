@@ -140,6 +140,49 @@ test('AGENTS.md: links the agent operating system and role loop', () => {
   assert.ok(doc.includes('BLOCK-001'));
 });
 
+test('merge ownership docs: reviewer owns merge after acceptance; marker technical role stays conductor', () => {
+  const workflow = read('docs/agent-ops/GITHUB-WORKFLOW.md');
+  for (const needle of [
+    'Merge ownership', 'reviewer-owned', 'user-delegated merge authority', 'approve-merge',
+    'technical gate role', 'does not merge by default', 'never merge',
+  ]) {
+    assert.ok(workflow.includes(needle), `GITHUB-WORKFLOW.md missing ${needle}`);
+  }
+  assert.ok(!workflow.includes('approve-merge/approve-merge'), 'duplicated approve-merge typo');
+  assert.ok(!/Only the conductor[^\n]*(approve-merge|merge approval)/i.test(workflow));
+
+  for (const rel of [
+    'docs/agent-ops/LOOP.md', 'docs/agent-ops/ROLES.md', 'docs/agent-ops/README.md', 'AGENTS.md',
+    '.agents/reviewer.md', '.agents/conductor.md', '.agents/README.md', 'docs/agent-ops/LABELS.md',
+  ]) {
+    const doc = read(rel);
+    assert.match(doc, /reviewer/i, `${rel} should describe the reviewer's role`);
+    assert.match(doc, /merge/i, `${rel} should describe merge ownership`);
+    assert.ok(!doc.includes('approve-merge/approve-merge'), `${rel} still has the duplicated approve-merge typo`);
+  }
+
+  const reviewer = read('.agents/reviewer.md');
+  for (const needle of ['approve-merge', 'agent-gate.mjs merge', 'user-delegated', 'merge approval']) {
+    assert.ok(reviewer.includes(needle), `.agents/reviewer.md missing ${needle}`);
+  }
+  const conductor = read('.agents/conductor.md');
+  assert.ok(/do(es)? not merge by default/.test(conductor), 'conductor brief must say it does not merge by default');
+
+  const agents = read('AGENTS.md');
+  assert.ok(agents.includes('reviewer-owned merge'));
+  assert.ok(agents.includes('technical gate role `conductor`'));
+
+  const labelsDoc = read('docs/agent-ops/LABELS.md');
+  assert.ok(labelsDoc.includes('user-delegated merge authority'));
+  assert.ok(labelsDoc.includes('technical gate role `conductor`'));
+});
+
+test('gate config: required checks are pinned to their actual workflow names', () => {
+  assert.deepEqual(config.requiredCheckWorkflows, { verify: 'CI', 'pr-policy': 'PR policy' });
+  assert.match(read('.github/workflows/ci.yml'), /^name: CI$/m);
+  assert.match(read('.github/workflows/pr-policy.yml'), /^name: PR policy$/m);
+});
+
 test('role briefs: each .agents brief is spawnable, self-contained and names its model settings', () => {
   const briefs = {
     conductor: { effort: 'low', needle: 'team_task_create' },
@@ -207,14 +250,20 @@ test('workflows: auto-merge uses trusted main code, merge:approved label, exact-
   assert.ok(yml.includes('ref: main'));
   assert.ok(yml.includes('node scripts/agent-gate.mjs auto-merge'));
   assert.ok(yml.includes('GH_TOKEN: ${{ github.token }}'));
-  assert.ok(yml.includes('contents: write'));
-  assert.ok(yml.includes('pull-requests: write'));
+  // Private-repo statusCheckRollup workflow metadata needs actions: read in
+  // addition to checks: read; without it the label-triggered run fails before
+  // evaluating the gate (PR #97 review, run 51124026070).
+  for (const permission of ['contents: write', 'pull-requests: write', 'issues: write', 'actions: read', 'checks: read', 'statuses: read']) {
+    assert.ok(new RegExp(`^  ${permission}$`, 'm').test(yml), `auto-merge.yml missing permission: ${permission}`);
+  }
+  assert.ok(read('docs/agent-ops/GITHUB-WORKFLOW.md').includes('actions: read'), 'workflow docs must document actions: read');
   assert.ok(!yml.includes('secrets.'));
   assert.ok(!yml.includes('github.event.pull_request.head'), 'auto-merge must never check out PR head code');
   assert.ok(!yml.includes('pull_request_target:\n    types: [opened'), 'auto-merge must not trigger on PR opened');
   const gate = read('scripts/agent-gate.mjs');
   assert.ok(gate.includes('--match-head-commit'));
   assert.ok(gate.includes('auto-merge'));
+  assert.ok(gate.includes('revokeOnEvaluationError'), 'evaluation errors must revoke stale merge:approved');
 });
 
 test('PR template: contains every required policy section and the agent checklist', () => {

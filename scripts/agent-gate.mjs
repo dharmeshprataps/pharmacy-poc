@@ -4,12 +4,17 @@
 //   node scripts/agent-gate.mjs policy --pr 12
 //   node scripts/agent-gate.mjs evaluate --pr 12 [--pre-merge]
 //   node scripts/agent-gate.mjs approve-merge --pr 12 [--note "..."]
-//   node scripts/agent-gate.mjs merge --pr 12 [--revoke]
+//   node scripts/agent-gate.mjs merge --pr 12
 //   node scripts/agent-gate.mjs auto-merge --pr 12 --event labeled   # CI workflow entrypoint
 //
-// `approve-merge` runs every pre-merge check, records the conductor merge
-// approval marker at the exact head and adds `merge:approved`. The auto-merge
-// workflow (or `merge`) then re-evaluates ALL checks and merges with
+// `approve-merge` runs every pre-merge check and, only if all pass, records the
+// gate merge approval marker at the exact head and adds `merge:approved`.
+// Under user-delegated merge authority the reviewer runs this after review
+// approval, any requested architecture signoff, conductor screenshot approval
+// (UI PRs) and green required checks; the conductor may precheck with
+// `evaluate --pre-merge` but does not merge by default. The marker keeps the
+// technical gate role "conductor" (single-account gate semantics). The
+// auto-merge workflow (or `merge`) then re-evaluates ALL checks and merges with
 // `--match-head-commit <sha>`. Evidence is never trusted from the PR branch:
 // the auto-merge workflow checks out the trusted gate code from main.
 
@@ -32,7 +37,8 @@ const USAGE = `Usage: node scripts/agent-gate.mjs <command> --pr <number> [optio
 Commands:
   policy         Evaluate PR body/template policy (the pr-policy required check)
   evaluate       Evaluate the merge gate at the exact current PR head (--pre-merge omits merge approval)
-  approve-merge  Conductor: run pre-merge checks and, only if all pass, record merge approval + merge:approved label
+  approve-merge  Run pre-merge checks and, only if all pass, record merge approval + merge:approved label
+                 (reviewer under user-delegated merge authority; marker keeps technical gate role "conductor")
   merge          Re-evaluate the full gate and merge with --match-head-commit (manual path / workflow fallback)
   auto-merge     Workflow entrypoint: handle synchronize/reopen revocation, verify, merge, revoke stale approval on failure
 
@@ -40,8 +46,7 @@ Options:
   --pr <number>        Pull request number (required)
   --repo <owner/name>  Repository (default: docs/agent-ops/config.json)
   --note <text>        approve-merge: human note in the merge approval comment
-  --pre-merge          evaluate: evaluate everything except the conductor merge approval
-  --revoke             merge: on failure, remove merge:approved and post the blocking reasons
+  --pre-merge          evaluate: evaluate everything except the gate merge approval
   --event <action>     auto-merge: labeled | synchronize | reopened | ready_for_review | workflow_dispatch
   --json               Machine-readable output
   --help               Show this help
@@ -69,6 +74,37 @@ function gateMarkdown(result, heading) {
 
 function failuresList(result) {
   return result.failures.map((failure) => `- \`${failure.id}\`: ${failure.detail}`).join('\n');
+}
+
+// If the gate throws while evaluating (e.g. an API/token permission error),
+// revoke `merge:approved` and comment the error. Without this, an auto-merge
+// run could crash before the normal "not eligible" cleanup and leave a stale
+// approval label on the PR. Best-effort only: the caller still rethrows.
+function revokeOnEvaluationError({ repo, pr, config, auto, error }) {
+  const label = config.mergeLabel;
+  const heading = auto
+    ? 'Auto-merge could not evaluate the gate — approval revoked'
+    : 'Merge could not evaluate the gate — approval revoked';
+  try {
+    const current = getPrMeta(repo, pr);
+    if (!current || current.state !== 'OPEN' || !current.labels.includes(label)) return;
+    editPrLabels(repo, pr, { remove: [label] });
+    const message = [
+      `## ${heading}`,
+      '',
+      `The evidence gate threw an error while evaluating PR #${pr} at head \`${current.headRefOid}\`; \`${label}\` was removed and the PR was **not merged**.`,
+      '',
+      `Error: ${escapeCommentText(error.message)}`,
+      '',
+      'If this was the auto-merge workflow, confirm it has `actions: read` in addition to `checks: read` (needed to read statusCheckRollup workflow metadata on this private repo). Fix the API/CI state, then re-run `agent-gate.mjs evaluate --pr ' + pr + '` and re-approve only if the full gate passes. Do not bypass the gate.',
+      '',
+    ].join('\n');
+    postPrComment(repo, pr, message);
+    appendStepSummary(`### Gate evaluation error\n\nPR #${pr}: ${escapeCommentText(error.message)}\n\n\`${label}\` removed; PR not merged.\n`);
+    process.stderr.write(`PR #${pr}: evaluation failed; removed ${label} and posted the error.\n`);
+  } catch (cleanupError) {
+    process.stderr.write(`warning: could not revoke ${label} after evaluation error: ${cleanupError.message}\n`);
+  }
 }
 
 function loadGateContext(repo, pr) {
@@ -147,18 +183,20 @@ async function main() {
     if (note) payload.note = note;
     const passed = result.checks.filter((check) => !check.skipped).map((check) => check.id).join(', ');
     const commentLines = [
-      '## Conductor merge approval — APPROVED',
+      '## Merge approval — APPROVED',
       '',
       `PR #${pr} · head \`${head}\` · ${context.pr.url}`,
+      '',
+      'Recorded under user-delegated merge authority. The `dsh:merge-approval` marker keeps the technical gate role `conductor` (single-account gate semantics); the reviewer is authorized to run `agent-gate.mjs approve-merge` after every pre-merge condition passes.',
       '',
       'All pre-merge gate checks passed at this exact head:',
       '',
       `\`${passed}\``,
       '',
     ];
-    if (note) commentLines.push(`Conductor note: ${escapeCommentText(note)}`, '');
+    if (note) commentLines.push(`Merge note: ${escapeCommentText(note)}`, '');
     commentLines.push(
-      'This records the conductor merge approval (`dsh:merge-approval`) and adds the `merge:approved` label. The auto-merge workflow will independently re-evaluate every check against this exact head and merge with `--match-head-commit`; any new commit invalidates this approval and the workflow clears approval labels on synchronize. No human or agent may bypass the gate. See `docs/agent-ops/GITHUB-WORKFLOW.md`.',
+      'This records the gate merge approval (`dsh:merge-approval`) and adds the `merge:approved` label. Only the reviewer (under user-delegated merge authority) records it after review approval, any requested architecture signoff, conductor per-screen screenshot approval for UI PRs and green required checks. The auto-merge workflow will independently re-evaluate every check against this exact head and merge with `--match-head-commit`; any new commit invalidates this approval and the workflow clears approval labels on synchronize. No human or agent may bypass the gate. See `docs/agent-ops/GITHUB-WORKFLOW.md`.',
       '',
     );
     ensureNamedLabels(repo, taxonomy, [config.mergeLabel]);
@@ -182,7 +220,8 @@ async function main() {
       : null;
 
     // On a push/reopen the head changed: clear head-bound approval labels and
-    // never merge in the same run. Conductor/reviewer must re-approve at the new head.
+    // never merge in the same run. Reviewer must re-approve at the new head;
+    // conductor re-approves screenshots for UI PRs.
     if (auto && ['synchronize', 'reopened'].includes(event)) {
       const meta = getPrMeta(repo, pr);
       if (!meta) throw new Error(`PR #${pr} was not found`);
@@ -206,7 +245,7 @@ async function main() {
         '',
         `Removed head-bound approval labels: ${present.map((label) => `\`${label}\``).join(', ')}.`,
         '',
-        'Previous review, screenshot and merge approvals are stale and are ignored by the gate. Re-run review at the new head, re-approve screenshots if the manifest covers a UI change, then `agent-gate.mjs approve-merge --pr ' + pr + '`.',
+        'Previous review, screenshot and merge approvals are stale and are ignored by the gate. Re-run review at the new head, re-approve screenshots if the manifest covers a UI change, then the reviewer runs `agent-gate.mjs approve-merge --pr ' + pr + '`.',
         '',
       ].join('\n');
       postPrComment(repo, pr, message);
@@ -214,10 +253,18 @@ async function main() {
       return;
     }
 
-    const meta = getPrMeta(repo, pr);
-    if (!meta) throw new Error(`PR #${pr} was not found`);
-    const { context } = loadGateContext(repo, pr);
-    const result = evaluateGate(context, { stage: 'merge' });
+    let context;
+    let result;
+    try {
+      const meta = getPrMeta(repo, pr);
+      if (!meta) throw new Error(`PR #${pr} was not found`);
+      const loaded = loadGateContext(repo, pr);
+      context = loaded.context;
+      result = evaluateGate(context, { stage: 'merge' });
+    } catch (error) {
+      revokeOnEvaluationError({ repo, pr, config, auto, error });
+      throw error;
+    }
     const head = context.pr.headRefOid;
 
     if (!result.eligible) {
@@ -231,7 +278,7 @@ async function main() {
           '',
           failuresList(result),
           '',
-          'Conductor: fix the evidence at this head (or ask the coder for a fix commit, then re-approve at the new head) and run `agent-gate.mjs approve-merge --pr ' + pr + '` again. Do not bypass the gate.',
+          'Reviewer / merger: fix the evidence at this head (or ask the coder for a fix commit, then re-approve at the new head) and run `agent-gate.mjs approve-merge --pr ' + pr + '` again. Do not bypass the gate.',
           '',
         ].join('\n');
         postPrComment(repo, pr, message);
