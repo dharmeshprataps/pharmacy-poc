@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "pr": 106,
-  "head": "6592e6c58eddbccc65c4979623741eb59e17bb0f",
-  "generatedAt": "2026-12-22T18:55:02.690Z",
+  "head": "f3ddfb7adfa18df6620cc635f4528b859ff27b00",
+  "generatedAt": "2026-12-22T18:58:03.260Z",
   "generator": "scripts/agent-screens.mjs manifest",
   "screens": [
     {
@@ -11,8 +11,8 @@
       "route": "/receiving",
       "viewport": "1366x768",
       "image": "receiving-empty-1366.png",
-      "capturedAt": "2026-12-22T18:54:38.068Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:37.243Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Fresh seeded store: no purchase bills exist. The empty state offers a manual draft or the Android scanner; nothing is fabricated.",
       "sha256": "45bfffc8b00779a5ca7110d583e82b5c9ad54e1a09dc61c132dc1fbdf6ad8af5"
     },
@@ -22,8 +22,8 @@
       "route": "/receiving",
       "viewport": "1366x768",
       "image": "receiving-create-draft-1366.png",
-      "capturedAt": "2026-12-22T18:54:39.263Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:38.475Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Owner opens a manual draft: Demo Distributors, invoice MAN-CAP-001, declared bill total ₹53.76 and one catalogue line (Demo Para 500) with batch/expiry/quantity/PTR/MRP. Product pack units and GST are prefilled from the effective catalogue rule.",
       "sha256": "3316ec75b9f915cf265d45b0688529b33b5bd14072d3e4a4d47837e0d43a8e8f"
     },
@@ -33,8 +33,8 @@
       "route": "/receiving",
       "viewport": "1366x768",
       "image": "receiving-create-draft-lines-1366.png",
-      "capturedAt": "2026-12-22T18:54:39.976Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:39.172Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Same form scrolled to the line: batch CAP-B1, expiry 31 Dec 2027, 2 packs, PTR ₹24.00, MRP ₹30.00, GST 12% / HSN 30049099 derived from the catalogue rule.",
       "sha256": "2853298dd7dec1d147319eb5b41228743c531ab1670ee3e772105dc5116eba94"
     },
@@ -44,10 +44,10 @@
       "route": "/receiving",
       "viewport": "1366x768",
       "image": "receiving-draft-validation-1366.png",
-      "capturedAt": "2026-12-22T18:54:40.988Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:40.189Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Draft detail for MAN-CAP-001 after the server validation pass: header facts, validation result, and the explicit two-step Post purchase action (posting is re-validated inside the transaction).",
-      "sha256": "877ec00002ce6116182be5636a30ae9dcc4ea9a51b520b8007149db57edfaddf"
+      "sha256": "052d5c56f2034c49dec4a897e6b29a89ff8429f622ddb4a4c285c6ec8e8865f5"
     },
     {
       "id": "receiving-draft-totals-1366",
@@ -55,10 +55,10 @@
       "route": "/receiving",
       "viewport": "1366x768",
       "image": "receiving-draft-totals-1366.png",
-      "capturedAt": "2026-12-22T18:54:41.678Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:40.878Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Computed totals (subtotal ₹48.00, GST ₹5.76, total ₹53.76) reconcile exactly with the declared bill total; line table below shows pack quantities, PTR/MRP and landed cost per base unit.",
-      "sha256": "340564a4160337e8ab5f8b9304011cec3c0e0f4229717c443d828c8bc9e56884"
+      "sha256": "70031afddf113f2d38dd6cd26d952b917417bef5199e36a4583efcd3b8d0b6ee"
     },
     {
       "id": "receiving-confirm-post-1366",
@@ -66,8 +66,8 @@
       "route": "/receiving",
       "viewport": "1366x768",
       "image": "receiving-confirm-post-1366.png",
-      "capturedAt": "2026-12-22T18:54:42.393Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:41.589Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Post purchase opens an inline confirmation naming the invoice, payable mode, number of stock-creating lines and the irreversibility of posting. Nothing is posted until the second confirmation.",
       "sha256": "5346517f23be4dedb81969822ef0f50d1127cac56c46c21c3a57c9786620e698"
     },
@@ -77,10 +77,10 @@
       "route": "/receiving",
       "viewport": "1366x768",
       "image": "receiving-posted-1366.png",
-      "capturedAt": "2026-12-22T18:54:43.194Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:42.393Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. MAN-CAP-001 is now a posted, immutable snapshot (Posted pill, posted timestamp). The server atomically recorded stock lots, saleable movements, the supplier payable and an audit entry.",
-      "sha256": "aa132931475505a549551cb99f4afc050a7fd2a9bb3f1b0f64c008ce9750da2a"
+      "sha256": "be462fc8df68faa5f82f2d5e1b6a408b630a45812b37398b8aae534f6d125878"
     },
     {
       "id": "receiving-posted-stock-ledger-1366",
@@ -88,10 +88,10 @@
       "route": "/receiving",
       "viewport": "1366x768",
       "image": "receiving-posted-stock-ledger-1366.png",
-      "capturedAt": "2026-12-22T18:54:43.885Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:43.088Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Posting evidence: lot CAP-B1 for the accepted stock (20 base units) with landed cost, and the supplier ledger entry for the ₹53.76 payable. This is what the posted bill recorded, not a placeholder.",
-      "sha256": "d963b36a96a4849ebef7792de47a0b19c0ea2556018d9f63ee997d33cdac8e44"
+      "sha256": "cc402696ec16a072743492f32eb453bb68c68662ed9a95fe372912e69daf08e5"
     },
     {
       "id": "receiving-clerk-readonly-1366",
@@ -99,8 +99,8 @@
       "route": "/receiving",
       "viewport": "1366x768",
       "image": "receiving-clerk-readonly-1366.png",
-      "capturedAt": "2026-12-22T18:54:45.699Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:45.034Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Signed in as the demo stock clerk (purchase.manage, no purchase.post): the draft CLK-CAP-001 is valid and the clerk can re-validate, but the posting area is read-only and no Post purchase button is rendered. The same draft is posted by the owner in the API/E2E journey.",
       "sha256": "dd79b56f4db50882523066c5b8806e3783085625be49474081d098d72b7921c8"
     },
@@ -110,10 +110,10 @@
       "route": "/receiving",
       "viewport": "1366x768",
       "image": "receiving-list-1366.png",
-      "capturedAt": "2026-12-22T18:54:46.081Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:45.442Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Purchase list from GET /api/purchases with status pills, supplier, invoice date, line count, total and updated time; filters and search are backed by the API (not client-side fixtures).",
-      "sha256": "33fe0682ef431c92e8fb454a7a4874c57888e78991fe4e2321f443de45102932"
+      "sha256": "599ec68ed8929c0e4237a5ec6b082751d451f6e2a8c27976dd4c8bef42cf5d5a"
     },
     {
       "id": "receiving-no-shift-1366",
@@ -121,10 +121,10 @@
       "route": "/receiving",
       "viewport": "1366x768",
       "image": "receiving-no-shift-1366.png",
-      "capturedAt": "2026-12-22T18:54:46.990Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:46.392Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. The seeded shift was closed through the finance API and a cash draft CASH-CAP-001 was prepared via POST /api/purchases before attempting to post from the UI. The server returned 409 NO_OPEN_SHIFT; the UI names the cause, states that nothing was posted and links to Daily close. The shift is reopened afterwards.",
-      "sha256": "389f4571632fc5409739f980656305042b5e478139f4e0f8dc240e6120200f08"
+      "sha256": "63dee6f6a7ad4d6095f79ed61afc9a63fc86fab49aec4f85f4a48ef988b590f9"
     },
     {
       "id": "scanner-empty-1366",
@@ -132,8 +132,8 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "scanner-empty-1366.png",
-      "capturedAt": "2026-12-22T18:54:47.355Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:46.789Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. No scan packages yet. The page states that capture happens only in the separate Android app and that this PC screen does not simulate a capture; there are no fake scans or camera controls.",
       "sha256": "a8f82ea48829614834c2aafd7680ec204b2580ad6df925ab04f0b1a9d625266c"
     },
@@ -143,10 +143,10 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "scanner-pairing-code-1366.png",
-      "capturedAt": "2026-12-22T18:54:47.774Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:47.244Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Owner generated a single-use 8-character pairing code through POST /api/devices/pairing (5-minute TTL). The screen shows the code, live countdown/expiry and steps for entering it manually in the Android app. No QR image is rendered; the plaintext code is shown once.",
-      "sha256": "7d02b7ccfb1cb2b50f141457150a5da8bac1ffd64cd21f8236b0ccc0ef398c36"
+      "sha256": "2d74906151ed1cfb79f831c5705d4a51afbe2828f70da9de0e95c1feda7fe5c6"
     },
     {
       "id": "scanner-paired-device-1366",
@@ -154,10 +154,10 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "scanner-paired-device-1366.png",
-      "capturedAt": "2026-12-22T18:54:48.524Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:48.005Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. The pairing code was exchanged once through POST /api/devices/pair (the real phone-side contract); the new device appears from GET /api/devices as Active with its pairing time and “no uploads yet”. Per-device Revoke is available.",
-      "sha256": "d0fa20222c683ab0c237e247dfa3530fcfcb7a2ccf5fbefb6ce19b13827363af"
+      "sha256": "b49b8c1ce2900968d346d87565db2350ec2f0ca445a4e6185b3334b53061e4fd"
     },
     {
       "id": "scanner-revoke-confirm-1366",
@@ -165,10 +165,10 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "scanner-revoke-confirm-1366.png",
-      "capturedAt": "2026-12-22T18:54:49.268Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:48.783Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Revoking a device asks for explicit confirmation and explains that the phone must pair again; scans already on the PC are kept.",
-      "sha256": "8379d37796b4a0c76cabda8cce89370cacf8e7f1ab1a21232862c57e38f67a9d"
+      "sha256": "2e62b4131187e892db7fd583449d0f93fe35971bec50bb0e5bba0b1b1db08190"
     },
     {
       "id": "scanner-device-revoked-1366",
@@ -176,10 +176,10 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "scanner-device-revoked-1366.png",
-      "capturedAt": "2026-12-22T18:54:50.034Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:49.546Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. After POST /api/devices/:id/revoke the device row stays visible with a Revoked pill and revoked timestamp; the pairing code box is still shown until it expires and no token is exposed in the UI.",
-      "sha256": "8f24b602153e9cfbc16ded1daebfd934d38d4375a66744cb54689f998aaf22ac"
+      "sha256": "b83e21b0a1e0919bb9863966119d1955814b775d28f33249add884dc94625910"
     },
     {
       "id": "scanner-list-1366",
@@ -187,10 +187,10 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "scanner-list-1366.png",
-      "capturedAt": "2026-12-22T18:54:50.451Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:49.979Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Synthetic scan package ocr-cap-a-0001 (Demo Distributors, DD/2026/0042) was imported through the real POST /api/ocr/import endpoint. The list shows scan id, received time, channel, supplier guess, detected layout, parsed row count and status “Parsed · needs review”.",
-      "sha256": "434e21b6dc6b402a7035f575fe515e7c142112982ca6839c5216377e0811a422"
+      "sha256": "cc1659e5ec265871bc285929fd9a4bf221757780b0383b5680c53483378bb7f2"
     },
     {
       "id": "scanner-scan-review-1366",
@@ -198,10 +198,10 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "scanner-scan-review-1366.png",
-      "capturedAt": "2026-12-22T18:54:51.264Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:50.789Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Review of ocr-cap-a-0001: supplier Demo Distributors, invoice DD/2026/0042 dated 22 Dec 2026, declared total ₹868.00 matching the sum of parsed rows, 1 page / 35 positioned OCR blocks, and two parsed rows. The original image is not rendered; only metadata and OCR evidence are shown.",
-      "sha256": "1b4a99f882c763a8bdac566703506eda4f7f24293749d02baee78e5c558200ef"
+      "sha256": "89634e71b077351ca4c8d105e404e943931d122b9c37bbd338f58ceede186bb2"
     },
     {
       "id": "scanner-scan-evidence-1366",
@@ -209,8 +209,8 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "scanner-scan-evidence-1366.png",
-      "capturedAt": "2026-12-22T18:54:51.998Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:51.522Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Expanded evidence for row 1: each field (product, batch, expiry, quantities, PTR, MRP, GST, line total) shows the observed OCR text, confidence (96%) and page-pixel bbox. Row-level confidence is aggregated from the evidence only; no raw image/base64 is exposed.",
       "sha256": "e55c292850329d0674628df4777738aef1a2cf3be103dad8ebf61b29adf5ae4f"
     },
@@ -220,10 +220,10 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "scanner-create-draft-1366.png",
-      "capturedAt": "2026-12-22T18:54:52.701Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:52.222Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Draft creation form prefilled from the parsed header: supplier from the scan (Demo Distributors), invoice number DD/2026/0042, invoice date 22 Dec 2026, credit payment mode and declared total ₹868.00, with an explicit supplier override for missing/ambiguous matches.",
-      "sha256": "cdef5a701ea78b996c0d834b7cbc8063de6d6b87fb0e392379bfa50ea9b34a49"
+      "sha256": "3a86168aac2c7880639936b51e60d6016034f33815229e84044272ecc0e347b1"
     },
     {
       "id": "scanner-draft-created-1366",
@@ -231,10 +231,10 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "scanner-draft-created-1366.png",
-      "capturedAt": "2026-12-22T18:54:53.902Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:53.426Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. POST /api/ocr/scans/:id/create-draft mapped both parsed rows (2 of 2 matched a catalogue product) and created a purchase draft without posting stock. The scan is marked draft_created and the success panel links straight to the purchase detail.",
-      "sha256": "2d35fd1f1a3e91826903ec079b198174138e266aadf15eae4e78f400139c08c9"
+      "sha256": "e1b9acb0fd98feeb5ac81043c7da7547913fa81525fbe3f1b52f476c4c5776b6"
     },
     {
       "id": "scanner-draft-mapping-1366",
@@ -242,10 +242,10 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "scanner-draft-mapping-1366.png",
-      "capturedAt": "2026-12-22T18:54:54.598Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:54.138Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Mapping table for the created draft: row 1 and row 2 both “matched” with their matched catalogue product and unit; any unmatched or ambiguous rows would be listed here and would block posting on the draft.",
-      "sha256": "7b0f5cdc292bf9ed08be79502e4d4f1cd23ecb46d64fd5f910a14e47c7c90006"
+      "sha256": "95f11a4807329d518436a4bcafbfd4cf20689cf5005a09e9e57f3c0300399190"
     },
     {
       "id": "receiving-from-scan-1366",
@@ -253,10 +253,10 @@
       "route": "/receiving",
       "viewport": "1366x768",
       "image": "receiving-from-scan-1366.png",
-      "capturedAt": "2026-12-22T18:54:55.402Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:54.973Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Following “Open purchase draft” from the scanner lands on the draft detail created from ocr-cap-a-0001: source tag “Created from OCR scan”, a View source scan link, OCR row origin on each line, validation passed and the normal owner-only post action. Stock is not posted by scanning alone.",
-      "sha256": "dc15364ce1311d12afb34f5ca8b2b43322c73a049feb88aa12aa8a6880bf0e30"
+      "sha256": "420fd549955ab4116047ecd182268260b25bfbaee8aab888ffb4a6f77af014df"
     },
     {
       "id": "scanner-list-mixed-1366",
@@ -264,10 +264,10 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "scanner-list-mixed-1366.png",
-      "capturedAt": "2026-12-22T18:54:55.801Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:55.392Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. After drafting, ocr-cap-a-0001 shows “Draft created” with an Open draft shortcut; ocr-cap-b-0001 (Sample Pharma Agencies, 3 rows) remains “Parsed · needs review”. Status and channel filters are applied by the API.",
-      "sha256": "3df13c50bb4975bd6e16f002e894a9624e509a23e42a85c4315e3f467d84df5d"
+      "sha256": "642233a58f85b2785be9ad856532f2bd77e7092ea11c7d58227049796ec7b536"
     },
     {
       "id": "scanner-cashier-readonly-1366",
@@ -275,8 +275,8 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "scanner-cashier-readonly-1366.png",
-      "capturedAt": "2026-12-22T18:54:56.809Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:56.486Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Signed in as the demo cashier (ocr.review, no purchase.manage): parsed rows and evidence are readable, with an explicit note that creating a purchase draft requires purchase.manage. No create-draft form or button is rendered, and the drafted scan exposes no Open draft link.",
       "sha256": "9665ab219ccdd9ccae3b759043355def2ff41eb9e834cbea9c66be5aca9c36a1"
     },
@@ -286,8 +286,8 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "scanner-cashier-devices-1366.png",
-      "capturedAt": "2026-12-22T18:54:57.536Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:57.230Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. The cashier has no device.manage permission: the devices tab states the required permission and renders no pairing code, device list or revoke controls (the API also returns 403 for these endpoints).",
       "sha256": "0280f3f41ec61ce9c2522b675a5321b19acea8f5dd547d9e0038a3fefd8fdb9f"
     },
@@ -297,10 +297,10 @@
       "route": "/receiving",
       "viewport": "1024x768",
       "image": "receiving-list-1024.png",
-      "capturedAt": "2026-12-22T18:54:58.143Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:57.908Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Low-resolution layout check at 1024×768: purchase list with no page-level horizontal overflow (wide data tables scroll inside their own wrapper).",
-      "sha256": "a34d8f9bf6b925202bc458943fd3aeb2a01f7afa1ad11174e4937acfe0e9f884"
+      "sha256": "5e67d963ea44f41097b0c2488eaca890f69cc45641c7f115f7c91a63f6bcd139"
     },
     {
       "id": "receiving-detail-1024",
@@ -308,10 +308,10 @@
       "route": "/receiving",
       "viewport": "1024x768",
       "image": "receiving-detail-1024.png",
-      "capturedAt": "2026-12-22T18:54:58.938Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:58.765Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Low-resolution check of the posted bill detail at 1024×768; no page-level horizontal overflow.",
-      "sha256": "0c91a15ff4aaf125e5c73a2616062d638f476665c5759c6fd197c805e1c4777e"
+      "sha256": "b1485f6615912858ee48db1409aaa9c818179f21d9eb21bfbe0af1a82e2a3804"
     },
     {
       "id": "scanner-list-1024",
@@ -319,10 +319,10 @@
       "route": "/scanner",
       "viewport": "1024x768",
       "image": "scanner-list-1024.png",
-      "capturedAt": "2026-12-22T18:54:59.293Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:59.180Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Low-resolution check of the scan list at 1024×768; no page-level horizontal overflow.",
-      "sha256": "eb677c68d57a22b861a103ea02f6d0a5bff8102040facd37fc7d69b9658003aa"
+      "sha256": "42b82f15e4e7d0c8da9c77b6645fde1003893973886c700bd3a88c8de6a89f20"
     },
     {
       "id": "scanner-detail-1024",
@@ -330,10 +330,10 @@
       "route": "/scanner",
       "viewport": "1024x768",
       "image": "scanner-detail-1024.png",
-      "capturedAt": "2026-12-22T18:55:00.089Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:59.977Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Low-resolution check of the parsed scan detail (header, reconciliation and rows) at 1024×768; no page-level horizontal overflow.",
-      "sha256": "64d2a56644d0823ec9f599cde90d6412ff7726234b089c21326b0dafccf6216c"
+      "sha256": "505cbc861fc87a5bc250a11a68dce33d54b02809f533e8ad94b570f4ddb013e9"
     }
   ]
 }

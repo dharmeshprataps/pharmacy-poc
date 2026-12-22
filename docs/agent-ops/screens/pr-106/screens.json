@@ -6,8 +6,8 @@
       "route": "/receiving",
       "viewport": "1366x768",
       "image": "receiving-empty-1366.png",
-      "capturedAt": "2026-12-22T18:54:38.068Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:37.243Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Fresh seeded store: no purchase bills exist. The empty state offers a manual draft or the Android scanner; nothing is fabricated."
     },
     {
@@ -16,8 +16,8 @@
       "route": "/receiving",
       "viewport": "1366x768",
       "image": "receiving-create-draft-1366.png",
-      "capturedAt": "2026-12-22T18:54:39.263Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:38.475Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Owner opens a manual draft: Demo Distributors, invoice MAN-CAP-001, declared bill total ₹53.76 and one catalogue line (Demo Para 500) with batch/expiry/quantity/PTR/MRP. Product pack units and GST are prefilled from the effective catalogue rule."
     },
     {
@@ -26,8 +26,8 @@
       "route": "/receiving",
       "viewport": "1366x768",
       "image": "receiving-create-draft-lines-1366.png",
-      "capturedAt": "2026-12-22T18:54:39.976Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:39.172Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Same form scrolled to the line: batch CAP-B1, expiry 31 Dec 2027, 2 packs, PTR ₹24.00, MRP ₹30.00, GST 12% / HSN 30049099 derived from the catalogue rule."
     },
     {
@@ -36,8 +36,8 @@
       "route": "/receiving",
       "viewport": "1366x768",
       "image": "receiving-draft-validation-1366.png",
-      "capturedAt": "2026-12-22T18:54:40.988Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:40.189Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Draft detail for MAN-CAP-001 after the server validation pass: header facts, validation result, and the explicit two-step Post purchase action (posting is re-validated inside the transaction)."
     },
     {
@@ -46,8 +46,8 @@
       "route": "/receiving",
       "viewport": "1366x768",
       "image": "receiving-draft-totals-1366.png",
-      "capturedAt": "2026-12-22T18:54:41.678Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:40.878Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Computed totals (subtotal ₹48.00, GST ₹5.76, total ₹53.76) reconcile exactly with the declared bill total; line table below shows pack quantities, PTR/MRP and landed cost per base unit."
     },
     {
@@ -56,8 +56,8 @@
       "route": "/receiving",
       "viewport": "1366x768",
       "image": "receiving-confirm-post-1366.png",
-      "capturedAt": "2026-12-22T18:54:42.393Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:41.589Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Post purchase opens an inline confirmation naming the invoice, payable mode, number of stock-creating lines and the irreversibility of posting. Nothing is posted until the second confirmation."
     },
     {
@@ -66,8 +66,8 @@
       "route": "/receiving",
       "viewport": "1366x768",
       "image": "receiving-posted-1366.png",
-      "capturedAt": "2026-12-22T18:54:43.194Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:42.393Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. MAN-CAP-001 is now a posted, immutable snapshot (Posted pill, posted timestamp). The server atomically recorded stock lots, saleable movements, the supplier payable and an audit entry."
     },
     {
@@ -76,8 +76,8 @@
       "route": "/receiving",
       "viewport": "1366x768",
       "image": "receiving-posted-stock-ledger-1366.png",
-      "capturedAt": "2026-12-22T18:54:43.885Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:43.088Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Posting evidence: lot CAP-B1 for the accepted stock (20 base units) with landed cost, and the supplier ledger entry for the ₹53.76 payable. This is what the posted bill recorded, not a placeholder."
     },
     {
@@ -86,8 +86,8 @@
       "route": "/receiving",
       "viewport": "1366x768",
       "image": "receiving-clerk-readonly-1366.png",
-      "capturedAt": "2026-12-22T18:54:45.699Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:45.034Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Signed in as the demo stock clerk (purchase.manage, no purchase.post): the draft CLK-CAP-001 is valid and the clerk can re-validate, but the posting area is read-only and no Post purchase button is rendered. The same draft is posted by the owner in the API/E2E journey."
     },
     {
@@ -96,8 +96,8 @@
       "route": "/receiving",
       "viewport": "1366x768",
       "image": "receiving-list-1366.png",
-      "capturedAt": "2026-12-22T18:54:46.081Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:45.442Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Purchase list from GET /api/purchases with status pills, supplier, invoice date, line count, total and updated time; filters and search are backed by the API (not client-side fixtures)."
     },
     {
@@ -106,8 +106,8 @@
       "route": "/receiving",
       "viewport": "1366x768",
       "image": "receiving-no-shift-1366.png",
-      "capturedAt": "2026-12-22T18:54:46.990Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:46.392Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. The seeded shift was closed through the finance API and a cash draft CASH-CAP-001 was prepared via POST /api/purchases before attempting to post from the UI. The server returned 409 NO_OPEN_SHIFT; the UI names the cause, states that nothing was posted and links to Daily close. The shift is reopened afterwards."
     },
     {
@@ -116,8 +116,8 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "scanner-empty-1366.png",
-      "capturedAt": "2026-12-22T18:54:47.355Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:46.789Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. No scan packages yet. The page states that capture happens only in the separate Android app and that this PC screen does not simulate a capture; there are no fake scans or camera controls."
     },
     {
@@ -126,8 +126,8 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "scanner-pairing-code-1366.png",
-      "capturedAt": "2026-12-22T18:54:47.774Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:47.244Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Owner generated a single-use 8-character pairing code through POST /api/devices/pairing (5-minute TTL). The screen shows the code, live countdown/expiry and steps for entering it manually in the Android app. No QR image is rendered; the plaintext code is shown once."
     },
     {
@@ -136,8 +136,8 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "scanner-paired-device-1366.png",
-      "capturedAt": "2026-12-22T18:54:48.524Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:48.005Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. The pairing code was exchanged once through POST /api/devices/pair (the real phone-side contract); the new device appears from GET /api/devices as Active with its pairing time and “no uploads yet”. Per-device Revoke is available."
     },
     {
@@ -146,8 +146,8 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "scanner-revoke-confirm-1366.png",
-      "capturedAt": "2026-12-22T18:54:49.268Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:48.783Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Revoking a device asks for explicit confirmation and explains that the phone must pair again; scans already on the PC are kept."
     },
     {
@@ -156,8 +156,8 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "scanner-device-revoked-1366.png",
-      "capturedAt": "2026-12-22T18:54:50.034Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:49.546Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. After POST /api/devices/:id/revoke the device row stays visible with a Revoked pill and revoked timestamp; the pairing code box is still shown until it expires and no token is exposed in the UI."
     },
     {
@@ -166,8 +166,8 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "scanner-list-1366.png",
-      "capturedAt": "2026-12-22T18:54:50.451Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:49.979Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Synthetic scan package ocr-cap-a-0001 (Demo Distributors, DD/2026/0042) was imported through the real POST /api/ocr/import endpoint. The list shows scan id, received time, channel, supplier guess, detected layout, parsed row count and status “Parsed · needs review”."
     },
     {
@@ -176,8 +176,8 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "scanner-scan-review-1366.png",
-      "capturedAt": "2026-12-22T18:54:51.264Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:50.789Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Review of ocr-cap-a-0001: supplier Demo Distributors, invoice DD/2026/0042 dated 22 Dec 2026, declared total ₹868.00 matching the sum of parsed rows, 1 page / 35 positioned OCR blocks, and two parsed rows. The original image is not rendered; only metadata and OCR evidence are shown."
     },
     {
@@ -186,8 +186,8 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "scanner-scan-evidence-1366.png",
-      "capturedAt": "2026-12-22T18:54:51.998Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:51.522Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Expanded evidence for row 1: each field (product, batch, expiry, quantities, PTR, MRP, GST, line total) shows the observed OCR text, confidence (96%) and page-pixel bbox. Row-level confidence is aggregated from the evidence only; no raw image/base64 is exposed."
     },
     {
@@ -196,8 +196,8 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "scanner-create-draft-1366.png",
-      "capturedAt": "2026-12-22T18:54:52.701Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:52.222Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Draft creation form prefilled from the parsed header: supplier from the scan (Demo Distributors), invoice number DD/2026/0042, invoice date 22 Dec 2026, credit payment mode and declared total ₹868.00, with an explicit supplier override for missing/ambiguous matches."
     },
     {
@@ -206,8 +206,8 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "scanner-draft-created-1366.png",
-      "capturedAt": "2026-12-22T18:54:53.902Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:53.426Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. POST /api/ocr/scans/:id/create-draft mapped both parsed rows (2 of 2 matched a catalogue product) and created a purchase draft without posting stock. The scan is marked draft_created and the success panel links straight to the purchase detail."
     },
     {
@@ -216,8 +216,8 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "scanner-draft-mapping-1366.png",
-      "capturedAt": "2026-12-22T18:54:54.598Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:54.138Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Mapping table for the created draft: row 1 and row 2 both “matched” with their matched catalogue product and unit; any unmatched or ambiguous rows would be listed here and would block posting on the draft."
     },
     {
@@ -226,8 +226,8 @@
       "route": "/receiving",
       "viewport": "1366x768",
       "image": "receiving-from-scan-1366.png",
-      "capturedAt": "2026-12-22T18:54:55.402Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:54.973Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Following “Open purchase draft” from the scanner lands on the draft detail created from ocr-cap-a-0001: source tag “Created from OCR scan”, a View source scan link, OCR row origin on each line, validation passed and the normal owner-only post action. Stock is not posted by scanning alone."
     },
     {
@@ -236,8 +236,8 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "scanner-list-mixed-1366.png",
-      "capturedAt": "2026-12-22T18:54:55.801Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:55.392Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. After drafting, ocr-cap-a-0001 shows “Draft created” with an Open draft shortcut; ocr-cap-b-0001 (Sample Pharma Agencies, 3 rows) remains “Parsed · needs review”. Status and channel filters are applied by the API."
     },
     {
@@ -246,8 +246,8 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "scanner-cashier-readonly-1366.png",
-      "capturedAt": "2026-12-22T18:54:56.809Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:56.486Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Signed in as the demo cashier (ocr.review, no purchase.manage): parsed rows and evidence are readable, with an explicit note that creating a purchase draft requires purchase.manage. No create-draft form or button is rendered, and the drafted scan exposes no Open draft link."
     },
     {
@@ -256,8 +256,8 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "scanner-cashier-devices-1366.png",
-      "capturedAt": "2026-12-22T18:54:57.536Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:57.230Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. The cashier has no device.manage permission: the devices tab states the required permission and renders no pairing code, device list or revoke controls (the API also returns 403 for these endpoints)."
     },
     {
@@ -266,8 +266,8 @@
       "route": "/receiving",
       "viewport": "1024x768",
       "image": "receiving-list-1024.png",
-      "capturedAt": "2026-12-22T18:54:58.143Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:57.908Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Low-resolution layout check at 1024×768: purchase list with no page-level horizontal overflow (wide data tables scroll inside their own wrapper)."
     },
     {
@@ -276,8 +276,8 @@
       "route": "/receiving",
       "viewport": "1024x768",
       "image": "receiving-detail-1024.png",
-      "capturedAt": "2026-12-22T18:54:58.938Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:58.765Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Low-resolution check of the posted bill detail at 1024×768; no page-level horizontal overflow."
     },
     {
@@ -286,8 +286,8 @@
       "route": "/scanner",
       "viewport": "1024x768",
       "image": "scanner-list-1024.png",
-      "capturedAt": "2026-12-22T18:54:59.293Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:59.180Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Low-resolution check of the scan list at 1024×768; no page-level horizontal overflow."
     },
     {
@@ -296,8 +296,8 @@
       "route": "/scanner",
       "viewport": "1024x768",
       "image": "scanner-detail-1024.png",
-      "capturedAt": "2026-12-22T18:55:00.089Z",
-      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4356 --out docs/agent-ops/screens/pr-106",
+      "capturedAt": "2026-12-22T18:57:59.977Z",
+      "evidence": "node scripts/capture-ui-supply.mjs --base-url http://127.0.0.1:4357 --out docs/agent-ops/screens/pr-106",
       "notes": "Synthetic demo seed data only; local SQLite; no remote assets. Low-resolution check of the parsed scan detail (header, reconciliation and rows) at 1024×768; no page-level horizontal overflow."
     }
   ]
