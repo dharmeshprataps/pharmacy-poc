@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/dharmeshprataps/pharmacy-poc/docs/agent-ops/screens/schema/approval.schema.json",
+  "title": "pharmacy-poc screenshot approval marker payload",
+  "description": "JSON payload inside a `<!-- dsh:screens {...} -->` PR comment posted by scripts/agent-screens.mjs approve/reject. Every decision binds the exact PR head SHA plus the screen's sha256, route and viewport. The latest decision per screen id at the current head wins; a new commit invalidates all previous decisions.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["v", "pr", "head", "role", "at", "screens"],
+  "properties": {
+    "v": { "const": 1 },
+    "pr": { "type": "integer", "minimum": 1 },
+    "head": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "role": { "const": "conductor" },
+    "at": { "type": "string", "format": "date-time" },
+    "note": { "type": "string" },
+    "screens": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/decision" }
+    }
+  },
+  "$defs": {
+    "decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "sha256", "route", "viewport", "decision", "at"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Must equal the manifest entry's sha256 for the approved screen." },
+        "route": { "type": "string", "minLength": 1, "description": "Must equal the manifest entry's route." },
+        "viewport": { "type": "string", "pattern": "^[0-9]{3,4}x[0-9]{3,4}$", "description": "Must equal the manifest entry's viewport." },
+        "decision": { "enum": ["approved", "rejected"] },
+        "at": { "type": "string", "format": "date-time", "description": "Per-screen decision timestamp." },
+        "note": { "type": "string" }
+      }
+    }
+  }
+}

@@ -306,8 +306,46 @@ export function updateStore(ctx: ServiceContext, input: StoreConfigInput): { sto
     action: 'store.updated',
     entityType: 'store',
     entityId: ctx.actor.storeId,
-    before: { name: before.name, gstin: before.gstin, gst_mode: before.gst_mode, business_date: before.business_date, fiscal_year_start: before.fiscal_year_start, fiscal_year_end: before.fiscal_year_end },
-    after: { name: merged.name, gstin: merged.gstin, gst_mode: merged.gst_mode, business_date: merged.business_date, fiscal_year_start: merged.fiscal_year_start, fiscal_year_end: merged.fiscal_year_end },
+    before: {
+      name: before.name,
+      legal_name: before.legal_name,
+      address: before.address,
+      city: before.city,
+      state: before.state,
+      state_code: before.state_code,
+      pincode: before.pincode,
+      phone: before.phone,
+      email: before.email,
+      gstin: before.gstin,
+      gst_mode: before.gst_mode,
+      drug_licence_no: before.drug_licence_no,
+      drug_licence_expiry: before.drug_licence_expiry,
+      business_date: before.business_date,
+      fiscal_year_start: before.fiscal_year_start,
+      fiscal_year_end: before.fiscal_year_end,
+      receipt_printer: before.receipt_printer,
+      receipt_width: before.receipt_width,
+    },
+    after: {
+      name: merged.name,
+      legal_name: merged.legal_name ?? null,
+      address: merged.address ?? null,
+      city: merged.city ?? null,
+      state: merged.state ?? null,
+      state_code: merged.state_code,
+      pincode: merged.pincode ?? null,
+      phone: merged.phone ?? null,
+      email: merged.email ?? null,
+      gstin: merged.gstin ?? null,
+      gst_mode: merged.gst_mode,
+      drug_licence_no: merged.drug_licence_no ?? null,
+      drug_licence_expiry: merged.drug_licence_expiry ?? null,
+      business_date: merged.business_date,
+      fiscal_year_start: merged.fiscal_year_start,
+      fiscal_year_end: merged.fiscal_year_end,
+      receipt_printer: merged.receipt_printer ?? null,
+      receipt_width: merged.receipt_width,
+    },
     now: ctx.now(),
   })
   return { store: getStoreRow(ctx.db, ctx.actor.storeId), settings: getStoreSettings(ctx.db, ctx.actor.storeId) }
@@ -357,7 +395,13 @@ export function createInvoiceSeries(ctx: ServiceContext, input: InvoiceSeriesInp
 
 export function listUsers(ctx: ServiceContext): unknown[] {
   assertPermission(ctx, 'users.manage')
-  const users = ctx.db.prepare('SELECT id, username, display_name, active, must_change_password, created_at, updated_at FROM users').all() as Array<{ id: string }>
+  const users = ctx.db
+    .prepare(
+      `SELECT u.id, u.username, u.display_name, u.active, u.must_change_password, u.created_at, u.updated_at
+       FROM users u JOIN user_stores us ON us.user_id = u.id AND us.store_id = ?
+       ORDER BY u.display_name, u.username`,
+    )
+    .all(ctx.actor.storeId) as Array<{ id: string }>
   return users.map((u) => {
     const roles = ctx.db.prepare('SELECT role FROM user_roles WHERE user_id = ? AND store_id = ?').all(u.id, ctx.actor.storeId) as Array<{ role: string }>
     const stores = ctx.db.prepare('SELECT store_id FROM user_stores WHERE user_id = ?').all(u.id) as Array<{ store_id: string }>
