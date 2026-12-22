@@ -161,6 +161,13 @@ list.
    `package.json` yet the app steps are skipped — the CI skeleton activates
    automatically when the app package lands.
 
+The workflow runs **Node 24** (the app baseline requires Node ≥24 for
+`node:sqlite`) and sets `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1` for the install so
+`npm ci` does not download Playwright browsers in CI. The `build` step is kept
+even before the UI sources land: the app's build is expected to skip gracefully
+when its inputs (e.g. `src/client/index.html`) are absent, and it still runs
+when they exist.
+
 Both workflows publish checks named exactly `verify` and `pr-policy`; the gate
 requires both to be `COMPLETED`/`SUCCESS` on the PR's current head. Extra checks
 are ignored (they may still fail without blocking the agent gate — the app CI

@@ -175,6 +175,22 @@ test('workflows: CI always runs agent-ops tests and only runs app checks when pa
   assert.ok(!ci.includes('secrets.'));
 });
 
+test('workflows: CI uses Node 24 (app needs node:sqlite), skips Playwright browser download and keeps the build step', () => {
+  // App baseline (lead decision 2026-12-22): Node >=24 for node:sqlite;
+  // Playwright browsers must not be downloaded during npm ci; the build step
+  // stays even before the UI PR lands (build:web skips gracefully without sources).
+  const ci = read('.github/workflows/ci.yml');
+  assert.match(ci, /node-version: 24/);
+  assert.ok(!/node-version: 22/.test(ci));
+  assert.ok(ci.includes('PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"'));
+  assert.ok(ci.includes('npm ci'));
+  assert.ok(ci.includes('npm run build'));
+  assert.ok(ci.includes("'build'"));
+  for (const workflow of ['.github/workflows/auto-merge.yml', '.github/workflows/pr-policy.yml']) {
+    assert.match(read(workflow), /node-version: 24/, `${workflow} should use Node 24 for consistency`);
+  }
+});
+
 test('workflows: pr-policy is a read-only required check running agent-gate policy', () => {
   const yml = read('.github/workflows/pr-policy.yml');
   assert.match(yml, /^  pr-policy:$/m);

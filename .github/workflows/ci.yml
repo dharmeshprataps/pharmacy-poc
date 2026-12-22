@@ -27,6 +27,10 @@ jobs:
     name: verify
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      # The app needs Node >=24 (node:sqlite). Playwright browsers are not
+      # needed for the CI test/build baseline; skip the npm-ci download.
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -36,7 +40,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Agent-ops self-tests (always)
         run: node --test scripts/agent-*.test.mjs
