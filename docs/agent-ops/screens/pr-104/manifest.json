@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "pr": 104,
-  "head": "fb77a768bfae73a2a5ce04c485650cd241364864",
-  "generatedAt": "2026-12-22T19:01:03.943Z",
+  "head": "e730ea5f090264a4ca6f9a7ea4cff54d490682bd",
+  "generatedAt": "2026-12-22T19:21:55.095Z",
   "generator": "scripts/agent-screens.mjs manifest",
   "screens": [
     {
@@ -11,8 +11,8 @@
       "route": "/billing",
       "viewport": "1366x768",
       "image": "billing-rx-guidance-1366.png",
-      "capturedAt": "2026-12-22T19:00:43.121Z",
-      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4327 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
+      "capturedAt": "2026-12-22T19:21:33.506Z",
+      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4328 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
       "notes": "Cashier searched the live catalogue and added Demo ColdCare (Schedule H1, Rx required) with no prescription selected. The server quote returns RX_REQUIRED: the warning reads \"A verified prescription is required for prescription-only items in this sale\" with an \"Open prescription workspace\" link, and Post sale is disabled. The cart line shows \"Rx required · H1\".",
       "sha256": "3c4bb3ba78eb48a1483372e09c51c869969513804066995d3e5d60b1f026ce9e"
     },
@@ -22,8 +22,8 @@
       "route": "/billing",
       "viewport": "1366x768",
       "image": "billing-cart-1366.png",
-      "capturedAt": "2026-12-22T19:00:44.365Z",
-      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4327 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
+      "capturedAt": "2026-12-22T19:21:34.712Z",
+      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4328 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
       "notes": "Real product search (GET /api/products?q=Para 500), product detail (units, saleable lots) and an explicit 2 × Strip of 10 tablets (20 tablets) cart line for Demo Para 500. Demo Customer is selected; the live POST /api/sales/quote preview shows taxable ₹53.57, GST ₹6.43 and bill total ₹60.00. The cash tender auto-fills the bill total. This is the connected replacement for the phase-1 billing placeholder; that placeholder E2E assertion was intentionally retired by this PR.",
       "sha256": "d1c4c1399d3a85a9dbdbe2207a9e68cc58cb18174bef4cbb0930456025e7dc62"
     },
@@ -33,10 +33,10 @@
       "route": "/billing",
       "viewport": "1366x768",
       "image": "billing-sale-posted-1366.png",
-      "capturedAt": "2026-12-22T19:00:45.018Z",
-      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4327 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
+      "capturedAt": "2026-12-22T19:21:35.347Z",
+      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4328 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
       "notes": "Success panel after a real POST /api/sales (idempotent, invoice DEMO0001): line with FEFO lot DP500-A, totals, Cash tender, and actions Open invoice / Print A4 receipt / Print thermal receipt. The catalogue search was refreshed after posting and now reports 200 saleable tablets for Demo Para 500 (was 220).",
-      "sha256": "e19e55b22ab436a24e9293055223115dc9074de5e519659de83bce77c43794b1"
+      "sha256": "d042f328d744e62567b548f2933a4f82978f34f923fee12b3f76c7064edf9451"
     },
     {
       "id": "billing-receipt-1366",
@@ -44,10 +44,10 @@
       "route": "/billing",
       "viewport": "1366x768",
       "image": "billing-receipt-1366.png",
-      "capturedAt": "2026-12-22T19:00:45.666Z",
-      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4327 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
+      "capturedAt": "2026-12-22T19:21:36.009Z",
+      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4328 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
       "notes": "Receipt rendered by GET /api/sales/:id/receipt?format=thermal&width=80mm from the posted sale, shown in a same-origin iframe with Print / Save PDF (browser print). The print attempt is recorded in the invoice print log. Physical thermal printer hardware is not claimed here (SYS-12 remains pending).",
-      "sha256": "a5b4727bb9b61d2eec6534929d9d71f66f99aff352795bc2d05e4b6678626cf0"
+      "sha256": "9176627484bb94bc6dc8e70a79229b5665404176b3826e08ee7db0dac752bbee"
     },
     {
       "id": "invoice-detail-1366",
@@ -55,10 +55,10 @@
       "route": "/invoices?invoice=DEMO0001",
       "viewport": "1366x768",
       "image": "invoice-detail-1366.png",
-      "capturedAt": "2026-12-22T19:00:46.272Z",
-      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4327 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
+      "capturedAt": "2026-12-22T19:21:36.622Z",
+      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4328 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
       "notes": "Opened from the billing \"Open invoice\" link. GET /api/sales/:id detail: Demo Customer, original line and FEFO lot DP500-A, tax split, Cash tender, totals as posted. Returns, receipt/reprint, print log and audit trail follow below.",
-      "sha256": "fe022f40adf26ecedae97303bb475a0ff799ba231f1152eadc59ce8192d87423"
+      "sha256": "5f23d280020a6c7eb577c38cf08ad3f76371abcc5db93c6e695641878aa3dd23"
     },
     {
       "id": "invoice-return-pending-1366",
@@ -66,10 +66,10 @@
       "route": "/invoices?invoice=DEMO0001",
       "viewport": "1366x768",
       "image": "invoice-return-pending-1366.png",
-      "capturedAt": "2026-12-22T19:00:46.918Z",
-      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4327 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
+      "capturedAt": "2026-12-22T19:21:37.287Z",
+      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4328 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
       "notes": "Cashier created a partial return through POST /api/sales/:id/returns (10 base units of the 20 sold, cash refund ₹30.01, reason \"Synthetic demo: damaged strip returned\", idempotency key). Return RET-DEMO0001-01 shows \"Quarantined — awaiting disposition\". Cashier lacks return.disposition, so no disposition controls are rendered and the read-only note is shown.",
-      "sha256": "db4b98683eae7438399793e40afacbde5e0301d4254ffc1442cb8ab3610baa45"
+      "sha256": "d08c50eed1a3fc65e245c65ada396ceaea6e4a43293434f1d2a5be22facbee44"
     },
     {
       "id": "invoice-disposition-form-1366",
@@ -77,10 +77,10 @@
       "route": "/invoices?invoice=DEMO0001",
       "viewport": "1366x768",
       "image": "invoice-disposition-form-1366.png",
-      "capturedAt": "2026-12-22T19:00:53.432Z",
-      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4327 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
+      "capturedAt": "2026-12-22T19:21:43.839Z",
+      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4328 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
       "notes": "Signed in as pharmacist (return.disposition): the quarantined return lot DP500-A exposes the disposition select, reason field and \"Record disposition\" button. Disposition \"Dispose / destroy\" and a synthetic reason are filled in but not yet submitted in this frame.",
-      "sha256": "295853739c35508d7b36b2ac325bfc4b5de1e468565bdf22685e5e15fc7705e2"
+      "sha256": "2ac614dea3dbbfd86972cf87a5c24e2d9fa6d975e92f037357985c7a7c3e7f21"
     },
     {
       "id": "invoice-disposition-recorded-1366",
@@ -88,10 +88,10 @@
       "route": "/invoices?invoice=DEMO0001",
       "viewport": "1366x768",
       "image": "invoice-disposition-recorded-1366.png",
-      "capturedAt": "2026-12-22T19:00:54.089Z",
-      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4327 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
+      "capturedAt": "2026-12-22T19:21:44.456Z",
+      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4328 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
       "notes": "After POST /api/sales/:id/returns/:returnId/dispositions: lot DP500-A shows \"Disposed / destroyed\" with the reason, timestamp and actor, and the disposition controls are gone. The create-return form remains for the remaining 10 base units.",
-      "sha256": "7913cc583bce0b038239870965bb2eab3f7282c977b21eb6b9f2d9cf77e29f1d"
+      "sha256": "63aa4a988b9f76e2175acc0ff3fb77ea3517f9bc6ca4ad3e9e00ad111a79604c"
     },
     {
       "id": "invoice-voided-1366",
@@ -99,10 +99,10 @@
       "route": "/invoices?invoice=DEMO0002",
       "viewport": "1366x768",
       "image": "invoice-voided-1366.png",
-      "capturedAt": "2026-12-22T19:00:55.010Z",
-      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4327 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
+      "capturedAt": "2026-12-22T19:21:45.449Z",
+      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4328 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
       "notes": "Owner signed in (sale.void) and voided the UPI-only invoice DEMO0002 with reason \"Synthetic demo: duplicate billing\". Header and list row show Voided; the linked record VOID-DEMO0002 and refund ₹36.00 are visible; the void control is gone. No linked returns and no confirmed cash tender meant no open shift was required.",
-      "sha256": "e4103c6a1d32415e6bb754525bbcf498ae9a17e0c1271ce4a10526c8b98b0c6c"
+      "sha256": "74cfd4f9fe330a3ad68a14a183158c0d35344058437f2acc1ea74e1d330a25cf"
     },
     {
       "id": "invoices-list-1366",
@@ -110,10 +110,10 @@
       "route": "/invoices",
       "viewport": "1366x768",
       "image": "invoices-list-1366.png",
-      "capturedAt": "2026-12-22T19:00:55.605Z",
-      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4327 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
+      "capturedAt": "2026-12-22T19:21:46.045Z",
+      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4328 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
       "notes": "Invoice list from GET /api/sales: DEMO0003 (H1 sale, posted), DEMO0002 (voided), DEMO0001 (posted, with a linked return). Filters cover invoice number, business-date range and status.",
-      "sha256": "37dcc5135c6d3f6da87ef6ae7e496f9d27272f9c04390142ee1a1e1ee9b8ad11"
+      "sha256": "8b732f80fe1832450012c1e68f49313e436c8d3b7dc16d41aa782db96ead116b"
     },
     {
       "id": "invoices-empty-1366",
@@ -121,8 +121,8 @@
       "route": "/invoices",
       "viewport": "1366x768",
       "image": "invoices-empty-1366.png",
-      "capturedAt": "2026-12-22T19:00:56.240Z",
-      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4327 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
+      "capturedAt": "2026-12-22T19:21:46.658Z",
+      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4328 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
       "notes": "Filtering for invoice number \"NO-SUCH-INVOICE\" via GET /api/sales?invoiceNo=… returns no rows: \"No invoices match these filters. Clear the filters or complete a sale in Counter billing.\" No sample rows are fabricated.",
       "sha256": "526c6cde79c0749633641c9b7defce097362bc439ae3ad94088900fe27ecdf4c"
     },
@@ -132,8 +132,8 @@
       "route": "/billing",
       "viewport": "1024x768",
       "image": "billing-1024.png",
-      "capturedAt": "2026-12-22T19:00:57.931Z",
-      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4327 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
+      "capturedAt": "2026-12-22T19:21:48.428Z",
+      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4328 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
       "notes": "Low-resolution check with a searched product and a cart line in the new single-column layout. The capture script evaluated document.documentElement.scrollWidth <= window.innerWidth and logged true (no horizontal page overflow).",
       "sha256": "e08842a4997166b015b5c99dc3deb1a3e3cdd664510b441592f9c1821cdba344"
     },
@@ -143,10 +143,10 @@
       "route": "/invoices?invoice=DEMO0001",
       "viewport": "1024x768",
       "image": "invoice-detail-1024.png",
-      "capturedAt": "2026-12-22T19:00:58.764Z",
-      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4327 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
+      "capturedAt": "2026-12-22T19:21:49.247Z",
+      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4328 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
       "notes": "Low-resolution check of the invoice detail with its return/disposition content. The capture script logged no horizontal page overflow (wide line/H1 tables scroll inside their own table wrappers).",
-      "sha256": "3b5de172fffd4cc116afdb6dd5009a9fd83632271e6f8d22fabc44d489dff8f5"
+      "sha256": "b6fcd027c16ca850619a727640ee5db6f1accbe81ae7e7e020ee7d47721bad5c"
     },
     {
       "id": "prescriptions-list-1366",
@@ -154,10 +154,10 @@
       "route": "/prescriptions",
       "viewport": "1366x768",
       "image": "prescriptions-list-1366.png",
-      "capturedAt": "2026-12-22T19:00:52.105Z",
-      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4327 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
+      "capturedAt": "2026-12-22T19:21:41.949Z",
+      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4328 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
       "notes": "Full rx.read projection: the synthetic H1 Rx (verified, then fulfilled by billing) and the Azith Rx captured and verified through this run. Search/status/date filters are present; the H1 register panel sits below and is loaded on demand.",
-      "sha256": "130626e045b638a9445cd593f20ecbca358d1446b2cd70ecec2b5e2dc4876818"
+      "sha256": "eab2e24e42d2ddc52eb9a77671265a5e66d954c19c95ab80d676702399de9131"
     },
     {
       "id": "prescription-capture-1366",
@@ -165,10 +165,10 @@
       "route": "/prescriptions",
       "viewport": "1366x768",
       "image": "prescription-capture-1366.png",
-      "capturedAt": "2026-12-22T19:00:49.799Z",
-      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4327 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
+      "capturedAt": "2026-12-22T19:21:39.662Z",
+      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4328 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
       "notes": "Synthetic patient (Synthetic Capture Patient, 36, female), prescriber (Dr Synthetic Rao, MH-DEMO-1001), Rx date 2026-12-22 and reference filled, plus line 1: Demo Azith 250, 10 base units, 1 refill, matched. The optional encrypted attachment field is visible and accepts only JPEG/PNG/WebP/PDF (MIME is re-checked client-side, so a text/html file is rejected; the Playwright journey covers both the PNG happy path and the text/html rejection). Screenshot is taken before submitting.",
-      "sha256": "b21e3901747b0e060e1a99d5f4c7370338301cd400b7b646178390ba3b98fae3"
+      "sha256": "b1f15ecbbac558c258d7a5ff3ac6ebbed537b613e830c4c67d27b54d54318ecc"
     },
     {
       "id": "prescription-captured-1366",
@@ -176,10 +176,10 @@
       "route": "/prescriptions",
       "viewport": "1366x768",
       "image": "prescription-captured-1366.png",
-      "capturedAt": "2026-12-22T19:00:50.449Z",
-      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4327 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
+      "capturedAt": "2026-12-22T19:21:40.295Z",
+      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4328 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
       "notes": "After POST /api/prescriptions: full record shows patient/prescriber/reference, status Captured, the matched line unverified, and the pharmacist verification box with line 1 pre-selected. The owner (no rx.verify) sees this record read-only; that gate is covered by the Playwright journey.",
-      "sha256": "3172650fd365bf81f1c7ad855fe201e210dca848fac0b9ae0c04596b93cba84c"
+      "sha256": "38334bf1eea24f21ddcfcbf7fed80dd1a9920e04f780e04ac7abf739369488ee"
     },
     {
       "id": "prescription-verified-1366",
@@ -187,10 +187,10 @@
       "route": "/prescriptions",
       "viewport": "1366x768",
       "image": "prescription-verified-1366.png",
-      "capturedAt": "2026-12-22T19:00:51.099Z",
-      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4327 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
+      "capturedAt": "2026-12-22T19:21:40.913Z",
+      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4328 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
       "notes": "After POST /api/prescriptions/:id/verify with the selected line: status Verified, the line shows verified with actor/time, the \"all lines verified\" note appears and the verification box is gone. The prescription can now be selected in Counter billing.",
-      "sha256": "b6f55762a076a6e4a2ed377135e55204bfca76f4794b2b5005688d6cb5e3c88f"
+      "sha256": "193a66a6bc36f556a5962618fc0f825f0e2fc5a337dc9762b6fd72020b7689aa"
     },
     {
       "id": "prescriptions-h1-1366",
@@ -198,10 +198,10 @@
       "route": "/prescriptions",
       "viewport": "1366x768",
       "image": "prescriptions-h1-1366.png",
-      "capturedAt": "2026-12-22T19:00:52.784Z",
-      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4327 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
+      "capturedAt": "2026-12-22T19:21:42.597Z",
+      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4328 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
       "notes": "H1 register read via GET /api/h1-register?from=2026-12-22&to=2026-12-22&format=json for rx.read: synthetic H1 supply (Synthetic H1 Patient, Demo ColdCare, batch CC-H1-A, invoice DEMO0003) after the cashier dispensed it against a verified prescription. CSV export is available to rx.export. The read is audited.",
-      "sha256": "7466e822924883bc484d4cb95da59a8b46b2dfbd588edcc4377fe11d316cef89"
+      "sha256": "d6fb5b13a55e65252c9f518018eea89ab2a000b03f2d973172097d3e3591fad5"
     },
     {
       "id": "prescriptions-status-only-1366",
@@ -209,10 +209,10 @@
       "route": "/prescriptions",
       "viewport": "1366x768",
       "image": "prescriptions-status-only-1366.png",
-      "capturedAt": "2026-12-22T19:00:48.222Z",
-      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4327 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
-      "notes": "Cashier (sale.create, no rx.read) sees the API status-only projection: no patient, prescriber, reference or attachment fields/columns, no H1 panel, no verification controls; status, Rx date and remaining base quantity only. Capture is still available. Phase-1 asserted a RestrictedPage here; that expectation was intentionally updated with lead approval because the API deliberately exposes status-only capture to sale.create holders. stock_clerk remains the permission-state capture.",
-      "sha256": "bd79d6fc9e8af21f6123fa17a6cc0c5b0d613021b2f3fc5377cf7794d67cba7d"
+      "capturedAt": "2026-12-22T19:21:43.184Z",
+      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4328 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
+      "notes": "Cashier (sale.create, no rx.read) sees the API status-only projection with POPULATED rows: the H1 Rx (Fulfilled) and the Azith Rx captured and pharmacist-verified above. Rows show only the prescription id (Rx …), Rx date, status and lines/remaining — no patient, prescriber, reference or attachment columns/values, no H1 panel and no verification controls; capture is still available. The capture script asserted the table had 2 populated rows and logged 0 patient/prescriber/reference strings on the page. Phase-1 asserted a RestrictedPage here; that expectation was intentionally updated with lead approval because the API deliberately exposes status-only capture to sale.create holders. stock_clerk remains the permission-state capture.",
+      "sha256": "e98430bf9260647e9107a06c0dc8b0f2101fb6280ce0e843b1507abe75fea60e"
     },
     {
       "id": "prescriptions-1024",
@@ -220,10 +220,10 @@
       "route": "/prescriptions",
       "viewport": "1024x768",
       "image": "prescriptions-1024.png",
-      "capturedAt": "2026-12-22T19:00:59.353Z",
-      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4327 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
+      "capturedAt": "2026-12-22T19:21:49.819Z",
+      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4328 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
       "notes": "Low-resolution check of the prescription register. The capture script logged no horizontal page overflow; wide tables scroll inside their own wrappers.",
-      "sha256": "c0247f15039fdcbd5e62deb0925eed3d13831fc7b876848f446d300fe7533eef"
+      "sha256": "304f71e73730c67c96905209de6f285c23334e0850f4e7c1ef23f4760e921117"
     },
     {
       "id": "permission-prescriptions-stockclerk-1366",
@@ -231,10 +231,10 @@
       "route": "/prescriptions",
       "viewport": "1366x768",
       "image": "permission-prescriptions-stockclerk-1366.png",
-      "capturedAt": "2026-12-22T19:01:00.139Z",
-      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4327 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
+      "capturedAt": "2026-12-22T19:21:50.624Z",
+      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4328 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
       "notes": "stock_clerk (no rx.read, no sale.create) opening /prescriptions gets the route guard: \"This area is not available for your role\". This is the dedicated permission-state capture requested by the lead after the cashier was allowed status-only access.",
-      "sha256": "641ffe6a2dd76d817924cb3db9f0798f3c2c6741646934dcc2a448c47e03be93"
+      "sha256": "866d921922021f0a9da136b4e2cb57770d14dcfd87a834aeeddedc946686d041"
     },
     {
       "id": "billing-no-shift-1366",
@@ -242,8 +242,8 @@
       "route": "/billing",
       "viewport": "1366x768",
       "image": "billing-no-shift-1366.png",
-      "capturedAt": "2026-12-22T19:01:01.412Z",
-      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4327 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
+      "capturedAt": "2026-12-22T19:21:51.891Z",
+      "evidence": "node scripts/capture-ui-pos.mjs --base-url http://127.0.0.1:4328 --out docs/agent-ops/screens/pr-104 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only)",
       "notes": "The open store shift was closed through the real shift API, then the owner attempted to post a ₹36.00 cash sale. The server returned 409 NO_OPEN_SHIFT: the warning \"Cash shift required\" + \"Open a cash shift before posting a sale\" and a \"Go to Daily close\" link are shown; the cart and cash tender remain intact for retry. The shift was reopened in a finally block after this capture.",
       "sha256": "1fa950f4b4ba2e9fa34bcba160260e71cb64eef694fe6ff377f33b426bdddb77"
     }
