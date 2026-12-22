@@ -20,7 +20,7 @@ npx vitest run            # full suite
 
 | Flow | Seams exercised |
 | --- | --- |
-| FEFO cash sale → returns → pharmacist disposition → shift close → reports | Close the seeded shift, open a known float. Sell 15 packs of `DEMO-PARA-500` at ₹29.99 with round-off: FEFO splits 12 packs from `DP500-A` (120 tablets) and 3 from `DP500-B` (30 tablets), one sale movement per lot, one cash movement equal to the sale total (the ₹50,000 tendered less ₹5,000 change is not drawer cash), no customer ledger row. Return 2 packs then 3 packs (cash), both from the remaining sale-line lot; owner alone cannot approve `saleable` (403), the pharmacist dispositions 2 packs `saleable` and 3 packs `disposed`. Close with a counted shortfall and reason. |
+| FEFO cash sale → returns → pharmacist disposition → shift close → reports | Close the seeded shift, open a known float. Sell 15 packs of `DEMO-PARA-500` at ₹29.99 with round-off: FEFO splits 12 packs from `DP500-A` (120 tablets) and 3 from `DP500-B` (30 tablets), one sale movement per lot, one cash movement equal to the sale total (₹500 tendered less ₹50 change — 50,000 and 5,000 paise — is not drawer cash), no customer ledger row. Return 2 packs then 3 packs (cash), both from the remaining sale-line lot; owner alone cannot approve `saleable` (403), the pharmacist dispositions 2 packs `saleable` and 3 packs `disposed`. Close with a counted shortfall and reason. |
 | Credit purchase → receipt → supplier payment/allocation → payables | Credit purchase posts with **no open shift** (5 billed + 1 free pack; tax excluded from landed cost, spread over all 6 packs). Checks lot, `purchase_receipt` movement, supplier ledger bill, `0-30` aging bucket and dashboard dues ₹140. ₹100 bank payment allocated to the bill → ₹40 outstanding; second ₹40 payment → outstanding 0, aging empty, dues 0, both payments `confirmed` with allocations. Tax register keeps the purchase at ₹125 + ₹15 = ₹140. |
 | Cash purchase ↔ open shift | After closing the seeded shift, posting a cash purchase returns `409 NO_OPEN_SHIFT` with zero side effects (no lot, movement, ledger, payment, allocation, cash row or posted flag). After opening a shift, the same idempotency key posts; creates supplier payment, allocation, negative `supplier_payment` cash row on the new shift; bill nets to zero; expected drawer = opening − ₹67.20. Shift closes on that expected amount with zero variance. |
 | Purchase landed cost → sale COGS → profit/inventory | Sells 2 packs from the newly purchased batch explicitly (the older demo lot is untouched). Effective cost 208.333333 paise/tablet → lot COGS ₹41.67, revenue ex-tax ₹64.29, gross profit ₹22.62. Inventory value falls by exactly the COGS; tax invoice and purchase register agree. |
@@ -45,8 +45,9 @@ Amounts below are in paise unless prefixed with ₹.
 - Purchase: `taxable 12,500 + tax 1,500 = payable 14,000`; stock value rises by taxable `12,500` only;
   supplier ledger `+14,000 − 10,000 − 4,000 = 0`; aging `0-30 = 14,000 → 4,000 → 0`.
 - Cash purchase: `payable 6,720`; ledger `+6,720 − 6,720 = 0`; shift expected `100,000 − 6,720 = 93,280`.
-- Credit limit = all-time net customer ledger: `90,000 − 30,000 = 60,000` outstanding frees exactly
-  ₹30 for the next sale; final `90,000 + 30,000 − 30,000 = 90,000` outstanding.
+- Customer outstanding = all-time net customer ledger (all amounts paise): after the ₹90 credit sale
+  outstanding is `9,000`; the ₹30 receipt makes `9,000 − 3,000 = 6,000`, freeing ₹30 for the next credit
+  sale; after that ₹30 credit sale outstanding is `9,000 − 3,000 + 3,000 = 9,000` (limit ₹90).
 - Pending digital is never cash: shift expected `200,000 + 3,400 = 203,400` before and after
   confirm/fail; dashboard collections before `3,400`, after `7,600`; failed ₹50 never counted.
 - Post-close isolation: a late cash refund returns `409 NO_OPEN_SHIFT` and adds no return, return-lot,
@@ -57,7 +58,7 @@ Amounts below are in paise unless prefixed with ₹.
 - **Partial-return rounding is cumulative, not naive pro-rata.** Selling 15 packs at ₹29.99 gives
   `44,985 + 15 = 45,000`. The first 2-pack return credits ₹59.99 (₹59.97 line + ₹0.02 round-off), not
   ₹60.00; the second 3-pack return credits ₹90.00, and the full 15-pack return would reverse exactly
-  ₹45,000. The tax register derives round-off from the refund header, so it reconciles; a UI/receipt
+  ₹450 (45,000 paise). The tax register derives round-off from the refund header, so it reconciles; a UI/receipt
   that prints naive `qty × unit price` for a partial return will differ by up to a paisa.
 - **Dashboard collections are gross confirmed collections, not net drawer cash.** After the sale and
   cash refunds, dashboard `collections.totalPaise = 45,000` while the shift's net cash movements are
