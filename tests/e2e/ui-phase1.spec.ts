@@ -112,7 +112,8 @@ test.describe('UI phase 1 — local workspace shell', () => {
 
     const sidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
     await expect(sidebar.getByRole('link', { name: 'Counter billing' })).toBeVisible()
-    await expect(sidebar.getByRole('link', { name: 'Prescriptions' })).toHaveCount(0)
+    // Counter staff can open the prescription workspace in the API's status-only projection (capture allowed, patient data and verification hidden).
+    await expect(sidebar.getByRole('link', { name: 'Prescriptions' })).toBeVisible()
     await expect(sidebar.getByRole('link', { name: 'Suppliers & payables' })).toHaveCount(0)
     // Cashier has the dashboard-only report permission; the link stays visible but no financial export is granted.
     await expect(sidebar.getByRole('link', { name: 'Reports' })).toHaveCount(1)
@@ -124,7 +125,9 @@ test.describe('UI phase 1 — local workspace shell', () => {
     await expect(page.getByRole('button', { name: /Save store profile/ })).toHaveCount(0)
 
     await page.goto('/prescriptions')
-    await expect(page.getByRole('heading', { name: 'This area is not available for your role' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Prescription workspace', exact: true })).toBeVisible()
+    await expect(page.getByText('Status-only view for counter staff')).toBeVisible()
+    await expect(page.getByRole('button', { name: /Verify selected lines/ })).toHaveCount(0)
   })
 
   test('lock hides records; wrong password is rejected; correct password restores the same page', async ({ page }) => {
@@ -172,15 +175,17 @@ test.describe('UI phase 1 — local workspace shell', () => {
     await expect(page).toHaveURL(/\/login$/)
   })
 
-  test('module placeholders are honest and navigation works at 1024×768', async ({ page }) => {
+  test('navigation works at 1024×768 and the connected counter billing screen renders', async ({ page }) => {
     await page.setViewportSize({ width: 1024, height: 768 })
     await signInOwner(page, '/login')
     await expect(page.getByRole('heading', { name: 'Workspace readiness' })).toBeVisible()
     expect(await noHorizontalOverflow(page)).toBe(true)
 
+    // Billing is a connected screen from this PR on: the phase-1 placeholder assertion is intentionally retired.
     await page.getByRole('link', { name: 'Counter billing' }).click()
     await expect(page.getByRole('heading', { name: 'Counter billing', exact: true })).toBeVisible()
-    await expect(page.getByText('This screen is a deliberate placeholder.')).toBeVisible()
+    await expect(page.getByLabel('Search products')).toBeVisible()
+    await expect(page.getByText('This screen is a deliberate placeholder.')).toHaveCount(0)
     expect(await noHorizontalOverflow(page)).toBe(true)
 
     await page.goto('/settings')

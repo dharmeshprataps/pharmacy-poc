@@ -4,10 +4,13 @@ import Shell, { BrandMark } from './components/Shell'
 import { Icon } from './components/Icons'
 import { Spinner } from './components/Ui'
 import { MODULES, canAccess } from './routes'
+import BillingPage from './pages/BillingPage'
 import DashboardPage from './pages/DashboardPage'
+import InvoicesPage from './pages/InvoicesPage'
 import LockPage from './pages/LockPage'
 import LoginPage from './pages/LoginPage'
 import ModulePage from './pages/ModulePage'
+import PrescriptionsPage from './pages/PrescriptionsPage'
 import SettingsPage from './pages/SettingsPage'
 import SetupPage from './pages/SetupPage'
 
@@ -199,13 +202,21 @@ export default function App() {
   const auth = session as AuthSession
   const module = MODULES.find((item) => item.path === path)
 
+  const allowed = module ? canAccess(auth.user.permissions, module.permissions) : false
+
   let page
   if (path === '/' || path === '/login' || path === '/setup') {
     page = <DashboardPage session={{ user: auth.user, store: auth.store }} navigate={navigate} />
   } else if (path === '/settings') {
     page = <SettingsPage session={{ user: auth.user }} />
+  } else if (path === '/billing') {
+    page = allowed ? <BillingPage user={auth.user} store={auth.store} navigate={navigate} /> : <RestrictedPage onHome={() => navigate('/')} />
+  } else if (path === '/invoices') {
+    page = allowed ? <InvoicesPage user={auth.user} store={auth.store} navigate={navigate} /> : <RestrictedPage onHome={() => navigate('/')} />
+  } else if (path === '/prescriptions') {
+    page = allowed ? <PrescriptionsPage user={auth.user} /> : <RestrictedPage onHome={() => navigate('/')} />
   } else if (module) {
-    page = canAccess(auth.user.permissions, module.permissions) ? <ModulePage module={module} /> : <RestrictedPage onHome={() => navigate('/')} />
+    page = allowed ? <ModulePage module={module} /> : <RestrictedPage onHome={() => navigate('/')} />
   } else {
     page = <NotFoundPage onHome={() => navigate('/')} />
   }

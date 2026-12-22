@@ -163,7 +163,7 @@ export const MODULES: ModuleDefinition[] = [
     title: 'Prescription workspace',
     kicker: 'RX-01 – RX-04',
     icon: 'prescriptions',
-    permissions: ['rx.read'],
+    permissions: ['rx.read', 'sale.create'],
     summary: 'A pharmacist-led verification record for every restricted supply, with H1 register export and partial fulfilment control.',
     requirements: ['RX-01', 'RX-02', 'RX-03', 'RX-04'],
     capabilities: [
