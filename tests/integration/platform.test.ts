@@ -208,6 +208,27 @@ describe('Review hardening — audit input validation, store-scoped users and sy
     expect(listed.body.items.every((u: { storeIds: string[] }) => u.storeIds.includes(storeId))).toBe(true)
   })
 
+  it('requires CSRF for lock and logout mutations when a session exists', async () => {
+    const h = makeHarness()
+    cleanups.push(h.close)
+    const owner = await login(h.app, ...DEMO.owner)
+    const lockNoCsrf = await request(h.app).post('/api/auth/lock').set('Cookie', owner.cookie).send({})
+    expect(lockNoCsrf.status).toBe(403)
+    expect(lockNoCsrf.body.error.code).toBe('FORBIDDEN')
+    expect((await request(h.app).get('/api/store').set('Cookie', owner.cookie)).status).toBe(200)
+    const lockWithCsrf = await request(h.app).post('/api/auth/lock').set(authHeaders(owner)).send({})
+    expect(lockWithCsrf.status).toBe(200)
+    const logoutNoCsrf = await request(h.app).post('/api/auth/logout').set('Cookie', owner.cookie).send({})
+    expect(logoutNoCsrf.status).toBe(403)
+    // The session is still active after the rejected logout; a correctly signed logout revokes it.
+    expect((await request(h.app).get('/api/auth/session').set('Cookie', owner.cookie)).body.authenticated).toBe(false) // locked at this point
+    const unlock = await request(h.app).post('/api/auth/unlock').set('Cookie', owner.cookie).send({ password: 'Owner#2026' })
+    expect(unlock.status).toBe(200)
+    const logoutWithCsrf = await request(h.app).post('/api/auth/logout').set(authHeaders(owner)).send({})
+    expect(logoutWithCsrf.status).toBe(200)
+    expect((await request(h.app).get('/api/auth/session').set('Cookie', owner.cookie)).body.authenticated).toBe(false)
+  })
+
   it('rejects async callbacks in withImmediate so a transaction cannot commit before awaited work', async () => {
     const h = makeHarness()
     cleanups.push(h.close)

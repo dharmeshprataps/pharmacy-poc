@@ -166,6 +166,7 @@ export function authRouter(options: AuthRouteOptions): Router {
 
   router.post(
     '/auth/logout',
+    requireCsrf,
     route((req, res) => {
       if (req.sessionRow) withImmediate(db, () => logout(db, req.sessionRow!.id, options.now()))
       clearSessionCookie(res)
@@ -176,6 +177,7 @@ export function authRouter(options: AuthRouteOptions): Router {
   router.post(
     '/auth/lock',
     requireAuth,
+    requireCsrf,
     route((req) => {
       const ctx = ctxOf(req)
       withImmediate(db, () => {

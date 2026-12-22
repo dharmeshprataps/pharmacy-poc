@@ -278,7 +278,10 @@ export function requireAuth(req: Request, _res: Response, next: NextFunction): v
 
 export function requireCsrf(req: Request, _res: Response, next: NextFunction): void {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next()
-  if (!req.ctx || !req.sessionRow) return next()
+  // Any presented session — including a locked one — must carry its CSRF token
+  // for a mutation. Unlock/login/setup are pre-session routes handled before
+  // this middleware; a locked session cannot logout/lock or mutate without it.
+  if (!req.sessionRow) return next()
   const supplied = req.header('x-csrf-token')
   if (!supplied || supplied !== req.sessionRow.csrf_token) {
     next(forbidden('Invalid or missing CSRF token'))
