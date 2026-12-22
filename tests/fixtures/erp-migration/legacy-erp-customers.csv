@@ -1,2 +1,2 @@
 Party ID,Party Name,Mobile,GSTIN,Party Type,State Code,Address,Credit Limit,Consent,Remarks
-ERP-C-001,Legacy Demo Customer,9000000801,,individual,27,2 Legacy Lane,5000.00,No,Synthetic legacy customer
+ERP-C-001,Legacy ERP Customer,9000000801,,individual,27,2 Legacy Lane,5000.00,No,Synthetic legacy customer

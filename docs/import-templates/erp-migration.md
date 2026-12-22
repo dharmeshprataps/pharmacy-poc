@@ -273,7 +273,7 @@ npm run typecheck
 npm run build
 npx vitest run tests/unit/erp-migration.test.ts tests/integration/erp-migration.test.ts
 npx vitest run          # full unit/integration suite
-npx playwright test tests/e2e/ui-erp-migration.spec.ts --reporter=line
+npx playwright test tests/e2e/ui-zz-erp-migration.spec.ts --reporter=line
 npx playwright test --reporter=line   # full e2e suite on rebuilt dist
 ```
 
@@ -288,10 +288,12 @@ npx playwright test --reporter=line   # full e2e suite on rebuilt dist
   staged/post-cutover duplicate source document; interrupted cutover rollback →
   backup restore → fresh backup → retry exactly once; RBAC/cancel/tenant
   isolation.
-- `tests/e2e/ui-erp-migration.spec.ts` — real browser wizard: inspect mapping →
+- `tests/e2e/ui-zz-erp-migration.spec.ts` — real browser wizard: inspect mapping →
   dry run → expected values → map aliases → matched side-by-side totals →
   pre-migration backup → owner approval → immutable report/CSV → duplicate
-  source rejection.
+  source rejection. It runs last (after `ui-ux-chemist`) and creates dedicated
+  synthetic `E2E-ERP-*` masters, so it never mutates the seeded Demo Para
+  stock/parties that earlier journeys assert on.
 - Existing ON-02 tests (`tests/unit/imports.test.ts`,
   `tests/integration/imports.test.ts`) continue to pass unchanged.
 

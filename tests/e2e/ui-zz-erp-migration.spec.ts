@@ -66,6 +66,17 @@ test('owner runs the guided legacy ERP migration: field mapping, side-by-side re
   const settings = await apiCall(page, '/backups/settings', { method: 'PUT', body: { destinationDir: backupDir, retainCount: 10 } })
   expect(settings.status).toBe(200)
 
+  // Dedicated synthetic masters for this journey (unique names, no 'Demo' substring) so the migration never mutates seeded demo stock/parties.
+  const existingProduct = await apiCall(page, '/products', {
+    method: 'POST',
+    body: { skuCode: 'E2E-ERP-PRODUCT', name: 'E2E ERP Existing Product', packSizeBase: 10, packLabel: 'Strip of 10 tablets', baseUnitLabel: 'tablet', barcode: null, rule: { hsn: '30049099', gstRateBp: 1200, schedule: 'otc', classificationVerified: true, source: 'synthetic ON-03 e2e master' } },
+  })
+  expect(existingProduct.status, JSON.stringify(existingProduct.body)).toBe(200)
+  const existingSupplier = await apiCall(page, '/suppliers', { method: 'POST', body: { code: 'E2E-ERP-SUP', name: 'E2E ERP Existing Supplier', gstin: '27AAACX1234E1Z5', stateCode: '27', paymentTermsDays: 30 } })
+  expect(existingSupplier.status, JSON.stringify(existingSupplier.body)).toBe(200)
+  const existingCustomer = await apiCall(page, '/customers', { method: 'POST', body: { name: 'E2E ERP Existing Customer', phone: '9321099603', consent: true } })
+  expect(existingCustomer.status, JSON.stringify(existingCustomer.body)).toBe(200)
+
   const summaryBefore = (await apiCall<{ totals: { saleableQtyBase: number; saleableValuePaise: number } }>(page, '/inventory/summary')).body
   const listBefore = (await apiCall<{ items: unknown[]; total: number }>(page, '/migrations?limit=20')).body
   expect(listBefore.total).toBe(0)
@@ -133,21 +144,22 @@ test('owner runs the guided legacy ERP migration: field mapping, side-by-side re
   expect(summaryMid.totals).toEqual(summaryBefore.totals)
 
   // Map the unmatched legacy IDs/aliases to existing internal masters through the wizard selects.
-  await selectByOptionText(page, 'Map product source ERP-P-EXIST to an existing SKU', 'DEMO-PARA-500')
+  await selectByOptionText(page, 'Map product source ERP-P-EXIST to an existing SKU', 'E2E-ERP-PRODUCT')
   // Mapping the product alias reveals that LEG-LOT-5's legacy vendor alias ERP-V-EXIST is also unmatched; map the shared supplier alias.
   await expect(page.locator('.mig-unresolved-table')).toContainText('UNKNOWN_SUPPLIER')
-  await selectByOptionText(page, 'Map supplier party ERP-V-EXIST to an existing supplier', 'SUP-01')
+  await selectByOptionText(page, 'Map supplier party ERP-V-EXIST to an existing supplier', 'E2E-ERP-SUP')
   await expect(page.getByTestId('mig-recon-row-openingStockValuePaise')).toContainText('Matched')
   await expect(page.getByTestId('mig-recon-row-supplierDuesPaise')).toContainText('Matched')
-  await selectByOptionText(page, 'Map customer party ERP-C-EXIST to an existing customer', '9000000101')
+  await selectByOptionText(page, 'Map customer party ERP-C-EXIST to an existing customer', '9321099603')
   await expect(page.getByTestId('mig-recon-row-customerDuesPaise')).toContainText('Matched')
   // Side-by-side opening totals now reconcile: expected == actual for stock valuation, customer dues and supplier dues.
   await expect(page.getByTestId('mig-recon-row-openingStockValuePaise')).toContainText('₹2,415.00')
   await expect(page.getByTestId('mig-recon-row-customerDuesPaise')).toContainText('₹2,700.00')
   await expect(page.getByTestId('mig-recon-row-supplierDuesPaise')).toContainText('₹13,300.00')
   await expect(page.getByTestId('mig-bills-table')).toContainText('LEG-OPEN-SUP-002')
-  await expect(page.getByTestId('mig-bills-table')).toContainText('Demo Distributors')
+  await expect(page.getByTestId('mig-bills-table')).toContainText('E2E ERP Existing Supplier')
   await expect(page.getByTestId('mig-bills-table')).toContainText('LEG-OPEN-CUST-002')
+  await expect(page.getByTestId('mig-bills-table')).toContainText('E2E ERP Existing Customer')
   await expect(page.getByTestId('mig-bills-table')).toContainText('Customer advance')
   await expect(page.locator('.mig-blocker-list')).toContainText('PRE_MIGRATION_BACKUP_REQUIRED')
   await expect(page.locator('.mig-blocker-list')).not.toContainText('RECONCILIATION_DISCREPANCY_UNRESOLVED')
