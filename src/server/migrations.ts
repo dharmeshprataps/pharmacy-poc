@@ -1316,6 +1316,50 @@ BEGIN SELECT RAISE(ABORT, 'shift_corrections is append-only'); END;
 `
 
 
+// Branch-local placeholder: authored as v9 on top of main v1..v8 (v8 FIN-01
+// follow-up). Concurrent P1 branches also use v9 on their own branches; the
+// conductor/lead assigns the final migration version at merge time.
+const v9 = `
+-- PUR-08 desktop fallback: bounded offline PDF-text / CPU bitmap-OCR extraction
+-- jobs. The original document is stored encrypted in attachments; job rows
+-- carry only metadata, progress, diagnostics and versioned extraction evidence.
+CREATE TABLE desktop_extract_jobs (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  filename TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  source_sha256 TEXT NOT NULL,
+  source_attachment_id TEXT,
+  mode TEXT NOT NULL DEFAULT 'auto' CHECK (mode IN ('auto','text','ocr')),
+  status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','completed','failed','cancelled')),
+  stage TEXT NOT NULL DEFAULT 'queued',
+  progress_pct INTEGER NOT NULL DEFAULT 0 CHECK (progress_pct >= 0 AND progress_pct <= 100),
+  pages_total INTEGER NOT NULL DEFAULT 0,
+  pages_done INTEGER NOT NULL DEFAULT 0,
+  engine TEXT,
+  evidence_version INTEGER NOT NULL DEFAULT 1,
+  scan_id TEXT,
+  scan_record_id TEXT,
+  review_required INTEGER NOT NULL DEFAULT 0,
+  result_json TEXT,
+  error_code TEXT,
+  error_message TEXT,
+  diagnostics_json TEXT NOT NULL DEFAULT '{}',
+  retry_of TEXT,
+  cancel_requested INTEGER NOT NULL DEFAULT 0,
+  requested_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  started_at TEXT,
+  finished_at TEXT,
+  updated_at TEXT NOT NULL,
+  cancelled_by TEXT,
+  cancelled_at TEXT
+);
+CREATE INDEX idx_desktop_extract_jobs_store ON desktop_extract_jobs(store_id, created_at);
+CREATE INDEX idx_desktop_extract_jobs_status ON desktop_extract_jobs(store_id, status);
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'initial_schema', sql: v1 },
   { version: 2, name: 'ledger_non_negative_and_single_open_shift', sql: v2 },
@@ -1325,4 +1369,5 @@ export const MIGRATIONS: Migration[] = [
   { version: 6, name: 'backup_settings_and_run_diagnostics', sql: v6 },
   { version: 7, name: 'reservation_lifecycle_links', sql: v7 },
   { version: 8, name: 'shift_variance_acknowledgement_and_corrections', sql: v8 },
+  { version: 9, name: 'desktop_extraction_jobs', sql: v9 },
 ]

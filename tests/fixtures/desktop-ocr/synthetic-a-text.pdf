@@ -1,0 +1,66 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1400 900] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<<  /Length 1784 >>
+stream
+BT /F1 11 Tf 1 0 0 1 40.00 851.20 Tm (TAX INVOICE) Tj ET
+BT /F1 11 Tf 1 0 0 1 40.00 811.20 Tm (SUPPLIER: DEMO DISTRIBUTORS) Tj ET
+BT /F1 11 Tf 1 0 0 1 40.00 781.20 Tm (INVOICE NO: DSK/2026/0007) Tj ET
+BT /F1 11 Tf 1 0 0 1 40.00 751.20 Tm (INVOICE DATE: 22/12/2026) Tj ET
+BT /F1 11 Tf 1 0 0 1 108.44 661.20 Tm (PRODUCT) Tj ET
+BT /F1 11 Tf 1 0 0 1 304.60 661.20 Tm (BATCH) Tj ET
+BT /F1 11 Tf 1 0 0 1 451.52 661.20 Tm (EXPIRY) Tj ET
+BT /F1 11 Tf 1 0 0 1 570.76 661.20 Tm (QTY) Tj ET
+BT /F1 11 Tf 1 0 0 1 647.68 661.20 Tm (FREE) Tj ET
+BT /F1 11 Tf 1 0 0 1 740.76 661.20 Tm (PTR) Tj ET
+BT /F1 11 Tf 1 0 0 1 840.76 661.20 Tm (MRP) Tj ET
+BT /F1 11 Tf 1 0 0 1 937.68 661.20 Tm (TAX%) Tj ET
+BT /F1 11 Tf 1 0 0 1 1054.60 661.20 Tm (TOTAL) Tj ET
+BT /F1 11 Tf 1 0 0 1 89.96 621.20 Tm (DEMO PARA 500) Tj ET
+BT /F1 11 Tf 1 0 0 1 304.60 621.20 Tm (DSK-A) Tj ET
+BT /F1 11 Tf 1 0 0 1 448.44 621.20 Tm (02/2027) Tj ET
+BT /F1 11 Tf 1 0 0 1 573.84 621.20 Tm (10) Tj ET
+BT /F1 11 Tf 1 0 0 1 656.92 621.20 Tm (2) Tj ET
+BT /F1 11 Tf 1 0 0 1 734.60 621.20 Tm (60.00) Tj ET
+BT /F1 11 Tf 1 0 0 1 834.60 621.20 Tm (80.00) Tj ET
+BT /F1 11 Tf 1 0 0 1 943.84 621.20 Tm (12) Tj ET
+BT /F1 11 Tf 1 0 0 1 1051.52 621.20 Tm (672.00) Tj ET
+BT /F1 11 Tf 1 0 0 1 86.88 587.20 Tm (DEMO VITAMIN C) Tj ET
+BT /F1 11 Tf 1 0 0 1 304.60 587.20 Tm (DSK-B) Tj ET
+BT /F1 11 Tf 1 0 0 1 448.44 587.20 Tm (10/2027) Tj ET
+BT /F1 11 Tf 1 0 0 1 576.92 587.20 Tm (5) Tj ET
+BT /F1 11 Tf 1 0 0 1 656.92 587.20 Tm (0) Tj ET
+BT /F1 11 Tf 1 0 0 1 734.60 587.20 Tm (35.00) Tj ET
+BT /F1 11 Tf 1 0 0 1 834.60 587.20 Tm (42.00) Tj ET
+BT /F1 11 Tf 1 0 0 1 943.84 587.20 Tm (12) Tj ET
+BT /F1 11 Tf 1 0 0 1 1051.52 587.20 Tm (196.00) Tj ET
+BT /F1 11 Tf 1 0 0 1 96.12 535.20 Tm (GRAND TOTAL) Tj ET
+BT /F1 11 Tf 1 0 0 1 1051.52 535.20 Tm (868.00) Tj ET
+
+endstream
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000121 00000 n 
+0000000248 00000 n 
+0000000345 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+2182
+%%EOF

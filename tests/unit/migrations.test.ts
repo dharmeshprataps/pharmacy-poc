@@ -100,7 +100,7 @@ describe('database migration list', () => {
     ])
   })
 
-  it('upgrades an existing v5 database to the latest schema in place (v6 backup + v7 reservation + v8 FIN-01 follow-up), preserving v1–v5 rows', () => {
+  it('upgrades an existing v5 database to the latest schema in place (v6 backup + v7 reservation + v8 FIN-01 follow-up + v9 desktop extraction jobs), preserving v1–v5 rows', () => {
     const { db } = freshDb()
     // Simulate a database created by the v5 app (main 2683edb): apply only v1–v5.
     db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)`)
@@ -125,12 +125,14 @@ describe('database migration list', () => {
       [6, 'backup_settings_and_run_diagnostics'],
       [7, 'reservation_lifecycle_links'],
       [8, 'shift_variance_acknowledgement_and_corrections'],
+      [9, 'desktop_extraction_jobs'],
     ])
-    // Existing migration rows are untouched; only v6, v7 and v8 are new.
+    // Existing migration rows are untouched; only v6, v7, v8 and v9 are new.
     for (const row of rows.slice(0, 5)) expect(row.applied_at).toBe(originalAppliedAt)
     expect(Number.isNaN(Date.parse(rows[5].applied_at))).toBe(false)
     expect(Number.isNaN(Date.parse(rows[6].applied_at))).toBe(false)
     expect(Number.isNaN(Date.parse(rows[7].applied_at))).toBe(false)
+    expect(Number.isNaN(Date.parse(rows[8].applied_at))).toBe(false)
 
     // v6 added the extended backups columns and the per-store backup_settings table.
     expect(db.prepare('SELECT archive_path, error_code, error_message, manifest_json, trigger_source, started_at, finished_at FROM backups LIMIT 1').all()).toEqual([])
@@ -138,6 +140,12 @@ describe('database migration list', () => {
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_backups_kind_started'").get()).toBeTruthy()
     // v8 added the FIN-01 follow-up tables + their append-only/flow triggers on the upgraded database.
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'shift_variance_acknowledgements'").get()).toBeTruthy()
+    // v9 (PUR-08 branch-local placeholder) adds the desktop extraction job table + indexes.
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'desktop_extract_jobs'").get()).toBeTruthy()
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_desktop_extract_jobs_store'").get()).toBeTruthy()
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_desktop_extract_jobs_status'").get()).toBeTruthy()
+    const desktopColumns = (db.prepare('PRAGMA table_info(desktop_extract_jobs)').all() as Array<{ name: string }>).map((c) => c.name)
+    expect(desktopColumns).toEqual(expect.arrayContaining(['id', 'store_id', 'filename', 'mime', 'source_sha256', 'source_attachment_id', 'mode', 'status', 'progress_pct', 'engine', 'evidence_version', 'scan_id', 'scan_record_id', 'review_required', 'result_json', 'error_code', 'diagnostics_json', 'retry_of', 'cancel_requested', 'requested_by']))
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'shift_corrections'").get()).toBeTruthy()
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'shift_corrections_no_update'").get()).toBeTruthy()
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'shift_variance_ack_no_delete'").get()).toBeTruthy()

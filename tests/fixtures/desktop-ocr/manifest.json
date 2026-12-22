@@ -1,0 +1,81 @@
+{
+  "generatedBy": "tests/fixtures/desktop-ocr/generate-fixtures.ts",
+  "synthetic": true,
+  "note": "Fictional supplier/products; rendered with the bundled 5×7 bitmap glyph set. Not real scanner output.",
+  "page": {
+    "width": 1400,
+    "height": 900
+  },
+  "invoice": {
+    "supplier": "DEMO DISTRIBUTORS",
+    "invoiceNo": "DSK/2026/0007",
+    "invoiceDate": "22/12/2026",
+    "rows": [
+      {
+        "product": "DEMO PARA 500",
+        "batch": "DSK-A",
+        "expiry": "02/2027",
+        "qty": "10",
+        "free": "2",
+        "ptr": "60.00",
+        "mrp": "80.00",
+        "tax": "12",
+        "total": "672.00"
+      },
+      {
+        "product": "DEMO VITAMIN C",
+        "batch": "DSK-B",
+        "expiry": "10/2027",
+        "qty": "5",
+        "free": "0",
+        "ptr": "35.00",
+        "mrp": "42.00",
+        "tax": "12",
+        "total": "196.00"
+      }
+    ],
+    "grandTotal": "868.00"
+  },
+  "files": [
+    {
+      "file": "synthetic-a-text.pdf",
+      "bytes": 2366,
+      "sha256": "276e99d578de8c6717a16d24d31bd1cbe292ab438bf4508582d320854baebfc8"
+    },
+    {
+      "file": "synthetic-a-scanned.pdf",
+      "bytes": 4690,
+      "sha256": "cc441427fcdbc944549dd972c8a6d57e253d75024eb7e4bbad71af513a623480"
+    },
+    {
+      "file": "synthetic-a.png",
+      "bytes": 13473,
+      "sha256": "b4ecf6fe431ea008663c844b701ff3dc1e4b678512ee79d2a18c9393c4cf573e"
+    },
+    {
+      "file": "synthetic-a.jpg",
+      "bytes": 116344,
+      "sha256": "9b2fb9d8159237cdc886224d651355ae2bebb5a7ea2542c9f18e4086736788e9"
+    },
+    {
+      "file": "synthetic-a-low-ink.png",
+      "bytes": 13500,
+      "sha256": "dd002393692e13b99e1dfd750bef7524e4969bc20a663cbf25e57779d39b5d3f"
+    },
+    {
+      "file": "synthetic-a-faded.png",
+      "bytes": 13777,
+      "sha256": "1b264c12359534ed31961a7be005de65eaacfbd7bd6f11f1cfd48837060c4d03"
+    },
+    {
+      "file": "unrecognized.png",
+      "bytes": 7789,
+      "sha256": "49b297696f2a71404b883b3232bbd996cd6f9327a97d8746a7a461d4e7962266"
+    },
+    {
+      "file": "blank.png",
+      "bytes": 6509,
+      "sha256": "9a69305dbe9682f2ac7f5d72bcfb11739cbcde3ed4d92f10082decf1c614112a"
+    }
+  ]
+}

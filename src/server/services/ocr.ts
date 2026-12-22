@@ -112,6 +112,8 @@ export interface OcrScanPayloadInput {
   lines?: OcrLineInput[]
   imageWidth?: number
   imageHeight?: number
+  /** PUR-08 desktop fallback provenance (engine + job). Additive; ignored by device uploads. */
+  desktopExtraction?: { engine: string; jobId: string; evidenceVersion?: number; textLayer?: boolean } | null
 }
 
 export interface NormalizedScanPayload {
@@ -126,6 +128,7 @@ export interface NormalizedScanPayload {
   imageSha256: string
   imageSizeBytes: number
   pages: Array<{ pageNumber: number; width: number; height: number; blocks: OcrBlock[] }>
+  desktopExtraction?: { engine: string; jobId: string; evidenceVersion: number; textLayer: boolean }
 }
 
 export interface ParsedOcrRow {
@@ -197,6 +200,10 @@ const PAIRING_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const MAX_SCAN_IMAGE_BYTES = 8 * 1024 * 1024
 const MAX_SCAN_BLOCKS = 5000
 const ALLOWED_SCAN_MIME = new Set(['image/jpeg', 'image/png', 'image/webp'])
+/** PDF source documents are accepted only from the trusted local desktop
+ * extractor (PUR-08), via an explicit internal option — never from a
+ * device/LAN scan package. */
+const DESKTOP_SOURCE_MIME = 'application/pdf'
 
 export const OCR_LAYOUTS = [
   {
@@ -301,7 +308,7 @@ function cleanBbox(bbox: unknown, fallback: OcrBbox): OcrBbox {
  * Validate and canonicalize a scan package. Shared by the device/LAN path and
  * the USB import path. Throws 400/413 for schema/size/mime/hash problems.
  */
-export function normalizeScanPayload(input: OcrScanPayloadInput, forcedChannel?: 'lan' | 'usb'): {
+export function normalizeScanPayload(input: OcrScanPayloadInput, forcedChannel?: 'lan' | 'usb', options: { allowPdfSource?: boolean } = {}): {
   normalized: NormalizedScanPayload
   bytes: Buffer
   scanId: string
@@ -313,7 +320,8 @@ export function normalizeScanPayload(input: OcrScanPayloadInput, forcedChannel?:
     throw badRequest('INVALID_SCAN_ID', 'scanId must be 6-100 characters of letters, digits, dot, underscore, colon or hyphen')
   }
   const mime = String(input.mime ?? '').trim().toLowerCase()
-  if (!ALLOWED_SCAN_MIME.has(mime)) throw badRequest('UNSUPPORTED_SCAN_MIME', 'Scan image mime must be image/jpeg, image/png or image/webp')
+  const allowPdf = options.allowPdfSource === true && mime === DESKTOP_SOURCE_MIME
+  if (!ALLOWED_SCAN_MIME.has(mime) && !allowPdf) throw badRequest('UNSUPPORTED_SCAN_MIME', 'Scan image mime must be image/jpeg, image/png or image/webp')
   const bytes = decodeImageBase64(input.imageBase64)
   const imageSha256 = sha256Hex(bytes)
   const claimedHash = (input.imageSha256 ?? input.imageHash ?? '').trim().toLowerCase()
@@ -365,6 +373,16 @@ export function normalizeScanPayload(input: OcrScanPayloadInput, forcedChannel?:
   if (totalBlocks > MAX_SCAN_BLOCKS) throw badRequest('SCAN_TOO_MANY_BLOCKS', `A scan may contain at most ${MAX_SCAN_BLOCKS} OCR text blocks`, { blocks: totalBlocks })
 
   const sourceChannel: 'lan' | 'usb' = forcedChannel ?? (input.sourceChannel === 'usb' ? 'usb' : 'lan')
+  const dx = input.desktopExtraction
+  const desktopExtraction =
+    dx && typeof dx === 'object' && typeof dx.engine === 'string' && dx.engine.trim() !== '' && typeof dx.jobId === 'string' && dx.jobId.trim() !== ''
+      ? {
+          engine: dx.engine.trim().slice(0, 60),
+          jobId: dx.jobId.trim().slice(0, 80),
+          evidenceVersion: typeof dx.evidenceVersion === 'number' && Number.isInteger(dx.evidenceVersion) ? dx.evidenceVersion : 1,
+          textLayer: dx.textLayer === true,
+        }
+      : undefined
   const normalized: NormalizedScanPayload = {
     schemaVersion: typeof input.schemaVersion === 'number' ? input.schemaVersion : 1,
     scanId,
@@ -377,6 +395,7 @@ export function normalizeScanPayload(input: OcrScanPayloadInput, forcedChannel?:
     imageSha256,
     imageSizeBytes: bytes.length,
     pages,
+    ...(desktopExtraction ? { desktopExtraction } : {}),
   }
   return { normalized, bytes, scanId, imageSha256 }
 }
@@ -943,6 +962,7 @@ function publicScanSummary(row: OcrScanRow, parsed: ParsedOcrScan | null, issues
             pageCount: meta.pages.length,
             blockCount: meta.pages.reduce((s, p) => s + p.blocks.length, 0),
             capturedAt: meta.capturedAt,
+            desktopExtraction: meta.desktopExtraction ?? null,
           },
           ...(review ? { review } : {}),
         }
@@ -979,6 +999,12 @@ export interface IntakeScanOptions {
   forcedChannel?: 'lan' | 'usb'
   /** When a session is used, require one of these permissions. */
   sessionPermissions?: Permission[]
+  /** Additional review issues from a local extractor (e.g. desktop low-confidence flags). */
+  extraIssues?: ValidationIssue[]
+  /** Original filename for the encrypted source attachment (desktop fallback). */
+  originalName?: string | null
+  /** Trusted local desktop extractor: allow a PDF source document (never for device/LAN payloads). */
+  allowPdfSource?: boolean
 }
 
 /**
@@ -993,9 +1019,10 @@ export function intakeScan(ctx: ServiceContext, input: OcrScanPayloadInput, opti
   if (!deviceId) {
     assertAnyPermission(ctx, options.sessionPermissions ?? ['ocr.review', 'purchase.import'])
   }
-  const { normalized, bytes, scanId } = normalizeScanPayload(input, options.forcedChannel)
+  const { normalized, bytes, scanId } = normalizeScanPayload(input, options.forcedChannel, { allowPdfSource: options.allowPdfSource === true })
   const contentHash = scanContentHash(normalized)
   const parsedResult = parseOcrScan(normalized)
+  const reviewIssues: ValidationIssue[] = [...parsedResult.issues, ...(options.extraIssues ?? [])]
   const now = ctx.now()
   const nowIso = now.toISOString()
 
@@ -1025,7 +1052,9 @@ export function intakeScan(ctx: ServiceContext, input: OcrScanPayloadInput, opti
       kind: 'invoice_scan',
       refType: 'ocr_scan',
       refId: scanId,
-      originalName: `scan-${scanId}.${normalized.mime === 'image/png' ? 'png' : normalized.mime === 'image/webp' ? 'webp' : 'jpg'}`,
+      originalName:
+        options.originalName?.trim() ||
+        `scan-${scanId}.${normalized.mime === 'image/png' ? 'png' : normalized.mime === 'image/webp' ? 'webp' : normalized.mime === 'application/pdf' ? 'pdf' : 'jpg'}`,
       mime: normalized.mime,
       bytes,
       uploadedBy: ctx.actor.userId,
@@ -1045,7 +1074,7 @@ export function intakeScan(ctx: ServiceContext, input: OcrScanPayloadInput, opti
       // and scanId dedupe, but do NOT keep the plaintext base64 image in the DB.
       // The original image bytes live only in the AES-256-GCM encrypted attachment.
       toJson({ ...normalized, imageBase64: '' }),
-      toJson(parsedResult.parsed), toJson(parsedResult.issues), deviceId, nowIso, nowIso,
+      toJson(parsedResult.parsed), toJson(reviewIssues), deviceId, nowIso, nowIso,
     )
     writeAudit(db, {
       storeId,
@@ -1058,11 +1087,12 @@ export function intakeScan(ctx: ServiceContext, input: OcrScanPayloadInput, opti
         sourceChannel: normalized.sourceChannel,
         layoutId: parsedResult.layoutId,
         rowCount: parsedResult.parsed.rows.length,
-        issueCount: parsedResult.issues.length,
+        issueCount: reviewIssues.length,
         imageSha256: normalized.imageSha256,
         imageSizeBytes: normalized.imageSizeBytes,
         attachmentId: attachment.id,
         deviceId,
+        desktopExtraction: normalized.desktopExtraction ?? null,
       },
       now,
     })
