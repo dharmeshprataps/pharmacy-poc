@@ -20,10 +20,20 @@
  *    tax = Σ line tax, total = taxable + tax + shipping + roundoff.
  *  - declaredTotalPaise (the supplier bill total) must reconcile with the
  *    computed total within 1 paise, else validation error `TOTAL_MISMATCH`.
+ *  - acceptedUnits counts accepted *paid* units. Free scheme units are received
+ *    in full: posted stock = acceptedBase + freeBase, even when some paid units
+ *    are rejected/short, and accepted=0 with freeUnits>0 still receives the free
+ *    stock while recording the payable for the bill. The bill's payable is for
+ *    the full billed quantity/discount/tax; rejected/short units are documented
+ *    (rejectedBase/shortBase) but are not received into stock. Any later
+ *    supplier credit/return for rejected goods is a separate supplier-return
+ *    flow, not a purchase-posting adjustment.
  *  - effectiveUnitCostMicros = round((lineTaxable + allocatedShipping) * 1e6 /
  *    (acceptedBase + freeBase)) for accepted stock; 0 when nothing is accepted.
  *    Example: 10 paid + 2 free strips of 10 @ 6000 paise, tax 0 => 120 base
- *    units, taxable 60000 paise, 500000000 micros (₹5/base).
+ *    units, taxable 60000 paise, 500000000 micros (₹5/base). Input GST stays
+ *    excluded from effective/landed cost; shipping is allocated proportionally
+ *    across line taxable amounts.
  *
  * Duplicate prevention: `invoice_no_normalized` strips non-alphanumerics and
  * uppercases, so "DD/2026/0042" and "dd 2026 0042" collide for the same
@@ -1241,6 +1251,27 @@ export function postPurchase(ctx: ServiceContext, id: string, idempotencyKey: st
         })
       }
 
+      // 2b. A cash purchase settles from the drawer, so it must belong to the
+      //     store's open shift. Finance computes a shift's expected cash strictly
+      //     from `cash_movements.shift_id`; allowing a cash purchase without an
+      //     open shift would write an orphan outflow (shift_id NULL) that no
+      //     shift reconciles, producing a false variance at close. Use the same
+      //     NO_OPEN_SHIFT contract as sales/finance and attach both the payment
+      //     and the cash movement to this exact shift for the whole transaction.
+      let cashShiftId = ''
+      if (purchase.payment_mode === 'cash' && ev.header.totalPaise > 0) {
+        const openShift = db
+          .prepare("SELECT id FROM shifts WHERE store_id = ? AND status = 'open' ORDER BY opened_at DESC, opened_at LIMIT 1")
+          .get(storeId) as { id: string } | undefined
+        if (!openShift) {
+          throw conflict('NO_OPEN_SHIFT', 'Open a cash shift before posting a cash purchase', {
+            paymentMode: 'cash',
+            totalPaise: ev.header.totalPaise,
+          })
+        }
+        cashShiftId = openShift.id
+      }
+
       // 3. Persist recalculated lines/totals (inside this transaction).
       persistEvaluation(ctx, purchase, ev)
 
@@ -1308,11 +1339,11 @@ export function postPurchase(ctx: ServiceContext, id: string, idempotencyKey: st
       )
       let paymentId: string | null = null
       if (purchase.payment_mode === 'cash' && total > 0) {
+        // cashShiftId was required above; every cash artefact (payment + cash
+        // movement) is bound to that open shift so shift expected-cash includes it.
+        if (!cashShiftId) throw conflict('NO_OPEN_SHIFT', 'Open a cash shift before posting a cash purchase')
         paymentId = newId()
         const paymentEntryId = newId()
-        const openShift = db.prepare("SELECT id FROM shifts WHERE store_id = ? AND status = 'open' ORDER BY opened_at DESC, opened_at LIMIT 1").get(storeId) as
-          | { id: string }
-          | undefined
         db.prepare(
           `INSERT INTO ledger_entries(id, store_id, party_type, party_id, entry_type, doc_type, doc_id, doc_no, doc_date, amount_paise, description, created_by, created_at)
            VALUES (?, ?, 'supplier', ?, 'payment', 'payment', ?, ?, ?, ?, ?, ?, ?)`,
@@ -1323,14 +1354,14 @@ export function postPurchase(ctx: ServiceContext, id: string, idempotencyKey: st
         db.prepare(
           `INSERT INTO payments(id, store_id, party_type, party_id, entry_id, amount_paise, mode, reference, status, business_date, shift_id, created_by, created_at)
            VALUES (?, ?, 'supplier', ?, ?, ?, 'cash', ?, 'confirmed', ?, ?, ?, ?)`,
-        ).run(paymentId, storeId, purchase.supplier_id, paymentEntryId, total, `purchase:${purchase.id}`, businessDateIso, openShift?.id ?? null, ctx.actor.userId, nowIso)
+        ).run(paymentId, storeId, purchase.supplier_id, paymentEntryId, total, `purchase:${purchase.id}`, businessDateIso, cashShiftId, ctx.actor.userId, nowIso)
         db.prepare('INSERT INTO allocations(id, payment_id, entry_id, amount_paise, created_at) VALUES (?, ?, ?, ?, ?)').run(
           newId(), paymentId, purchaseEntryId, total, nowIso,
         )
         db.prepare(
           `INSERT INTO cash_movements(id, store_id, shift_id, type, amount_paise, reference_type, reference_id, note, created_by, created_at)
            VALUES (?, ?, ?, 'supplier_payment', ?, 'purchase', ?, ?, ?, ?)`,
-        ).run(newId(), storeId, openShift?.id ?? null, -total, purchase.id, `Cash purchase ${purchase.invoice_no}`, ctx.actor.userId, nowIso)
+        ).run(newId(), storeId, cashShiftId, -total, purchase.id, `Cash purchase ${purchase.invoice_no}`, ctx.actor.userId, nowIso)
       }
 
       // 6. Update linked purchase-order lines/status (optional).

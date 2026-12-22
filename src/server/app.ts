@@ -56,8 +56,8 @@ export function createApp(options: AppOptions): express.Express {
     requireCsrf(req, res, next)
   })
   app.use('/api', platformRouter())
-app.use('/api', ocrRouter({ db, now, dataDir }))
-app.use('/api', purchasingRouter())
+  app.use('/api', purchasingRouter())
+  app.use('/api', ocrRouter({ db, now, dataDir }))
   app.use('/api', (req: Request, res: Response) => {
     res.status(404).json({ error: { code: 'NOT_FOUND', message: `No API route for ${req.method} ${req.originalUrl}` }, requestId: req.requestId })
   })

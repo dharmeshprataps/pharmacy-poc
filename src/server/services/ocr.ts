@@ -31,7 +31,10 @@
  * sourceChannel=usb, CSRF protected). Both dedupe by `scanId`: the same
  * content returns the same scan; different content under the same scanId is
  * 409 SCAN_ID_CONFLICT. The original image is stored encrypted as an
- * `invoice_scan` attachment.
+ * `invoice_scan` attachment. The plaintext base64 image is NOT persisted in
+ * `ocr_scans.payload_json`: only the OCR blocks/positions + image size/hash are
+ * kept there (the image itself is only in the encrypted attachment), so a DB
+ * copy or backup does not leak scan images.
  */
 import { randomBytes } from 'node:crypto'
 import type { Db } from '../db'
@@ -1035,7 +1038,11 @@ export function intakeScan(ctx: ServiceContext, input: OcrScanPayloadInput, opti
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id, storeId, scanId, status, normalized.sourceChannel, supplierGuess, parsedResult.layoutId, attachment.id,
-      toJson(normalized), toJson(parsedResult.parsed), toJson(parsedResult.issues), deviceId, nowIso, nowIso,
+      // Privacy: keep the raw OCR text/positions + image metadata/hash for audit
+      // and scanId dedupe, but do NOT keep the plaintext base64 image in the DB.
+      // The original image bytes live only in the AES-256-GCM encrypted attachment.
+      toJson({ ...normalized, imageBase64: '' }),
+      toJson(parsedResult.parsed), toJson(parsedResult.issues), deviceId, nowIso, nowIso,
     )
     writeAudit(db, {
       storeId,

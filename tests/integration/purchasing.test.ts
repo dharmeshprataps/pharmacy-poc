@@ -260,6 +260,7 @@ describe('PUR-02/PUR-07 manual draft validation and atomic credit posting', () =
     const h = setup()
     const owner = await login(h.app, ...DEMO.owner)
     const supplierId = supplierIdOf(h, 'SUP-01')
+    const seedOpenShift = (h.db.prepare("SELECT id FROM shifts WHERE store_id = ? AND status = 'open' LIMIT 1").get(storeIdOf(h)) as { id: string }).id
     // 2 packs * 3000 = 6000 + 12% tax 720 = 6720.
     const created = await createDraft(h, owner, {
       invoiceNo: 'CASH-001',
@@ -284,7 +285,7 @@ describe('PUR-02/PUR-07 manual draft validation and atomic credit posting', () =
 
     const payments = h.db.prepare('SELECT * FROM payments WHERE store_id = ? AND reference = ?').all(storeIdOf(h), `purchase:${purchaseId}`) as Array<Record<string, unknown>>
     expect(payments).toHaveLength(1)
-    expect(payments[0]).toMatchObject({ party_type: 'supplier', party_id: supplierId, amount_paise: 6720, mode: 'cash', status: 'confirmed', entry_id: paymentEntry!.id })
+    expect(payments[0]).toMatchObject({ party_type: 'supplier', party_id: supplierId, amount_paise: 6720, mode: 'cash', status: 'confirmed', entry_id: paymentEntry!.id, shift_id: seedOpenShift })
     const allocations = h.db.prepare('SELECT * FROM allocations WHERE payment_id = ?').all(String(payments[0].id)) as Array<Record<string, unknown>>
     expect(allocations).toHaveLength(1)
     expect(allocations[0]).toMatchObject({ entry_id: purchaseEntry!.id, amount_paise: 6720 })
@@ -293,7 +294,7 @@ describe('PUR-02/PUR-07 manual draft validation and atomic credit posting', () =
     expect(outstanding).toBe(0)
     const cash = h.db.prepare("SELECT * FROM cash_movements WHERE reference_type = 'purchase' AND reference_id = ?").all(purchaseId) as Array<Record<string, unknown>>
     expect(cash).toHaveLength(1)
-    expect(cash[0]).toMatchObject({ type: 'supplier_payment', amount_paise: -6720, shift_id: expect.any(String) })
+    expect(cash[0]).toMatchObject({ type: 'supplier_payment', amount_paise: -6720, shift_id: seedOpenShift })
 
     // Retry does not duplicate payment/ledger rows.
     const retry = await postPurchase(h, owner, purchaseId, 'cash-post-1')
@@ -302,6 +303,70 @@ describe('PUR-02/PUR-07 manual draft validation and atomic credit posting', () =
     expect(count(h, 'SELECT COUNT(*) AS c FROM ledger_entries WHERE doc_id = ?', purchaseId)).toBe(1)
     expect(count(h, "SELECT COUNT(*) AS c FROM cash_movements WHERE reference_type = 'purchase' AND reference_id = ?", purchaseId)).toBe(1)
   })
+
+  it('B1 regression: a cash purchase cannot post with no open shift (409, zero side effects); once a shift is open it posts bound to that shift', async () => {
+    const h = setup()
+    const owner = await login(h.app, ...DEMO.owner)
+    const storeId = storeIdOf(h)
+    const ownerId = (h.db.prepare("SELECT id FROM users WHERE username = 'owner'").get() as { id: string }).id
+    // Close every open shift (the seed opens one for the cashier).
+    h.db.prepare("UPDATE shifts SET status = 'closed' WHERE store_id = ? AND status = 'open'").run(storeId)
+    expect(count(h, "SELECT COUNT(*) AS c FROM shifts WHERE store_id = ? AND status = 'open'", storeId)).toBe(0)
+
+    // 10 packs × 6000 paise, tax 0 = 60000 paise cash purchase.
+    const created = await createDraft(h, owner, { invoiceNo: 'CASH-NOSHIFT-001', paymentMode: 'cash', declaredTotalPaise: 60000 })
+    expect(created.status).toBe(200)
+    expect(created.body.validation.valid).toBe(true)
+    const purchaseId = created.body.purchase.id as string
+    const before = {
+      lots: count(h, 'SELECT COUNT(*) AS c FROM lots'),
+      movements: count(h, 'SELECT COUNT(*) AS c FROM stock_movements'),
+      ledger: count(h, 'SELECT COUNT(*) AS c FROM ledger_entries'),
+      payments: count(h, 'SELECT COUNT(*) AS c FROM payments'),
+      allocations: count(h, 'SELECT COUNT(*) AS c FROM allocations'),
+      cash: count(h, 'SELECT COUNT(*) AS c FROM cash_movements'),
+      audits: count(h, 'SELECT COUNT(*) AS c FROM audit_events'),
+    }
+
+    const blocked = await postPurchase(h, owner, purchaseId, 'cash-noshift-1')
+    expect(blocked.status).toBe(409)
+    expect(blocked.body.error.code).toBe('NO_OPEN_SHIFT')
+    expect(blocked.body.error.message).toMatch(/cash shift/i)
+
+    // The whole posting transaction rolled back: draft untouched, no stock,
+    // lot, ledger, payment, allocation, cash movement, posted-audit or
+    // idempotency record — in particular no orphan cash_movements.shift_id NULL.
+    expect((h.db.prepare('SELECT status FROM purchases WHERE id = ?').get(purchaseId) as { status: string }).status).toBe('draft')
+    expect(count(h, 'SELECT COUNT(*) AS c FROM lots')).toBe(before.lots)
+    expect(count(h, 'SELECT COUNT(*) AS c FROM stock_movements')).toBe(before.movements)
+    expect(count(h, 'SELECT COUNT(*) AS c FROM ledger_entries')).toBe(before.ledger)
+    expect(count(h, 'SELECT COUNT(*) AS c FROM payments')).toBe(before.payments)
+    expect(count(h, 'SELECT COUNT(*) AS c FROM allocations')).toBe(before.allocations)
+    expect(count(h, 'SELECT COUNT(*) AS c FROM cash_movements')).toBe(before.cash)
+    expect(count(h, 'SELECT COUNT(*) AS c FROM audit_events')).toBe(before.audits)
+    expect(count(h, "SELECT COUNT(*) AS c FROM audit_events WHERE action = 'purchase.posted'")).toBe(0)
+    expect(count(h, 'SELECT COUNT(*) AS c FROM idempotency_keys')).toBe(0)
+    expect(count(h, 'SELECT COUNT(*) AS c FROM cash_movements WHERE shift_id IS NULL')).toBe(0)
+
+    // Open a fresh shift. The failed idempotency key was not consumed, so the
+    // same key now posts; payment + cash movement are bound to this shift id.
+    const shiftId = 'shift-b1-open'
+    h.db
+      .prepare("INSERT INTO shifts(id, store_id, status, opened_by, opened_at, opening_cash_paise, notes) VALUES (?, ?, 'open', ?, ?, 500000, 'B1 regression shift')")
+      .run(shiftId, storeId, ownerId, new Date().toISOString())
+    const posted = await postPurchase(h, owner, purchaseId, 'cash-noshift-1')
+    expect(posted.status).toBe(200)
+    expect(posted.body.purchase.status).toBe('posted')
+    expect(posted.body.purchase.payment_amount_paise).toBe(60000)
+    const cash = h.db.prepare("SELECT shift_id, type, amount_paise FROM cash_movements WHERE reference_type = 'purchase' AND reference_id = ?").all(purchaseId) as Array<Record<string, unknown>>
+    expect(cash).toEqual([{ shift_id: shiftId, type: 'supplier_payment', amount_paise: -60000 }])
+    const payment = h.db.prepare('SELECT shift_id, mode, amount_paise FROM payments WHERE reference = ?').get(`purchase:${purchaseId}`) as Record<string, unknown>
+    expect(payment).toMatchObject({ shift_id: shiftId, mode: 'cash', amount_paise: 60000 })
+    expect(count(h, 'SELECT COUNT(*) AS c FROM cash_movements WHERE shift_id IS NULL')).toBe(0)
+    // Finance-style shift expected cash: opening 500000 + net cash movements (-60000) = 440000.
+    const net = count(h, "SELECT COALESCE(SUM(amount_paise), 0) AS c FROM cash_movements WHERE shift_id = ? AND type <> 'opening'", shiftId)
+    expect(net).toBe(-60000)
+  }, 60000)
 })
 
 describe('PUR-04 purchase validation, duplicate prevention and physical receipt', () => {
@@ -570,6 +635,68 @@ describe('PUR-04 purchase validation, duplicate prevention and physical receipt'
     expect(count(h, 'SELECT COUNT(*) AS c FROM stock_movements WHERE source_id = ?', rejectedOnly.body.purchase.id)).toBe(0)
     expect(count(h, 'SELECT COUNT(*) AS c FROM ledger_entries WHERE doc_id = ?', rejectedOnly.body.purchase.id)).toBe(1)
   })
+
+  it('documents the accepted/free scheme policy: free goods are received in full, rejected/short paid units are not, effective cost divides by accepted+free base', async () => {
+    const h = setup()
+    const owner = await login(h.app, ...DEMO.owner)
+
+    // A) 10 paid + 2 free, accepted 8 / rejected 2: stock = 80 paid + 20 free = 100 base;
+    //    effective cost = 60000 paise * 1e6 / 100 = 600000000 micros (free goods dilute cost).
+    const a = await createDraft(h, owner, {
+      invoiceNo: 'SCHEME-PARTIAL-1',
+      declaredTotalPaise: 60000,
+      lines: [line(h, { batchNo: 'SCHEME-A', qtyUnits: 10, freeUnits: 2, acceptedUnits: 8, rejectedUnits: 2 })],
+    })
+    expect(a.body.validation.valid).toBe(true)
+    expect(a.body.lines[0]).toMatchObject({
+      qty_units: 10,
+      free_units: 2,
+      accepted_units: 8,
+      rejected_units: 2,
+      qty_base: 100,
+      free_base: 20,
+      accepted_base: 80,
+      rejected_base: 20,
+      effective_unit_cost_micros: 600000000,
+    })
+    const postedA = await postPurchase(h, owner, a.body.purchase.id, 'scheme-partial-1')
+    expect(postedA.status).toBe(200)
+    expect(postedA.body.lots).toHaveLength(1)
+    expect(postedA.body.lots[0]).toMatchObject({ received_base_qty: 100, landed_cost_micros: 600000000 })
+    expect(count(h, "SELECT COALESCE(SUM(qty_delta),0) AS c FROM stock_movements WHERE source_id = ?", a.body.purchase.id)).toBe(100)
+    expect(count(h, "SELECT COUNT(*) AS c FROM ledger_entries WHERE doc_type = 'purchase' AND doc_id = ?", a.body.purchase.id)).toBe(1)
+
+    // B) accepted=0 with free>0: the free scheme goods are still received in full
+    //    and the full bill is payable; no paid accepted stock is created.
+    const b = await createDraft(h, owner, {
+      invoiceNo: 'SCHEME-FREE-ONLY-1',
+      declaredTotalPaise: 12000,
+      lines: [line(h, { batchNo: 'SCHEME-B', qtyUnits: 2, freeUnits: 2, acceptedUnits: 0, rejectedUnits: 2 })],
+    })
+    expect(b.body.validation.valid).toBe(true)
+    expect(b.body.lines[0]).toMatchObject({ accepted_base: 0, free_base: 20, effective_unit_cost_micros: 600000000 })
+    const postedB = await postPurchase(h, owner, b.body.purchase.id, 'scheme-free-only-1')
+    expect(postedB.status).toBe(200)
+    expect(postedB.body.lots).toHaveLength(1)
+    expect(postedB.body.lots[0]).toMatchObject({ received_base_qty: 20, batch_no: 'SCHEME-B' })
+    expect(count(h, "SELECT COALESCE(SUM(qty_delta),0) AS c FROM stock_movements WHERE source_id = ?", b.body.purchase.id)).toBe(20)
+    expect(count(h, "SELECT COUNT(*) AS c FROM ledger_entries WHERE doc_type = 'purchase' AND doc_id = ?", b.body.purchase.id)).toBe(1)
+
+    // C) accepted=0 and free=0 (all paid units rejected): no lot/movement, payable still recorded.
+    const c = await createDraft(h, owner, {
+      invoiceNo: 'SCHEME-NONE-1',
+      declaredTotalPaise: 60000,
+      lines: [line(h, { batchNo: 'SCHEME-C', qtyUnits: 10, freeUnits: 0, acceptedUnits: 0, rejectedUnits: 10 })],
+    })
+    expect(c.body.validation.valid).toBe(true)
+    expect(c.body.lines[0]).toMatchObject({ accepted_base: 0, free_base: 0, effective_unit_cost_micros: 0 })
+    expect(c.body.lines[0].warnings.map((w: { code: string }) => w.code)).toContain('NO_ACCEPTED_STOCK')
+    const postedC = await postPurchase(h, owner, c.body.purchase.id, 'scheme-none-1')
+    expect(postedC.status).toBe(200)
+    expect(postedC.body.lots).toHaveLength(0)
+    expect(count(h, "SELECT COUNT(*) AS c FROM stock_movements WHERE source_id = ?", c.body.purchase.id)).toBe(0)
+    expect(count(h, "SELECT COUNT(*) AS c FROM ledger_entries WHERE doc_type = 'purchase' AND doc_id = ?", c.body.purchase.id)).toBe(1)
+  }, 60000)
 
   it('rolls back the whole posting transaction on an injected database failure, then succeeds on retry with the same key', async () => {
     const h = setup()

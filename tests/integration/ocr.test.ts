@@ -205,6 +205,13 @@ describe('PUR-10/PUR-12 scan intake, layout reconstruction and dedupe', () => {
     const storedPayload = JSON.parse(scanRow.payload_json)
     expect(storedPayload).toMatchObject({ scanId: 'ocr-demo-a-0001', schemaVersion: 1, sourceChannel: 'lan', mime: 'image/png' })
     expect(storedPayload.pages).toHaveLength(1)
+    // Privacy: raw OCR pages/text + image metadata/hash are retained, but the
+    // plaintext base64 image is redacted from payload_json; the original bytes
+    // exist only in the AES-256-GCM encrypted attachment.
+    expect(storedPayload.imageBase64).toBe('')
+    expect(scanRow.payload_json).not.toContain(scan.imageBase64)
+    expect(storedPayload.imageSha256).toBe(sha256Hex(Buffer.from(scan.imageBase64, 'base64')))
+    expect(storedPayload.imageSizeBytes).toBe(Buffer.from(scan.imageBase64, 'base64').length)
     const parsed = JSON.parse(scanRow.parsed_json)
     expect(parsed).toMatchObject({ layoutId: 'synthetic-a', supplierName: 'Demo Distributors', invoiceNo: 'DD/2026/0042', invoiceDate: '2026-12-22', declaredTotalPaise: 86800 })
     expect(parsed.rows).toHaveLength(2)

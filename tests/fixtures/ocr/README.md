@@ -49,8 +49,11 @@ are committed so tests do not need the script).
   (`duplicate: true`); same `scanId` + different content → `409 SCAN_ID_CONFLICT`.
 - Acknowledge: `{ scanId, status: "parsed"|"received", issues, scanRecordId, ... }`.
 - `imageBase64` is stored encrypted (AES-256-GCM) as an `attachments` row with
-  `kind = invoice_scan`, `ref_type = ocr_scan`, `ref_id = scanId`; the raw
-  package is stored in `ocr_scans.payload_json`.
+  `kind = invoice_scan`, `ref_type = ocr_scan`, `ref_id = scanId`. The raw
+  OCR content (positioned blocks, metadata, `imageSha256`, image size) is kept
+  in `ocr_scans.payload_json`, but the plaintext base64 image is **redacted**
+  (`imageBase64: ""`) there — the original bytes exist only in the encrypted
+  attachment. Dedupe uses the retained image hash + pages.
 
 ## Reconstruction and review
 
