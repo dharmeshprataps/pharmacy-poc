@@ -1,5 +1,36 @@
 /** Response shapes for the finance shift/expense endpoints (FIN-01, FIN-03). */
 
+export type VarianceStatus = 'not_applicable' | 'not_required' | 'pending_owner_acknowledgement' | 'acknowledged'
+
+export interface VarianceAcknowledgementView {
+  id: string
+  acknowledgedBy: string
+  acknowledgedByName: string | null
+  acknowledgedAt: string
+  note: string
+}
+
+export interface ShiftCorrectionView {
+  id: string
+  correctionNo: string
+  originalShiftId: string
+  originalShiftOpenedAt: string
+  originalShiftClosedAt: string | null
+  kind: 'cash' | 'ledger'
+  amountPaise: number
+  reason: string
+  reference: string
+  effectShiftId: string | null
+  cashMovementId: string | null
+  ledgerEntryId: string | null
+  partyType: 'customer' | 'supplier' | null
+  partyId: string | null
+  partyName: string | null
+  createdBy: string
+  createdByName: string | null
+  createdAt: string
+}
+
 export interface ShiftView {
   id: string
   storeId: string
@@ -15,6 +46,9 @@ export interface ShiftView {
   expectedCashPaise: number
   variancePaise: number | null
   varianceReason: string | null
+  /** FIN-01 follow-up: owner-acknowledgement workflow state for a closed variance. */
+  varianceStatus: VarianceStatus
+  varianceAcknowledgement: VarianceAcknowledgementView | null
   notes: string | null
 }
 
@@ -73,7 +107,19 @@ export interface ShiftSummaryResponse {
   variancePaise: number | null
   computedVariancePaise: number | null
   varianceReason: string | null
+  varianceStatus: VarianceStatus
+  varianceAcknowledgement: VarianceAcknowledgementView | null
   cashMovements: CashMovementView[]
+  /** Post-close corrections attributed to this shift (original_shift_id = this shift), oldest first. */
+  corrections: ShiftCorrectionView[]
+  /** Cash corrections whose cash movement posts to this shift (effect_shift_id = this shift). */
+  effectCorrections: ShiftCorrectionView[]
+  correctionsCount: number
+  cashCorrectionNetPaise: number
+  ledgerCorrectionNetPaise: number
+  /** Analytical view only: expectedCashPaise + cash corrections attributed to this shift. Recorded snapshot is immutable. */
+  adjustedExpectedCashPaise: number
+  adjustedVariancePaise: number | null
   cashByType: Array<{ type: string; count: number; amountPaise: number }>
   cashMovementsTotalPaise: number
   openingMovementRows: number
@@ -114,5 +160,8 @@ export interface ShiftSummaryResponse {
     postCloseCashMovements: number
     postCloseExpenseRows: number
     postCloseChangeDetected: boolean
+    cashCorrectionNetPaise: number
+    adjustedExpectedCashPaise: number
+    correctionNote: string
   }
 }

@@ -195,6 +195,7 @@ describe('RPT-01 owner dashboard', () => {
       expiry: '/api/expiry/queue?days=all',
       openClaims: '/api/supplier-returns',
       openShift: `/api/shifts/${shiftId}/summary`,
+      pendingVarianceAcknowledgements: '/api/shifts?varianceAck=pending',
       audit: '/api/reports/audit?from=2026-12-22&to=2026-12-22',
     })
     // Every advertised drill-down actually resolves (200) for the role that was given the link.
@@ -269,6 +270,8 @@ describe('RPT-01 owner dashboard', () => {
     expect(b.openShortages.scope).toBe('current')
     expect(b.openClaims.scope).toBe('current')
     expect(b.openShift.scope).toBe('current')
+    expect(b.pendingVarianceAcknowledgements).toMatchObject({ count: 0, scope: 'current', drillDown: '/api/shifts?varianceAck=pending' })
+    expect(b.pendingVarianceAcknowledgementCount).toBe(0)
 
     // Permissions: cashier/accountant have report.dashboard; stock clerk does not.
     expect((await request(h.app).get('/api/reports/dashboard').set(authHeaders(cashier))).status).toBe(200)
@@ -315,6 +318,7 @@ describe('RPT-01 owner dashboard', () => {
         expiry: '/api/expiry/queue?days=all',
         openClaims: '/api/supplier-returns',
         openShift: `/api/shifts/${shiftId}/summary`,
+        pendingVarianceAcknowledgements: '/api/shifts?varianceAck=pending',
       })
       for (const [metric, url] of Object.entries(safe.body.drillDowns as Record<string, string>)) {
         const drill = await request(h.app).get(url).set(authHeaders(session))

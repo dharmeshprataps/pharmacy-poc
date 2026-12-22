@@ -171,6 +171,12 @@ function shiftView(db: Db, row: ShiftRow, names?: Map<string, string>): Record<s
     expectedCashPaise: expected,
     variancePaise: row.variance_paise,
     varianceReason: row.variance_reason,
+    // FIN-01 follow-up: explicit owner-acknowledgement workflow state for a closed shift variance.
+    varianceStatus: varianceStatusFor(row, varianceAckRow(db, row.store_id, row.id)),
+    varianceAcknowledgement: (() => {
+      const ack = varianceAckRow(db, row.store_id, row.id)
+      return ack ? varianceAckView(db, ack) : null
+    })(),
     notes: row.notes,
   }
 }
@@ -200,6 +206,149 @@ function cashMovementView(row: CashMovementRow): Record<string, unknown> {
     createdBy: row.created_by,
     createdAt: row.created_at,
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* FIN-01 follow-up: owner variance acknowledgement + corrections      */
+/* ------------------------------------------------------------------ */
+
+export type VarianceStatus = 'not_applicable' | 'not_required' | 'pending_owner_acknowledgement' | 'acknowledged'
+
+export interface VarianceAcknowledgementRow {
+  id: string
+  store_id: string
+  shift_id: string
+  acknowledged_by: string
+  acknowledged_at: string
+  note: string
+  created_at: string
+}
+
+export interface VarianceAcknowledgementView {
+  id: string
+  acknowledgedBy: string
+  acknowledgedByName: string | null
+  acknowledgedAt: string
+  note: string
+}
+
+export type ShiftCorrectionKind = 'cash' | 'ledger'
+
+export interface ShiftCorrectionRow {
+  id: string
+  store_id: string
+  correction_no: string
+  original_shift_id: string
+  kind: ShiftCorrectionKind
+  amount_paise: number
+  reason: string
+  reference: string
+  effect_shift_id: string | null
+  cash_movement_id: string | null
+  ledger_entry_id: string | null
+  party_type: 'customer' | 'supplier' | null
+  party_id: string | null
+  created_by: string
+  created_at: string
+}
+
+interface ShiftCorrectionJoinRow extends ShiftCorrectionRow {
+  party_name: string | null
+  original_opened_at: string
+  original_closed_at: string | null
+}
+
+export interface ShiftCorrectionView {
+  id: string
+  correctionNo: string
+  originalShiftId: string
+  originalShiftOpenedAt: string
+  originalShiftClosedAt: string | null
+  kind: ShiftCorrectionKind
+  amountPaise: number
+  reason: string
+  reference: string
+  effectShiftId: string | null
+  cashMovementId: string | null
+  ledgerEntryId: string | null
+  partyType: 'customer' | 'supplier' | null
+  partyId: string | null
+  partyName: string | null
+  createdBy: string
+  createdByName: string | null
+  createdAt: string
+}
+
+function varianceAckRow(db: Db, storeId: string, shiftId: string): VarianceAcknowledgementRow | undefined {
+  return one<VarianceAcknowledgementRow>(db, 'SELECT * FROM shift_variance_acknowledgements WHERE store_id = ? AND shift_id = ?', storeId, shiftId)
+}
+
+function varianceAckView(db: Db, row: VarianceAcknowledgementRow): VarianceAcknowledgementView {
+  const names = displayNames(db, [row.acknowledged_by])
+  return {
+    id: row.id,
+    acknowledgedBy: row.acknowledged_by,
+    acknowledgedByName: names.get(row.acknowledged_by) ?? null,
+    acknowledgedAt: row.acknowledged_at,
+    note: row.note,
+  }
+}
+
+/**
+ * FIN-01 workflow state: an open shift is `not_applicable`; a closed balanced shift is `not_required`;
+ * a closed shift with a non-zero variance is `pending_owner_acknowledgement` until the owner acknowledges it
+ * (append-only `shift_variance_acknowledgements` row) and then `acknowledged`. Closing stays final for cash
+ * and immutability either way — acknowledgement is an explicit owner sign-off, not a second close.
+ */
+function varianceStatusFor(shift: Pick<ShiftRow, 'status' | 'variance_paise'>, ack: Pick<VarianceAcknowledgementRow, 'id'> | null | undefined): VarianceStatus {
+  if (shift.status !== 'closed') return 'not_applicable'
+  if (shift.variance_paise === null || Number(shift.variance_paise) === 0) return 'not_required'
+  return ack ? 'acknowledged' : 'pending_owner_acknowledgement'
+}
+
+const CORRECTION_SELECT = `SELECT sc.*, COALESCE(c.name, s.name) AS party_name, os.opened_at AS original_opened_at, os.closed_at AS original_closed_at
+  FROM shift_corrections sc
+  LEFT JOIN customers c ON sc.party_type = 'customer' AND c.id = sc.party_id
+  LEFT JOIN suppliers s ON sc.party_type = 'supplier' AND s.id = sc.party_id
+  JOIN shifts os ON os.id = sc.original_shift_id`
+
+function correctionView(row: ShiftCorrectionJoinRow, names: Map<string, string>): ShiftCorrectionView {
+  return {
+    id: row.id,
+    correctionNo: row.correction_no,
+    originalShiftId: row.original_shift_id,
+    originalShiftOpenedAt: row.original_opened_at,
+    originalShiftClosedAt: row.original_closed_at,
+    kind: row.kind,
+    amountPaise: Number(row.amount_paise),
+    reason: row.reason,
+    reference: row.reference,
+    effectShiftId: row.effect_shift_id,
+    cashMovementId: row.cash_movement_id,
+    ledgerEntryId: row.ledger_entry_id,
+    partyType: row.party_type,
+    partyId: row.party_id,
+    partyName: row.party_name,
+    createdBy: row.created_by,
+    createdByName: names.get(row.created_by) ?? null,
+    createdAt: row.created_at,
+  }
+}
+
+/** Corrections attributed to (original) and physically effected on (effect) a shift. Append-only, newest last. */
+function correctionsForShift(
+  db: Db,
+  storeId: string,
+  shiftId: string,
+): { original: ShiftCorrectionView[]; effect: ShiftCorrectionView[]; cashCorrectionNetPaise: number; ledgerCorrectionNetPaise: number } {
+  const originalRows = all<ShiftCorrectionJoinRow>(db, `${CORRECTION_SELECT} WHERE sc.store_id = ? AND sc.original_shift_id = ? ORDER BY sc.created_at ASC, sc.rowid ASC`, storeId, shiftId)
+  const effectRows = all<ShiftCorrectionJoinRow>(db, `${CORRECTION_SELECT} WHERE sc.store_id = ? AND sc.effect_shift_id = ? ORDER BY sc.created_at ASC, sc.rowid ASC`, storeId, shiftId)
+  const names = displayNames(db, [...originalRows, ...effectRows].map((r) => r.created_by))
+  const original = originalRows.map((r) => correctionView(r, names))
+  const effect = effectRows.map((r) => correctionView(r, names))
+  const cashCorrectionNetPaise = original.filter((c) => c.kind === 'cash').reduce((sum, c) => sum + c.amountPaise, 0)
+  const ledgerCorrectionNetPaise = original.filter((c) => c.kind === 'ledger').reduce((sum, c) => sum + c.amountPaise, 0)
+  return { original, effect, cashCorrectionNetPaise, ledgerCorrectionNetPaise }
 }
 
 /* ------------------------------------------------------------------ */
@@ -425,6 +574,11 @@ export function shiftSummary(db: Db, storeId: string, shift: ShiftRow, options: 
   const allMovementsTotal = cashRows.reduce((sum, r) => sum + Number(r.amount_paise), 0)
   const computedExpected = Number(shift.opening_cash_paise) + nonOpeningNet
   const expected = shift.status === 'closed' && shift.expected_cash_paise !== null ? Number(shift.expected_cash_paise) : computedExpected
+  // FIN-01 follow-up: owner acknowledgement state and linked post-close corrections (the closed snapshot above is
+  // never edited; cash corrections post their cash movement to an open effect shift).
+  const acknowledgement = varianceAckRow(db, storeId, shift.id)
+  const correctionSnapshot = correctionsForShift(db, storeId, shift.id)
+  const adjustedExpectedCashPaise = expected + correctionSnapshot.cashCorrectionNetPaise
 
   const byType = new Map<string, { type: string; count: number; amountPaise: number }>()
   for (const row of cashRows) {
@@ -518,7 +672,18 @@ export function shiftSummary(db: Db, storeId: string, shift: ShiftRow, options: 
     variancePaise: variance,
     computedVariancePaise: counted === null ? null : counted - computedExpected,
     varianceReason: shift.variance_reason,
+    varianceStatus: varianceStatusFor(shift, acknowledgement),
+    varianceAcknowledgement: acknowledgement ? varianceAckView(db, acknowledgement) : null,
     cashMovements: cashRows.map(cashMovementView),
+    corrections: correctionSnapshot.original,
+    effectCorrections: correctionSnapshot.effect,
+    correctionsCount: correctionSnapshot.original.length,
+    cashCorrectionNetPaise: correctionSnapshot.cashCorrectionNetPaise,
+    ledgerCorrectionNetPaise: correctionSnapshot.ledgerCorrectionNetPaise,
+    // Analytical "what the variance would have been if the corrections had been known at close" view. Recorded
+    // expected/counted/variance stay immutable; the effect shift's expected cash carries the actual cash movement.
+    adjustedExpectedCashPaise,
+    adjustedVariancePaise: counted === null ? null : counted - adjustedExpectedCashPaise,
     cashByType,
     cashMovementsTotalPaise: allMovementsTotal,
     openingMovementRows: openingRows.length,
@@ -561,6 +726,10 @@ export function shiftSummary(db: Db, storeId: string, shift: ShiftRow, options: 
       postCloseCashMovements,
       postCloseExpenseRows,
       postCloseChangeDetected: postCloseCashMovements > 0 || postCloseExpenseRows > 0,
+      cashCorrectionNetPaise: correctionSnapshot.cashCorrectionNetPaise,
+      adjustedExpectedCashPaise,
+      correctionNote:
+        'Corrections never edit the closed shift snapshot. adjustedExpectedCashPaise = expectedCashPaise + cash corrections attributed to this shift (analytical only); the actual cash movement posts to the open effect shift, whose expected cash includes it. No double counting in store cash totals.',
     },
   }
 }
@@ -578,6 +747,8 @@ export function getShiftSummary(ctx: ServiceContext, shiftId: string): Record<st
 
 export interface ListShiftsInput {
   status?: 'open' | 'closed'
+  /** Filter closed shifts by owner-acknowledgement state: pending | acknowledged | not_required. */
+  varianceAck?: 'pending' | 'acknowledged' | 'not_required'
   from?: string
   to?: string
   openedBy?: string
@@ -609,6 +780,16 @@ export function listShifts(ctx: ServiceContext, input: ListShiftsInput = {}): Re
     where.push('opened_by = ?')
     params.push(input.openedBy)
   }
+  if (input.varianceAck) {
+    if (!['pending', 'acknowledged', 'not_required'].includes(input.varianceAck)) throw badRequest('VALIDATION_ERROR', 'varianceAck must be pending, acknowledged or not_required')
+    if (input.varianceAck === 'pending') {
+      where.push("status = 'closed' AND COALESCE(variance_paise, 0) <> 0 AND NOT EXISTS (SELECT 1 FROM shift_variance_acknowledgements a WHERE a.shift_id = shifts.id)")
+    } else if (input.varianceAck === 'acknowledged') {
+      where.push('EXISTS (SELECT 1 FROM shift_variance_acknowledgements a WHERE a.shift_id = shifts.id)')
+    } else {
+      where.push("status = 'closed' AND COALESCE(variance_paise, 0) = 0")
+    }
+  }
   const whereSql = where.join(' AND ')
   const total = Number(one<{ c: number }>(ctx.db, `SELECT COUNT(*) AS c FROM shifts WHERE ${whereSql}`, ...params)?.c ?? 0)
   const rows = all<ShiftRow>(ctx.db, `SELECT * FROM shifts WHERE ${whereSql} ORDER BY opened_at DESC, rowid DESC LIMIT ? OFFSET ?`, ...params, limit, offset)
@@ -622,6 +803,305 @@ export function listShifts(ctx: ServiceContext, input: ListShiftsInput = {}): Re
     definitions: {
       dateFilter:
         'from/to filter on the UTC date of shifts.opened_at (not a business_date column; shifts have no business date). Reports and the dashboard filter by business_date.',
+      varianceAck:
+        'varianceAck=pending lists closed shifts with a non-zero recorded variance and no owner acknowledgement; acknowledged lists those with an acknowledgement row; not_required lists closed balanced shifts. Each shift view carries varianceStatus + varianceAcknowledgement.',
+    },
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* FIN-01 follow-up: owner acknowledgement + post-close corrections     */
+/* ------------------------------------------------------------------ */
+
+export interface AcknowledgeVarianceInput {
+  note: string
+  /** Required money/workflow posting key (body or Idempotency-Key header): an identical retry replays the response. */
+  idempotencyKey?: string
+}
+
+/**
+ * Owner acknowledgement of a closed shift's recorded cash variance (FIN-01).
+ * Append-only: records who/when/note without touching the immutable closed shift snapshot. Only the owner role
+ * holds `shift.variance.acknowledge`; cashier, pharmacist, accountant and stock clerk are refused (403).
+ */
+export function acknowledgeShiftVariance(ctx: ServiceContext, shiftId: string, input: AcknowledgeVarianceInput): Record<string, unknown> {
+  assertPermission(ctx, 'shift.variance.acknowledge')
+  const note = input.note?.trim()
+  if (!note) throw badRequest('VARIANCE_ACK_NOTE_REQUIRED', 'A note is required when the owner acknowledges a cash variance')
+  if (note.length > 1000) throw badRequest('VALIDATION_ERROR', 'Acknowledgement note must be at most 1000 characters')
+  const key = input.idempotencyKey?.trim()
+  if (!key) throw badRequest('VALIDATION_ERROR', 'idempotencyKey is required for variance acknowledgement')
+  if (key.length > 200) throw badRequest('VALIDATION_ERROR', 'idempotencyKey must be at most 200 characters')
+  const storeId = ctx.actor.storeId
+
+  return withIdempotentOperation(
+    ctx.db,
+    { storeId, key, operationType: 'shift.variance.acknowledge', payload: { shiftId, note }, now: ctx.now() },
+    () => {
+      const shift = getShiftRow(ctx.db, storeId, shiftId)
+      if (shift.status !== 'closed') throw conflict('SHIFT_NOT_CLOSED', 'Only a closed shift can have its cash variance acknowledged', { shiftId, status: shift.status })
+      if (shift.variance_paise === null || Number(shift.variance_paise) === 0) {
+        throw conflict('VARIANCE_ACK_NOT_REQUIRED', 'This shift closed with a balanced drawer; no acknowledgement is required', { shiftId })
+      }
+      const existing = varianceAckRow(ctx.db, storeId, shiftId)
+      if (existing) throw conflict('VARIANCE_ALREADY_ACKNOWLEDGED', 'This shift variance has already been acknowledged by the owner', { shiftId, acknowledgementId: existing.id })
+      const now = ctx.now()
+      const id = newId()
+      run(
+        ctx.db,
+        `INSERT INTO shift_variance_acknowledgements(id, store_id, shift_id, acknowledged_by, acknowledged_at, note, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        id,
+        storeId,
+        shift.id,
+        ctx.actor.userId,
+        now.toISOString(),
+        note,
+        now.toISOString(),
+      )
+      writeAudit(ctx.db, {
+        storeId,
+        actorUserId: ctx.actor.userId,
+        action: 'shift.variance.acknowledged',
+        entityType: 'shift',
+        entityId: shift.id,
+        reason: note,
+        after: {
+          acknowledgementId: id,
+          shiftId: shift.id,
+          note,
+          variancePaise: shift.variance_paise,
+          expectedCashPaise: shift.expected_cash_paise,
+          countedCashPaise: shift.counted_cash_paise,
+          closedBy: shift.closed_by,
+          closedAt: shift.closed_at,
+        },
+        metadata: { varianceStatus: 'acknowledged' },
+        now,
+      })
+      const ack = varianceAckRow(ctx.db, storeId, shift.id) as VarianceAcknowledgementRow
+      return {
+        shift: shiftView(ctx.db, shift),
+        acknowledgement: varianceAckView(ctx.db, ack),
+        varianceStatus: 'acknowledged',
+      }
+    },
+  )
+}
+
+export interface CreateShiftCorrectionInput {
+  kind: 'cash' | 'ledger'
+  /** Signed paise: cash = + money in / - money out; ledger = + charge / - credit on the party balance. */
+  amountPaise: number
+  reason: string
+  reference: string
+  /** Cash only: the open shift that carries the cash movement. Defaults to the current open shift. */
+  effectShiftId?: string | null
+  /** Ledger only: the party whose balance is adjusted. */
+  partyType?: 'customer' | 'supplier' | null
+  partyId?: string | null
+  idempotencyKey?: string
+}
+
+/**
+ * Linked, authorized post-close correction (FIN-01). The closed original shift is never edited (v3 + v8
+ * triggers). A cash correction posts a signed `shift_correction` cash movement to the CURRENT OPEN effect shift
+ * (its expected cash includes it) and stays attributed to the closed original shift for the analytical
+ * adjusted-variance view. A ledger correction posts a signed `shift_correction` ledger entry for a customer or
+ * supplier. Every correction carries reason, reference, operator, a `SC-nnnn` number and an audit event.
+ * Requires `shift.correction.manage` (owner or accountant). Append-only: reverse a mistake with another correction.
+ */
+export function createShiftCorrection(ctx: ServiceContext, originalShiftId: string, input: CreateShiftCorrectionInput): Record<string, unknown> {
+  assertPermission(ctx, 'shift.correction.manage')
+  const storeId = ctx.actor.storeId
+  const kind = input.kind
+  if (kind !== 'cash' && kind !== 'ledger') throw badRequest('VALIDATION_ERROR', 'kind must be cash or ledger')
+  if (!Number.isInteger(input.amountPaise) || input.amountPaise === 0) {
+    throw badRequest('INVALID_AMOUNT', 'Correction amount must be a non-zero integer paise value (signed: + increases, - decreases)')
+  }
+  if (!Number.isSafeInteger(input.amountPaise)) throw badRequest('INVALID_AMOUNT', 'Correction amount is too large')
+  const reason = input.reason?.trim()
+  if (!reason) throw badRequest('VALIDATION_ERROR', 'A reason is required for a post-close correction')
+  if (reason.length > 1000) throw badRequest('VALIDATION_ERROR', 'Reason must be at most 1000 characters')
+  const reference = input.reference?.trim()
+  if (!reference) throw badRequest('VALIDATION_ERROR', 'A reference is required for a post-close correction (receipt no., approval note, etc.)')
+  if (reference.length > 200) throw badRequest('VALIDATION_ERROR', 'Reference must be at most 200 characters')
+
+  let partyType: 'customer' | 'supplier' | null = null
+  let partyId: string | null = null
+  if (kind === 'cash') {
+    if (input.partyType || input.partyId) throw badRequest('VALIDATION_ERROR', 'partyType/partyId apply to ledger corrections only')
+  } else {
+    if (input.partyType !== 'customer' && input.partyType !== 'supplier') throw badRequest('VALIDATION_ERROR', 'A ledger correction requires partyType customer or supplier')
+    if (!input.partyId || typeof input.partyId !== 'string') throw badRequest('VALIDATION_ERROR', 'A ledger correction requires a partyId')
+    if (input.effectShiftId) throw badRequest('VALIDATION_ERROR', 'effectShiftId applies to cash corrections only')
+    partyType = input.partyType
+    partyId = input.partyId
+  }
+
+  const key = input.idempotencyKey?.trim()
+  if (!key) throw badRequest('VALIDATION_ERROR', 'idempotencyKey is required for post-close corrections')
+  if (key.length > 200) throw badRequest('VALIDATION_ERROR', 'idempotencyKey must be at most 200 characters')
+
+  const payload = {
+    originalShiftId,
+    kind,
+    amountPaise: input.amountPaise,
+    reason,
+    reference,
+    effectShiftId: kind === 'cash' ? input.effectShiftId ?? null : null,
+    partyType,
+    partyId,
+  }
+
+  return withIdempotentOperation(
+    ctx.db,
+    { storeId, key, operationType: 'shift.correction.create', payload, now: ctx.now() },
+    () => {
+      const original = getShiftRow(ctx.db, storeId, originalShiftId)
+      if (original.status !== 'closed') {
+        throw conflict('ORIGINAL_SHIFT_NOT_CLOSED', 'Post-close corrections require a closed original shift; record the change in the open shift instead', { shiftId: original.id, status: original.status })
+      }
+      const now = ctx.now()
+      const nowIso = now.toISOString()
+      const correctionId = newId()
+      const existingCount = Number(one<{ c: number }>(ctx.db, 'SELECT COUNT(*) AS c FROM shift_corrections WHERE store_id = ?', storeId)?.c ?? 0)
+      const correctionNo = `SC-${String(existingCount + 1).padStart(4, '0')}`
+
+      let effectShift: ShiftRow | null = null
+      let cashMovementId: string | null = null
+      let ledgerEntryId: string | null = null
+      let partyName: string | null = null
+
+      if (kind === 'cash') {
+        effectShift = input.effectShiftId ? getShiftRow(ctx.db, storeId, input.effectShiftId) : getOpenShiftRow(ctx.db, storeId)
+        if (!effectShift) {
+          throw conflict('NO_OPEN_SHIFT', 'Recording a cash correction needs an open shift: the cash effect posts to the current drawer while the correction stays linked to the closed shift. Open the next shift first.', {
+            originalShiftId: original.id,
+          })
+        }
+        if (effectShift.status !== 'open') {
+          throw conflict('SHIFT_CLOSED', 'The effect shift for a cash correction must be open; open a new shift first', { effectShiftId: effectShift.id })
+        }
+        cashMovementId = appendCashMovement(ctx.db, {
+          storeId,
+          shiftId: effectShift.id,
+          type: 'shift_correction',
+          amountPaise: input.amountPaise,
+          referenceType: 'shift_correction',
+          referenceId: correctionId,
+          note: `Post-close correction ${correctionNo} for shift ${original.id.slice(0, 8)}: ${reason}`,
+          createdBy: ctx.actor.userId,
+          now,
+        })
+      } else {
+        const table = partyType === 'customer' ? 'customers' : 'suppliers'
+        const party = one<{ id: string; name: string }>(ctx.db, `SELECT id, name FROM ${table} WHERE id = ? AND store_id = ?`, partyId as string, storeId)
+        if (!party) throw notFound(partyType === 'customer' ? 'Customer' : 'Supplier')
+        partyName = party.name
+        ledgerEntryId = newId()
+        run(
+          ctx.db,
+          `INSERT INTO ledger_entries(id, store_id, party_type, party_id, entry_type, doc_type, doc_id, doc_no, doc_date, amount_paise, description, created_by, created_at)
+           VALUES (?, ?, ?, ?, 'shift_correction', 'shift_correction', ?, ?, ?, ?, ?, ?, ?)`,
+          ledgerEntryId,
+          storeId,
+          partyType as string,
+          partyId as string,
+          correctionId,
+          reference,
+          businessDate(ctx),
+          input.amountPaise,
+          `Post-close correction ${correctionNo} for shift ${original.id.slice(0, 8)}: ${reason}`,
+          ctx.actor.userId,
+          nowIso,
+        )
+      }
+
+      run(
+        ctx.db,
+        `INSERT INTO shift_corrections(id, store_id, correction_no, original_shift_id, kind, amount_paise, reason, reference, effect_shift_id, cash_movement_id, ledger_entry_id, party_type, party_id, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        correctionId,
+        storeId,
+        correctionNo,
+        original.id,
+        kind,
+        input.amountPaise,
+        reason,
+        reference,
+        effectShift?.id ?? null,
+        cashMovementId,
+        ledgerEntryId,
+        partyType,
+        partyId,
+        ctx.actor.userId,
+        nowIso,
+      )
+
+      writeAudit(ctx.db, {
+        storeId,
+        actorUserId: ctx.actor.userId,
+        action: 'shift.correction.posted',
+        entityType: 'shift_correction',
+        entityId: correctionId,
+        reason,
+        after: {
+          correctionId,
+          correctionNo,
+          originalShiftId: original.id,
+          kind,
+          amountPaise: input.amountPaise,
+          reason,
+          reference,
+          effectShiftId: effectShift?.id ?? null,
+          cashMovementId,
+          ledgerEntryId,
+          partyType,
+          partyId,
+          partyName,
+        },
+        metadata: { originalShiftId: original.id, effectShiftId: effectShift?.id ?? null, reference },
+        now,
+      })
+
+      const row = all<ShiftCorrectionJoinRow>(ctx.db, `${CORRECTION_SELECT} WHERE sc.id = ?`, correctionId)[0]
+      const names = displayNames(ctx.db, [row.created_by])
+      return {
+        correction: correctionView(row, names),
+        originalShift: shiftView(ctx.db, original),
+        effectShift: effectShift ? shiftView(ctx.db, getShiftRow(ctx.db, storeId, effectShift.id)) : null,
+        ledgerEntryId,
+        cashMovementId,
+      }
+    },
+  )
+}
+
+export interface ListShiftCorrectionsInput {
+  limit?: number
+  offset?: number
+}
+
+/** Read the linked post-close corrections for a shift (original attribution + physical effect on this shift). */
+export function listShiftCorrections(ctx: ServiceContext, shiftId: string, input: ListShiftCorrectionsInput = {}): Record<string, unknown> {
+  assertAnyPermission(ctx, ['shift.close', 'report.financial', 'shift.correction.manage'], 'Viewing shift corrections requires shift.close, report.financial or shift.correction.manage')
+  const shift = getShiftRow(ctx.db, ctx.actor.storeId, shiftId)
+  const snapshot = correctionsForShift(ctx.db, ctx.actor.storeId, shift.id)
+  const { limit, offset } = page(input, 100, 200)
+  return {
+    shiftId: shift.id,
+    items: snapshot.original.slice(offset, offset + limit),
+    effectItems: snapshot.effect,
+    total: snapshot.original.length,
+    limit,
+    offset,
+    cashCorrectionNetPaise: snapshot.cashCorrectionNetPaise,
+    ledgerCorrectionNetPaise: snapshot.ledgerCorrectionNetPaise,
+    definitions: {
+      linked: 'Corrections are append-only rows linked to the closed original shift; the closed shift snapshot (expected/counted/variance) is never edited.',
+      cash: 'A cash correction posts its signed cash movement to the CURRENT OPEN effect shift; the effect shift expected cash includes it. The original shift exposes an analytical adjustedExpectedCashPaise/adjustedVariancePaise.',
+      ledger: 'A ledger correction posts a signed shift_correction ledger entry for a customer/supplier (+ charge, - credit) dated the current store business date.',
     },
   }
 }

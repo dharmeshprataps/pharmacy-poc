@@ -391,6 +391,17 @@ export function dashboardReport(ctx: ServiceContext, input: DashboardInput = {})
     }
   }
 
+  // FIN-01 follow-up: owner-actionable queue of closed shifts whose recorded variance still awaits owner
+  // acknowledgement (append-only rows; the closed shift itself stays immutable). Count only — no cash values.
+  const pendingVarianceAckCount = num(
+    one<{ c: number }>(
+      db,
+      `SELECT COUNT(*) AS c FROM shifts s WHERE s.store_id = ? AND s.status = 'closed' AND COALESCE(s.variance_paise, 0) <> 0
+         AND NOT EXISTS (SELECT 1 FROM shift_variance_acknowledgements a WHERE a.shift_id = s.id)`,
+      storeId,
+    )?.c,
+  )
+
   // Permission-aware drill-downs (Q4/Q6): every link exists at this head and is callable by the current role
   // (integration tests GET each listed link with the same session and check counts/amounts). Financial links
   // (sales report, tax register, dues aging, audit) are owner/accountant only; report.dashboard-only roles get
@@ -403,6 +414,7 @@ export function dashboardReport(ctx: ServiceContext, input: DashboardInput = {})
     expiry: '/api/expiry/queue?days=all',
     openClaims: '/api/supplier-returns',
     openShift: shiftRow ? `/api/shifts/${shiftRow.id}/summary` : '/api/shifts/current',
+    pendingVarianceAcknowledgements: '/api/shifts?varianceAck=pending',
     ...(canSeeFinancials
       ? {
           sales: `/api/reports/sales?from=${date}&to=${date}`,
@@ -530,6 +542,13 @@ export function dashboardReport(ctx: ServiceContext, input: DashboardInput = {})
     openClaimCount: openClaims.count,
     ...(canSeeFinancials ? { openClaimValuePaise: openClaimsExpectedValuePaise } : {}),
     openShift: openShiftView,
+    pendingVarianceAcknowledgements: {
+      count: pendingVarianceAckCount,
+      scope: 'current' as const,
+      drillDown: '/api/shifts?varianceAck=pending',
+      definition: 'Closed shifts with a non-zero recorded cash variance that have no owner acknowledgement row yet. Owner action queue; never changes the recorded close snapshot.',
+    },
+    pendingVarianceAcknowledgementCount: pendingVarianceAckCount,
     drillDowns,
     financialsRedacted: !canSeeFinancials,
     redactedFields: canSeeFinancials ? [] : redactedFields,
@@ -544,6 +563,7 @@ export function dashboardReport(ctx: ServiceContext, input: DashboardInput = {})
       expiryActions: 'date',
       openClaims: 'current (actionable queue, not date-scoped)',
       openShift: 'current (the store\'s open shift now, not date-scoped)',
+      pendingVarianceAcknowledgements: 'current (closed shifts with a recorded variance awaiting owner acknowledgement; append-only ack row)',
     },
     definitions: {
       sales: "Owner/accountant only: today's posted, non-voided sales for the business date (gross, discount, taxable, GST split, round-off, total, COGS). Omitted for roles without report.financial.",
@@ -559,6 +579,8 @@ export function dashboardReport(ctx: ServiceContext, input: DashboardInput = {})
         'Saleable lot balances as of date (stock_movements.business_date <= date) bucketed by expiry; returnable/return-window-closed applies verified supplier return windows; unverified terms are reported separately with no assumed recovery. Cost values are shown only to report.financial holders; lots/quantities remain visible.',
       openClaims: 'Current supplier_returns rows in draft, dispatched or partially_settled (not date-scoped); expected value is shown only to report.financial holders. The drill-down is the canonical /api/supplier-returns list; openClaims.byStatus[] carries per-status links (draft|dispatched|partially_settled) because the ops route has no status=open alias.',
       openShift: "The store's current open shift (not date-scoped). Opening/expected drawer cash and cash-movement count are shown only to report.financial holders on the dashboard; the same data is available to shift.open/shift.close holders via /api/shifts/current and /api/shifts/:id/summary.",
+      pendingVarianceAcknowledgements:
+        'Count of closed shifts with a non-zero variance and no owner acknowledgement yet (varianceStatus = pending_owner_acknowledgement). Drill down to /api/shifts?varianceAck=pending; the owner acknowledges via POST /api/shifts/:id/acknowledge-variance (append-only row: who/when/note). Post-close corrections are linked append-only shift_corrections rows; they never edit the closed shift.',
       fieldProtection:
         'report.dashboard holders without report.financial (cashier, pharmacist) receive a redacted safe subset: the sales block and its aliases, dues, COGS, cost/claim/expiry valuations and shift cash details are omitted (financialsRedacted = true plus redactedFields), never replaced with zeros. Operational collections, tenders, pending digital, shortage/expiry counts+quantities, claim counts, open-shift identity and accessible drill-downs stay.',
       scopes:
@@ -2087,7 +2109,7 @@ interface AuditEventRow {
 }
 
 const AUDIT_CSV_COLUMNS = ['source', 'action', 'createdAt', 'actorUserId', 'actorName', 'entityType', 'entityId', 'reason', 'amountPaise', 'details']
-const AUDIT_ACTION_VALUES = ['print.print', 'print.reprint', 'sale.voided', 'shift.opened', 'shift.closed', 'inventory.adjusted', 'expense.created', 'sale.margin_alert', 'sale.discount_alert']
+const AUDIT_ACTION_VALUES = ['print.print', 'print.reprint', 'sale.voided', 'shift.opened', 'shift.closed', 'shift.variance.acknowledged', 'shift.correction.posted', 'inventory.adjusted', 'expense.created', 'sale.margin_alert', 'sale.discount_alert']
 
 interface AuditItem {
   id: string
@@ -2509,11 +2531,11 @@ export function auditReport(ctx: ServiceContext, input: AuditReportInput = {}): 
     csvColumns: AUDIT_CSV_COLUMNS,
     definitions: {
       combined:
-        'Unified operator feed: audit_events (primary trail) plus print_events, sale_voids, shifts, stock adjustment movements, expenses, below-cost margin alerts and discounted-bill alerts that are not already represented by a matching audit event in range (de-duplicated by action + entity id).',
+        'Unified operator feed: audit_events (primary trail, including shift.variance.acknowledged and shift.correction.posted) plus print_events, sale_voids, shifts, stock adjustment movements, expenses, below-cost margin alerts and discounted-bill alerts that are not already represented by a matching audit event in range (de-duplicated by action + entity id).',
       audit: 'All audit_events in [from, to] filtered by actorUserId/action. Immutable append-only rows.',
       print: 'print_events in range mapped to action print.<action> (e.g. print.reprint). print_events is the authoritative print/reprint log.',
       sale_void: 'sale_voids in range mapped to sale.voided, with reason and refund total (only if no audit event with action sale.voided for that sale exists).',
-      shift: 'Shift opening/closing report events from shifts (only if no matching shift.opened/shift.closed audit event exists); closing details include expected/counted/variance/reason.',
+      shift: 'Shift opening/closing report events from shifts (only if no matching shift.opened/shift.closed audit event exists); closing details include expected/counted/variance/reason. FIN-01 follow-up operator events are audit_events: shift.variance.acknowledged (owner who/when/note, variance snapshot) and shift.correction.posted (linked post-close correction: SC number, kind, signed amount, reason/reference, original shift, effect shift or ledger party, cash movement/ledger entry ids).',
       stock_adjustment: 'stock_movements with adjustment/count types or sources in range mapped to inventory.adjusted (only if no audit event references the movement or its source id).',
       expense: 'expenses in range mapped to expense.created (only if no matching audit event exists).',
       margin_alert:

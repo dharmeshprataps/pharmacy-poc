@@ -5,6 +5,7 @@ import { Icon } from '../components/Icons'
 import { Alert, Field, PageHeader, Spinner, StatusPill } from '../components/Ui'
 import { formatPaise, formatVariancePaise, newIdempotencyKey, parseRupeesToPaise } from '../format'
 import { focusFirstInvalid } from '../keyboard'
+import ShiftFollowUp from './closing/ShiftFollowUp'
 import ShiftSummaryView from './closing/ShiftSummaryView'
 import type { CurrentShiftResponse, ShiftListResponse, ShiftSummaryResponse, ShiftView } from './closing/types'
 
@@ -28,12 +29,13 @@ interface ServerVariance {
   variancePaise: number
 }
 
-type StatusFilter = '' | 'open' | 'closed'
+type StatusFilter = '' | 'open' | 'closed' | 'pending_ack'
 
 const STATUS_FILTERS: Array<{ value: StatusFilter; label: string }> = [
   { value: '', label: 'All shifts' },
   { value: 'open', label: 'Open' },
   { value: 'closed', label: 'Closed' },
+  { value: 'pending_ack', label: 'Awaiting owner ack' },
 ]
 
 /** Reuse the same idempotency key for an identical retry, but never for a new payment. */
@@ -108,7 +110,8 @@ export default function ClosingPage({ user, businessDate, navigate }: ClosingPag
         const cur = await api<CurrentShiftResponse>('/shifts/current')
         let nextSummary: ShiftSummaryResponse | null = null
         if (cur.shift) nextSummary = await api<ShiftSummaryResponse>(`/shifts/${cur.shift.id}/summary`)
-        const list = await api<ShiftListResponse>(`/shifts?limit=20${statusFilter ? `&status=${statusFilter}` : ''}`)
+        const listQuery = statusFilter === 'pending_ack' ? '&varianceAck=pending' : statusFilter ? `&status=${statusFilter}` : ''
+        const list = await api<ShiftListResponse>(`/shifts?limit=20${listQuery}`)
         setCurrent(cur)
         setSummary(nextSummary)
         setShifts(list.items)
@@ -300,7 +303,7 @@ export default function ClosingPage({ user, businessDate, navigate }: ClosingPag
       setNotice({
         tone: closed.variancePaise === 0 ? 'success' : 'warning',
         title: closed.variancePaise === 0 ? 'Shift closed — drawer balanced' : 'Shift closed with a recorded variance',
-        message: `Expected ${formatPaise(closed.expectedCashPaise)}, counted ${formatPaise(closed.countedCashPaise)}, variance ${formatVariancePaise(closed.variancePaise)}.${reasonNote} The shift is now immutable. Its closed summary is open below the Recent shifts list.`,
+        message: `Expected ${formatPaise(closed.expectedCashPaise)}, counted ${formatPaise(closed.countedCashPaise)}, variance ${formatVariancePaise(closed.variancePaise)}.${reasonNote} The shift is now immutable. Its closed summary is open below the Recent shifts list.${closed.variancePaise !== 0 ? ' The variance is awaiting owner acknowledgement in the summary below.' : ''}`,
         summaryShiftId: openShiftId,
       })
       await refresh(true)
@@ -366,7 +369,7 @@ export default function ClosingPage({ user, businessDate, navigate }: ClosingPag
     <PageHeader
       eyebrow="FIN-01 · FIN-03 · Cash shift & daily close"
       title="Daily close"
-      description={`Open the cash shift, record drawer expenses and reconcile counted cash against expected cash. The current business date is ${formatBusinessDate(businessDate)}.`}
+      description={`Open the cash shift, record drawer expenses and reconcile counted cash against expected cash. Closed-shift variances are acknowledged by the owner, and anything found after close is corrected through linked, audited post-close corrections. The current business date is ${formatBusinessDate(businessDate)}.`}
       actions={
         <>
           <button type="button" className="btn btn-secondary" onClick={() => void refresh()} disabled={loadState === 'loading'}>
@@ -759,11 +762,13 @@ export default function ClosingPage({ user, businessDate, navigate }: ClosingPag
                 <span className="fin-empty-icon">
                   <Icon name="closing" size={24} />
                 </span>
-                <strong>{statusFilter ? `No ${statusFilter} shifts found` : 'No shifts have been recorded yet'}</strong>
+                <strong>{statusFilter === 'pending_ack' ? 'No shifts are awaiting owner acknowledgement' : statusFilter ? `No ${statusFilter} shifts found` : 'No shifts have been recorded yet'}</strong>
                 <p className="fin-muted">
-                  {statusFilter
-                    ? 'Try “All shifts” or open and close a shift to build the history.'
-                    : 'Open a cash shift to start recording cash movements and the expected drawer.'}
+                  {statusFilter === 'pending_ack'
+                    ? 'A closed shift with a non-zero variance appears here until the owner acknowledges it.'
+                    : statusFilter
+                      ? 'Try “All shifts” or open and close a shift to build the history.'
+                      : 'Open a cash shift to start recording cash movements and the expected drawer.'}
                 </p>
               </div>
             ) : (
@@ -789,6 +794,12 @@ export default function ClosingPage({ user, businessDate, navigate }: ClosingPag
                         <tr key={shift.id} className={selectedId === shift.id ? 'fin-row-selected' : undefined}>
                           <td>
                             <StatusPill tone={shift.status === 'open' ? 'good' : 'neutral'}>{shift.status === 'open' ? 'Open' : 'Closed'}</StatusPill>
+                            {shift.status === 'closed' && shift.varianceStatus === 'pending_owner_acknowledgement' && (
+                              <span className="fin-cell-sub fin-ack-pending" data-testid="ack-pending-flag">
+                                Awaiting owner ack
+                              </span>
+                            )}
+                            {shift.status === 'closed' && shift.varianceStatus === 'acknowledged' && <span className="fin-cell-sub">Owner acknowledged</span>}
                           </td>
                           <td>
                             <strong>{formatDateTime(shift.openedAt)}</strong>
@@ -825,7 +836,8 @@ export default function ClosingPage({ user, businessDate, navigate }: ClosingPag
               </div>
             )}
             <p className="fin-muted fin-small fin-list-foot">
-              Showing {shifts.length} of {shiftTotal} shift{shiftTotal === 1 ? '' : 's'}{statusFilter ? ` (${statusFilter})` : ''}. Shifts are ordered by opening time, newest first.
+              Showing {shifts.length} of {shiftTotal} shift{shiftTotal === 1 ? '' : 's'}
+              {statusFilter ? ` (${STATUS_FILTERS.find((filter) => filter.value === statusFilter)?.label ?? statusFilter})` : ''}. Shifts are ordered by opening time, newest first.
             </p>
           </section>
 
@@ -854,7 +866,21 @@ export default function ClosingPage({ user, businessDate, navigate }: ClosingPag
                   </div>
                 </Alert>
               )}
-              {!detailLoading && !detailError && detail && <ShiftSummaryView summary={detail} variant="detail" />}
+              {!detailLoading && !detailError && detail && (
+                <>
+                  <ShiftSummaryView summary={detail} variant="detail" />
+                  <ShiftFollowUp
+                    summary={detail}
+                    user={user}
+                    hasOpenShift={Boolean(current?.shift)}
+                    onChanged={async (notice) => {
+                      if (notice) setNotice(notice)
+                      setDetailReloadKey((value) => value + 1)
+                      await refresh(true)
+                    }}
+                  />
+                </>
+              )}
               {!detailLoading && !detailError && !detail && selectedShift && <p className="fin-muted">No summary is available for this shift.</p>}
             </section>
           )}

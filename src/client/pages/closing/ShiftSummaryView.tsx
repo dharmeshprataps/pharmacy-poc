@@ -36,6 +36,13 @@ export default function ShiftSummaryView({ summary, variant }: { summary: ShiftS
           {!isOpen && variance !== null && (
             <StatusPill tone={varianceTone === 'good' ? 'good' : 'warn'}>{variance === 0 ? 'Balanced drawer' : 'Variance recorded'}</StatusPill>
           )}
+          {!isOpen && shift.varianceStatus === 'pending_owner_acknowledgement' && <StatusPill tone="warn">Awaiting owner acknowledgement</StatusPill>}
+          {!isOpen && shift.varianceStatus === 'acknowledged' && <StatusPill tone="good">Owner acknowledged</StatusPill>}
+          {!isOpen && summary.correctionsCount > 0 && (
+            <StatusPill tone="info">
+              {summary.correctionsCount} post-close correction{summary.correctionsCount === 1 ? '' : 's'}
+            </StatusPill>
+          )}
           {summary.cogsRedacted && <StatusPill tone="info">COGS hidden for your role</StatusPill>}
         </div>
       </div>

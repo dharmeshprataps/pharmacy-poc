@@ -533,3 +533,470 @@ describe('FIN-01 / FIN-03 shift open, expenses and daily close', () => {
     expect(closeOpenReplay.body.shift.closedAt).toBe(closeOpen.body.shift.closedAt)
   })
 })
+
+describe('FIN-01 follow-up — owner variance acknowledgement + linked post-close corrections', () => {
+  it('records an owner acknowledgement (who/when/note) for a closed variance, owner-only, idempotent and append-only; balanced/open shifts need none', async () => {
+    const h = makeHarness()
+    cleanups.push(h.close)
+    const ids = seedLookup(h.db)
+    const owner = await login(h.app, ...DEMO.owner)
+    const cashier = await login(h.app, ...DEMO.cashier)
+    const accountant = await login(h.app, ...DEMO.accountant)
+    const pharmacist = await login(h.app, ...DEMO.pharmacist)
+    const stock = await login(h.app, ...DEMO.stock)
+    const seedShiftId = ids.openShiftId as string
+    const count = (sql: string, ...params: unknown[]) => Number((h.db.prepare(sql).get(...(params as never[])) as { c: number }).c)
+
+    // Cashier closes the seeded shift ₹10 short with a reason. The close stays final/immutable; the variance is
+    // now explicitly pending owner acknowledgement.
+    const closed = await request(h.app)
+      .post(`/api/shifts/${seedShiftId}/close`)
+      .set(authHeaders(cashier))
+      .send({ countedCashPaise: 199000, varianceReason: 'Short change given without a bill', idempotencyKey: 'ack-close-seed-1' })
+    expect(closed.status).toBe(200)
+    expect(closed.body).toMatchObject({
+      variancePaise: -1000,
+      expectedCashPaise: 200000,
+      countedCashPaise: 199000,
+      varianceStatus: 'pending_owner_acknowledgement',
+      varianceAcknowledgement: null,
+      adjustedExpectedCashPaise: 200000,
+      adjustedVariancePaise: -1000,
+      cashCorrectionNetPaise: 0,
+      ledgerCorrectionNetPaise: 0,
+      correctionsCount: 0,
+    })
+    expect(closed.body.shift).toMatchObject({ id: seedShiftId, status: 'closed', variancePaise: -1000, varianceStatus: 'pending_owner_acknowledgement', varianceAcknowledgement: null })
+
+    // Pending queue: list filter + dashboard actionable count/drill-down (same numbers).
+    const pending = await request(h.app).get('/api/shifts?varianceAck=pending').set(authHeaders(owner))
+    expect(pending.status).toBe(200)
+    expect(pending.body.total).toBe(1)
+    expect(pending.body.items[0]).toMatchObject({ id: seedShiftId, varianceStatus: 'pending_owner_acknowledgement', varianceAcknowledgement: null, variancePaise: -1000 })
+    expect((await request(h.app).get('/api/shifts?varianceAck=acknowledged').set(authHeaders(owner))).body.total).toBe(0)
+    expect((await request(h.app).get('/api/shifts?varianceAck=not_required').set(authHeaders(owner))).body.total).toBe(0)
+    expect((await request(h.app).get('/api/shifts?varianceAck=bogus').set(authHeaders(owner))).status).toBe(400)
+
+    for (const session of [owner, cashier, accountant]) {
+      const dash = await request(h.app).get('/api/reports/dashboard').set(authHeaders(session))
+      expect(dash.status).toBe(200)
+      expect(dash.body.pendingVarianceAcknowledgements).toMatchObject({ count: 1, scope: 'current', drillDown: '/api/shifts?varianceAck=pending' })
+      expect(dash.body.pendingVarianceAcknowledgementCount).toBe(1)
+      expect(dash.body.drillDowns.pendingVarianceAcknowledgements).toBe('/api/shifts?varianceAck=pending')
+      const drill = await request(h.app).get(dash.body.drillDowns.pendingVarianceAcknowledgements).set(authHeaders(session))
+      expect(drill.status).toBe(200)
+      expect(drill.body.total).toBe(1)
+      expect(drill.body.items[0].id).toBe(seedShiftId)
+    }
+
+    // Only the owner may acknowledge: cashier, pharmacist, accountant and stock clerk are refused 403.
+    for (const [label, session] of [['cashier', cashier], ['pharmacist', pharmacist], ['accountant', accountant], ['stock', stock]] as const) {
+      const denied = await request(h.app)
+        .post(`/api/shifts/${seedShiftId}/acknowledge-variance`)
+        .set(authHeaders(session))
+        .send({ note: `Should not be accepted (${label})`, idempotencyKey: `ack-denied-${label}` })
+      expect(denied.status, label).toBe(403)
+      expect(denied.body.error.code).toBe('FORBIDDEN')
+    }
+    expect(count('SELECT COUNT(*) AS c FROM shift_variance_acknowledgements')).toBe(0)
+
+    // Validation: non-empty note and idempotency key are required.
+    expect((await request(h.app).post(`/api/shifts/${seedShiftId}/acknowledge-variance`).set(authHeaders(owner)).send({ note: '   ', idempotencyKey: 'ack-blank-1' })).status).toBe(400)
+    expect((await request(h.app).post(`/api/shifts/${seedShiftId}/acknowledge-variance`).set(authHeaders(owner)).send({ note: 'Valid note without key' })).status).toBe(400)
+    expect(count('SELECT COUNT(*) AS c FROM shift_variance_acknowledgements')).toBe(0)
+
+    const note = 'Cash shortfall reviewed against the counter log; change was given without a bill. Owner accepts the ₹10 variance.'
+    const ackBody = { note, idempotencyKey: 'ack-seed-1' }
+    const ack = await request(h.app).post(`/api/shifts/${seedShiftId}/acknowledge-variance`).set(authHeaders(owner)).send(ackBody)
+    expect(ack.status).toBe(200)
+    expect(ack.body.varianceStatus).toBe('acknowledged')
+    expect(ack.body.acknowledgement).toMatchObject({ acknowledgedBy: ids.ownerId, acknowledgedByName: 'Demo Owner', note })
+    expect(typeof ack.body.acknowledgement.id).toBe('string')
+    expect(ack.body.acknowledgement.acknowledgedAt).toBe(h.now().toISOString())
+    expect(ack.body.shift).toMatchObject({
+      id: seedShiftId,
+      status: 'closed',
+      variancePaise: -1000,
+      expectedCashPaise: 200000,
+      countedCashPaise: 199000,
+      varianceReason: 'Short change given without a bill',
+      varianceStatus: 'acknowledged',
+      varianceAcknowledgement: { id: ack.body.acknowledgement.id, acknowledgedBy: ids.ownerId, note, acknowledgedAt: h.now().toISOString() },
+    })
+
+    // Persisted exactly once with who/when/note; the closed shift snapshot is untouched.
+    const ackRows = h.db.prepare('SELECT * FROM shift_variance_acknowledgements WHERE shift_id = ?').all(seedShiftId) as Array<Record<string, any>>
+    expect(ackRows).toHaveLength(1)
+    expect(ackRows[0]).toMatchObject({ id: ack.body.acknowledgement.id, store_id: ids.storeId, shift_id: seedShiftId, acknowledged_by: ids.ownerId, acknowledged_at: h.now().toISOString(), note })
+    expect(h.db.prepare('SELECT status, counted_cash_paise, expected_cash_paise, variance_paise, variance_reason FROM shifts WHERE id = ?').get(seedShiftId)).toMatchObject({
+      status: 'closed', counted_cash_paise: 199000, expected_cash_paise: 200000, variance_paise: -1000, variance_reason: 'Short change given without a bill',
+    })
+
+    // Audit event: actor, shift, note and the immutable variance snapshot.
+    const auditRows = h.db.prepare("SELECT * FROM audit_events WHERE action = 'shift.variance.acknowledged'").all() as Array<Record<string, any>>
+    expect(auditRows).toHaveLength(1)
+    expect(auditRows[0]).toMatchObject({ actor_user_id: ids.ownerId, entity_type: 'shift', entity_id: seedShiftId, reason: note })
+    expect(JSON.parse(auditRows[0].after_json)).toMatchObject({ acknowledgementId: ack.body.acknowledgement.id, shiftId: seedShiftId, note, variancePaise: -1000, expectedCashPaise: 200000, countedCashPaise: 199000, closedBy: ids.cashierId })
+
+    // Idempotent replay returns the original ack; different payload conflicts; a second ack is refused.
+    const replay = await request(h.app).post(`/api/shifts/${seedShiftId}/acknowledge-variance`).set(authHeaders(owner)).send(ackBody)
+    expect(replay.status).toBe(200)
+    expect(replay.body.acknowledgement.id).toBe(ack.body.acknowledgement.id)
+    expect(count('SELECT COUNT(*) AS c FROM shift_variance_acknowledgements')).toBe(1)
+    expect(count("SELECT COUNT(*) AS c FROM audit_events WHERE action = 'shift.variance.acknowledged'")).toBe(1)
+    const conflict = await request(h.app).post(`/api/shifts/${seedShiftId}/acknowledge-variance`).set(authHeaders(owner)).send({ note: 'Different note under the same key', idempotencyKey: 'ack-seed-1' })
+    expect(conflict.status).toBe(409)
+    expect(conflict.body.error.code).toBe('IDEMPOTENCY_CONFLICT')
+    const secondAck = await request(h.app).post(`/api/shifts/${seedShiftId}/acknowledge-variance`).set(authHeaders(owner)).send({ note: 'Second acknowledgement attempt', idempotencyKey: 'ack-seed-2' })
+    expect(secondAck.status).toBe(409)
+    expect(secondAck.body.error.code).toBe('VARIANCE_ALREADY_ACKNOWLEDGED')
+    expect(count('SELECT COUNT(*) AS c FROM shift_variance_acknowledgements')).toBe(1)
+
+    // Append-only at the database layer.
+    expect(() => h.db.prepare('UPDATE shift_variance_acknowledgements SET note = ? WHERE shift_id = ?').run('tampered', seedShiftId)).toThrow(/append-only/)
+    expect(() => h.db.prepare('DELETE FROM shift_variance_acknowledgements WHERE shift_id = ?').run(seedShiftId)).toThrow(/append-only/)
+
+    // Owner queue clears; the audit report exposes the acknowledgement event at this head.
+    expect((await request(h.app).get('/api/shifts?varianceAck=pending').set(authHeaders(owner))).body.total).toBe(0)
+    expect((await request(h.app).get('/api/shifts?varianceAck=acknowledged').set(authHeaders(owner))).body.total).toBe(1)
+    const summary = await request(h.app).get(`/api/shifts/${seedShiftId}/summary`).set(authHeaders(owner))
+    expect(summary.body).toMatchObject({ varianceStatus: 'acknowledged', varianceAcknowledgement: { id: ack.body.acknowledgement.id, acknowledgedBy: ids.ownerId, note } })
+    expect((await request(h.app).get('/api/reports/dashboard').set(authHeaders(owner))).body.pendingVarianceAcknowledgements.count).toBe(0)
+
+    const auditReport = await request(h.app).get('/api/reports/audit?from=2026-12-22&to=2026-12-22&action=shift.variance.acknowledged').set(authHeaders(owner))
+    expect(auditReport.status).toBe(200)
+    expect(auditReport.body.total).toBe(1)
+    expect(auditReport.body.items[0]).toMatchObject({ source: 'audit', action: 'shift.variance.acknowledged', actorUserId: ids.ownerId, actorName: 'Demo Owner', entityType: 'shift', entityId: seedShiftId, reason: note })
+    expect(auditReport.body.items[0].details.after).toMatchObject({ acknowledgementId: ack.body.acknowledgement.id, variancePaise: -1000 })
+    expect(auditReport.body.actionValues).toEqual(expect.arrayContaining(['shift.variance.acknowledged', 'shift.correction.posted']))
+
+    // An open shift cannot be acknowledged; a balanced close needs no acknowledgement.
+    const opened = await request(h.app).post('/api/shifts/open').set(authHeaders(owner)).send({ openingCashPaise: 100000, idempotencyKey: 'ack-open-1' })
+    expect(opened.status).toBe(200)
+    const openId = opened.body.shift.id as string
+    const ackOpen = await request(h.app).post(`/api/shifts/${openId}/acknowledge-variance`).set(authHeaders(owner)).send({ note: 'Open shift is not a variance', idempotencyKey: 'ack-open-shift-1' })
+    expect(ackOpen.status).toBe(409)
+    expect(ackOpen.body.error.code).toBe('SHIFT_NOT_CLOSED')
+    const balanced = await request(h.app).post(`/api/shifts/${openId}/close`).set(authHeaders(owner)).send({ countedCashPaise: 100000, idempotencyKey: 'ack-close-balanced-1' })
+    expect(balanced.status).toBe(200)
+    expect(balanced.body.varianceStatus).toBe('not_required')
+    expect(balanced.body.varianceAcknowledgement).toBeNull()
+    const ackBalanced = await request(h.app).post(`/api/shifts/${openId}/acknowledge-variance`).set(authHeaders(owner)).send({ note: 'Balanced drawer needs no ack', idempotencyKey: 'ack-balanced-1' })
+    expect(ackBalanced.status).toBe(409)
+    expect(ackBalanced.body.error.code).toBe('VARIANCE_ACK_NOT_REQUIRED')
+    expect((await request(h.app).get('/api/shifts?varianceAck=not_required').set(authHeaders(owner))).body.total).toBe(1)
+  })
+
+  it('posts cash post-close corrections only to an open effect shift, leaves the closed shift immutable, and reconciles adjusted vs effect cash', async () => {
+    const h = makeHarness()
+    cleanups.push(h.close)
+    const ids = seedLookup(h.db)
+    const owner = await login(h.app, ...DEMO.owner)
+    const cashier = await login(h.app, ...DEMO.cashier)
+    const accountant = await login(h.app, ...DEMO.accountant)
+    const pharmacist = await login(h.app, ...DEMO.pharmacist)
+    const stock = await login(h.app, ...DEMO.stock)
+    const seedShiftId = ids.openShiftId as string
+    const count = (sql: string, ...params: unknown[]) => Number((h.db.prepare(sql).get(...(params as never[])) as { c: number }).c)
+
+    const closed = await request(h.app)
+      .post(`/api/shifts/${seedShiftId}/close`)
+      .set(authHeaders(cashier))
+      .send({ countedCashPaise: 199000, varianceReason: 'Short change given without a bill', idempotencyKey: 'corr-close-seed-1' })
+    expect(closed.status).toBe(200)
+    const shiftBefore = h.db.prepare('SELECT status, opened_at, closed_at, opened_by, closed_by, opening_cash_paise, counted_cash_paise, expected_cash_paise, variance_paise, variance_reason, notes FROM shifts WHERE id = ?').get(seedShiftId)
+    expect(count('SELECT COUNT(*) AS c FROM cash_movements WHERE shift_id = ?', seedShiftId)).toBe(0)
+
+    const cashBody = { kind: 'cash' as const, amountPaise: -500, reason: 'Late cleaning bill paid from the drawer after close', reference: 'BILL-778', idempotencyKey: 'corr-cash-1' }
+    // No open shift: the cash effect has nowhere to post, so the correction is refused before any write.
+    const noShift = await request(h.app).post(`/api/shifts/${seedShiftId}/corrections`).set(authHeaders(owner)).send(cashBody)
+    expect(noShift.status).toBe(409)
+    expect(noShift.body.error.code).toBe('NO_OPEN_SHIFT')
+    expect(count('SELECT COUNT(*) AS c FROM shift_corrections')).toBe(0)
+    expect(count('SELECT COUNT(*) AS c FROM cash_movements')).toBe(0)
+
+    // Open the next shift: the cash correction posts here; it stays attributed to the closed original shift.
+    const opened = await request(h.app).post('/api/shifts/open').set(authHeaders(owner)).send({ openingCashPaise: 50000, idempotencyKey: 'corr-open-1' })
+    expect(opened.status).toBe(200)
+    const newShiftId = opened.body.shift.id as string
+
+    // RBAC: only owner/accountant hold shift.correction.manage.
+    for (const [label, session] of [['cashier', cashier], ['pharmacist', pharmacist], ['stock', stock]] as const) {
+      const denied = await request(h.app).post(`/api/shifts/${seedShiftId}/corrections`).set(authHeaders(session)).send({ ...cashBody, idempotencyKey: `corr-denied-${label}` })
+      expect(denied.status, label).toBe(403)
+      expect(denied.body.error.code).toBe('FORBIDDEN')
+    }
+    expect(count('SELECT COUNT(*) AS c FROM shift_corrections')).toBe(0)
+
+    // Owner records a cash-out correction of ₹5: SC-0001, linked to the closed shift, posted to the open shift.
+    const corr1 = await request(h.app).post(`/api/shifts/${seedShiftId}/corrections`).set(authHeaders(owner)).send(cashBody)
+    expect(corr1.status).toBe(200)
+    const c1 = corr1.body.correction
+    expect(c1).toMatchObject({
+      correctionNo: 'SC-0001',
+      originalShiftId: seedShiftId,
+      kind: 'cash',
+      amountPaise: -500,
+      reason: cashBody.reason,
+      reference: 'BILL-778',
+      effectShiftId: newShiftId,
+      cashMovementId: expect.any(String),
+      ledgerEntryId: null,
+      partyType: null,
+      partyId: null,
+      partyName: null,
+      createdBy: ids.ownerId,
+      createdByName: 'Demo Owner',
+    })
+    expect(corr1.body.effectShift).toMatchObject({ id: newShiftId, status: 'open', expectedCashPaise: 49500 })
+    expect(corr1.body.originalShift).toMatchObject({ id: seedShiftId, status: 'closed', expectedCashPaise: 200000, countedCashPaise: 199000, variancePaise: -1000 })
+
+    const movement = h.db.prepare('SELECT * FROM cash_movements WHERE id = ?').get(c1.cashMovementId) as Record<string, any>
+    expect(movement).toMatchObject({ store_id: ids.storeId, shift_id: newShiftId, type: 'shift_correction', amount_paise: -500, reference_type: 'shift_correction', reference_id: c1.id, created_by: ids.ownerId })
+    expect(movement.note).toContain('SC-0001')
+    expect(movement.note).toContain('Short change'.replace('Short change', 'SC-0001'))
+    expect(h.db.prepare('SELECT * FROM shift_corrections WHERE id = ?').get(c1.id)).toMatchObject({ correction_no: 'SC-0001', original_shift_id: seedShiftId, kind: 'cash', amount_paise: -500, effect_shift_id: newShiftId, cash_movement_id: c1.cashMovementId, ledger_entry_id: null, created_by: ids.ownerId })
+
+    // Original closed shift: recorded snapshot untouched; analytical adjusted view includes the cash correction.
+    const originalAfter = await request(h.app).get(`/api/shifts/${seedShiftId}/summary`).set(authHeaders(owner))
+    expect(originalAfter.status).toBe(200)
+    expect(originalAfter.body).toMatchObject({
+      expectedCashPaise: 200000,
+      computedExpectedCashPaise: 200000,
+      countedCashPaise: 199000,
+      variancePaise: -1000,
+      cashCorrectionNetPaise: -500,
+      ledgerCorrectionNetPaise: 0,
+      adjustedExpectedCashPaise: 199500,
+      adjustedVariancePaise: -500,
+      correctionsCount: 1,
+      effectCorrections: [],
+      cashMovementsTotalPaise: 0,
+    })
+    expect(originalAfter.body.corrections).toHaveLength(1)
+    expect(originalAfter.body.corrections[0]).toMatchObject({ correctionNo: 'SC-0001', originalShiftId: seedShiftId, effectShiftId: newShiftId, kind: 'cash', amountPaise: -500 })
+    expect(originalAfter.body.reconciliation).toMatchObject({ cashCorrectionNetPaise: -500, adjustedExpectedCashPaise: 199500, postCloseChangeDetected: false })
+    expect(h.db.prepare('SELECT status, opened_at, closed_at, opened_by, closed_by, opening_cash_paise, counted_cash_paise, expected_cash_paise, variance_paise, variance_reason, notes FROM shifts WHERE id = ?').get(seedShiftId)).toEqual(shiftBefore)
+    expect(count('SELECT COUNT(*) AS c FROM cash_movements WHERE shift_id = ?', seedShiftId)).toBe(0)
+
+    // Effect shift: the correction cash movement is in its drawer; analytical adjustment stays on the original.
+    const effectAfter = await request(h.app).get(`/api/shifts/${newShiftId}/summary`).set(authHeaders(owner))
+    expect(effectAfter.status).toBe(200)
+    expect(effectAfter.body).toMatchObject({
+      openingCashPaise: 50000,
+      expectedCashPaise: 49500,
+      netCashMovementsPaise: -500,
+      cashCorrectionNetPaise: 0,
+      adjustedExpectedCashPaise: 49500,
+      adjustedVariancePaise: null,
+      corrections: [],
+      correctionsCount: 0,
+    })
+    expect(effectAfter.body.effectCorrections).toHaveLength(1)
+    expect(effectAfter.body.effectCorrections[0]).toMatchObject({ correctionNo: 'SC-0001', originalShiftId: seedShiftId, effectShiftId: newShiftId, amountPaise: -500 })
+    expect(effectAfter.body.cashByType).toEqual(expect.arrayContaining([expect.objectContaining({ type: 'shift_correction', count: 1, amountPaise: -500 })]))
+    // No double counting: adjusted original expected + effect-shift expected = counted original + opening of new shift.
+    expect(originalAfter.body.adjustedExpectedCashPaise + effectAfter.body.expectedCashPaise).toBe(199000 + 50000)
+
+    // Audit event for the correction.
+    const auditRows = h.db.prepare("SELECT * FROM audit_events WHERE action = 'shift.correction.posted'").all() as Array<Record<string, any>>
+    expect(auditRows).toHaveLength(1)
+    expect(auditRows[0]).toMatchObject({ actor_user_id: ids.ownerId, entity_type: 'shift_correction', entity_id: c1.id, reason: cashBody.reason })
+    expect(JSON.parse(auditRows[0].after_json)).toMatchObject({
+      correctionNo: 'SC-0001', originalShiftId: seedShiftId, kind: 'cash', amountPaise: -500, reason: cashBody.reason, reference: 'BILL-778', effectShiftId: newShiftId, cashMovementId: c1.cashMovementId, ledgerEntryId: null,
+    })
+
+    // Accountant (also shift.correction.manage) records a cash-in correction with an explicit effect shift.
+    const corr2 = await request(h.app)
+      .post(`/api/shifts/${seedShiftId}/corrections`)
+      .set(authHeaders(accountant))
+      .send({ kind: 'cash', amountPaise: 300, reason: 'Late cash sale found in the drawer', reference: 'LATE-SALE-14', effectShiftId: newShiftId, idempotencyKey: 'corr-cash-2' })
+    expect(corr2.status).toBe(200)
+    expect(corr2.body.correction).toMatchObject({ correctionNo: 'SC-0002', kind: 'cash', amountPaise: 300, effectShiftId: newShiftId, createdBy: ids.accountantId, createdByName: 'Demo Accountant' })
+
+    const original2 = await request(h.app).get(`/api/shifts/${seedShiftId}/summary`).set(authHeaders(owner))
+    expect(original2.body.correctionsCount).toBe(2)
+    expect(original2.body.cashCorrectionNetPaise).toBe(-200)
+    expect(original2.body.adjustedExpectedCashPaise).toBe(199800)
+    expect(original2.body.adjustedVariancePaise).toBe(-800)
+    const effect2 = await request(h.app).get(`/api/shifts/${newShiftId}/summary`).set(authHeaders(owner))
+    expect(effect2.body).toMatchObject({ expectedCashPaise: 49800, netCashMovementsPaise: -200 })
+    expect(effect2.body.effectCorrections).toHaveLength(2)
+    expect(effect2.body.cashByType).toEqual(expect.arrayContaining([expect.objectContaining({ type: 'shift_correction', count: 2, amountPaise: -200 })]))
+
+    // Idempotent replay of the first correction + payload conflict; second explicit key would duplicate (append-only).
+    const replay = await request(h.app).post(`/api/shifts/${seedShiftId}/corrections`).set(authHeaders(owner)).send(cashBody)
+    expect(replay.status).toBe(200)
+    expect(replay.body.correction.id).toBe(c1.id)
+    expect(count('SELECT COUNT(*) AS c FROM shift_corrections')).toBe(2)
+    expect(count('SELECT COUNT(*) AS c FROM cash_movements WHERE reference_type = ?', 'shift_correction')).toBe(2)
+    const conflict = await request(h.app).post(`/api/shifts/${seedShiftId}/corrections`).set(authHeaders(owner)).send({ ...cashBody, amountPaise: -600 })
+    expect(conflict.status).toBe(409)
+    expect(conflict.body.error.code).toBe('IDEMPOTENCY_CONFLICT')
+
+    // Corrections list endpoint (readable by shift.close/report.financial; stock clerk denied).
+    const list = await request(h.app).get(`/api/shifts/${seedShiftId}/corrections`).set(authHeaders(cashier))
+    expect(list.status).toBe(200)
+    expect(list.body).toMatchObject({ shiftId: seedShiftId, total: 2, cashCorrectionNetPaise: -200, ledgerCorrectionNetPaise: 0 })
+    expect(list.body.items.map((c: { correctionNo: string }) => c.correctionNo)).toEqual(['SC-0001', 'SC-0002'])
+    expect((await request(h.app).get(`/api/shifts/${seedShiftId}/corrections`).set(authHeaders(stock))).status).toBe(403)
+    const effectList = await request(h.app).get(`/api/shifts/${newShiftId}/corrections`).set(authHeaders(accountant))
+    expect(effectList.body).toMatchObject({ total: 0 })
+    expect(effectList.body.effectItems).toHaveLength(2)
+
+    // Audit report surfaces both corrections; actor filter works.
+    const auditReport = await request(h.app).get('/api/reports/audit?from=2026-12-22&to=2026-12-22&action=shift.correction.posted').set(authHeaders(owner))
+    expect(auditReport.status).toBe(200)
+    expect(auditReport.body.total).toBe(2)
+    const ownerCorrections = (await request(h.app).get(`/api/reports/audit?from=2026-12-22&to=2026-12-22&action=shift.correction.posted&actorUserId=${ids.ownerId}`).set(authHeaders(owner))).body
+    expect(ownerCorrections.total).toBe(1)
+    expect(ownerCorrections.items[0].details.after).toMatchObject({ correctionNo: 'SC-0001', effectShiftId: newShiftId, cashMovementId: c1.cashMovementId })
+
+    // Validation + immutability.
+    expect((await request(h.app).post(`/api/shifts/${seedShiftId}/corrections`).set(authHeaders(owner)).send({ ...cashBody, amountPaise: 0, idempotencyKey: 'corr-bad-zero' })).status).toBe(400)
+    expect((await request(h.app).post(`/api/shifts/${seedShiftId}/corrections`).set(authHeaders(owner)).send({ kind: 'cash', amountPaise: 100, reason: 'No reference', idempotencyKey: 'corr-bad-ref' })).status).toBe(400)
+    expect((await request(h.app).post(`/api/shifts/${seedShiftId}/corrections`).set(authHeaders(owner)).send({ ...cashBody, partyType: 'customer', partyId: ids.customer1Id, idempotencyKey: 'corr-bad-party' })).status).toBe(400)
+    const onOpen = await request(h.app).post(`/api/shifts/${newShiftId}/corrections`).set(authHeaders(owner)).send({ ...cashBody, idempotencyKey: 'corr-on-open' })
+    expect(onOpen.status).toBe(409)
+    expect(onOpen.body.error.code).toBe('ORIGINAL_SHIFT_NOT_CLOSED')
+    const effectClosed = await request(h.app).post(`/api/shifts/${seedShiftId}/corrections`).set(authHeaders(owner)).send({ ...cashBody, effectShiftId: seedShiftId, idempotencyKey: 'corr-effect-closed' })
+    expect(effectClosed.status).toBe(409)
+    expect(effectClosed.body.error.code).toBe('SHIFT_CLOSED')
+    const effectMissing = await request(h.app).post(`/api/shifts/${seedShiftId}/corrections`).set(authHeaders(owner)).send({ ...cashBody, effectShiftId: 'no-such-shift', idempotencyKey: 'corr-effect-missing' })
+    expect(effectMissing.status).toBe(404)
+    expect(count('SELECT COUNT(*) AS c FROM shift_corrections')).toBe(2)
+
+    expect(() => h.db.prepare('UPDATE shift_corrections SET amount_paise = ? WHERE id = ?').run(1, c1.id)).toThrow(/append-only/)
+    expect(() => h.db.prepare('DELETE FROM shift_corrections WHERE id = ?').run(c1.id)).toThrow(/append-only/)
+    expect(() => h.db.prepare('UPDATE shifts SET variance_paise = ? WHERE id = ?').run(0, seedShiftId)).toThrow(/SHIFT_CLOSED/)
+
+    // Closing the effect shift: expected 49800 → counted 49800; subsequent cash corrections need a new open shift.
+    const closeNew = await request(h.app).post(`/api/shifts/${newShiftId}/close`).set(authHeaders(owner)).send({ countedCashPaise: 49800, idempotencyKey: 'corr-close-new-1' })
+    expect(closeNew.status).toBe(200)
+    expect(closeNew.body).toMatchObject({ expectedCashPaise: 49800, countedCashPaise: 49800, variancePaise: 0, varianceStatus: 'not_required' })
+    const noShiftAgain = await request(h.app).post(`/api/shifts/${seedShiftId}/corrections`).set(authHeaders(owner)).send({ ...cashBody, idempotencyKey: 'corr-cash-3' })
+    expect(noShiftAgain.status).toBe(409)
+    expect(noShiftAgain.body.error.code).toBe('NO_OPEN_SHIFT')
+    expect(count('SELECT COUNT(*) AS c FROM shift_corrections')).toBe(2)
+  })
+
+  it('posts ledger corrections through the party ledger (charge/credit), leaves cash untouched and attributes them to the closed shift', async () => {
+    const h = makeHarness()
+    cleanups.push(h.close)
+    const ids = seedLookup(h.db)
+    const owner = await login(h.app, ...DEMO.owner)
+    const accountant = await login(h.app, ...DEMO.accountant)
+    const cashier = await login(h.app, ...DEMO.cashier)
+    const pharmacist = await login(h.app, ...DEMO.pharmacist)
+    const seedShiftId = ids.openShiftId as string
+    const count = (sql: string, ...params: unknown[]) => Number((h.db.prepare(sql).get(...(params as never[])) as { c: number }).c)
+
+    // Balanced close (no acknowledgement needed) + a new open shift.
+    const closed = await request(h.app).post(`/api/shifts/${seedShiftId}/close`).set(authHeaders(owner)).send({ countedCashPaise: 200000, idempotencyKey: 'lc-close-seed-1' })
+    expect(closed.status).toBe(200)
+    expect(closed.body.varianceStatus).toBe('not_required')
+    const opened = await request(h.app).post('/api/shifts/open').set(authHeaders(owner)).send({ openingCashPaise: 50000, idempotencyKey: 'lc-open-1' })
+    expect(opened.status).toBe(200)
+    const newShiftId = opened.body.shift.id as string
+    expect(count('SELECT COUNT(*) AS c FROM cash_movements')).toBe(1)
+
+    // Corrections require a closed original shift; a balanced or open shift cannot be corrected this way.
+    const onOpen = await request(h.app).post(`/api/shifts/${newShiftId}/corrections`).set(authHeaders(owner)).send({ kind: 'ledger', amountPaise: 1000, partyType: 'customer', partyId: ids.customer1Id, reason: 'Wrong target', reference: 'X-1', idempotencyKey: 'lc-on-open-1' })
+    expect(onOpen.status).toBe(409)
+    expect(onOpen.body.error.code).toBe('ORIGINAL_SHIFT_NOT_CLOSED')
+
+    // RBAC: cashier/pharmacist cannot post ledger corrections; accountant can (no shift.close needed).
+    const ledgerBody = { kind: 'ledger' as const, amountPaise: 25000, partyType: 'customer' as const, partyId: ids.customer1Id, reason: 'Late delivery charge recovered from the customer', reference: 'ADJ-REF-1', idempotencyKey: 'corr-ledger-1' }
+    for (const session of [cashier, pharmacist]) {
+      expect((await request(h.app).post(`/api/shifts/${seedShiftId}/corrections`).set(authHeaders(session)).send({ ...ledgerBody, idempotencyKey: `lc-denied-${session === cashier ? 'cashier' : 'pharmacist'}` })).status).toBe(403)
+    }
+
+    const c1 = await request(h.app).post(`/api/shifts/${seedShiftId}/corrections`).set(authHeaders(accountant)).send(ledgerBody)
+    expect(c1.status).toBe(200)
+    expect(c1.body.correction).toMatchObject({
+      correctionNo: 'SC-0001', originalShiftId: seedShiftId, kind: 'ledger', amountPaise: 25000, reason: ledgerBody.reason, reference: 'ADJ-REF-1',
+      effectShiftId: null, cashMovementId: null, ledgerEntryId: expect.any(String), partyType: 'customer', partyId: ids.customer1Id, partyName: 'Demo Customer', createdBy: ids.accountantId, createdByName: 'Demo Accountant',
+    })
+    expect(c1.body.effectShift).toBeNull()
+    const ledgerEntryId = c1.body.correction.ledgerEntryId as string
+    const entryRow = h.db.prepare('SELECT * FROM ledger_entries WHERE id = ?').get(ledgerEntryId) as Record<string, any>
+    expect(entryRow).toMatchObject({
+      store_id: ids.storeId, party_type: 'customer', party_id: ids.customer1Id, entry_type: 'shift_correction', doc_type: 'shift_correction', doc_id: c1.body.correction.id, doc_no: 'ADJ-REF-1', doc_date: '2026-12-22', amount_paise: 25000, created_by: ids.accountantId,
+    })
+    expect(entryRow.description).toContain('SC-0001')
+    expect(entryRow.description).toContain(seedShiftId.slice(0, 8))
+    // Cash untouched: still only the opening movement of the new shift; ledger correction needs no open-shift change.
+    expect(count('SELECT COUNT(*) AS c FROM cash_movements')).toBe(1)
+    expect(count('SELECT COUNT(*) AS c FROM shift_corrections')).toBe(1)
+
+    // Customer ledger + aging reflect the charge; the closed shift snapshot is unchanged.
+    const customerLedger = await request(h.app).get(`/api/ledger/customer/${ids.customer1Id}`).set(authHeaders(accountant))
+    expect(customerLedger.status).toBe(200)
+    expect(customerLedger.body).toMatchObject({ totalBalancePaise: 25000, totalOutstandingPaise: 25000, totalUnappliedPaise: 0, reconciles: true })
+    expect(customerLedger.body.entries).toHaveLength(1)
+    expect(customerLedger.body.entries[0]).toMatchObject({ id: ledgerEntryId, entryType: 'shift_correction', docType: 'shift_correction', docNo: 'ADJ-REF-1', amountPaise: 25000, outstandingPaise: 25000 })
+    const aging = await request(h.app).get('/api/ledger/aging?partyType=customer&asOf=2026-12-22').set(authHeaders(accountant))
+    expect(aging.body.totals).toEqual({ '0-30': 25000, '31-60': 0, '61-90': 0, '90+': 0 })
+
+    // Supplies credit: a second, negative ledger correction reduces the customer balance (unapplied credit).
+    const c2 = await request(h.app).post(`/api/shifts/${seedShiftId}/corrections`).set(authHeaders(owner)).send({ kind: 'ledger', amountPaise: -5000, partyType: 'customer', partyId: ids.customer1Id, reason: 'Goodwill credit for the late delivery', reference: 'CR-1', idempotencyKey: 'corr-ledger-2' })
+    expect(c2.status).toBe(200)
+    expect(c2.body.correction).toMatchObject({ correctionNo: 'SC-0002', kind: 'ledger', amountPaise: -5000, partyType: 'customer', partyId: ids.customer1Id, createdBy: ids.ownerId })
+    const afterCredit = await request(h.app).get(`/api/ledger/customer/${ids.customer1Id}`).set(authHeaders(accountant))
+    expect(afterCredit.body).toMatchObject({ totalBalancePaise: 20000, totalOutstandingPaise: 25000, totalUnappliedPaise: 5000, totalUnappliedCreditsPaise: 5000, totalUnappliedPaymentsPaise: 0, reconciles: true })
+    expect(afterCredit.body.unappliedCredits).toHaveLength(1)
+    expect(afterCredit.body.unappliedCredits[0]).toMatchObject({ entryId: c2.body.correction.ledgerEntryId, entryType: 'shift_correction', amountPaise: -5000, unappliedPaise: 5000 })
+    // Aging is about positive bills only: the charge remains 0-30; the unapplied credit reduces the net balance.
+    expect((await request(h.app).get('/api/ledger/aging?partyType=customer&asOf=2026-12-22').set(authHeaders(accountant))).body.totals).toEqual({ '0-30': 25000, '31-60': 0, '61-90': 0, '90+': 0 })
+
+    // Supplier ledger charge (+ increases payable), same link/audit behaviour.
+    const c3 = await request(h.app).post(`/api/shifts/${seedShiftId}/corrections`).set(authHeaders(owner)).send({ kind: 'ledger', amountPaise: 2000, partyType: 'supplier', partyId: ids.supplier1Id, reason: 'Late freight payable confirmed after close', reference: 'SUP-ADJ-1', idempotencyKey: 'corr-ledger-3' })
+    expect(c3.status).toBe(200)
+    expect(c3.body.correction).toMatchObject({ correctionNo: 'SC-0003', kind: 'ledger', amountPaise: 2000, partyType: 'supplier', partyId: ids.supplier1Id, partyName: 'Demo Distributors' })
+    const supplierLedger = await request(h.app).get(`/api/ledger/supplier/${ids.supplier1Id}`).set(authHeaders(accountant))
+    expect(supplierLedger.body).toMatchObject({ totalBalancePaise: 2000, totalOutstandingPaise: 2000, reconciles: true })
+    expect(supplierLedger.body.entries[0]).toMatchObject({ entryType: 'shift_correction', docType: 'shift_correction', docNo: 'SUP-ADJ-1', amountPaise: 2000 })
+
+    // Original shift summary: ledger corrections are attributed but never change cash/adjusted cash.
+    const original = await request(h.app).get(`/api/shifts/${seedShiftId}/summary`).set(authHeaders(owner))
+    expect(original.body).toMatchObject({
+      expectedCashPaise: 200000, countedCashPaise: 200000, variancePaise: 0,
+      cashCorrectionNetPaise: 0, ledgerCorrectionNetPaise: 22000, adjustedExpectedCashPaise: 200000, adjustedVariancePaise: 0, correctionsCount: 3,
+    })
+    expect(original.body.corrections.filter((c: { kind: string }) => c.kind === 'ledger')).toHaveLength(3)
+    const effect = await request(h.app).get(`/api/shifts/${newShiftId}/summary`).set(authHeaders(owner))
+    expect(effect.body).toMatchObject({ expectedCashPaise: 50000, cashCorrectionNetPaise: 0, effectCorrections: [] })
+    expect(count('SELECT COUNT(*) AS c FROM cash_movements')).toBe(1)
+
+    // Idempotent replay: same response, no extra ledger entry / correction / audit row.
+    const replay = await request(h.app).post(`/api/shifts/${seedShiftId}/corrections`).set(authHeaders(accountant)).send(ledgerBody)
+    expect(replay.status).toBe(200)
+    expect(replay.body.correction.id).toBe(c1.body.correction.id)
+    expect(count('SELECT COUNT(*) AS c FROM shift_corrections')).toBe(3)
+    expect(count('SELECT COUNT(*) AS c FROM audit_events WHERE action = ?', 'shift.correction.posted')).toBe(3)
+    expect(count('SELECT COUNT(*) AS c FROM ledger_entries WHERE entry_type = ?', 'shift_correction')).toBe(3)
+    expect((await request(h.app).post(`/api/shifts/${seedShiftId}/corrections`).set(authHeaders(accountant)).send({ ...ledgerBody, amountPaise: 26000 })).status).toBe(409)
+
+    // Corrections endpoint + audit report for ledger corrections.
+    const list = await request(h.app).get(`/api/shifts/${seedShiftId}/corrections`).set(authHeaders(accountant))
+    expect(list.body).toMatchObject({ total: 3, cashCorrectionNetPaise: 0, ledgerCorrectionNetPaise: 22000 })
+    expect(list.body.items.map((c: { correctionNo: string }) => c.correctionNo)).toEqual(['SC-0001', 'SC-0002', 'SC-0003'])
+    const auditReport = await request(h.app).get('/api/reports/audit?from=2026-12-22&to=2026-12-22&action=shift.correction.posted').set(authHeaders(owner))
+    expect(auditReport.body.total).toBe(3)
+    const ledgerAudit = (auditReport.body.items as Array<Record<string, any>>).find((i) => i.entityId === c1.body.correction.id)!
+    expect(ledgerAudit).toMatchObject({ source: 'audit', actorUserId: ids.accountantId, actorName: 'Demo Accountant', reason: ledgerBody.reason, entityType: 'shift_correction' })
+    expect(ledgerAudit.details.after).toMatchObject({ correctionNo: 'SC-0001', kind: 'ledger', amountPaise: 25000, partyType: 'customer', partyId: ids.customer1Id, partyName: 'Demo Customer', ledgerEntryId, effectShiftId: null, cashMovementId: null, reference: 'ADJ-REF-1' })
+
+    // Validation: party/amount/reference required; unknown party refused.
+    expect((await request(h.app).post(`/api/shifts/${seedShiftId}/corrections`).set(authHeaders(owner)).send({ kind: 'ledger', amountPaise: 100, reason: 'No party', reference: 'R-1', idempotencyKey: 'lc-noparty-1' })).status).toBe(400)
+    expect((await request(h.app).post(`/api/shifts/${seedShiftId}/corrections`).set(authHeaders(owner)).send({ kind: 'ledger', amountPaise: 100, partyType: 'customer', partyId: 'no-such-customer', reason: 'Unknown party', reference: 'R-1', idempotencyKey: 'lc-unknown-1' })).status).toBe(404)
+    expect((await request(h.app).post(`/api/shifts/${seedShiftId}/corrections`).set(authHeaders(owner)).send({ kind: 'ledger', amountPaise: 100, partyType: 'customer', partyId: ids.customer1Id, reason: 'No reference', idempotencyKey: 'lc-noref-1' })).status).toBe(400)
+    expect((await request(h.app).post(`/api/shifts/${seedShiftId}/corrections`).set(authHeaders(owner)).send({ kind: 'ledger', amountPaise: 100, partyType: 'customer', partyId: ids.customer1Id, reason: 'Has effect shift', reference: 'R-1', effectShiftId: newShiftId, idempotencyKey: 'lc-badeffect-1' })).status).toBe(400)
+    expect(count('SELECT COUNT(*) AS c FROM shift_corrections')).toBe(3)
+
+    // Append-only: corrections and ledger entries cannot be edited/deleted; the closed shift stays immutable.
+    expect(() => h.db.prepare('UPDATE ledger_entries SET amount_paise = ? WHERE id = ?').run(1, ledgerEntryId)).toThrow(/append-only/)
+    expect(() => h.db.prepare('UPDATE shift_corrections SET reason = ? WHERE id = ?').run('tampered', c1.body.correction.id)).toThrow(/append-only/)
+    expect(() => h.db.prepare('DELETE FROM shift_corrections WHERE id = ?').run(c1.body.correction.id)).toThrow(/append-only/)
+  })
+})

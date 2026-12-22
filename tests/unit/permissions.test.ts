@@ -50,6 +50,20 @@ describe('SYS-01 permission matrix', () => {
     expect(p.has('sale.create')).toBe(false)
     expect(p.has('inventory.adjust')).toBe(false)
   })
+  it('FIN-01 follow-up: variance acknowledgement is owner-only; post-close corrections are owner/accountant', () => {
+    expect(hasPermission(['owner'], 'shift.variance.acknowledge')).toBe(true)
+    for (const role of ['cashier', 'pharmacist', 'accountant', 'stock_clerk']) {
+      expect(hasPermission([role], 'shift.variance.acknowledge'), role).toBe(false)
+    }
+    for (const role of ['owner', 'accountant']) {
+      expect(hasPermission([role], 'shift.correction.manage'), role).toBe(true)
+    }
+    for (const role of ['cashier', 'pharmacist', 'stock_clerk']) {
+      expect(hasPermission([role], 'shift.correction.manage'), role).toBe(false)
+    }
+    // Ownership is additive: an owner who is also a pharmacist still holds the owner-only permission.
+    expect(hasPermission(['owner', 'pharmacist'], 'shift.variance.acknowledge')).toBe(true)
+  })
   it('multiple roles union their permissions and unknown roles add none', () => {
     expect(hasPermission(['cashier', 'pharmacist'], 'rx.verify')).toBe(true)
     expect(hasPermission(['cashier', 'pharmacist'], 'inventory.adjust')).toBe(true)
