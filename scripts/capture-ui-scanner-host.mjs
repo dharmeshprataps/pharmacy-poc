@@ -365,7 +365,7 @@ try {
 
   await page.getByRole('button', { name: 'Create purchase draft', exact: true }).click()
   await page.getByText('Purchase draft created', { exact: true }).waitFor()
-  await scrollTo(page, '.ocrw-success', 80)
+  await scrollTo(page, '.ocrw-success', 170)
   await shot(page, {
     id: 'scanner-review-created-1366',
     title: 'Invoice scanner — recaptured draft-created mapping result showing matched product names + SKUs (not raw UUIDs)',
