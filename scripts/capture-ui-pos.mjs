@@ -47,7 +47,7 @@ async function openSession(username, password, viewport = { width: 1366, height:
   await page.locator('input[name="username"]').fill(username)
   await page.locator('input[name="password"]').fill(password)
   await page.getByRole('button', { name: /Sign in to workspace/ }).click()
-  await page.getByRole('heading', { name: /Good (morning|afternoon|evening), Demo\./ }).waitFor()
+  await page.locator('.app-shell').waitFor()
   return { context, page }
 }
 
@@ -124,6 +124,11 @@ try {
   await page.getByLabel('Customer (optional)').selectOption(customer.id)
   await page.getByTestId('bill-total').waitFor()
   await page.getByTestId('bill-total').filter({ hasText: '₹60.00' }).waitFor()
+  // Confirm the FEFO lot allocation, then re-open the lookup so the capture shows search + cart + quote together.
+  await page.getByRole('button', { name: 'Confirm lots for Demo Para 500' }).click()
+  await page.getByTestId('lots-confirmed').waitFor()
+  await page.getByLabel('Search products').fill('Para 500')
+  await page.getByTestId('product-result').filter({ hasText: 'Demo Para 500' }).waitFor()
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'auto' }))
   await shot(page, 'billing-cart-1366')
 
@@ -157,10 +162,11 @@ try {
   await page.getByLabel('Cash amount').fill('0')
   await page.getByLabel('UPI amount').fill('36.00')
   await page.getByLabel('UPI reference').fill(`UPI-DEMO-${stamp}`)
+  await page.getByRole('button', { name: 'Confirm lots for Demo Para 650' }).click()
   await page.getByRole('button', { name: /Post sale/ }).click()
   await page.getByTestId('sale-success').waitFor()
   const invoiceTwo = invoiceFromText(await page.getByTestId('sale-success').innerText())
-  await page.getByTestId('sale-success').getByRole('button', { name: 'Dismiss' }).click()
+  await page.getByTestId('sale-success').getByRole('button', { name: 'Dismiss', exact: true }).click()
 
   // ── B. Pharmacist: H1 Rx via API, capture + verify via UI, H1 register ────
   pharmacistSession = await openSession('pharmacist', 'Pharmacist#2026')
@@ -187,10 +193,11 @@ try {
   await cashierPage.getByRole('button', { name: 'Add Demo ColdCare' }).click()
   await cashierPage.getByLabel('Prescription (required for Rx items)').selectOption(h1Rx.id)
   await cashierPage.getByTestId('bill-total').filter({ hasText: '₹65.00' }).waitFor()
+  await cashierPage.getByRole('button', { name: 'Confirm lots for Demo ColdCare' }).click()
   await cashierPage.getByRole('button', { name: /Post sale/ }).click()
   await cashierPage.getByTestId('sale-success').waitFor()
   const invoiceThree = invoiceFromText(await cashierPage.getByTestId('sale-success').innerText())
-  await cashierPage.getByTestId('sale-success').getByRole('button', { name: 'Dismiss' }).click()
+  await cashierPage.getByTestId('sale-success').getByRole('button', { name: 'Dismiss', exact: true }).click()
 
   // Pharmacist captures a new prescription through the real form.
   await page.goto(`${base}/prescriptions`)
@@ -282,6 +289,7 @@ try {
   await cashierSmall.page.getByLabel('Search products').fill('Para 500')
   await cashierSmall.page.getByRole('button', { name: 'Add Demo Para 500' }).click()
   await cashierSmall.page.getByTestId('bill-total').waitFor()
+  await cashierSmall.page.getByRole('button', { name: 'Confirm lots for Demo Para 500' }).click()
   await page.waitForTimeout(300)
   const billingOverflow = await cashierSmall.page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)
   console.log('billing 1024 no horizontal overflow:', billingOverflow)
@@ -319,6 +327,7 @@ try {
       await ownerPage.getByLabel('Search products').fill('Para 650')
       await ownerPage.getByRole('button', { name: 'Add Demo Para 650' }).click()
       await ownerPage.getByTestId('bill-total').filter({ hasText: '₹36.00' }).waitFor()
+      await ownerPage.getByRole('button', { name: 'Confirm lots for Demo Para 650' }).click()
       await ownerPage.getByRole('button', { name: /Post sale/ }).click()
       await ownerPage.getByText('Cash shift required', { exact: true }).waitFor()
       await shot(ownerPage, 'billing-no-shift-1366', '.pos-billing-side .alert-warning')

@@ -1,0 +1,196 @@
+{
+  "schemaVersion": 1,
+  "pr": 110,
+  "head": "304882366442cecd11bd7231165d46faaa7fb46e",
+  "generatedAt": "2026-12-22T20:13:47.633Z",
+  "generator": "scripts/agent-screens.mjs manifest",
+  "screens": [
+    {
+      "id": "billing-keyboard-results-1366",
+      "title": "Counter billing — keyboard-selectable result rows (↑/↓ highlight, Enter adds)",
+      "route": "/billing",
+      "viewport": "1366x768",
+      "image": "billing-keyboard-results-1366.png",
+      "capturedAt": "2026-12-22T20:13:02.144Z",
+      "evidence": "node scripts/capture-ui-pos-ux.mjs --base-url http://127.0.0.1:4336 --out docs/agent-ops/screens/pr-110 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only; code head 304882366442cecd11bd7231165d46faaa7fb46e)",
+      "notes": "Cashier typed \"Para\" in the autofocused search. Both demo variants match; after ArrowDown, row 2 (Demo Para 650) is highlighted (green border, aria-selected, \"2 of 2 matches shown · row 2 highlighted\") and the hint reads \"↑/↓ select · Enter add · Esc clear\". Enter adds only the highlighted variant. A \"Bill held as … 1 line\" notice and Held bills=1 in the action bar are visible from the preceding F2 hold; the cart is empty.",
+      "sha256": "7a3ebc87ad754929827f04cbc96fc6b7602dabb03adef0ad93d90c7189766948"
+    },
+    {
+      "id": "billing-lot-confirm-1366",
+      "title": "Counter billing — server-allocated FEFO lots shown before confirmation",
+      "route": "/billing",
+      "viewport": "1366x768",
+      "image": "billing-lot-confirm-1366.png",
+      "capturedAt": "2026-12-22T20:13:02.967Z",
+      "evidence": "node scripts/capture-ui-pos-ux.mjs --base-url http://127.0.0.1:4336 --out docs/agent-ops/screens/pr-110 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only; code head 304882366442cecd11bd7231165d46faaa7fb46e)",
+      "notes": "After Enter added Demo Para 500 and the operator typed 2 in the focused quantity field: the line shows \"Allocated lots: DP500-A (exp 28 Feb 2027) × 20 tablet\" from the live quote and a focusable \"Confirm FEFO lots\" button. The action bar reads \"1 line · 1 lot to confirm\" and Post sale is disabled until the lot is confirmed. Enter in the quantity field is the keyboard path.",
+      "sha256": "ea690e2f4cdc605792f14b8b3ee0396f8eae33497a5629b3e19ab4d86a8ae195"
+    },
+    {
+      "id": "billing-keyboard-cart-1366",
+      "title": "Counter billing — 3-line keyboard cart with lots confirmed, customer and fixed action bar",
+      "route": "/billing",
+      "viewport": "1366x768",
+      "image": "billing-keyboard-cart-1366.png",
+      "capturedAt": "2026-12-22T20:13:05.398Z",
+      "evidence": "node scripts/capture-ui-pos-ux.mjs --base-url http://127.0.0.1:4336 --out docs/agent-ops/screens/pr-110 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only; code head 304882366442cecd11bd7231165d46faaa7fb46e)",
+      "notes": "Three lines added keyboard-only (Demo Para 500 ×2, Demo Vitamin C, Demo Cough Syrup), each showing \"Lots confirmed: …\" with the pinned batch allocation; Demo Clinic (Synthetic) chosen with Alt+C + ArrowDown. Bill total ₹212.00, three lines, no lot left to confirm. The fixed bottom bar shows Bill total ₹212.00, Hold bill F2, Held bills 1 F3 and Post sale · ₹212.00 Ctrl+Enter.",
+      "sha256": "6da02f1603f0798897c31b094fcbdd5930d6c704f662c6ad0752362e70dc19c9"
+    },
+    {
+      "id": "billing-shortcut-guide-1366",
+      "title": "Counter billing — the shell's one published Keyboard shortcuts guide opened with F1 (top)",
+      "route": "/billing",
+      "viewport": "1366x768",
+      "image": "billing-shortcut-guide-1366.png",
+      "capturedAt": "2026-12-22T20:13:06.299Z",
+      "evidence": "node scripts/capture-ui-pos-ux.mjs --base-url http://127.0.0.1:4336 --out docs/agent-ops/screens/pr-110 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only; code head 304882366442cecd11bd7231165d46faaa7fb46e)",
+      "notes": "F1 from the search field opens the single published guide (Shell ShortcutGuide — also opened by ?, Alt+Shift+K and the topbar Keyboard shortcuts button). Focus moves into the dialog and Esc closes it, returning focus to search. Top of the dialog: Go to (Alt+Shift nav), On every screen (/, ↑/↓, Home/End, ?, Esc) and the start of the Counter billing group. The Counter billing items are generated from src/client/pages/pos-shortcuts.ts, the same metadata the BillingPage handlers implement. The guide is taller than 768px and scrolls inside the overlay.",
+      "sha256": "c496f2c7d10f8420ad084bdf3b1cfad946ce4dcae1420fd10772f31ff7a87cda"
+    },
+    {
+      "id": "billing-shortcut-guide-counter-1366",
+      "title": "Counter billing — same guide scrolled to the POS shortcuts (Enter in quantity, F2, F3, Alt+C, Alt+T, Ctrl+Enter)",
+      "route": "/billing",
+      "viewport": "1366x768",
+      "image": "billing-shortcut-guide-counter-1366.png",
+      "capturedAt": "2026-12-22T20:13:07.231Z",
+      "evidence": "node scripts/capture-ui-pos-ux.mjs --base-url http://127.0.0.1:4336 --out docs/agent-ops/screens/pr-110 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only; code head 304882366442cecd11bd7231165d46faaa7fb46e)",
+      "notes": "The same guide scrolled to the bottom shows the POS shortcut list: Enter (in quantity) confirms the line lots; F2 holds the bill; F3 opens held bills / resumes; Alt+C focuses customer; Alt+T focuses cash amount; Ctrl+Enter posts with the in-flight guard and the same-key retry / changed-retry conflict-recovery wording; Enter (after posting) prints the receipt; F1/? toggles the guide; Esc rules; footer and Got it. All Counter billing items come from pos-shortcuts.ts (one source with the handlers).",
+      "sha256": "7fa20edf6b9f01e7f87923e3d9f0fc80cf0fb87c099b91fe055d621bf706c8f2"
+    },
+    {
+      "id": "billing-held-bills-1366",
+      "title": "Counter billing — held bills panel after a full page reload (keyboard resume)",
+      "route": "/billing",
+      "viewport": "1366x768",
+      "image": "billing-held-bills-1366.png",
+      "capturedAt": "2026-12-22T20:13:09.653Z",
+      "evidence": "node scripts/capture-ui-pos-ux.mjs --base-url http://127.0.0.1:4336 --out docs/agent-ops/screens/pr-110 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only; code head 304882366442cecd11bd7231165d46faaa7fb46e)",
+      "notes": "After holding a 1-line bill and a 3-line bill with F2, reloading the page and pressing F3: two held sale drafts are listed from GET /api/sale-drafts?status=held. The newest (3-line, Demo Clinic, 2 held lots) row is focused (mint highlight, \"Resume Enter\"); the older 1-line walk-in bill is below. ↑/↓ selects, Enter resumes, Esc closes; each row has a two-step Cancel. The cart is empty and the action bar shows Held bills 2.",
+      "sha256": "cc03236553c5ffd1a3229092d4fff9433406de9b68ae616aac930b0db14fd879"
+    },
+    {
+      "id": "billing-resumed-held-1366",
+      "title": "Counter billing — resumed held bill with restored lines, pinned lots, total and state indicator",
+      "route": "/billing",
+      "viewport": "1366x768",
+      "image": "billing-resumed-held-1366.png",
+      "capturedAt": "2026-12-22T20:13:12.742Z",
+      "evidence": "node scripts/capture-ui-pos-ux.mjs --base-url http://127.0.0.1:4336 --out docs/agent-ops/screens/pr-110 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only; code head 304882366442cecd11bd7231165d46faaa7fb46e)",
+      "notes": "After Enter resumed the focused 3-line held bill: \"Held bill resumed — Counter bill · 3 lines · Demo Clinic (Synthetic)\" banner, restored cart (Demo Para 500 qty 2, pinned DP500-A ×20 in the manual lot split with \"Lots confirmed\", 3 lines total), total ₹212.00 and the action bar reading \"3 lines · held bill resumed\". The resumed bill is still a sale draft (Held bills 2) until posting.",
+      "sha256": "b1e0bd1921172c4f6ead8c9eb327c32b6a0a3a190ed31d2cdec459fdcf659003"
+    },
+    {
+      "id": "billing-post-recovery-1366",
+      "title": "Counter billing — lost post response: cart kept, same-key retry offered, Hold/held bills paused while unresolved",
+      "route": "/billing",
+      "viewport": "1366x768",
+      "image": "billing-post-recovery-1366.png",
+      "capturedAt": "2026-12-22T20:13:15.248Z",
+      "evidence": "node scripts/capture-ui-pos-ux.mjs --base-url http://127.0.0.1:4336 --out docs/agent-ops/screens/pr-110 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only; code head 304882366442cecd11bd7231165d46faaa7fb46e)",
+      "notes": "A one-line Demo Para 500 (₹30.00) post: the first POST /api/sales committed server-side (200) but its response was aborted by the capture script. The UI shows \"Sale not confirmed — safe to retry\", explains that the cart, lots and tenders are still here, that retry reuses the same key, that Hold and held bills are paused until it is resolved, and that a changed retry is rejected and recovers the committed invoice instead of posting a second sale. The alert has no dismiss button while ambiguous; action bar shows \"Retry post · ₹30.00\"; Hold bill and Held bills are disabled while the cart line and confirmed lots remain.",
+      "sha256": "110bcb8ffe7d05c2c4a642d3bc1141aa063460587b5fa79a3eb3c81b84d35a19"
+    },
+    {
+      "id": "billing-recovered-1366",
+      "title": "Counter billing — recovered after same-key retry: same invoice, posted once",
+      "route": "/billing",
+      "viewport": "1366x768",
+      "image": "billing-recovered-1366.png",
+      "capturedAt": "2026-12-22T20:13:16.187Z",
+      "evidence": "node scripts/capture-ui-pos-ux.mjs --base-url http://127.0.0.1:4336 --out docs/agent-ops/screens/pr-110 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only; code head 304882366442cecd11bd7231165d46faaa7fb46e)",
+      "notes": "After clicking Retry post with the same key: the server replayed the committed sale instead of creating a new one. Success panel shows invoice DEMO0002 and the \"Recovered after a retry — the retry reused the same idempotency key, so invoice DEMO0002 was posted once. No duplicate sale was created.\" alert. The capture script logged two POSTs with the same idempotency key; the E2E asserts exactly one invoice for the number.",
+      "sha256": "4c80536c114fb31641eef9ee5cf32dcf7dc4b81f76a37be69a7eed38171eaa72"
+    },
+    {
+      "id": "billing-post-conflict-recovered-1366",
+      "title": "Counter billing — B1 fix: lost response → edit cart → same-key retry → 409 conflict → committed invoice recovered",
+      "route": "/billing",
+      "viewport": "1366x768",
+      "image": "billing-post-conflict-recovered-1366.png",
+      "capturedAt": "2026-12-22T20:13:24.887Z",
+      "evidence": "node scripts/capture-ui-pos-ux.mjs --base-url http://127.0.0.1:4336 --out docs/agent-ops/screens/pr-110 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only; code head 304882366442cecd11bd7231165d46faaa7fb46e)",
+      "notes": "B1 regression capture: first POST committed (200) with the response dropped (Demo Para 500 qty 1, ₹30.00). The operator changed qty 1→2 (₹60.00), re-confirmed DP500-A ×20, and pressed Ctrl+Enter. The same idempotency key with a changed payload returns 409 IDEMPOTENCY_CONFLICT; the client recovers the committed sale by idempotency key (GET /api/sales?limit=100). Success shows the ORIGINAL invoice DEMO0004 (qty 1, ₹30.00, DP500-A ×10) with \"Recovered after a retry … The earlier attempt under this idempotency key had already posted invoice DEMO0004. That committed invoice was recovered — edits made after the failed attempt were not posted, and no second sale was created.\" Capture log: same key: true, posts: 2; the edited ₹60 cart was cleared and no second sale exists.",
+      "sha256": "34395934d73fcf6ff007e6fb9ce55491883a2564c449d7fca70af32d9cab7a60"
+    },
+    {
+      "id": "billing-post-conflict-blocked-1366",
+      "title": "Counter billing — B1 fix: conflict whose invoice lookup cannot see the sale yet → honest blocking state, Post/Hold disabled",
+      "route": "/billing",
+      "viewport": "1366x768",
+      "image": "billing-post-conflict-blocked-1366.png",
+      "capturedAt": "2026-12-22T20:13:28.066Z",
+      "evidence": "node scripts/capture-ui-pos-ux.mjs --base-url http://127.0.0.1:4336 --out docs/agent-ops/screens/pr-110 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only; code head 304882366442cecd11bd7231165d46faaa7fb46e)",
+      "notes": "B1 blocking-state capture: same lost-response → edit → retry → IDEMPOTENCY_CONFLICT flow, but the automatic GET /api/sales?limit=100 lookup is made to return an empty list once. The UI does NOT claim no sale was posted and does not clear the key: it shows \"Post already attempted — check Invoices before posting again\", explains the key was already used, locks the bill and says do not post it again. Capture log: Post disabled = true, Hold disabled = true; an extra Ctrl+Enter sent no request; the cart (edited ₹72 total) is kept. Actions: Check again for the committed invoice, Open invoices, and the two-step \"I have checked Invoices — discard this cart\" → \"Confirm discard cart (does not undo a posted sale)\". In the same run, Check again then found DEMO0005 and recovered it (same key: true, posts: 2).",
+      "sha256": "58c3bf80d754a2bef887d7ae69ecfe50569078b70bda09e04e7e35a244e7e051"
+    },
+    {
+      "id": "billing-print-recovery-1366",
+      "title": "Counter billing — failed receipt print can be retried without re-posting the sale",
+      "route": "/billing",
+      "viewport": "1366x768",
+      "image": "billing-print-recovery-1366.png",
+      "capturedAt": "2026-12-22T20:13:17.086Z",
+      "evidence": "node scripts/capture-ui-pos-ux.mjs --base-url http://127.0.0.1:4336 --out docs/agent-ops/screens/pr-110 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only; code head 304882366442cecd11bd7231165d46faaa7fb46e)",
+      "notes": "The first GET /api/sales/:id/receipt was aborted. The posted invoice DEMO0002 stays posted; the panel shows \"Receipt not printed yet\", states that the invoice is posted and safe and that retrying only re-renders the receipt (never re-posts), with Retry print and Try A4 instead. No cart is restored; the recovered-after-retry banner from the earlier post retry is still visible.",
+      "sha256": "f9e09b892d50dd6bd35b7b72f2ab120cdae73ef22a5ae2fd53f3091ba0b6bdb5"
+    },
+    {
+      "id": "billing-receipt-preview-1366",
+      "title": "Counter billing — receipt printed after retry, single print event",
+      "route": "/billing",
+      "viewport": "1366x768",
+      "image": "billing-receipt-preview-1366.png",
+      "capturedAt": "2026-12-22T20:13:18.027Z",
+      "evidence": "node scripts/capture-ui-pos-ux.mjs --base-url http://127.0.0.1:4336 --out docs/agent-ops/screens/pr-110 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only; code head 304882366442cecd11bd7231165d46faaa7fb46e)",
+      "notes": "After Retry print: the server-rendered thermal receipt for DEMO0002 is shown in the printable iframe and the panel shows \"Receipt printed after a retry — the sale was not posted again.\" The capture script logged two receipt requests (one failed, one successful); the E2E asserts one posted invoice and exactly one print:thermal event.",
+      "sha256": "df90fc98adbc1e1e836a5a2f38f281de7da1f30cecfbf81b4e0450288a51043b"
+    },
+    {
+      "id": "billing-pending-tender-1366",
+      "title": "Counter billing — unconfirmed UPI tender posted as pending with confirm action",
+      "route": "/billing",
+      "viewport": "1366x768",
+      "image": "billing-pending-tender-1366.png",
+      "capturedAt": "2026-12-22T20:13:20.650Z",
+      "evidence": "node scripts/capture-ui-pos-ux.mjs --base-url http://127.0.0.1:4336 --out docs/agent-ops/screens/pr-110 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only; code head 304882366442cecd11bd7231165d46faaa7fb46e)",
+      "notes": "A Demo Para 650 sale (₹36.00) was posted with UPI 36.00 and the \"UPI payment confirmed\" checkbox unchecked. The sale is posted (DEMO0003) and the payment column shows UPI · pending; the \"Payment pending\" block explains the sale is posted, not posted again on confirmation, and offers \"Confirm UPI payment\" (cashier holds payment.manage).",
+      "sha256": "58bf6e4e3a82a45cfd3581f6348edb1266dc64d22763e34e1f51a5dcba1f7e79"
+    },
+    {
+      "id": "billing-tender-confirmed-1366",
+      "title": "Counter billing — pending tender confirmed and recorded on the invoice",
+      "route": "/billing",
+      "viewport": "1366x768",
+      "image": "billing-tender-confirmed-1366.png",
+      "capturedAt": "2026-12-22T20:13:21.755Z",
+      "evidence": "node scripts/capture-ui-pos-ux.mjs --base-url http://127.0.0.1:4336 --out docs/agent-ops/screens/pr-110 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only; code head 304882366442cecd11bd7231165d46faaa7fb46e)",
+      "notes": "After clicking Confirm UPI payment (POST /api/tenders/:id/confirm and a re-read of GET /api/sales/:id): the pending block is gone, the UPI tender shows Confirmed, and the notice reads \"Payment confirmed and recorded on the invoice. The sale was already posted and was not posted again.\" Invoice DEMO0003 stays the single sale.",
+      "sha256": "62475ca398903ebb83cc0559756672890a5b0b70d2363dcf074004c88118a0cb"
+    },
+    {
+      "id": "billing-1024x768",
+      "title": "Counter billing — 1024×768: bill total and Post sale stay visible in the fixed action bar",
+      "route": "/billing",
+      "viewport": "1024x768",
+      "image": "billing-1024x768.png",
+      "capturedAt": "2026-12-22T20:13:30.590Z",
+      "evidence": "node scripts/capture-ui-pos-ux.mjs --base-url http://127.0.0.1:4336 --out docs/agent-ops/screens/pr-110 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only; code head 304882366442cecd11bd7231165d46faaa7fb46e)",
+      "notes": "Viewport 1024×768 after merging PR109's compact shell, with one confirmed line (Demo Para 500 ×2, total ₹60.00): the fixed bottom bar shows Bill total ₹60.00, Hold bill F2, Held bills 1 F3 and Post sale · ₹60.00 Ctrl+Enter inside the viewport while search and the cart scroll normally. The capture script logged no horizontal page overflow, total in view=true and Post sale in view=true. Held bills 1 is the earlier 1-line held bill from the same capture run.",
+      "sha256": "0b6dd2134f7eda1262be05f682369a9a2e5d51226722ceeec3a39dc9619dc6be"
+    },
+    {
+      "id": "billing-125pct-819x614",
+      "title": "Counter billing — 125%-scaling equivalent layout (819×614 CSS px): total and primary action visible",
+      "route": "/billing",
+      "viewport": "819x614",
+      "image": "billing-125pct-819x614.png",
+      "capturedAt": "2026-12-22T20:13:33.059Z",
+      "evidence": "node scripts/capture-ui-pos-ux.mjs --base-url http://127.0.0.1:4336 --out docs/agent-ops/screens/pr-110 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 demo DB; synthetic data only; code head 304882366442cecd11bd7231165d46faaa7fb46e)",
+      "notes": "A 1024×768 window at 125% scaling is equivalent to ~819×614 CSS px; this capture uses that CSS viewport (layout-equivalent evidence only, not a real Windows DPI run). At <840px the shell collapses the sidebar behind the menu button; the search task, the fixed action bar with Bill total ₹60.00 and Post sale · ₹60.00 are all inside the viewport. The script logged no horizontal page overflow, total in view=true, post in view=true, and the E2E asserts the same bounding boxes.",
+      "sha256": "14f70a765c78aba971017705c74003eba09ea11bb739da48e497d260b482b164"
+    }
+  ]
+}

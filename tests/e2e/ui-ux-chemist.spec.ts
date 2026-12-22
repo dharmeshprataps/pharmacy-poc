@@ -248,13 +248,18 @@ test.describe('Chemist UX follow-up — keyboard journeys', () => {
     await page.keyboard.press('ArrowDown')
     await page.keyboard.press('Enter')
 
-    // Enter added the highlighted variant, cleared the search and kept focus in the search box.
+    // Enter added the highlighted variant, cleared the search and moved focus to its quantity field.
     await expect(page.getByTestId('cart-line').filter({ hasText: 'Demo Vitamin C' })).toBeVisible()
     await expect(search).toHaveValue('')
-    await expect(search).toBeFocused()
+    await expect(page.getByLabel('Quantity for Demo Vitamin C')).toBeFocused()
     await expect(page.getByTestId('bill-total')).toHaveText('₹42.00')
 
-    // Controlled cash auto-fills from the quote, so Ctrl+Enter posts. Press it twice quickly: the in-flight guard allows one sale.
+    // Enter in the quantity field confirms the displayed FEFO lot allocation and returns focus to search.
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('lots-confirmed')).toContainText('VC-A')
+    await expect(search).toBeFocused()
+
+    // Confirmed lots + controlled cash auto-fill make Ctrl+Enter post. Press it twice quickly: the in-flight guard allows one sale.
     await page.keyboard.press('Control+Enter')
     await page.keyboard.press('Control+Enter')
     const success = page.getByTestId('sale-success')

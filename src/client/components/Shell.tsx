@@ -5,6 +5,7 @@ import { Icon } from './Icons'
 import { MODULES, canAccess, visibleNav } from '../routes'
 import { GUIDE_COMBO, NAV_SHORTCUTS, NAV_TOGGLE_COMBO, focusPrimarySearch, isTypingTarget, moveTableRowFocus } from '../keyboard'
 import ShortcutGuide, { type ShortcutGroup } from './ShortcutGuide'
+import { POS_SHORTCUTS } from '../pages/pos-shortcuts'
 
 const NAV_COLLAPSE_KEY = 'pharmacy.nav.collapsed'
 
@@ -82,14 +83,10 @@ export default function Shell({ user, storeName, businessDate, path, navigate, o
         ],
       },
       {
+        // One source of truth with the counter handlers (BillingPage) — never drifts from what F1/F2/F3 do.
         title: 'Counter billing',
-        items: [
-          { combo: '/', label: 'Focus the medicine search' },
-          { combo: '↑ / ↓', label: 'Choose a medicine search result' },
-          { combo: 'Enter', label: 'Add the highlighted result to the bill' },
-          { combo: 'Ctrl+Enter', label: 'Post the sale (⌘+Enter on macOS). The button disables while posting, so a repeated press cannot double-post.' },
-          { combo: 'Esc', label: 'Clear the current search and results' },
-        ],
+        hint: 'Counter shortcuts from the counter billing workspace: F1/F2/F3 work while a field is focused; ↑/↓ also selects result rows.',
+        items: POS_SHORTCUTS.map((shortcut) => ({ combo: shortcut.keys, label: `${shortcut.action} — ${shortcut.detail}` })),
       },
       {
         title: 'Daily close',
@@ -111,6 +108,13 @@ export default function Shell({ user, storeName, businessDate, path, navigate, o
   }, [navCollapsed])
 
   useEffect(() => {
+    // Pages (e.g. Counter billing's "Shortcut guide" button) ask the shell to open the one published guide.
+    const openGuideFromPage = () => setGuideOpen(true)
+    window.addEventListener('pharmacy:open-shortcut-guide', openGuideFromPage)
+    return () => window.removeEventListener('pharmacy:open-shortcut-guide', openGuideFromPage)
+  }, [])
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || guideOpen) return
       if (event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey) {
@@ -130,6 +134,12 @@ export default function Shell({ user, storeName, businessDate, path, navigate, o
           event.preventDefault()
           navigate(shortcut.path)
         }
+        return
+      }
+      if (event.code === 'F1') {
+        // F1 opens the published guide from any field (including while typing in billing search).
+        event.preventDefault()
+        setGuideOpen(true)
         return
       }
       if (isTypingTarget(event.target)) return
