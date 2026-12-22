@@ -1,0 +1,356 @@
+import { readFileSync } from 'node:fs'
+import { test, expect, type Page } from '@playwright/test'
+
+/**
+ * UI phase 2d — daily close (/closing) and reports (/reports).
+ *
+ * These journeys run against the seeded synthetic demo on the real local API:
+ * shift open → expense → close with a variance, recent-shift summary reload,
+ * role-filtered reports with redaction, real CSV downloads, empty states and a
+ * failed-report retry. No network is stubbed except the deliberate 500 in the
+ * error-recovery test. The closing journey ends by opening a ₹2,000 shift, the
+ * same starting state as the seeded demo, so later journeys see an open drawer.
+ */
+
+const DEMO_BUSINESS_DATE = '2026-12-22'
+
+async function signIn(page: Page, username: string, password: string): Promise<void> {
+  await page.goto('/login')
+  await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible()
+  await page.locator('input[name="username"]').fill(username)
+  await page.locator('input[name="password"]').fill(password)
+  await page.getByRole('button', { name: /Sign in to workspace/ }).click()
+  await expect(page.getByRole('heading', { name: /Good (morning|afternoon|evening), Demo\./ })).toBeVisible()
+}
+
+async function signOut(page: Page): Promise<void> {
+  await page.locator('.user-chip').click()
+  await expect(page.getByRole('menu', { name: 'Account menu' })).toBeVisible()
+  await page.getByRole('menuitem', { name: /Switch user \/ sign out/ }).click()
+  await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible()
+}
+
+async function openClosing(page: Page): Promise<void> {
+  await page.goto('/closing')
+  await page.waitForSelector('[data-testid="current-shift"], [data-testid="open-shift-panel"]')
+}
+
+async function ensureOpenShift(page: Page): Promise<void> {
+  await openClosing(page)
+  if ((await page.locator('[data-testid="current-shift"]').count()) === 0) {
+    await page.getByLabel(/Opening cash/).fill('2000')
+    await page.getByRole('button', { name: 'Open shift', exact: true }).click()
+    await page.waitForSelector('[data-testid="current-shift"]')
+  }
+}
+
+/** Read the expected cash shown for the open shift and return it as a plain rupee string for the counted-cash input. */
+async function expectedCashRupees(page: Page): Promise<string> {
+  const text = await page.locator('[data-testid="current-shift"] [data-testid="expected-cash"]').innerText()
+  return text.replace(/[^0-9.]/g, '')
+}
+
+async function noHorizontalOverflow(page: Page): Promise<boolean> {
+  return page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)
+}
+
+test.describe('UI phase 2d — daily close (FIN-01 / FIN-03)', () => {
+  test('owner closes the open shift, opens a ₹1,000 shift, records an expense and closes with a variance; the close persists across reload', async ({ page }) => {
+    await signIn(page, 'owner', 'Owner#2026')
+    await openClosing(page)
+
+    // A previous journey may have closed the seeded shift. Open one so the close flow can run either way.
+    if ((await page.locator('[data-testid="current-shift"]').count()) === 0) {
+      await page.getByLabel(/Opening cash/).fill('2000')
+      await page.getByRole('button', { name: 'Open shift', exact: true }).click()
+      await page.waitForSelector('[data-testid="current-shift"]')
+    }
+
+    // 1. Close the current shift with counted cash equal to expected → a balanced drawer.
+    await page.getByLabel(/Counted cash/).fill(await expectedCashRupees(page))
+    await expect(page.locator('[data-testid="variance-preview"]')).toHaveText('₹0.00')
+    await page.getByRole('button', { name: /Close shift & reconcile/ }).click()
+    await expect(page.getByText('Shift closed — drawer balanced')).toBeVisible()
+    await page.waitForSelector('[data-testid="open-shift-panel"]')
+    await expect(page.locator('[data-testid="current-shift"]')).toHaveCount(0)
+
+    // 2. Open a fresh shift with ₹1,000 opening cash.
+    await page.getByLabel(/Opening cash/).fill('1000')
+    await page.getByLabel(/Opening note/).fill('Playwright morning shift')
+    await page.getByRole('button', { name: 'Open shift', exact: true }).click()
+    await expect(page.getByText('Shift opened', { exact: true })).toBeVisible()
+    await page.waitForSelector('[data-testid="current-shift"]')
+    await expect(page.locator('[data-testid="current-shift"] [data-testid="expected-cash"]')).toHaveText('₹1,000.00')
+
+    // 3. Record an expense of ₹100: expected cash must drop to ₹900 and the expense must be listed on the shift.
+    await page.getByLabel(/Expense category/).fill('Cleaning')
+    await page.getByLabel(/Expense amount/).fill('100')
+    await page.getByLabel(/Paid to/).fill('Demo Vendor')
+    await page.getByLabel(/Expense note/).fill('Shop cleaning for the day')
+    await page.getByRole('button', { name: /Record expense/ }).click()
+    await expect(page.getByText('Expense recorded', { exact: true })).toBeVisible()
+    const currentShift = page.locator('[data-testid="current-shift"]')
+    await expect(currentShift.locator('[data-testid="expected-cash"]')).toHaveText('₹900.00')
+    await expect(currentShift).toContainText('Cleaning')
+    await expect(currentShift).toContainText('Demo Vendor')
+    await expect(currentShift).toContainText('-₹100.00')
+
+    // 4. Count ₹890: the variance preview shows -₹10 and a reason is required before the server accepts the close.
+    await page.getByLabel(/Counted cash/).fill('890')
+    await expect(page.locator('[data-testid="variance-preview"]')).toHaveText('-₹10.00')
+    await page.getByRole('button', { name: /Close shift & reconcile/ }).click()
+    await expect(page.getByText('Add a short reason for the variance. The server requires one when counted cash differs from expected cash.')).toBeVisible()
+    await expect(page.locator('[data-testid="current-shift"]')).toBeVisible() // nothing was closed without a reason
+
+    await page.getByLabel(/Variance reason/).fill('Short change given without a bill')
+    await page.getByRole('button', { name: /Close shift & reconcile/ }).click()
+    await expect(page.getByText('Shift closed with a recorded variance')).toBeVisible()
+    await page.waitForSelector('[data-testid="shift-detail"]')
+    const detail = page.locator('[data-testid="shift-detail"]')
+    await expect(detail).toContainText('Short change given without a bill')
+    await expect(detail).toContainText('₹900.00')
+    await expect(detail).toContainText('₹890.00')
+    await expect(detail).toContainText('-₹10.00')
+
+    // 5. Reload: the closed shift and its variance reason persist and are readable from the recent-shifts list.
+    await page.reload()
+    await page.waitForSelector('[data-testid="recent-shifts"]')
+    await expect(page.locator('[data-testid="open-shift-panel"]')).toBeVisible()
+    const closedRow = page.locator('[data-testid="recent-shifts"] tbody tr').filter({ hasText: '₹1,000.00' }).filter({ hasText: '-₹10.00' }).first()
+    await expect(closedRow).toContainText('Closed')
+    await closedRow.getByRole('button', { name: /View summary/ }).click()
+    await page.waitForSelector('[data-testid="shift-detail"]')
+    await expect(page.locator('[data-testid="shift-detail"]')).toContainText('Short change given without a bill')
+    await expect(page.locator('[data-testid="shift-detail"]')).toContainText('₹890.00')
+    await expect(page.locator('[data-testid="shift-detail"]')).toContainText('Expenses in this shift')
+
+    // 6. Restore the seeded-like open drawer (₹2,000) for the journeys that follow.
+    await page.getByLabel(/Opening cash/).fill('2000')
+    await page.getByRole('button', { name: 'Open shift', exact: true }).click()
+    await page.waitForSelector('[data-testid="current-shift"]')
+    await expect(page.locator('[data-testid="current-shift"] [data-testid="expected-cash"]')).toHaveText('₹2,000.00')
+    expect(await noHorizontalOverflow(page)).toBe(true)
+  })
+
+  test('accountant has a read-only drawer and can record expenses; cashier can close but has no expense form or COGS; stock clerk is refused', async ({ page }) => {
+    await signIn(page, 'owner', 'Owner#2026')
+    await ensureOpenShift(page)
+    await signOut(page)
+
+    // Accountant: report.financial + expense.manage, but no shift.open / shift.close.
+    await signIn(page, 'accountant', 'Accountant#2026')
+    await openClosing(page)
+    await expect(page.getByText('Read-only drawer view for your role')).toBeVisible()
+    await expect(page.locator('[data-testid="current-shift"]')).toBeVisible()
+    await expect(page.locator('form[aria-label="Record expense"]')).toBeVisible()
+    await expect(page.locator('form[aria-label="Close shift"]')).toHaveCount(0)
+    await expect(page.locator('form[aria-label="Open cash shift"]')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /Close shift & reconcile/ })).toHaveCount(0)
+    await signOut(page)
+
+    // Cashier: shift.open / shift.close yes; expense.manage no; report.financial no → COGS hidden (not zero).
+    await signIn(page, 'cashier', 'Cashier#2026')
+    await openClosing(page)
+    await expect(page.locator('[data-testid="current-shift"]')).toBeVisible()
+    await expect(page.locator('form[aria-label="Close shift"]')).toBeVisible()
+    await expect(page.locator('form[aria-label="Record expense"]')).toHaveCount(0)
+    await expect(page.getByText('COGS hidden for your role')).toBeVisible()
+    await expect(page.locator('[data-testid="current-shift"]')).toContainText('Hidden for your role')
+    await expect(page.getByText('Recording drawer expenses needs')).toBeVisible()
+    await signOut(page)
+
+    // Stock clerk: /closing is role-restricted; /shifts/current itself returns 403; /reports exposes only inventory + ABC.
+    await signIn(page, 'stockclerk', 'Stock#2026')
+    await page.goto('/closing')
+    await expect(page.getByRole('heading', { name: 'This area is not available for your role' })).toBeVisible()
+    const shiftStatus = await page.evaluate(async () => (await fetch('/api/shifts/current')).status)
+    expect(shiftStatus).toBe(403)
+
+    await page.goto('/reports')
+    await page.waitForSelector('[data-testid="report-inventory"]')
+    await expect(page.getByRole('tab')).toHaveCount(2)
+    await expect(page.getByRole('tab', { name: /Inventory/ })).toBeVisible()
+    await expect(page.getByRole('tab', { name: /ABC & dead stock/ })).toBeVisible()
+    await expect(page.getByRole('tab', { name: /Owner dashboard/ })).toHaveCount(0)
+    await expect(page.getByRole('tab', { name: /GST & tax/ })).toHaveCount(0)
+    const taxStatus = await page.evaluate(async () => (await fetch('/api/reports/tax')).status)
+    expect(taxStatus).toBe(403)
+  })
+})
+
+test.describe('UI phase 2d — reports & exports (RPT-01..04, FIN-04/05)', () => {
+  test('owner reports load from their real endpoints; inventory CSV downloads real rows; date and expiry filters show honest empty states', async ({ page }) => {
+    await signIn(page, 'owner', 'Owner#2026')
+
+    // Overview now carries real owner metrics from GET /reports/dashboard (no placeholder totals).
+    await expect(page.getByRole('heading', { name: 'Today at the counter' })).toBeVisible()
+    await expect(page.getByText('Live from the local ledger')).toBeVisible()
+    await expect(page.getByText('Net sales', { exact: true })).toBeVisible()
+    await expect(page.getByText(/Figures for business date/)).toBeVisible()
+
+    await page.goto('/reports')
+    await page.waitForSelector('[data-testid="report-dashboard"]')
+
+    // Dashboard: full financial view for the owner, all seven report tabs, no redaction notice.
+    await expect(page.getByRole('tab')).toHaveCount(7)
+    await expect(page.getByRole('heading', { name: /Today at the counter/ })).toBeVisible()
+    await expect(page.getByText('Full financial view')).toBeVisible()
+    await expect(page.locator('[data-testid="redaction-notice"]')).toHaveCount(0)
+    await expect(page.getByText('Net sales', { exact: true })).toBeVisible()
+    await expect(page.getByText('Customer dues', { exact: true })).toBeVisible()
+    await expect(page.getByText('Collections', { exact: true })).toBeVisible()
+
+    // GST & tax register: loads with reconciliation and a same-origin CSV download.
+    await page.getByRole('tab', { name: /GST & tax/ }).click()
+    await page.waitForSelector('[data-testid="report-tax"]')
+    await expect(page.getByRole('heading', { name: /GST register/ })).toBeVisible()
+    await expect(page.getByText(/All registers reconcile|Check differences/)).toBeVisible()
+    const taxCsv = page.locator('[data-testid="report-tax"] a.rpt-csv')
+    await expect(taxCsv).toBeVisible()
+    const taxHref = await taxCsv.getAttribute('href')
+    expect(taxHref).toContain('/api/reports/tax?')
+    expect(taxHref).toContain('format=csv')
+    const [taxDownload] = await Promise.all([page.waitForEvent('download'), taxCsv.click()])
+    expect(taxDownload.suggestedFilename()).toBe(`tax-register-${DEMO_BUSINESS_DATE}-to-${DEMO_BUSINESS_DATE}.csv`)
+    const taxText = readFileSync(await taxDownload.path(), 'utf8')
+    expect(taxText.split('\n')[0]).toContain('register,documentType,documentNo')
+
+    // Empty state: a period with no documents must say so, not show zero rows as data.
+    await page.locator('input[name="reportFrom"]').fill('2020-01-01')
+    await page.locator('input[name="reportTo"]').fill('2020-01-01')
+    await expect(page.getByText('No tax register rows in this period')).toBeVisible()
+    await expect(page.locator('[data-testid="report-tax"] .rpt-empty')).toBeVisible()
+    await page.getByRole('button', { name: 'Business day', exact: true }).click()
+
+    // Inventory valuation: real seeded lots, reconciliation, and a CSV download containing real rows.
+    await page.getByRole('tab', { name: /Inventory/ }).click()
+    await page.waitForSelector('[data-testid="report-inventory"]')
+    await expect(page.getByRole('heading', { name: new RegExp(`Stock on hand as of 22 Dec 2026`) })).toBeVisible()
+    await expect(page.locator('[data-testid="report-inventory"]')).toContainText('DEMO-PARA-500')
+    await expect(page.locator('[data-testid="report-inventory"]')).toContainText('Reconciles')
+    const inventoryCsv = page.locator('[data-testid="report-inventory"] a.rpt-csv')
+    await expect(inventoryCsv).toBeVisible()
+    const [inventoryDownload] = await Promise.all([page.waitForEvent('download'), inventoryCsv.click()])
+    expect(inventoryDownload.suggestedFilename()).toBe(`inventory-valuation-${DEMO_BUSINESS_DATE}.csv`)
+    const inventoryText = readFileSync(await inventoryDownload.path(), 'utf8')
+    expect(inventoryText.split('\n')[0]).toContain('productId,skuCode,productName')
+    expect(inventoryText).toContain('DEMO-PARA-500')
+
+    // Empty state from a filter: the seeded lots have no expired stock as of the business date.
+    await page.getByLabel('Expiry filter').selectOption('expired')
+    await expect(page.getByText('No stock lots match this view')).toBeVisible()
+    await page.getByRole('button', { name: 'Clear filters' }).click()
+    await expect(page.locator('[data-testid="report-inventory"]')).toContainText('DEMO-PARA-500')
+
+    // COGS & profit: with no sales in this run it shows its honest empty state; if billing happened, metrics + breakdown do.
+    await page.getByRole('tab', { name: /COGS & profit/ }).click()
+    await page.waitForSelector('[data-testid="report-profit"]')
+    await expect(page.getByRole('heading', { name: /COGS & gross profit/ })).toBeVisible()
+    await expect(page.locator('[data-testid="report-profit"]')).toContainText(/Net revenue \(ex-tax\)|No sales or returns in this period/)
+    if ((await page.getByText('Net revenue (ex-tax)', { exact: true }).count()) > 0) {
+      await expect(page.getByRole('button', { name: /By invoice/ })).toBeVisible()
+      await expect(page.getByText('Gross margin', { exact: true })).toBeVisible()
+    }
+
+    // ABC analysis: dead-stock lots (or the ranked sales table when a journey billed) come from the seeded stock.
+    await page.getByRole('tab', { name: /ABC & dead stock/ }).click()
+    await page.waitForSelector('[data-testid="report-abc"]')
+    await expect(page.getByRole('heading', { name: /ABC & dead stock/ })).toBeVisible()
+    await expect(page.getByText('Dead stock lots', { exact: true })).toBeVisible()
+    await expect(page.locator('[data-testid="report-abc"]')).toContainText(/DEMO-PARA-500|No dead stock in this window/)
+
+    // Sales summary and operator audit render from their endpoints (content depends on the run's activity).
+    await page.getByRole('tab', { name: /Sales summary/ }).click()
+    await page.waitForSelector('[data-testid="report-sales"]')
+    await expect(page.getByRole('heading', { name: /Sales summary/ })).toBeVisible()
+
+    await page.getByRole('tab', { name: /Operator audit/ }).click()
+    await page.waitForSelector('[data-testid="report-audit"]')
+    await expect(page.getByRole('heading', { name: /Operator audit & event register/ })).toBeVisible()
+    await expect(page.getByText('Events in view', { exact: true })).toBeVisible()
+    await expect(page.getByRole('link', { name: /Export audit CSV/ })).toBeVisible()
+    expect(await noHorizontalOverflow(page)).toBe(true)
+  })
+
+  test('cashier and pharmacist get role-filtered reports and redaction; a failed report is shown honestly and recovers on retry', async ({ page }) => {
+    // Cashier: the Overview live panel is redacted too (financial sections absent, not zero).
+    await signIn(page, 'cashier', 'Cashier#2026')
+    await expect(page.getByRole('heading', { name: 'Today at the counter' })).toBeVisible()
+    await expect(page.getByText('Redacted view for your role')).toBeVisible()
+    await expect(page.getByText('Financial figures are hidden for your role')).toBeVisible()
+    await expect(page.getByText('Net sales', { exact: true })).toHaveCount(0)
+
+    // Cashier: only the safe dashboard subset — no sales, dues, COGS or cost valuations; no CSV exports.
+    await page.goto('/reports')
+    await page.waitForSelector('[data-testid="report-dashboard"]')
+    await expect(page.getByRole('tab')).toHaveCount(1)
+    await expect(page.getByRole('tab', { name: /Owner dashboard/ })).toBeVisible()
+    await expect(page.getByText('Financial figures are hidden for your role')).toBeVisible()
+    await expect(page.locator('[data-testid="redaction-notice"]')).toBeVisible()
+    await expect(page.getByText('Net sales', { exact: true })).toHaveCount(0)
+    await expect(page.getByText('Customer dues', { exact: true })).toHaveCount(0)
+    await expect(page.getByText('Collections', { exact: true })).toBeVisible()
+    await expect(page.locator('a.rpt-csv')).toHaveCount(0)
+    const cashierStatuses = await page.evaluate(async () => {
+      const status = async (path: string) => (await fetch(path)).status
+      return { tax: await status('/api/reports/tax'), audit: await status('/api/reports/audit'), profit: await status('/api/reports/profit'), sales: await status('/api/reports/sales') }
+    })
+    expect(cashierStatuses).toEqual({ tax: 403, audit: 403, profit: 403, sales: 403 })
+    await signOut(page)
+
+    // Pharmacist: dashboard (redacted) + inventory + profit + ABC; no tax/audit/sales report. Profit CSV is allowed.
+    await signIn(page, 'pharmacist', 'Pharmacist#2026')
+    await page.goto('/reports')
+    await page.waitForSelector('[data-testid="report-dashboard"]')
+    await expect(page.getByRole('tab')).toHaveCount(4)
+    await expect(page.getByRole('tab', { name: /Inventory/ })).toBeVisible()
+    await expect(page.getByRole('tab', { name: /COGS & profit/ })).toBeVisible()
+    await expect(page.getByRole('tab', { name: /ABC & dead stock/ })).toBeVisible()
+    await expect(page.getByRole('tab', { name: /GST & tax/ })).toHaveCount(0)
+    await expect(page.getByRole('tab', { name: /Operator audit/ })).toHaveCount(0)
+    await expect(page.getByRole('tab', { name: /Sales summary/ })).toHaveCount(0)
+    await expect(page.getByText('Financial figures are hidden for your role')).toBeVisible()
+    await page.getByRole('tab', { name: /COGS & profit/ }).click()
+    await page.waitForSelector('[data-testid="report-profit"]')
+    await expect(page.locator('[data-testid="report-profit"] a.rpt-csv')).toBeVisible()
+    await signOut(page)
+
+    // Owner: a failed report fetch surfaces an honest error (no stale figures) and recovers with Try again.
+    await signIn(page, 'owner', 'Owner#2026')
+    await page.route(/\/api\/reports\/tax\?/, (route) =>
+      route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: { code: 'SYNTHETIC_REPORT_FAILURE', message: 'Synthetic report failure for E2E' } }) }),
+    )
+    await page.goto('/reports')
+    await page.waitForSelector('[data-testid="report-dashboard"]')
+    await page.getByRole('tab', { name: /GST & tax/ }).click()
+    await expect(page.getByText('The GST / tax register could not be loaded')).toBeVisible()
+    await expect(page.getByText(/Synthetic report failure for E2E/)).toBeVisible()
+    await expect(page.locator('[data-testid="report-tax"]')).toHaveCount(0)
+    await page.unroute(/\/api\/reports\/tax\?/)
+    await page.getByRole('button', { name: /Try again/ }).click()
+    await page.waitForSelector('[data-testid="report-tax"]')
+    await expect(page.getByText('The GST / tax register could not be loaded')).toHaveCount(0)
+    await expect(page.getByText('Synthetic report failure for E2E')).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: /GST register/ })).toBeVisible()
+  })
+
+  test('daily close and reports hold 1024×768 without horizontal overflow', async ({ page }) => {
+    await page.setViewportSize({ width: 1024, height: 768 })
+    await signIn(page, 'owner', 'Owner#2026')
+
+    await openClosing(page)
+    expect(await noHorizontalOverflow(page)).toBe(true)
+
+    await page.goto('/reports')
+    await page.waitForSelector('[data-testid="report-dashboard"]')
+    expect(await noHorizontalOverflow(page)).toBe(true)
+
+    await page.getByRole('tab', { name: /Inventory/ }).click()
+    await page.waitForSelector('[data-testid="report-inventory"]')
+    expect(await noHorizontalOverflow(page)).toBe(true)
+
+    await page.getByRole('tab', { name: /GST & tax/ }).click()
+    await page.waitForSelector('[data-testid="report-tax"]')
+    expect(await noHorizontalOverflow(page)).toBe(true)
+  })
+})

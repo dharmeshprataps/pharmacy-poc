@@ -5,6 +5,7 @@ import { Icon } from './components/Icons'
 import { Spinner } from './components/Ui'
 import { MODULES, canAccess } from './routes'
 import CataloguePage from './pages/CataloguePage'
+import ClosingPage from './pages/ClosingPage'
 import CustomersPage from './pages/CustomersPage'
 import DashboardPage from './pages/DashboardPage'
 import ExpiryPage from './pages/ExpiryPage'
@@ -14,6 +15,7 @@ import LoginPage from './pages/LoginPage'
 import ModulePage from './pages/ModulePage'
 import ReceivingPage from './pages/ReceivingPage'
 import ReorderPage from './pages/ReorderPage'
+import ReportsPage from './pages/ReportsPage'
 import ScannerPage from './pages/ScannerPage'
 import SettingsPage from './pages/SettingsPage'
 import SetupPage from './pages/SetupPage'
@@ -212,6 +214,15 @@ export default function App() {
     page = <DashboardPage session={{ user: auth.user, store: auth.store }} navigate={navigate} />
   } else if (path === '/settings') {
     page = <SettingsPage session={{ user: auth.user }} />
+  } else if (path === '/closing' || path === '/reports') {
+    const required = module?.permissions ?? []
+    if (!module || !canAccess(auth.user.permissions, required)) {
+      page = <RestrictedPage onHome={() => navigate('/')} />
+    } else if (path === '/closing') {
+      page = <ClosingPage user={auth.user} businessDate={auth.store.businessDate} navigate={navigate} />
+    } else {
+      page = <ReportsPage user={auth.user} businessDate={auth.store.businessDate} fiscalYearStart={auth.store.fiscalYearStart} navigate={navigate} />
+    }
   } else if (module) {
     if (!canAccess(auth.user.permissions, module.permissions)) {
       page = <RestrictedPage onHome={() => navigate('/')} />
