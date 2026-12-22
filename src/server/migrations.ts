@@ -1316,6 +1316,77 @@ BEGIN SELECT RAISE(ABORT, 'shift_corrections is append-only'); END;
 `
 
 
+/**
+ * v9 — SYS-16 external-service degradation/retry contracts.
+ *
+ * `outbox` becomes the durable record of authorized external operations with
+ * explicit states: unavailable (capability down), queued (accepted, waiting),
+ * pending (attempted, outcome not yet confirmed), confirmed, failed, cancelled.
+ * It gains the retry/backoff fields, the provider acknowledgement identity and
+ * the local source identity/timestamp. `outbox_attempts` keeps every provider
+ * attempt (including timeouts and invalid acknowledgements) so a retry never
+ * loses history. The rebuild carries any pre-v9 rows (none are written by
+ * older code) through the new state names.
+ */
+const v9 = `
+CREATE TABLE outbox_v9 (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  kind TEXT NOT NULL CHECK (kind IN ('digital_payment_verification','supplier_order','outbound_message','network_integration')),
+  idempotency_key TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('unavailable','queued','pending','confirmed','failed','cancelled')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  max_attempts INTEGER NOT NULL DEFAULT 3,
+  next_attempt_at TEXT,
+  last_attempt_at TEXT,
+  last_error_code TEXT,
+  last_error TEXT,
+  external_ref TEXT,
+  provider TEXT,
+  provider_status TEXT,
+  provider_acknowledged_at TEXT,
+  source_type TEXT,
+  source_id TEXT,
+  source_created_at TEXT,
+  confirmed_by TEXT,
+  confirmed_at TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (store_id, idempotency_key)
+);
+INSERT INTO outbox_v9 (id, store_id, kind, idempotency_key, payload_json, status, attempts, max_attempts, next_attempt_at,
+  last_error, external_ref, provider, source_created_at, created_at, updated_at)
+  SELECT id, store_id, kind, idempotency_key, payload_json,
+    CASE status WHEN 'sent' THEN 'confirmed' WHEN 'pending' THEN 'queued' ELSE status END,
+    attempts, 3, next_attempt_at, last_error, external_ref, 'legacy', created_at, created_at, updated_at
+  FROM outbox;
+DROP TABLE outbox;
+ALTER TABLE outbox_v9 RENAME TO outbox;
+CREATE INDEX idx_outbox_store_status ON outbox(store_id, status, next_attempt_at);
+CREATE INDEX idx_outbox_source ON outbox(store_id, source_type, source_id);
+CREATE INDEX idx_outbox_kind ON outbox(store_id, kind, status);
+
+CREATE TABLE outbox_attempts (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  outbox_id TEXT NOT NULL REFERENCES outbox(id) ON DELETE RESTRICT,
+  attempt_no INTEGER NOT NULL,
+  outcome TEXT NOT NULL CHECK (outcome IN ('in_flight','acknowledged','rejected','invalid','timeout','unavailable','error')),
+  error_code TEXT,
+  message TEXT,
+  provider_ref TEXT,
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE (outbox_id, attempt_no)
+);
+CREATE INDEX idx_outbox_attempts_outbox ON outbox_attempts(outbox_id, attempt_no);
+CREATE TRIGGER outbox_attempts_no_delete BEFORE DELETE ON outbox_attempts
+BEGIN SELECT RAISE(ABORT, 'outbox_attempts is append-only'); END;
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'initial_schema', sql: v1 },
   { version: 2, name: 'ledger_non_negative_and_single_open_shift', sql: v2 },
@@ -1325,4 +1396,5 @@ export const MIGRATIONS: Migration[] = [
   { version: 6, name: 'backup_settings_and_run_diagnostics', sql: v6 },
   { version: 7, name: 'reservation_lifecycle_links', sql: v7 },
   { version: 8, name: 'shift_variance_acknowledgement_and_corrections', sql: v8 },
+  { version: 9, name: 'external_service_outbox_contracts', sql: v9 },
 ]

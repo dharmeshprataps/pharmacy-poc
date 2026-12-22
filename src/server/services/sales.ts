@@ -74,6 +74,7 @@ import { newId, toJson, fromJson, withImmediate, withIdempotentOperation, pagina
 import type { ServiceContext } from '../context'
 import { assertPermission, businessDate } from '../context'
 import { writeAudit } from '../audit'
+import { enqueueOutboxOperation, syncDigitalPaymentOutboxOnTenderResolution } from './outbox-enqueue'
 import { AppError, badRequest, conflict, forbidden, notFound } from '../../shared/errors'
 import { isIsoDate } from '../../shared/dates'
 import {
@@ -1240,6 +1241,30 @@ function postSale(ctx: ServiceContext, input: SaleRequest, options: PostSaleOpti
       `Tender recorded as ${t.status}`,
       nowStr,
     )
+    // SYS-16: a pending UPI/card tender leaves the counter immediately and the
+    // external verification is a durable outbox row in this same transaction.
+    // No network call happens here; the counter/cash/stock path is unaffected.
+    if ((t.mode === 'upi' || t.mode === 'card') && t.status === 'pending') {
+      enqueueOutboxOperation(db, {
+        storeId,
+        kind: 'digital_payment_verification',
+        idempotencyKey: `payment-verify:${tenderId}`,
+        payload: {
+          tenderId,
+          saleId,
+          invoiceNo: invoice.invoiceNo,
+          mode: t.mode,
+          amountPaise: t.amountPaise,
+          reference: t.reference ?? null,
+        },
+        sourceType: 'tender',
+        sourceId: tenderId,
+        sourceCreatedAt: nowStr,
+        createdBy: actor.userId,
+        actorUserId: actor.userId,
+        now,
+      })
+    }
     if (t.mode === 'cash' && t.status === 'confirmed') {
       cashConfirmedPaise += t.amountPaise
       db.prepare(
@@ -1756,6 +1781,16 @@ function postVoid(ctx: ServiceContext, saleId: string, reason: string): SaleView
       nowStr,
     )
     digitalTenderReversals.push({ tenderId: t.id, mode: t.mode, from: t.status, to: nextStatus, amountPaise: t.amount_paise })
+    // SYS-16: a pending verification cannot outlive a voided sale; a confirmed
+    // payment's verification record stays confirmed (void refunds are separate).
+    syncDigitalPaymentOutboxOnTenderResolution(db, {
+      storeId,
+      tenderId: t.id,
+      outcome: nextStatus === 'refunded' ? 'refunded' : 'failed',
+      actorUserId: ctx.actor.userId,
+      note: `Sale ${sale.invoice_no} voided: ${reason}`,
+      now,
+    })
   }
   const creditTenders = db.prepare("SELECT * FROM tenders WHERE sale_id = ? AND mode = 'credit' AND status = 'confirmed'").all(saleId) as unknown as TenderRow[]
   const creditReversedPaise = creditTenders.reduce((s, t) => s + t.amount_paise, 0)
@@ -1890,6 +1925,17 @@ export function confirmTender(ctx: ServiceContext, tenderId: string, input: Tend
       metadata: { note: input.note?.trim() || null },
       now,
     })
+    // SYS-16: the manual confirmation is also the outbox acknowledgement, so a
+    // later retry never calls the provider or duplicates the confirmation.
+    syncDigitalPaymentOutboxOnTenderResolution(db, {
+      storeId,
+      tenderId,
+      outcome: 'confirmed',
+      actorUserId: ctx.actor.userId,
+      externalRef: reference,
+      note: input.note?.trim() || 'Manually confirmed at the counter',
+      now,
+    })
     return tenderActionResult(db, tenderId, sale)
   })
 }
@@ -1936,6 +1982,14 @@ export function failTender(ctx: ServiceContext, tenderId: string, input: TenderA
       before: { status: 'pending', reference: tender.reference },
       after: { status: 'failed', reference: tender.reference, saleId: sale.id, invoiceNo: sale.invoice_no, mode: tender.mode, amountPaise: tender.amount_paise },
       metadata: { note: input.note?.trim() || null },
+      now,
+    })
+    syncDigitalPaymentOutboxOnTenderResolution(db, {
+      storeId,
+      tenderId,
+      outcome: 'failed',
+      actorUserId: ctx.actor.userId,
+      note: input.note?.trim() || 'Marked failed at the counter',
       now,
     })
     return tenderActionResult(db, tenderId, sale)

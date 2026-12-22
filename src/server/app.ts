@@ -21,6 +21,8 @@ import { prescriptionsRouter } from './routes/prescriptions'
 import { financeRouter } from './routes/finance'
 import { ledgerRouter } from './routes/ledger'
 import { reportsRouter } from './routes/reports'
+import { outboxRouter } from './routes/outbox'
+import { UNCONFIGURED_EXTERNAL_GATEWAY, resolveOutboxPolicy, type ExternalGateway, type OutboxPolicy } from './services/outbox'
 
 export interface AppOptions {
   db: Db
@@ -34,6 +36,10 @@ export interface AppOptions {
   networkInterfaces?: () => NodeJS.Dict<import('node:os').NetworkInterfaceInfo[]>
   /** Injectable free-space probe for deterministic backup/restore disk-precheck tests. */
   backupFreeBytes?: (dir: string) => number | null
+  /** SYS-16: external-service gateway. Defaults to `unconfigured` (everything unavailable; manual fallbacks only). */
+  externalGateway?: ExternalGateway
+  /** SYS-16: bounded retry/timeout policy for the outbox dispatcher. */
+  outboxPolicy?: Partial<OutboxPolicy>
 }
 
 const CSRF_EXEMPT_PREFIXES = ['/api/health', '/api/setup', '/api/auth/login', '/api/auth/unlock', '/api/devices/pair']
@@ -106,6 +112,10 @@ export function createApp(options: AppOptions): express.Express {
   app.use('/api', financeRouter())
   app.use('/api', ledgerRouter())
   app.use('/api', reportsRouter())
+  app.use(
+    '/api',
+    outboxRouter({ gateway: options.externalGateway ?? UNCONFIGURED_EXTERNAL_GATEWAY, policy: resolveOutboxPolicy(options.outboxPolicy) }),
+  )
   app.use('/api', (req: Request, res: Response) => {
     res.status(404).json({ error: { code: 'NOT_FOUND', message: `No API route for ${req.method} ${req.originalUrl}` }, requestId: req.requestId })
   })

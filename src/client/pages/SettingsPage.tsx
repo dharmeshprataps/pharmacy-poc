@@ -4,6 +4,7 @@ import { api, errorMessage, formatBusinessDate, formatDateTime, roleLabel } from
 import { Icon } from '../components/Icons'
 import { Alert, Field, PageHeader, Spinner } from '../components/Ui'
 import BackupRestorePanel from './BackupRestorePanel'
+import SettingsIntegrationsPanel from './SettingsIntegrationsPanel'
 
 interface StoreRow {
   id: string
@@ -73,7 +74,7 @@ interface AuditRow {
   created_at: string
 }
 
-type Tab = 'store' | 'series' | 'users' | 'audit' | 'backup'
+type Tab = 'store' | 'series' | 'users' | 'audit' | 'backup' | 'integrations'
 const ROLE_OPTIONS = ['owner', 'pharmacist', 'cashier', 'stock_clerk', 'accountant'] as const
 
 interface StoreForm {
@@ -143,6 +144,7 @@ export default function SettingsPage({ session }: { session: Required<Pick<Sessi
   const canManageUsers = can('users.manage')
   const canReadAudit = can('audit.read')
   const canManageBackup = can('backup.manage')
+  const canViewIntegrations = can('outbox.manage') || can('payment.manage') || can('report.dashboard')
 
   const [tab, setTab] = useState<Tab>('store')
   const [storeData, setStoreData] = useState<StoreResponse | null>(null)
@@ -370,12 +372,13 @@ export default function SettingsPage({ session }: { session: Required<Pick<Sessi
     setNewUser((current) => ({ ...current, roles: current.roles.includes(role) ? current.roles.filter((r) => r !== role) : [...current.roles, role] }))
   }
 
-  const tabs: Array<{ id: Tab; label: string; icon: 'store' | 'invoices' | 'customers' | 'shield'; count?: number }> = [
+  const tabs: Array<{ id: Tab; label: string; icon: 'store' | 'invoices' | 'customers' | 'shield' | 'wifiOff'; count?: number }> = [
     { id: 'store', label: 'Store profile', icon: 'store' },
     { id: 'series', label: 'Invoice series', icon: 'invoices', count: storeData?.invoiceSeries.length },
     ...(canManageUsers ? [{ id: 'users' as Tab, label: 'Users & roles', icon: 'customers' as const, count: users.length }] : []),
     ...(canReadAudit ? [{ id: 'audit' as Tab, label: 'Audit trail', icon: 'shield' as const, count: auditTotal }] : []),
     ...(canManageBackup ? [{ id: 'backup' as Tab, label: 'Backup & restore', icon: 'shield' as const }] : []),
+    ...(canViewIntegrations ? [{ id: 'integrations' as Tab, label: 'External services', icon: 'wifiOff' as const }] : []),
   ]
 
   if (loading) {
@@ -756,6 +759,8 @@ export default function SettingsPage({ session }: { session: Required<Pick<Sessi
           )}
 
           {tab === 'backup' && canManageBackup && <BackupRestorePanel />}
+
+          {tab === 'integrations' && canViewIntegrations && <SettingsIntegrationsPanel user={user} />}
 
           {tab === 'audit' && (
             <>
