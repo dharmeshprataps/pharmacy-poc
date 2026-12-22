@@ -112,6 +112,17 @@ test.describe('CRM-04 phone & message orders UI', () => {
     await page.getByRole('button', { name: 'All', exact: true }).click()
     await expect(page.getByRole('table', { name: 'Phone and message orders' }).getByRole('row', { name: /UI Synthetic Caller/ })).toContainText('Completed')
 
+    // 1024×768 responsive check: the queue Open action is fully inside the viewport (the conductor
+    // flagged the right-edge Open action being clipped before the CRM-04 responsive fix).
+    await page.setViewportSize({ width: 1024, height: 768 })
+    const openAt1024 = page.getByRole('button', { name: 'Open order SO-0001', exact: true })
+    await expect(openAt1024).toBeVisible()
+    const openBox = await openAt1024.boundingBox()
+    expect(openBox).not.toBeNull()
+    expect(Math.round(openBox!.x + openBox!.width)).toBeLessThanOrEqual(1024)
+    expect(await noHorizontalOverflow(page)).toBe(true)
+    await page.setViewportSize({ width: 1366, height: 768 })
+
     // Read-only role: accountant sees the queue and detail but cannot take or bill an order.
     await signOut(page)
     await signIn(page, ACCOUNTANT.username, ACCOUNTANT.password)

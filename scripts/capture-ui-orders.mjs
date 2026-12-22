@@ -73,6 +73,31 @@ async function scrollToSelector(selector, offset = -80) {
   await page.waitForTimeout(250)
 }
 
+/**
+ * Assert that every element matching `selector` is fully inside the current
+ * viewport horizontally (a layout guard for the 1024×768 captures), and that
+ * the page itself has no horizontal overflow. Fails the capture run otherwise.
+ */
+async function assertNoClip(selector, label) {
+  const result = await page.evaluate((sel) => {
+    const vw = window.innerWidth
+    const els = [...document.querySelectorAll(sel)]
+    return {
+      vw,
+      scrollWidth: document.documentElement.scrollWidth,
+      els: els.map((el) => {
+        const r = el.getBoundingClientRect()
+        return { right: Math.round(r.right), width: Math.round(r.width) }
+      }),
+    }
+  }, selector)
+  if (result.els.length === 0) throw new Error(`${label}: no elements matched ${selector}`)
+  if (result.scrollWidth > result.vw + 1) throw new Error(`${label}: horizontal overflow ${result.scrollWidth} > ${result.vw}`)
+  const clipped = result.els.filter((r) => r.right > result.vw + 1 || r.width <= 0)
+  if (clipped.length) throw new Error(`${label}: clipped at ${result.vw}px: ${JSON.stringify(clipped)}`)
+  console.log(`layout ok: ${label} (${result.els.length} control(s) fully inside ${result.vw}px)`)
+}
+
 async function signIn(username, password) {
   await page.goto(`${base}/login`)
   await page.getByRole('heading', { name: 'Welcome back' }).waitFor()
@@ -185,7 +210,7 @@ try {
     'Phone & message orders — WhatsApp intake with recorded consent and two catalogue lines (one short-stock)',
     '/orders',
     '1366x768',
-    'Cashier taking a WhatsApp order: caller name/phone, source WhatsApp, recorded contact consent + how it was given, pickup fulfilment with a preferred window, notes, and two catalogue lines (1 pack Demo Para 500, 4 packs Demo Short Expiry 30 — the store has only 25 base units, so only 2 packs can be held). No message is sent by the app; consent is recorded only. No order exists until “Record order” is submitted.',
+    'Cashier taking a WhatsApp order — top of the form: source WhatsApp, caller name/phone, saved-customer option and pickup fulfilment with the preferred window. (The full form is taller than one viewport; the recorded contact consent, consent note, order notes and both catalogue lines — 1 pack Demo Para 500, 4 packs Demo Short Expiry 30 — are captured in orders-intake-consent-lines-1366 / -1024.) No message is sent by the app; consent is recorded only. No order exists until “Record order” is submitted.',
   )
   await page.setViewportSize({ width: 1024, height: 768 })
   await page.evaluate(() => window.scrollTo(0, 0))
@@ -194,9 +219,30 @@ try {
     'Phone & message orders — WhatsApp intake form at 1024×768',
     '/orders',
     '1024x768',
-    'The same intake form at 1024×768: fields and line grid reflow with no horizontal overflow; the consent checkbox and two line rows remain usable.',
+    'The same intake form top at 1024×768: source, caller and pickup fields reflow with no horizontal overflow. Consent records and both catalogue lines are captured in orders-intake-consent-lines-1024.',
+  )
+  // The intake form is taller than one viewport: capture its lower half too so the
+  // recorded consent (checkbox + note), order notes and both catalogue lines are visible.
+  await scrollToSelector('#order-intake .order-line-grid', -300)
+  await shot(
+    'orders-intake-consent-lines-1024',
+    'Phone & message orders — intake lower half at 1024×768: recorded consent, notes and both catalogue lines',
+    '/orders',
+    '1024x768',
+    'Scrolled intake form at 1024×768 after the two lines were added: the ticked “Caller consented to be contacted about this order” checkbox (required for WhatsApp/SMS) with consent note “Caller confirmed message consent on the call”, the order notes, and both catalogue lines — Demo Para 500 × 1 pack and Demo Short Expiry 30 × 4 packs with their sale unit controls — are visible; no horizontal overflow.',
   )
   await page.setViewportSize({ width: 1366, height: 768 })
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await scrollToSelector('#order-intake .order-line-grid', -300)
+  await shot(
+    'orders-intake-consent-lines-1366',
+    'Phone & message orders — intake lower half at 1366×768: recorded consent + both catalogue lines',
+    '/orders',
+    '1366x768',
+    'Scrolled intake form at 1366×768: the ticked consent checkbox (WhatsApp consent recorded + how it was given), order notes and both catalogue lines are visible together with the “Add line” and “Record order” actions. This completes the intake evidence for the fields that sit below the fold in orders-intake-whatsapp-1366.',
+  )
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await page.waitForTimeout(200)
 
   await page.getByRole('button', { name: 'Record order' }).click()
   await page.getByText(/Order SO-0001 recorded for Synthetic Intake Caller/).waitFor({ timeout: 15000 })
@@ -316,12 +362,13 @@ try {
   )
   await page.setViewportSize({ width: 1024, height: 768 })
   await page.evaluate(() => window.scrollTo(0, 0))
+  await assertNoClip('button[aria-label^="Open order "]', 'active queue 1024 Open action')
   await shot(
     'orders-queue-active-1024',
-    'Phone & message orders — active queue at 1024×768',
+    'Phone & message orders — active queue at 1024×768 (Open action fully visible, no horizontal overflow)',
     '/orders',
     '1024x768',
-    'The same active queue at 1024×768: the table wraps within its container and the page has no horizontal overflow.',
+    'The same active queue at 1024×768 after the responsive fix: the Source column folds into the caller cell (source + consent recorded shown there) and the created-time is dropped, so all seven columns — including the full “Open” action on every row — are inside the viewport. Asserted in the capture script: no horizontal overflow and every Open button is fully within 1024px.',
   )
   await page.setViewportSize({ width: 1366, height: 768 })
 
@@ -351,12 +398,13 @@ try {
   )
   await page.setViewportSize({ width: 1024, height: 768 })
   await scrollToSelector('#order-detail', -60)
+  await assertNoClip('#order-detail .order-ready-input, #order-detail .order-ready-control .btn, #order-detail .orders-lines-table th:last-child, #order-detail .orders-lines-table td:last-child', 'Rx detail 1024 ready control + last column')
   await shot(
     'orders-rx-gate-blocked-dispatch-error-1024',
-    'Restricted H1 order — Rx gate refusal at 1024×768',
+    'Restricted H1 order — Rx gate refusal at 1024×768 (Set ready units input + Set button fully visible)',
     '/orders',
     '1024x768',
-    'The same blocked Rx gate state at 1024×768: the warning banner, quota/ready table and action group reflow without horizontal overflow.',
+    'The same blocked Rx gate state at 1024×768 after the responsive fix: the Available saleable column folds into the Held / ready cell, the Rx gate banner is now fully punctuated, and the “Set ready units” input + Set button are completely inside the viewport (asserted in the capture script, along with no horizontal overflow and the table’s last column).',
   )
   await page.setViewportSize({ width: 1366, height: 768 })
   // The intentional 409 console resource error can arrive a tick after the UI alert

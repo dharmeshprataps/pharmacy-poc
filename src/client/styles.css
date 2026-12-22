@@ -11419,3 +11419,20 @@ kbd {
   .order-deposit-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
+/* CRM-04 responsive fixes (conductor pre-inspection at 1024×768): keep the queue
+   Open action and the detail "Set ready units" control fully inside the viewport.
+   Low-value columns fold into the caller / held cells at ≤1180px via the shared
+   ops-hide-narrow / ops-narrow-only helpers; these rules only tighten spacing. */
+.order-no { white-space: nowrap; }
+.orders-lines-table .order-ready-input { width: 56px; }
+@media (max-width: 1180px) {
+  .orders-queue-table th,
+  .orders-queue-table td { padding-left: 9px; padding-right: 9px; }
+  .orders-lines-table th,
+  .orders-lines-table td { padding-left: 8px; padding-right: 8px; }
+  .orders-lines-table { font-size: 11.5px; }
+  .orders-queue-table .btn-sm,
+  .orders-lines-table .btn-sm { padding-left: 8px; padding-right: 8px; }
+  .orders-lines-table .order-ready-control { gap: 4px; }
+  .orders-lines-table .order-ready-input { width: 50px; }
+}

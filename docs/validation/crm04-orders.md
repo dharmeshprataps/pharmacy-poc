@@ -243,7 +243,17 @@ model.
 5. **UI flow.** `tests/e2e/ui-orders.spec.ts` (2 tests, passes): real UI intake → ready →
    ₹10 cash deposit → bill preview (₹30 total, ₹10 deposit, collect ₹20) → wrong tender
    refusal → bill & complete (DEMO0001) → timeline; Schedule X intake refusal; accountant
-   read-only view; no horizontal overflow.
+   read-only view; 1024×768 queue check that the Open action is fully inside the viewport
+   and the page has no horizontal overflow.
+6. **Responsive / evidence follow-up (conductor pre-inspection).** At ≤1180px the order
+   queue folds Source into the caller cell and drops the created-time (keeping the business
+   date), and the order-lines table folds Available saleable into the Held / ready cell, so
+   the queue's Open button and the detail's Set ready units input + Set button stay fully
+   usable at 1024×768. `scripts/capture-ui-orders.mjs` asserts the right edge of those
+   controls and `document.documentElement.scrollWidth` before shooting the 1024 captures.
+   The Rx gate banner now reads “…before billing/dispatch. Link a verified prescription ID
+   below.”, and shortened placeholders no longer truncate at 1024 (e.g. “Paste prescription
+   ID”). Two scrolled intake captures show the recorded consent + both catalogue lines.
 
 ## Verification commands & observed results
 
@@ -281,8 +291,10 @@ when rerun in isolation and the CRM-04 suite/e2e never failed in those runs. CI 
 clean runner is the reference. The screenshot capture script runs against a freshly seeded
 demo server built from the capture commit (`scripts/capture-ui-orders.mjs`).
 
-Screens: 15 real captures at 1366×768 and 1024×768 in `docs/agent-ops/screens/pr-<N>/`
-(`screens.json` + generated `manifest.json`), approved per-screen by the conductor.
+Screens: 17 real captures at 1366×768 and 1024×768 in `docs/agent-ops/screens/pr-<N>/`
+(`screens.json` + generated `manifest.json`), approved per-screen by the conductor. The
+intake form is taller than one viewport, so its lower half (recorded consent, notes and
+both catalogue lines) has its own scrolled captures (`orders-intake-consent-lines-1366/1024`).
 Synthetic data only (Demo Chemist seed + synthetic caller names/phones, synthetic Rx).
 
 ## Files

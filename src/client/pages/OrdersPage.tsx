@@ -685,7 +685,7 @@ export default function OrdersPage({ user }: { user: User }) {
               {intake.fulfillmentType === 'delivery' && (
                 <Field label="Delivery address" name="orderAddress" value={intake.deliveryAddress} onChange={updateIntake('deliveryAddress')} required className="field-span-2" placeholder="House / street / landmark, city" />
               )}
-              <Field label="Prescription ID (optional)" name="orderPrescription" value={intake.prescriptionId} onChange={updateIntake('prescriptionId')} placeholder="Paste a prescription ID for restricted lines" hint="Only needed for Schedule H / H1 lines; it must be verified by a pharmacist before billing or dispatch." />
+              <Field label="Prescription ID (optional)" name="orderPrescription" value={intake.prescriptionId} onChange={updateIntake('prescriptionId')} placeholder="Paste prescription ID" hint="Only needed for Schedule H / H1 lines; it must be verified by a pharmacist before billing or dispatch." />
               <Field label="Consent note (optional)" name="orderConsentNote" value={intake.consentNote} onChange={updateIntake('consentNote')} placeholder="How consent was given, e.g. confirmed on the call" />
             </div>
             <CheckboxField
@@ -827,13 +827,13 @@ export default function OrdersPage({ user }: { user: User }) {
           )}
           {orders.data && queueItems.length > 0 && (
             <div className="table-wrap">
-              <table className="data-table ops-table">
+              <table className="data-table ops-table orders-queue-table">
                 <caption className="sr-only">Phone and message orders</caption>
                 <thead>
                   <tr>
                     <th>Order</th>
                     <th>Caller</th>
-                    <th>Source</th>
+                    <th className="ops-hide-narrow">Source</th>
                     <th>Pickup / delivery</th>
                     <th>Status</th>
                     <th>Ready / ordered</th>
@@ -845,14 +845,18 @@ export default function OrdersPage({ user }: { user: User }) {
                   {queueItems.map((item) => (
                     <tr key={item.id} className={selectedId === item.id ? 'row-selected' : ''}>
                       <td>
-                        <strong>{item.orderNo}</strong>
-                        <span className="cell-sub">{formatBusinessDate(item.orderDate)} · {formatDateTime(item.createdAt)}</span>
+                        <strong className="order-no">{item.orderNo}</strong>
+                        <span className="cell-sub">
+                          {formatBusinessDate(item.orderDate)}
+                          <span className="ops-hide-narrow"> · {formatDateTime(item.createdAt)}</span>
+                        </span>
                       </td>
                       <td>
                         {item.customerName}
                         <span className="cell-sub">{item.customerPhone}{item.customerId ? ' · saved customer' : ''}</span>
+                        <span className="cell-sub ops-narrow-only">{SOURCE_LABEL[item.source]}{item.consentContact ? ' · consent recorded' : ''}</span>
                       </td>
-                      <td>
+                      <td className="ops-hide-narrow">
                         {SOURCE_LABEL[item.source]}
                         {item.consentContact && <span className="cell-sub">consent recorded</span>}
                       </td>
@@ -927,7 +931,7 @@ export default function OrdersPage({ user }: { user: User }) {
               )}
               {order.rxRequired && !order.rxOk && (
                 <Alert tone="warning" title={`Prescription gate: ${order.rxGate.code ?? 'verification required'}`}>
-                  {order.rxGate.message ?? 'A verified prescription is required before this order can be dispatched or billed.'} Link a verified prescription ID below.
+                  {`${(order.rxGate.message ?? 'A verified prescription is required before this order can be dispatched or billed.').replace(/[.\s]+$/, '')}. `}Link a verified prescription ID below.
                 </Alert>
               )}
               <div className="order-summary-grid">
@@ -997,7 +1001,7 @@ export default function OrdersPage({ user }: { user: User }) {
               )}
 
               <div className="table-wrap">
-                <table className="data-table ops-table">
+                <table className="data-table ops-table orders-lines-table">
                   <caption className="sr-only">Order lines</caption>
                   <thead>
                     <tr>
@@ -1005,7 +1009,7 @@ export default function OrdersPage({ user }: { user: User }) {
                       <th>Ordered</th>
                       <th>Fulfilled</th>
                       <th>Held / ready</th>
-                      <th>Available saleable</th>
+                      <th className="ops-hide-narrow">Available saleable</th>
                       <th>Rx gate</th>
                       {canManage && order.status !== 'cancelled' && order.status !== 'completed' && order.status !== 'dispatched' && <th>Set ready units</th>}
                     </tr>
@@ -1022,8 +1026,9 @@ export default function OrdersPage({ user }: { user: User }) {
                         <td>
                           <strong>{formatNumber(line.readyQtyBase)}</strong> base
                           <span className="cell-sub">{line.readyQtyUnits} {line.unitCode} held</span>
+                          <span className="cell-sub ops-narrow-only">{formatNumber(line.availableSaleableBase)} base available</span>
                         </td>
-                        <td>{formatNumber(line.availableSaleableBase)} base</td>
+                        <td className="ops-hide-narrow">{formatNumber(line.availableSaleableBase)} base</td>
                         <td>
                           {line.requiresPrescription ? (
                             <StatusPill tone={line.rxVerified ? 'good' : 'warn'}>{line.rxVerified ? 'Verified' : (order.rxGate.code ?? 'Required')}</StatusPill>
@@ -1066,8 +1071,8 @@ export default function OrdersPage({ user }: { user: User }) {
                   <div className="order-deposit-grid">
                     <Field label="Amount (₹)" name="depositAmount" value={depositAmount} onChange={setDepositAmount} inputMode="decimal" placeholder="e.g. 100.00" />
                     <SelectField label="Mode" name="depositMode" value={depositMode} onChange={setDepositMode} options={[{ value: 'cash', label: 'Cash' }, { value: 'upi', label: 'UPI' }, { value: 'card', label: 'Card' }, { value: 'bank', label: 'Bank transfer' }]} />
-                    <Field label="Reference (optional)" name="depositRef" value={depositRef} onChange={setDepositRef} placeholder="e.g. CASH-DEP-1 / UTR" />
-                    <Field label="Note (optional)" name="depositNote" value={depositNote} onChange={setDepositNote} placeholder="e.g. Advance against phone order" />
+                    <Field label="Reference (optional)" name="depositRef" value={depositRef} onChange={setDepositRef} placeholder="e.g. CASH-DEP-1" />
+                    <Field label="Note (optional)" name="depositNote" value={depositNote} onChange={setDepositNote} placeholder="e.g. Phone advance" />
                     <button type="button" className="btn btn-primary btn-sm" onClick={recordDeposit} disabled={busy}>
                       <Icon name="plus" size={14} /> Record deposit
                     </button>
