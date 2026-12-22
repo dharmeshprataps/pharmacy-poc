@@ -128,7 +128,7 @@ async function main() {
     });
     recordFor({ repo, pr, meta, kind: 'review', payload, comment, labelsAdd: [config.reviewLabel] });
     if (args.json) printJson({ ok: true, action: 'review-approved', pr, head: meta.headRefOid, summary });
-    else process.stdout.write(`Reviewer approval recorded for PR #${pr} at head ${meta.headRefOid}.\nNext: conductor approves screenshots (if screens:required), then runs pre-merge gate and approve-merge.\n`);
+    else process.stdout.write(`Reviewer approval recorded for PR #${pr} at head ${meta.headRefOid}.\nNext: conductor approves screenshots (if screens:required); then, once every pre-merge condition passes, the reviewer records merge approval (approve-merge) and executes the gate merge under user-delegated merge authority.\n`);
     return;
   }
 

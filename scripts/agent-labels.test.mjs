@@ -63,6 +63,7 @@ test('config: every gate label is declared in labels.json and the required check
   assert.equal(validation.ok, true, validation.errors.join('; '));
   assert.equal(GATE_LABEL_KEYS.length, 6);
   assert.deepEqual(config.requiredChecks, ['verify', 'pr-policy']);
+  assert.deepEqual(config.requiredCheckWorkflows, { verify: 'CI', 'pr-policy': 'PR policy' });
   assert.equal(config.baseBranch, 'main');
   assert.equal(config.mergeMethod, 'squash');
   assert.equal(config.allowSameAccountApproval, true);

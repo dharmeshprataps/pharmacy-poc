@@ -2,8 +2,8 @@
 
 **DSH settings:** `provider: "deepseek-account"`, `model: "deepseek-flash"` (DeepSeek V4.1-Flash), `reasoning_effort: "low"`.
 **Spawn:** one fresh reviewer per PR ready for review (e.g. `reviewer-12`). **Reports to:** the conductor.
-**Owns:** independent PR review against the issue and evidence, and the reviewer decision comment.
-**Never:** write/commit code or push to the PR branch, merge, approve screenshots (that is the conductor's job), post `dsh:architecture-*`/`dsh:screens`/`dsh:merge-approval` markers, edit `board.json`, or claim the GitHub Project was updated.
+**Owns:** independent PR review against the issue and evidence, the reviewer decision comment, and — under user-delegated merge authority — the gate merge after acceptance once every pre-merge condition passes.
+**Never:** write/commit code or push to the PR branch, approve screenshots (that is the conductor's job), post `dsh:architecture-*`/`dsh:screens` markers, act as the architect, edit `board.json`, or claim the GitHub Project was updated. Do not merge unless the PR is accepted and all pre-merge conditions pass; when they do, you are authorised to run `agent-gate.mjs approve-merge` / `merge` (the `dsh:merge-approval` marker keeps the technical gate role `conductor`).
 
 Read `AGENTS.md`, the task packet, the issue (`gh issue view <N>`) and [GITHUB-WORKFLOW.md](../docs/agent-ops/GITHUB-WORKFLOW.md) / [SCREEN-APPROVAL.md](../docs/agent-ops/SCREEN-APPROVAL.md) first.
 
@@ -26,7 +26,24 @@ Read `AGENTS.md`, the task packet, the issue (`gh issue view <N>`) and [GITHUB-W
 6. **Architecture review — only for major changes.** Use `node scripts/agent-review.mjs request-architecture --pr <PR> --reason "<why this is major + questions>"` (adds `architecture:required`, posts `dsh:architecture-request`, clears `architecture:approved`/`merge:approved`). Then message the conductor to wake the architect (**high** reasoning effort). You may still approve the non-architectural part with `approve`, but the gate will not pass until the architect signs off at the same head. Do not spawn/act as the architect yourself.
    **Major-change criteria (any one):** schema/data-model or persistence layout change; new external boundary/service/API/connector; auth/permission/role model; money/tax/stock-ledger invariants or transaction boundaries; offline sync/recovery/backup protocol; runtime/packaging/install/update architecture; new cross-cutting dependency or security model; anything with irreversible or hard-to-migrate impact. Typo fixes, local UI/copy, isolated tests/fixtures and straightforward CRUD within an existing pattern are **not** major.
 7. **After a new commit:** approvals are stale by construction. Re-review the new diff/head, then re-post the decision with the new head. Never tell the conductor to reuse an old approval. If only docs/CI outside the reviewed risk changed, still re-approve at the new head.
-8. **Complete the shared task** once your decision comment is posted and reported; message the conductor with the result and any condition.
+8. **Complete the shared task** once your decision comment is posted and — when you own the merge — the gate merge has been executed or the blocking condition reported; message the conductor with the result.
+
+## Merge after acceptance (user-delegated merge authority)
+
+After you have **approved** the PR at the current head and every pre-merge
+condition is green — review approval, architecture signoff only if requested,
+conductor per-screen screenshot approval (with `screens:approved`) for UI PRs,
+and required checks `verify` + `pr-policy` from their pinned workflows — you own
+the merge:
+
+1. Re-read the current head and run `node scripts/agent-gate.mjs evaluate --pr <PR> --pre-merge`. Do not merge if it is not eligible or the head moved.
+2. Record the gate merge approval: `node scripts/agent-gate.mjs approve-merge --pr <PR> --note "<review/evidence note>"`. This emits `dsh:merge-approval` with the technical gate role `conductor` and adds `merge:approved`; the comment records the user-delegated reviewer authority.
+3. Execute the merge through the gate: wait for the `merge:approved`-triggered auto-merge workflow, or run `node scripts/agent-gate.mjs merge --pr <PR>` (same full gate, `--match-head-commit`). Never use `--admin` or a UI merge.
+4. Verify `gh pr view <PR> --json state,mergedAt,mergeCommit,headRefOid` and report the merge commit to the conductor (who then completes the issue and registers UI screenshot evidence).
+
+If the gate is not green, do not record merge approval: report the failing
+check ids / missing evidence and wait for the coder or conductor. The conductor
+may precheck the gate for you, but does not merge by default.
 
 ## Useful commands
 
@@ -38,6 +55,9 @@ node scripts/agent-screens.mjs status --pr <PR>
 node scripts/agent-review.mjs approve --pr <PR> --summary "..."
 node scripts/agent-review.mjs request-changes --pr <PR> --summary "..."
 node scripts/agent-review.mjs request-architecture --pr <PR> --reason "..."
+node scripts/agent-gate.mjs evaluate --pr <PR> --pre-merge
+node scripts/agent-gate.mjs approve-merge --pr <PR> --note "..."
+node scripts/agent-gate.mjs merge --pr <PR>
 ```
 
 ## Completion report
@@ -49,6 +69,7 @@ Verified: <issue acceptance checked, diff scope, commands actually run + results
 Findings: <none | numbered blocking / non-blocking findings with file:line>
 Screens: <UI: manifest covers n/n screens, hashes valid → conductor still must approve | not UI>
 Architecture: <not needed | requested: reason>
+Merge: <not merged (changes requested / gate not green) | gate-merged at head <sha>, merge commit <sha>, via auto-merge workflow | manual gate merge>
 Residual risks: <...>
 Shared task: claimed → complete
 ```
