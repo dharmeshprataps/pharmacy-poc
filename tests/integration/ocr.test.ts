@@ -271,7 +271,9 @@ describe('PUR-10/PUR-12 scan intake, layout reconstruction and dedupe', () => {
     const accountant = await login(h.app, ...DEMO.accountant)
     const accountantScan = await request(h.app).post('/api/ocr/scans').set('Cookie', accountant.cookie).send(sessionScan)
     expect(accountantScan.status).toBe(403)
-    const viaSession = await request(h.app).post('/api/ocr/scans').set('Cookie', owner.cookie).send(sessionScan)
+    const sessionNoCsrf = await request(h.app).post('/api/ocr/scans').set('Cookie', owner.cookie).send(sessionScan)
+    expect(sessionNoCsrf.status).toBe(403)
+    const viaSession = await request(h.app).post('/api/ocr/scans').set(authHeaders(owner)).send(sessionScan)
     expect(viaSession.status).toBe(200)
     expect(viaSession.body).toMatchObject({ scanId: 'ocr-demo-a-session-02', status: 'parsed', duplicate: false })
 
@@ -309,8 +311,8 @@ describe('PUR-12 reviewed purchase draft from reconstructed supplier tables', ()
       ledger: count(h, 'SELECT COUNT(*) AS c FROM ledger_entries'),
     }
 
-    // Session upload (CSRF-exempt /ocr/scans) produces a parsed scan.
-    const ack = await request(h.app).post('/api/ocr/scans').set('Cookie', owner.cookie).send(scan)
+    // Session upload requires the normal CSRF token; device-token uploads are exempt.
+    const ack = await request(h.app).post('/api/ocr/scans').set(authHeaders(owner)).send(scan)
     expect(ack.status).toBe(200)
     expect(ack.body).toMatchObject({ scanId: 'ocr-demo-b-0001', status: 'parsed', layoutId: 'synthetic-b', supplierGuess: 'Sample Pharma Agencies', rowCount: 3 })
     expect(ack.body.issues).toEqual([])
@@ -457,7 +459,7 @@ describe('PUR-12 reviewed purchase draft from reconstructed supplier tables', ()
     // second time: duplicate is detected by invoice identity + OCR fingerprint.
     const rescan = clone(scan)
     rescan.scanId = 'ocr-demo-b-rescan-0002'
-    const rescanAck = await request(h.app).post('/api/ocr/scans').set('Cookie', owner.cookie).send(rescan)
+    const rescanAck = await request(h.app).post('/api/ocr/scans').set(authHeaders(owner)).send(rescan)
     expect(rescanAck.status).toBe(200)
     expect(rescanAck.body.scanId).toBe('ocr-demo-b-rescan-0002')
     const rescanDraft = await request(h.app).post('/api/ocr/scans/ocr-demo-b-rescan-0002/create-draft').set(authHeaders(owner)).send({})
@@ -499,7 +501,7 @@ describe('PUR-12 reviewed purchase draft from reconstructed supplier tables', ()
     expect(usbRow).toEqual({ source_channel: 'usb', status: 'parsed' })
 
     // Same scanId + same content through the LAN/session endpoint dedupes to the same scan.
-    const sameViaLan = await request(h.app).post('/api/ocr/scans').set('Cookie', owner.cookie).send(scan)
+    const sameViaLan = await request(h.app).post('/api/ocr/scans').set(authHeaders(owner)).send(scan)
     expect(sameViaLan.status).toBe(200)
     expect(sameViaLan.body).toMatchObject({ scanId: 'ocr-demo-c-0001', duplicate: true, status: 'parsed' })
     expect(count(h, 'SELECT COUNT(*) AS c FROM ocr_scans WHERE scan_id = ?', 'ocr-demo-c-0001')).toBe(1)
@@ -578,7 +580,7 @@ describe('PUR-12 reviewed purchase draft from reconstructed supplier tables', ()
       if (block.text.startsWith('Supplier:')) block.text = 'Supplier: Ghost Distributors'
       if (block.text === 'Demo Distributors') block.text = 'Ghost Distributors'
     }
-    const ack = await request(h.app).post('/api/ocr/scans').set('Cookie', owner.cookie).send(scan)
+    const ack = await request(h.app).post('/api/ocr/scans').set(authHeaders(owner)).send(scan)
     expect(ack.status).toBe(200)
     expect(ack.body.status).toBe('parsed')
     // Column labels still identify the generic supplier table layout, but the supplier itself is unknown.

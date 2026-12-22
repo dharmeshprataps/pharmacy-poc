@@ -5,7 +5,7 @@
  *   POST   /api/devices/pair            public, CSRF-exempt           -> { deviceId, token } once
  *   GET    /api/devices                 auth + device.manage
  *   POST   /api/devices/:id/revoke      auth + device.manage + CSRF
- *   POST   /api/ocr/scans               device Bearer token OR ocr.review session; CSRF-exempt
+ *   POST   /api/ocr/scans               device Bearer token (CSRF-exempt) OR ocr.review session (CSRF required)
  *   POST   /api/ocr/import              auth session + CSRF (USB/local file; same validator)
  *   GET    /api/ocr/scans               auth + ocr.review/purchase.read
  *   GET    /api/ocr/scans/:id           auth + ocr.review/purchase.read
@@ -162,8 +162,8 @@ export function ocrRouter(options: OcrRouterOptions): Router {
 
   // ---- scan intake --------------------------------------------------------
   /**
-   * Device Bearer token or authenticated session (ocr.review). CSRF-exempt in
-   * app.ts for the LAN path; a device token has no ambient cookie authority.
+   * Device Bearer token (CSRF-exempt, no ambient cookie authority) or an
+   * authenticated ocr.review session (normal CSRF header required).
    */
   router.post('/ocr/scans', (req: Request, res: Response, next: NextFunction) => {
     try {
