@@ -5,7 +5,7 @@
 
 import { isHex40, isIsoTimestamp, shortSha } from './common.mjs';
 import { collectMarkers, latestMarkerFor, otherHeadMarkers } from './markers.mjs';
-import { evaluateScreenApprovals, manifestPathFor, validateManifest } from './screens-core.mjs';
+import { evaluateCaptureHead, evaluateScreenApprovals, manifestPathFor, validateManifest } from './screens-core.mjs';
 
 function pushCheck(checks, id, ok, detail, extra = {}) {
   checks.push({ id, ok: Boolean(ok), detail, ...extra });
@@ -48,6 +48,8 @@ function normalizeChecks(checks) {
       ? null
       : String(check.conclusion).toUpperCase(),
     workflowName: check.workflowName ?? null,
+    startedAt: check.startedAt ?? null,
+    completedAt: check.completedAt ?? null,
   }));
 }
 
@@ -57,7 +59,32 @@ function checkMatches(check, required) {
     || check.name === `(${required})`;
 }
 
-export function evaluateChecks(checks, requiredChecks) {
+function checkRecency(check) {
+  const completed = Date.parse(check.completedAt ?? '');
+  if (Number.isFinite(completed)) return completed;
+  const started = Date.parse(check.startedAt ?? '');
+  return Number.isFinite(started) ? started : null;
+}
+
+// Choose the authoritative run among same-name checks from the expected
+// workflow. Duplicate runs happen legitimately (a cancelled superseded run and
+// a newer successful run), so the most recent run wins — but only when the
+// timestamps make the winner unambiguous. Missing/unordered timestamps fail
+// closed rather than letting an arbitrary duplicate pass.
+function latestRun(matches) {
+  if (matches.length === 1) return { check: matches[0], ambiguous: false };
+  const stamped = matches.map((check) => ({ check, at: checkRecency(check) }));
+  if (stamped.some((entry) => entry.at === null)) return { check: null, ambiguous: true };
+  stamped.sort((a, b) => a.at - b.at);
+  if (stamped.at(-1).at === stamped.at(-2).at) return { check: null, ambiguous: true };
+  return { check: stamped.at(-1).check, ambiguous: false };
+}
+
+// M1: a required check only counts when it comes from the pinned workflow
+// (config.requiredCheckWorkflows), not merely from any check/app that happens
+// to use the same name. Same-name checks from any other workflow are treated as
+// spoofed/ambiguous and fail the gate even if an expected-source success exists.
+export function evaluateChecks(checks, requiredChecks, { workflowMap = {} } = {}) {
   const normalized = normalizeChecks(checks);
   const parts = [];
   let allOk = true;
@@ -68,15 +95,41 @@ export function evaluateChecks(checks, requiredChecks) {
       parts.push(`${required}: missing`);
       continue;
     }
-    const passed = matches.find((check) => check.status === 'COMPLETED' && check.conclusion === 'SUCCESS');
-    if (passed) {
+    const expectedWorkflow = workflowMap?.[required];
+    if (!expectedWorkflow) {
+      allOk = false;
+      parts.push(`${required}: no expected workflow pinned (add it to config.requiredCheckWorkflows)`);
+      continue;
+    }
+    const expected = matches.filter((check) => check.workflowName === expectedWorkflow);
+    const unexpected = matches.filter((check) => check.workflowName !== expectedWorkflow);
+    if (unexpected.length > 0) {
+      allOk = false;
+      const sources = [...new Set(unexpected.map((check) => check.workflowName ?? '(no workflow/app)'))].join(', ');
+      parts.push(
+        `${required}: ambiguous same-name check from ${sources} (expected workflow ${JSON.stringify(expectedWorkflow)}); refusing spoofed/duplicate check`,
+      );
+      continue;
+    }
+    if (expected.length === 0) {
+      allOk = false;
+      parts.push(`${required}: missing from expected workflow ${JSON.stringify(expectedWorkflow)}`);
+      continue;
+    }
+    const picked = latestRun(expected);
+    if (picked.ambiguous || !picked.check) {
+      allOk = false;
+      parts.push(`${required}: ambiguous duplicate checks from workflow ${JSON.stringify(expectedWorkflow)} (${expected.length} runs, latest cannot be determined)`);
+      continue;
+    }
+    const check = picked.check;
+    if (check.status === 'COMPLETED' && check.conclusion === 'SUCCESS') {
       parts.push(`${required}: success`);
       continue;
     }
     allOk = false;
-    const latest = matches.at(-1);
-    if (latest.status !== 'COMPLETED') parts.push(`${required}: ${latest.status.toLowerCase() || 'pending'}`);
-    else parts.push(`${required}: completed/${latest.conclusion ?? 'unknown'}`);
+    if (check.status !== 'COMPLETED') parts.push(`${required}: ${check.status.toLowerCase() || 'pending'}`);
+    else parts.push(`${required}: completed/${check.conclusion ?? 'unknown'}`);
   }
   return { ok: allOk, detail: parts.join('; ') };
 }
@@ -159,7 +212,7 @@ export function evaluatePolicy(pr, config) {
 }
 
 // stage: 'merge' (default; full evidence, used by auto-merge/merge) or
-// 'pre-merge' (everything except the conductor's own merge approval, used by
+// 'pre-merge' (everything except the gate merge approval, used by
 // `agent-gate.mjs approve-merge`).
 export function evaluateGate(ctx, { stage = 'merge' } = {}) {
   const activeStage = stage === 'pre-merge' ? 'pre-merge' : 'merge';
@@ -327,6 +380,13 @@ export function evaluateGate(ctx, { stage = 'merge' } = {}) {
       );
     }
 
+    if (validation?.ok) {
+      const capture = evaluateCaptureHead({ manifest: manifest.data, relation: manifest.capture, manifestPath });
+      pushCheck(checks, 'screens-capture-head', capture.ok, capture.detail);
+    } else {
+      pushCheck(checks, 'screens-capture-head', false, 'Capture-head binding cannot be evaluated until the manifest is valid.');
+    }
+
     const screenLabelsOk = labels.has(config.screensApprovedLabel) && !labels.has(config.screensRequiredLabel);
     pushCheck(
       checks,
@@ -360,7 +420,9 @@ export function evaluateGate(ctx, { stage = 'merge' } = {}) {
   }
 
   // --- Required CI checks --------------------------------------------------
-  const ci = evaluateChecks(ctx.checks ?? [], config.requiredChecks ?? []);
+  const ci = evaluateChecks(ctx.checks ?? [], config.requiredChecks ?? [], {
+    workflowMap: config.requiredCheckWorkflows ?? {},
+  });
   pushCheck(
     checks,
     'ci-green',
@@ -370,7 +432,10 @@ export function evaluateGate(ctx, { stage = 'merge' } = {}) {
       : `Required checks are not green at head ${shortSha(head)}: ${ci.detail || 'no checks reported'}.`,
   );
 
-  // --- Conductor merge approval (only needed for the final merge stage) ----
+  // --- Merge approval (only needed for the final merge stage) ---------------
+  // The marker keeps its technical gate role "conductor" (single-account gate
+  // semantics); the reviewer records it under user-delegated merge authority
+  // after every pre-merge condition passes. See docs/agent-ops/GITHUB-WORKFLOW.md.
   if (activeStage === 'merge') {
     pushCheck(
       checks,
@@ -378,7 +443,7 @@ export function evaluateGate(ctx, { stage = 'merge' } = {}) {
       labels.has(config.mergeLabel),
       labels.has(config.mergeLabel)
         ? `Label ${config.mergeLabel} present.`
-        : `Label ${config.mergeLabel} missing; conductor must pass pre-merge checks and run agent-gate.mjs approve-merge --pr ${pr?.number}.`,
+        : `Label ${config.mergeLabel} missing; the reviewer (under user-delegated merge authority) must pass pre-merge checks and run agent-gate.mjs approve-merge --pr ${pr?.number}.`,
     );
     const mergePick = latestMarkerFor(markers, { kind: 'merge-approval', pr: pr?.number, head });
     let mergeOk = false;

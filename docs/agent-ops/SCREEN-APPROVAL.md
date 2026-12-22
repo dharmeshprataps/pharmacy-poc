@@ -2,7 +2,12 @@
 
 **Who approves:** the **conductor** approves every screen. The reviewer checks
 that the manifest covers the UI change but never approves screenshots; the
-coder only captures evidence; the architect does not review screenshots.
+coder only captures evidence; the architect does not review screenshots. Under
+user-delegated merge authority the **reviewer** records merge approval and
+merges once the conductor has approved every screen and all other pre-merge
+conditions pass; the conductor may precheck the gate but does not merge by
+default. `screens-capture-head` (below) binds the manifest's capture commit to
+the current PR head.
 
 **When screenshots are required:** any PR that adds or changes a user-visible
 screen, route, dialog, print layout, report or mobile screen. The coder adds
@@ -18,11 +23,21 @@ label is present, the gate treats the PR as a UI PR.
 2. an **approved** conductor decision for **every** screen in the manifest, for
    the **exact current PR head SHA**, matching that screen's `sha256`, `route`
    and `viewport`, with a per-screen timestamp, and
-3. the label `screens:approved` present and `screens:required` cleared.
+3. the label `screens:approved` present and `screens:required` cleared, and
+4. the manifest's `head` **capture commit** is a real commit and an ancestor of
+   (or equal to) the current PR head, and every file changed between capture
+   head and current head is under `docs/agent-ops/screens/pr-<PR>/`
+   (`screens-capture-head`). A screenshot/manifest-only commit after capture is
+   legitimate (capture at code commit A, then commit screenshots+manifest at B);
+   any UI-relevant file changed after the capture commit makes the screenshots
+   stale and blocks the gate. Compare errors, unknown capture commits,
+   non-ancestor capture heads and truncated compare file lists fail closed.
 
 Any new commit invalidates every previous approval; re-capture and re-approve at
-the new head. `merge:approved` must not be recorded while any screen is
-unapproved/rejected.
+the new head (a screenshot/manifest-only commit after capture keeps the capture
+head valid, but the conductor's `dsh:screens` approvals still bind the exact new
+head and must be re-posted). `merge:approved` must not be recorded while any
+screen is unapproved/rejected or `screens-capture-head` fails.
 
 ## Evidence layout (in the PR)
 
@@ -190,6 +205,8 @@ conductor approval.
 | Manifest exists but labels missing | Gate still requires screenshots (manifest present) and fails `screens-labels` |
 | Only some screens approved | `screens-approval` fails with the missing/rejected ids; no `screens:approved` |
 | Approval for an earlier head | Ignored as stale; `screens-approval` fails until re-approved at current head |
+| UI code changed after the manifest capture head | `screens-capture-head` fails; a screenshot/manifest-only commit after capture is allowed, but re-capture at the current head after any UI-relevant change and re-approve there |
+| Capture head unknown / not an ancestor / compare API unavailable | `screens-capture-head` fails closed; `agent-screens.mjs validate`/`status` report the same error and `approve` refuses stale captures |
 | Manifest image changed after approval | Hash mismatch → approval invalid; recapture/regenerate → new head → re-approve |
 | Screenshot approval on a draft | Refused by `agent-screens.mjs approve`; mark PR ready first |
 | Rejection at current head | Latest decision is rejected → gate fails even if earlier approved; coder fixes + new head |

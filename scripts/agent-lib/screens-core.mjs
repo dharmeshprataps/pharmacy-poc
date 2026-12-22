@@ -206,6 +206,64 @@ export function hashLocalImages(manifest, dir) {
 const isAuthorized = (author, authorizedActors) =>
   authorizedActors instanceof Set ? authorizedActors.has(author) : (authorizedActors ?? []).includes(author);
 
+// Capture-head binding (M2): the manifest's `head` is the commit the screenshots
+// were captured at. It is normally an ancestor of the current PR head because
+// the screenshot/manifest commit comes after the code commit. The relation is
+// computed by the GitHub adapter (`compareCommits`); this pure function decides
+// whether that relation is safe:
+//   - the capture commit must exist and be an ancestor of the current head
+//     (compare status "ahead" or "identical"), and
+//   - files changed after the capture commit must be screenshot evidence only
+//     (inside the PR's `docs/agent-ops/screens/pr-<N>/` directory).
+// Any UI-relevant file changed after capture makes the screenshots stale and
+// blocks the gate until the coder re-captures at the current head.
+export function evaluateCaptureHead({ manifest, relation, manifestPath }) {
+  const captureHead = manifest?.head;
+  const screenDir = `${path.posix.dirname(manifestPath)}/`;
+  if (!relation || typeof relation !== 'object') {
+    return {
+      ok: false,
+      detail: 'Capture-head binding could not be verified: the GitHub adapter returned no compare data for manifest.head.',
+      errors: ['no compare data'],
+    };
+  }
+  if (relation.ok !== true) {
+    return {
+      ok: false,
+      detail: `Capture-head binding could not be verified for manifest.head ${String(captureHead)}: ${relation.error ?? 'compare failed'}.`,
+      errors: [relation.error ?? 'compare failed'],
+    };
+  }
+  const errors = [];
+  if (relation.status !== 'ahead' && relation.status !== 'identical') {
+    errors.push(
+      `manifest.head ${captureHead} is not an ancestor of the current PR head (compare status ${JSON.stringify(relation.status)}; expected "ahead" or "identical"). Re-capture at the current head.`,
+    );
+  }
+  if (relation.filesTruncated === true) {
+    errors.push('the compare file list between manifest.head and the current PR head was truncated, so post-capture changes cannot be verified; re-capture at the current head.');
+  }
+  const files = Array.isArray(relation.files) ? relation.files.map(String) : [];
+  const disallowed = files.filter((file) => !file.startsWith(screenDir));
+  if (disallowed.length > 0) {
+    const shown = disallowed.slice(0, 10).join(', ');
+    const more = disallowed.length > 10 ? ` (+${disallowed.length - 10} more)` : '';
+    errors.push(
+      `UI-relevant file(s) outside ${screenDir} changed between capture head ${captureHead} and the current PR head: ${shown}${more}. Re-capture at the current head.`,
+    );
+  }
+  if (errors.length > 0) {
+    return { ok: false, detail: `Capture head is stale: ${errors.join('; ')}`, errors };
+  }
+  return {
+    ok: true,
+    detail: relation.status === 'identical'
+      ? `Manifest capture head ${captureHead} equals the current PR head.`
+      : `Manifest capture head ${captureHead} is an ancestor of the current PR head; only screenshot evidence under ${screenDir} changed since capture (${files.length} file(s)).`,
+    errors: [],
+  };
+}
+
 // Evaluate per-screen conductor approval comments against the manifest at the
 // exact PR head. The latest decision per screen id (at this head) wins.
 export function evaluateScreenApprovals({ manifest, markers, pr, head, authorizedActors }) {
