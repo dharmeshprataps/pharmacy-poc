@@ -6,6 +6,8 @@ import { AppError } from '../shared/errors'
 import { requireCsrf } from './auth'
 import { authRouter } from './routes/auth'
 import { platformRouter } from './routes/platform'
+import { inventoryRouter } from './routes/inventory'
+import { catalogRouter } from './routes/catalog'
 
 export interface AppOptions {
   db: Db
@@ -54,6 +56,8 @@ export function createApp(options: AppOptions): express.Express {
     requireCsrf(req, res, next)
   })
   app.use('/api', platformRouter())
+app.use('/api', inventoryRouter())
+app.use('/api', catalogRouter())
   app.use('/api', (req: Request, res: Response) => {
     res.status(404).json({ error: { code: 'NOT_FOUND', message: `No API route for ${req.method} ${req.originalUrl}` }, requestId: req.requestId })
   })
