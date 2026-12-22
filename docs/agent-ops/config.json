@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "repository": "dharmeshprataps/pharmacy-poc",
+  "baseBranch": "main",
+  "mergeMethod": "squash",
+  "deleteBranchOnMerge": true,
+  "requiredChecks": ["verify", "pr-policy"],
+  "reviewLabel": "review:approved",
+  "mergeLabel": "merge:approved",
+  "architectureRequiredLabel": "architecture:required",
+  "architectureApprovedLabel": "architecture:approved",
+  "screensRequiredLabel": "screens:required",
+  "screensApprovedLabel": "screens:approved",
+  "screenManifestPattern": "docs/agent-ops/screens/pr-{pr}/manifest.json",
+  "screenRegistryPath": "docs/agent-ops/screens/registry.json",
+  "requiredBodySections": ["Summary", "Linked issue", "Tests", "Risks"],
+  "requireWorkReference": true,
+  "minChangedFiles": 1,
+  "allowSameAccountApproval": true
+}
