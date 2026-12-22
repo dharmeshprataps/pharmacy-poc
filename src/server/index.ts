@@ -37,7 +37,7 @@ if (process.env.PHARMACY_SEED_DEMO === '1' && setupStatus(db).needsSetup) {
   console.log('Seeded synthetic demo store and users (development only).')
 }
 
-const app = createApp({ db, dataDir })
+const app = createApp({ db, dataDir, listenHost: host, listenPort: port })
 
 const server = app.listen(port, host, () => {
   console.log(`Pharmacy POC listening at http://${host}:${port}`)

@@ -25,6 +25,11 @@ export interface AppOptions {
   dataDir: string
   publicDir?: string
   now?: () => Date
+  /** The host/port the HTTP server is actually bound to (for /devices/pairing-info). */
+  listenHost?: string
+  listenPort?: number
+  /** Injectable network interface listing for tests; defaults to os.networkInterfaces(). */
+  networkInterfaces?: () => NodeJS.Dict<import('node:os').NetworkInterfaceInfo[]>
 }
 
 const CSRF_EXEMPT_PREFIXES = ['/api/health', '/api/setup', '/api/auth/login', '/api/auth/unlock', '/api/devices/pair']
@@ -73,7 +78,17 @@ export function createApp(options: AppOptions): express.Express {
   // session). Their route paths are otherwise disjoint from the main routers,
   // which keep their main-branch order below.
   app.use('/api', purchasingRouter())
-  app.use('/api', ocrRouter({ db, now, dataDir }))
+  app.use(
+    '/api',
+    ocrRouter({
+      db,
+      now,
+      dataDir,
+      listenHost: options.listenHost,
+      listenPort: options.listenPort,
+      networkInterfaces: options.networkInterfaces,
+    }),
+  )
   app.use('/api', inventoryRouter())
   app.use('/api', catalogRouter())
   app.use('/api', reorderRouter())

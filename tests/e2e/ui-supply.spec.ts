@@ -513,6 +513,11 @@ test.describe('UI supply — receiving + scanner', () => {
     await page.keyboard.type('KBD-B1')
     await page.keyboard.press('Enter')
     await expect(page.locator('input[name="line-0-expiry"]')).toBeFocused()
+    // Shift+Enter moves back to the previous cell (Batch); Enter moves forward again.
+    await page.keyboard.press('Shift+Enter')
+    await expect(page.locator('input[name="line-0-batch"]')).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(page.locator('input[name="line-0-expiry"]')).toBeFocused()
     await page.locator('input[name="line-0-expiry"]').fill('2027-12-31')
     await page.keyboard.press('Enter')
     await expect(page.locator('input[name="line-0-qty"]')).toBeFocused()
@@ -700,6 +705,11 @@ test.describe('UI supply — receiving + scanner', () => {
     await page.locator('.ocrw-lookup .supply-product-result').filter({ hasText: 'Demo Para 500' }).first().waitFor()
     await productInput.press('Enter')
     await expect(page.getByTestId('row-outcome-1')).toContainText('Matched')
+    // Re-picking a catalogue product keeps the OCR-read MRP (₹80.00 as printed on the bill)
+    // while GST/HSN are refreshed from the product's effective rule.
+    await expect(page.locator('input[name="ocrLine-1-mrp"]')).toHaveValue('80.00')
+    await expect(page.locator('input[name="ocrLine-1-tax"]')).toHaveValue('12')
+    await expect(page.locator('input[name="ocrLine-1-hsn"]')).toHaveValue('30049099')
     await page.locator('input[name="ocrLine-1-batch"]').fill('DP500-A')
     await page.locator('input[name="ocrLine-2-expiry"]').fill('2027-10-31')
     await expect(page.getByText('EXPIRY_NOT_FUTURE')).toHaveCount(0)
@@ -902,5 +912,201 @@ test.describe('UI supply — receiving + scanner', () => {
     await expect(page.locator('.ocrw-source-img')).toBeVisible()
     await expect(page.locator('input[name="ocrLine-1-batch"]')).toHaveValue('SCALE-X')
     expect(await noHorizontalOverflow(page)).toBe(true)
+  })
+
+
+  test('host USB/local-file import: Import file loads the phone export, opens the review workspace, rejects bad files, dedupes repeats and never posts stock', async ({ page, browser }) => {
+    await signIn(page, 'owner', 'Owner#2026')
+    await page.goto('/scanner')
+    await expect(page.getByRole('heading', { name: 'Android invoice scanner', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Import file', exact: true })).toBeVisible()
+    await expect(page.getByText('No Wi-Fi? Import the phone’s invoice file.')).toBeVisible()
+    await expect(page.locator('.supply-import-hint')).toContainText('Save invoice for USB')
+
+    const beforeScans = (await apiGet(page, '/ocr/scans?limit=100')).body.total as number
+    const beforePurchases = (await apiGet(page, '/purchases?limit=1')).body.total as number
+    const scan = JSON.parse(readFileSync(new URL('../fixtures/ocr/synthetic-a-photo.json', import.meta.url), 'utf8'))
+    scan.scanId = 'ocr-host-import-0001'
+    const file = { name: 'invoice-20261223-host1.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(scan)) }
+    await page.locator('input[name="scanImportFile"]').setInputFiles(file)
+
+    await expect(page.getByText('Scan file imported', { exact: true })).toBeVisible()
+    const importedNotice = page.locator('.alert-success').filter({ hasText: 'Scan file imported' })
+    await expect(importedNotice).toContainText('ocr-host-import-0001')
+    await expect(importedNotice).toContainText('2 parsed row(s)')
+    await expect(importedNotice).toContainText('never posts stock')
+    // The imported package opens straight into the OCR review workspace (no extra click).
+    await expect(page.getByRole('heading', { name: 'Review invoice against the source' })).toBeVisible()
+    await expect(page.getByTestId('row-outcome-1')).toContainText('Matched')
+    await expect(page.locator('.ocrw-source-img')).toBeVisible()
+
+    // API evidence: USB channel, parsed, no draft and no purchase created.
+    const imported = await apiGet(page, '/ocr/scans/ocr-host-import-0001')
+    expect(imported.status).toBe(200)
+    expect(imported.body.scan).toMatchObject({ scanId: 'ocr-host-import-0001', sourceChannel: 'usb', status: 'parsed' })
+    expect((await apiGet(page, '/purchases?limit=1')).body.total).toBe(beforePurchases)
+    expect((await apiGet(page, '/ocr/scans?limit=100')).body.total).toBe(beforeScans + 1)
+
+    // Back to the list: the new package is shown as a USB/local-file row.
+    await page.getByRole('button', { name: /All scan packages/ }).first().click()
+    const row = page.locator('.supply-scan-table tbody tr').filter({ hasText: 'ocr-host-import-0001' })
+    await expect(row).toHaveCount(1)
+    await expect(row).toContainText('USB / local file')
+    await expect(row).toContainText('Parsed · needs review')
+
+    // Importing the same file again is acknowledged as a duplicate: no second scan; the existing package opens.
+    await page.locator('input[name="scanImportFile"]').setInputFiles(file)
+    await expect(page.getByText('This scan file was already imported', { exact: true })).toBeVisible()
+    await expect(page.locator('.alert-info').filter({ hasText: 'already imported' })).toContainText('nothing was duplicated')
+    await expect(page.getByRole('heading', { name: 'Review invoice against the source' })).toBeVisible()
+    expect((await apiGet(page, '/ocr/scans?limit=100')).body.total).toBe(beforeScans + 1)
+    await page.getByRole('button', { name: /All scan packages/ }).first().click()
+
+    // Wrong file type / wrong JSON shape: friendly error, nothing stored.
+    await page.locator('input[name="scanImportFile"]').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('just some notes') })
+    await expect(page.getByRole('alert').filter({ hasText: 'Scan file could not be imported' })).toContainText('NOT_JSON')
+    await page.locator('input[name="scanImportFile"]').setInputFiles({ name: 'other.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ hello: 'world' })) })
+    await expect(page.getByRole('alert').filter({ hasText: 'Scan file could not be imported' })).toContainText('NOT_SCAN_PACKAGE')
+    await expect(page.locator('.supply-scan-table tbody tr').filter({ hasText: 'ocr-host-import-0001' })).toHaveCount(1)
+    expect((await apiGet(page, '/ocr/scans?limit=100')).body.total).toBe(beforeScans + 1)
+
+    // Same scanId with different content: explicit conflict, nothing silently overwritten.
+    const changed = JSON.parse(JSON.stringify(scan))
+    changed.pages[0].blocks[0].text = 'EDITED TAX INVOICE'
+    await page.locator('input[name="scanImportFile"]').setInputFiles({ name: file.name, mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(changed)) })
+    await expect(page.getByRole('alert').filter({ hasText: 'Scan file could not be imported' })).toContainText('SCAN_ID_CONFLICT')
+    expect((await apiGet(page, '/ocr/scans?limit=100')).body.total).toBe(beforeScans + 1)
+    expect((await apiGet(page, '/purchases?limit=1')).body.total).toBe(beforePurchases)
+
+    // 1024×768: import control + hint stay inside the viewport.
+    await page.setViewportSize({ width: 1024, height: 768 })
+    await expect(page.getByRole('button', { name: 'Import file', exact: true })).toBeVisible()
+    expect(await noHorizontalOverflow(page)).toBe(true)
+    await page.setViewportSize({ width: 1366, height: 768 })
+
+    // A cashier can review scans but has no import control, hint or file input.
+    const cashierContext = await browser.newContext()
+    const cashierPage = await cashierContext.newPage()
+    try {
+      await signIn(cashierPage, 'cashier', 'Cashier#2026')
+      await cashierPage.goto('/scanner')
+      await expect(cashierPage.getByRole('heading', { name: 'Android invoice scanner', exact: true })).toBeVisible()
+      await expect(cashierPage.getByRole('button', { name: 'Import file', exact: true })).toHaveCount(0)
+      await expect(cashierPage.locator('input[name="scanImportFile"]')).toHaveCount(0)
+      await expect(cashierPage.getByText('No Wi-Fi? Import the phone’s invoice file.')).toHaveCount(0)
+    } finally {
+      await cashierContext.close()
+    }
+  })
+
+  test('host pairing screen shows this PC’s reachable address + port or an honest warning, aligns copy with the Android app, and reflects the phone-sent device name', async ({ page, request }) => {
+    await signIn(page, 'owner', 'Owner#2026')
+    await page.goto('/scanner')
+    await page.getByRole('tab', { name: /Devices & pairing/ }).click()
+    await expect(page.getByRole('heading', { name: 'Pair a shop Android phone' })).toBeVisible()
+
+    const panel = page.getByTestId('pairing-address-panel')
+    await expect(panel).toBeVisible()
+    await expect(panel).toContainText('This computer’s address')
+    const port = new URL(page.url()).port
+    const primary = page.getByTestId('pairing-primary-address')
+    await expect(page.locator('[data-testid="pairing-primary-address"], [data-testid="pairing-address-warning"]').first()).toBeVisible()
+    const hasLanAddress = (await primary.count()) > 0
+    if (hasLanAddress) {
+      const address = (await primary.innerText()).trim()
+      expect(address).toMatch(/^\d{1,3}(\.\d{1,3}){3}:\d+$/)
+      expect(address.endsWith(`:${port}`)).toBe(true)
+      await expect(panel).toContainText('Ready for a phone on Wi-Fi')
+      await expect(panel).toContainText(`http://${address}`)
+    } else {
+      // No private LAN adapter on this machine: the warning must be honest, never a fake LAN address.
+      await expect(page.getByTestId('pairing-address-warning')).toBeVisible()
+      await expect(page.getByTestId('pairing-address-warning')).toContainText(/no private Wi-Fi\/LAN IPv4 address|listening only on 127\.0\.0\.1/)
+    }
+
+    // Copy aligned with the Android app (Pair phone, its own device name, no stale Pair with store / name field).
+    const bodyText = await page.locator('body').innerText()
+    expect(bodyText).toContain('Pair phone')
+    expect(bodyText).not.toContain('Pair with store')
+    expect(bodyText).not.toContain('and a device name')
+    await expect(panel).toContainText('The phone app accepts a private local address only')
+    await expect(page.getByRole('heading', { name: 'Paired devices' })).toBeVisible()
+
+    await page.getByRole('button', { name: /Generate pairing code/ }).click()
+    const code = (await page.getByTestId('pairing-code').innerText()).trim()
+    expect(code).toMatch(/^[A-Z2-9]{8}$/)
+    const postCodeSteps = page.locator('.supply-steps').last()
+    await expect(postCodeSteps).toContainText('Pair phone')
+    await expect(postCodeSteps).toContainText('the name it sent')
+    if (hasLanAddress) await expect(postCodeSteps).toContainText((await primary.innerText()).trim())
+    await expect(page.getByText('Pair with store')).toHaveCount(0)
+
+    // Pair with a phone-sent device name; Paired devices reflects that name and the host has no name input.
+    const paired = await request.post('/api/devices/pair', { data: { code, name: 'Pharmacy Scanner (E2E Pixel 8)' } })
+    expect(paired.status()).toBe(200)
+    await page.getByRole('button', { name: 'Refresh devices', exact: true }).click()
+    const device = page.locator('.supply-device').filter({ hasText: 'Pharmacy Scanner (E2E Pixel 8)' })
+    await expect(device).toBeVisible()
+    await expect(device).toContainText('Active')
+    await expect(page.locator('input[name="deviceName"], input[placeholder*="device name" i]')).toHaveCount(0)
+
+    // 1024×768 and 125%-equivalent width: pairing screen + address panel stay inside the viewport.
+    await page.setViewportSize({ width: 1024, height: 768 })
+    await expect(panel).toBeVisible()
+    expect(await noHorizontalOverflow(page)).toBe(true)
+    await page.setViewportSize({ width: 1093, height: 614 })
+    await expect(panel).toBeVisible()
+    expect(await noHorizontalOverflow(page)).toBe(true)
+    await page.setViewportSize({ width: 1366, height: 768 })
+  })
+
+  test('OCR workspace product pick prefills blank MRP plus GST/HSN from the catalogue (visible + editable), keeps an OCR-read MRP, and Shift+Enter moves back a cell', async ({ page }) => {
+    await signIn(page, 'owner', 'Owner#2026')
+    await page.goto('/scanner')
+    const scan = JSON.parse(readFileSync(new URL('../fixtures/ocr/synthetic-a-photo.json', import.meta.url), 'utf8'))
+    scan.scanId = 'ocr-host-prefill-0001'
+    expect((await apiPost(page, '/ocr/import', scan)).status).toBe(200)
+    await page.getByRole('button', { name: /Refresh scans/ }).click()
+    await page.locator('.supply-scan-table tbody tr').filter({ hasText: 'ocr-host-prefill-0001' }).getByRole('button', { name: /Review/ }).click()
+    await expect(page.getByRole('heading', { name: 'Review invoice against the source' })).toBeVisible()
+    await expect(page.getByTestId('row-outcome-1')).toContainText('Matched')
+
+    // Deliberately wrong/blank OCR values for row 1: MRP cleared, GST 5, HSN 11111111, PTR 35.00.
+    await page.locator('input[name="ocrLine-1-mrp"]').fill('')
+    await page.locator('input[name="ocrLine-1-tax"]').fill('5')
+    await page.locator('input[name="ocrLine-1-hsn"]').fill('11111111')
+    await page.locator('input[name="ocrLine-1-ptr"]').fill('35.00')
+    await expect(page.locator('.pgrid-issue-summary')).toContainText('TOTAL_MISMATCH')
+
+    // Choose the catalogue product Demo Vitamin C: its dated rule is 12% GST / HSN 30045090, pack unit, MRP ₹42.00.
+    const productInput = page.locator('input[name="ocrLine-1-product"]')
+    await productInput.fill('Demo Vitamin C')
+    await page.locator('.ocrw-lookup .supply-product-result').filter({ hasText: 'Demo Vitamin C' }).first().waitFor()
+    await productInput.press('Enter')
+    await expect(page.getByTestId('row-outcome-1')).toContainText('Matched')
+    await expect(page.locator('input[name="ocrLine-1-mrp"]')).toHaveValue('42.00')
+    await expect(page.locator('input[name="ocrLine-1-tax"]')).toHaveValue('12')
+    await expect(page.locator('input[name="ocrLine-1-hsn"]')).toHaveValue('30045090')
+    await expect(page.locator('select[name="ocrLine-1-unit"]')).toHaveValue('pack')
+    // After the catalogue lookup resolves, focus moves to Batch (and any pending
+    // async row update is done) before we continue editing other fields.
+    await expect(page.locator('input[name="ocrLine-1-batch"]')).toBeFocused()
+
+    // Row 1 is now 10 × ₹35.00 + 12% = ₹392.00; row 2 is ₹196.00; declared bill total ₹588.00 reconciles.
+    await page.locator('input[name="draftDeclaredTotal"]').fill('588.00')
+    await expect(page.locator('.ocrw-totals')).toContainText('Source total matches computed total')
+    await expect(page.locator('.ocrw-totals')).toContainText('₹588.00')
+
+    // The prefilled values are ordinary editable inputs: changing MRP keeps the edit.
+    await page.locator('input[name="ocrLine-1-mrp"]').fill('43.00')
+    await expect(page.locator('input[name="ocrLine-1-mrp"]')).toHaveValue('43.00')
+    await page.locator('input[name="ocrLine-1-mrp"]').fill('42.00')
+
+    // Shift+Enter from Batch moves to the medicine cell; Enter moves forward again.
+    await page.locator('input[name="ocrLine-1-batch"]').focus()
+    await page.keyboard.press('Shift+Enter')
+    await expect(page.locator('input[name="ocrLine-1-product"]')).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(page.locator('input[name="ocrLine-1-batch"]')).toBeFocused()
   })
 })

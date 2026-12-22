@@ -36,6 +36,7 @@ export type IconName =
   | 'clock'
   | 'refresh'
   | 'download'
+  | 'upload'
   | 'edit'
   | 'eye'
   | 'eyeOff'
@@ -221,6 +222,12 @@ const paths: Record<IconName, React.ReactNode> = {
   download: (
     <>
       <path d="M12 4v11M7.5 10.5 12 15l4.5-4.5" />
+      <path d="M4.5 19.5h15" />
+    </>
+  ),
+  upload: (
+    <>
+      <path d="M12 15V4M7.5 8.5 12 4l4.5 4.5" />
       <path d="M4.5 19.5h15" />
     </>
   ),

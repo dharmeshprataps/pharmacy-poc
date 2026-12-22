@@ -35,11 +35,16 @@ import {
   type OcrScanPayloadInput,
   type ScanListQuery,
 } from '../services/ocr'
+import { getPairingInfo } from '../services/pairing-info'
 
 export interface OcrRouterOptions {
   db: Db
   now: () => Date
   dataDir: string
+  /** Actual HTTP bind host/port, used by GET /devices/pairing-info. */
+  listenHost?: string
+  listenPort?: number
+  networkInterfaces?: () => NodeJS.Dict<import('node:os').NetworkInterfaceInfo[]>
 }
 
 const BboxSchema = z.object({
@@ -193,6 +198,24 @@ export function ocrRouter(options: OcrRouterOptions): Router {
     '/devices',
     requireAuth,
     route((req) => listDevices(ctxOf(req))),
+  )
+
+  /**
+   * Which local address should the operator type into the phone, and is it
+   * reachable from the LAN? Auth + device.manage only; no-store. The bind
+   * host/port come from the actual server, never from request headers.
+   */
+  router.get(
+    '/devices/pairing-info',
+    requireAuth,
+    route((req, res) => {
+      res.setHeader('Cache-Control', 'no-store')
+      return getPairingInfo(ctxOf(req), {
+        listenHost: options.listenHost,
+        listenPort: options.listenPort ?? req.socket.localPort ?? null,
+        interfaces: options.networkInterfaces,
+      })
+    }),
   )
 
   router.post(

@@ -27,6 +27,11 @@ export default defineConfig({
     timeout: 60000,
     env: {
       PHARMACY_PORT: String(port),
+      // task-60: bind the test server to the LAN so the pairing screen's
+      // reachable-address state is exercised end-to-end. The loopback-only
+      // warning state is covered by tests/integration/pairing-info.test.ts and
+      // the task-60 capture run (a second loopback-bound server).
+      PHARMACY_HOST: '0.0.0.0',
       PHARMACY_DATA_DIR: '.e2e-data',
       PHARMACY_SEED_DEMO: '1',
       PHARMACY_RESET_DATA: '1',

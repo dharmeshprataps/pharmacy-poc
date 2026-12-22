@@ -16,13 +16,29 @@ export interface TestHarness {
   close: (opts?: { keepData?: boolean }) => void
 }
 
-export function makeHarness(options: { seed?: boolean; now?: Date; dataDir?: string } = {}): TestHarness {
+export function makeHarness(
+  options: {
+    seed?: boolean
+    now?: Date
+    dataDir?: string
+    listenHost?: string
+    listenPort?: number
+    networkInterfaces?: () => NodeJS.Dict<import('node:os').NetworkInterfaceInfo[]>
+  } = {},
+): TestHarness {
   const dir = options.dataDir ?? mkdtempSync(join(tmpdir(), 'pharmacy-test-'))
   let current = options.now ?? new Date('2026-12-22T09:00:00.000Z')
   const db = openDatabase(join(dir, 'pharmacy.db'))
   runMigrations(db)
   if (options.seed !== false) seedDemo(db, { dataDir: dir, now: current })
-  const app = createApp({ db, dataDir: dir, now: () => current })
+  const app = createApp({
+    db,
+    dataDir: dir,
+    now: () => current,
+    listenHost: options.listenHost,
+    listenPort: options.listenPort,
+    networkInterfaces: options.networkInterfaces,
+  })
   return {
     app,
     db,
