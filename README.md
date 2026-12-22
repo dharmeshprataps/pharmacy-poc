@@ -15,6 +15,8 @@ An offline-first pharmacy operating system for independent Indian retail chemist
 
 [Windows CI](https://github.com/dharmeshprataps/pharmacy-poc/actions/workflows/windows-ci.yml) runs on `windows-latest` for code pushes to main, pull requests and manual dispatch. The app is implemented as a local Node/TypeScript process with built-in SQLite and a local browser UI, so Windows CI sets up Node 24, installs the locked dependencies, runs typecheck + unit/integration tests, builds the server and UI, then starts the built server on the Windows runner and probes `/api/health`.
 
+**Testing environment decision:** Windows x64 CI is the default. A Windows 11 ARM VM exists on the external One Touch drive but is stopped after severe Mac memory pressure and an unexpected host restart reported by the user. Do not launch it during agent rounds. See the [Windows test environment runbook](docs/agent-ops/WINDOWS-TESTING.md) for access instructions, evidence boundaries and the hardware test plan.
+
 A Windows runner verifies automated build/test behavior on Windows x64. Interactive installer, printer, scanner, offline, four-GB/HDD and real Android-phone acceptance tests remain real-hardware gates in SYS-03, SYS-09, SYS-10, SYS-12 and PUR-10.
 
 ## Delivery direction

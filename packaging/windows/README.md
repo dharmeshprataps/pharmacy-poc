@@ -10,11 +10,13 @@ No admin rights, no runtime internet access, no separate Node install, no MSI.
 > with `main` at `71f2e7c` (real React UI + full server bundle), structurally
 > verified on macOS (hash/contents/PE/node.exe hash/Vite UI/script invariants) and
 > the launcher+server+UI were smoke-run from the extracted package with Node 26.8.1
-> on macOS. **Windows execution is NOT verified here** — there is no Windows PC,
-> Wine or Windows VM on the build machine and `pwsh` is not installed (so the
-> `.ps1` files were reviewed by hand, not parse-checked). `verify-windows.ps1`
-> plus the checklist below is the gate before pilot use. See
-> [Gaps](#gaps--unverified).
+> on macOS. **Portable package execution on Windows is still unverified.**
+> Windows x64 CI has passed application build, tests and runtime smoke checks;
+> the portable installer, bundled runtime and PowerShell scripts still need
+> Windows execution. The local Windows ARM VM is stopped after a host restart.
+> Extend Windows CI for package verification and use the checklist below for
+> pilot acceptance. See [Windows testing](../../docs/agent-ops/WINDOWS-TESTING.md)
+> and [Gaps](#gaps--unverified).
 
 ## Package layout
 
@@ -224,7 +226,7 @@ node scripts/verify-package.mjs           # requires webUi=vite-build and a real
 
 ## Gaps / unverified
 
-- **Windows execution unverified** (no Windows/Wine/VM): launching `node.exe`,
+- **Portable package execution on Windows unverified**: launching `node.exe`,
   HTTP on Windows, `node:sqlite` on NTFS, browser open via `cmd /c start`,
   PowerShell 5.1 parsing/execution, ExecutionPolicy, shortcut creation with
   `WScript.Shell`, Defender/SmartScreen, AV scanning of node.exe, path/locale
