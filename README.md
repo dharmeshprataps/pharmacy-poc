@@ -27,23 +27,23 @@ Priorities: **P0** core POC (69 requirements), **P1** early extensions (16), and
 
 Begin with platform/transaction foundations, then a connected receipt-to-sale vertical slice. Add mobile capture, batch safety, returns, reordering, expiry claims, reconciliation, and usability/reporting in dependency order. See the build sequence in the requirements and issue prerequisite IDs.
 
-This repository currently contains product requirements. Hardware compatibility, field metrics, actual drug data, and regulatory applicability are pending validation before using real pharmacy data.
+The repository now contains a working local-first TypeScript implementation, not only requirements. Hardware compatibility, field metrics, actual drug data, and regulatory applicability remain pending validation before using real pharmacy data.
 
-## Implementation workspace (in progress)
-
-The repository is being implemented as a local-first TypeScript application:
+## Implementation status
 
 - **Architecture and delivery contracts:** [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md)
-- **Agent operating model:** [docs/agent-ops/ROLES.md](docs/agent-ops/ROLES.md) (once the agent-workflow PR lands)
-- **Server:** Node.js >= 24 + Express 5 + built-in `node:sqlite` (WAL, `synchronous=FULL`, append-only stock/audit ledgers, idempotent posting).
-- **UI:** React 19 + Vite, served locally by the same process; no remote fonts/CDN/assets.
+- **Agent operating model and evidence gate:** [docs/agent-ops/README.md](docs/agent-ops/README.md) · [ROLES.md](docs/agent-ops/ROLES.md) · [GITHUB-WORKFLOW.md](docs/agent-ops/GITHUB-WORKFLOW.md)
+- **Server:** Node.js >= 24 + Express 5 + built-in `node:sqlite` (WAL, `synchronous=FULL`, append-only stock/audit ledgers, idempotent posting, RBAC, fixed sessions and CSRF).
+- **UI:** React 19 + Vite, served locally by the same process; no remote fonts/CDN/assets. The shell, first-run setup, login/lock/switch-user, settings/roles/audit, readiness overview and 30-screen evidence are merged. Operational data screens for the modules are being wired in follow-up PRs; pages that are not connected yet say so explicitly and never show fabricated figures.
+- **Merged functional slices:** foundation/auth/ledger; catalogue, suppliers and inventory operations; shortages/reorder/purchase orders/expiry/claims/customers; purchasing, import preview and OCR intake; POS sales, pricing/tax, tenders, returns, drafts and prescriptions/H1; shifts, payments/ledger, GST/COGS and reports; Android offline scanner and Windows portable packaging. Delivery evidence and current status are on the [GitHub Project](https://github.com/users/dharmeshprataps/projects/1) and pull requests.
+- **Platforms:** [Android scanner](android/README.md) and [Windows portable package](packaging/windows/README.md) (build with `node scripts/build-windows.mjs`; verify with `node scripts/verify-package.mjs`). CI runs Linux and Windows x64; real Windows/phone hardware remains a separate acceptance gate.
 
 ### Local development (macOS/Linux; logic/UI verification)
 
 ```bash
 npm install
 npm run build                # builds dist/public and dist/server.mjs
-npm run demo                 # resets .data, seeds synthetic demo, serves http://127.0.0.1:4310
+npm run demo                 # resets .data (via scripts/start-demo.mjs), seeds synthetic demo, serves http://127.0.0.1:4310
 # or: npm run dev:api + npm run dev:web (Vite on :5173 proxies /api to :4310)
 npm test                     # unit + integration tests (temp SQLite databases)
 npm run test:e2e             # builds, starts seeded test server on :4319, Playwright journeys
@@ -55,6 +55,6 @@ Demo accounts (synthetic fixture only): `owner / Owner#2026`, `pharmacist / Phar
 
 ### Verification status
 
-- Verified on this host: unit/integration tests, TypeScript typecheck, Vite build, Playwright UI checks as reported in PRs.
-- **Pending real-hardware evidence:** Windows 11/10 installer run with WAN disabled, 4 GB/HDD performance budgets, thermal/A4 printer and scanner checks, and Android phone camera/offline-OCR accuracy. macOS/browser/unit evidence does not establish those claims.
-- GitHub Project V2 sync is currently blocked: the local `gh` token lacks `read:project`; issue labels and the repository agent board are the fallback until project scope is granted.
+- Automated evidence on merged main: TypeScript typecheck clean; **25 unit/integration files / 224 tests** pass; **9 Playwright UI journeys** pass; Vite + server build pass; Linux and Windows x64 CI pass. Agent-ops gate tests: 132. Latest cross-module validation and audit notes are under [docs/validation](docs/validation) and [docs/agent-ops/audits](docs/agent-ops/audits).
+- **Pending real-hardware evidence:** Windows 11/10 installer run with WAN disabled, 4 GB/HDD performance budgets, thermal/A4 printer and scanner checks, and Android phone camera/offline-OCR accuracy. macOS/browser/unit evidence and the Windows CI runner do not establish those hardware claims.
+- GitHub Project V2 sync is active: the local `gh` token now has `project` scope; the [project README](https://github.com/users/dharmeshprataps/projects/1) and Status field are maintained from the delivery audit. Issue status notes and the repository agent board remain the durable fallback if access is ever lost.

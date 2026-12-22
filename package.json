@@ -15,7 +15,7 @@
     "build": "npm run build:web && npm run build:server",
     "start": "node dist/server.mjs",
     "start:demo": "PHARMACY_SEED_DEMO=1 node dist/server.mjs",
-    "demo": "npm run build && PHARMACY_SEED_DEMO=1 PHARMACY_RESET_DATA=1 node dist/server.mjs",
+    "demo": "npm run build && node scripts/start-demo.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:unit": "vitest run tests/unit",
