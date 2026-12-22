@@ -355,7 +355,7 @@ export default function SettingsPage({ session }: { session: Required<Pick<Sessi
       setUsers(result.items)
       setNewUser({ username: '', displayName: '', password: '', roles: ['cashier'] })
       setShowNewUser(false)
-      setNotice('Staff account created. They must change the temporary password after first sign-in.')
+      setNotice('Staff account created. Share the temporary password privately; the account holder can change it after signing in.')
       await refreshAudit()
     } catch (error) {
       setUserError(errorMessage(error))
