@@ -11,6 +11,12 @@ An offline-first pharmacy operating system for independent Indian retail chemist
 - [Implementation issue index](ISSUE_INDEX.md) — direct links and dependency-respecting sequence for any coding harness.
 - [GitHub issues](https://github.com/dharmeshprataps/pharmacy-poc/issues) — one issue per requirement with workflow, functional scope, prerequisite IDs, acceptance scenarios and definition of done.
 
+## Windows testing
+
+[Windows CI](https://github.com/dharmeshprataps/pharmacy-poc/actions/workflows/windows-ci.yml) runs on Windows for code pushes to main, pull requests and manual dispatch. It detects tracked .NET projects, restores dependencies, builds in Release configuration, runs the tests and publishes TRX results. Use a root solution including all code and test projects and a root `global.json` to pin the chosen SDK once implementation begins. Without a solution, CI builds/tests each tracked .NET project. Without a pinned SDK, it uses .NET 10 LTS.
+
+The initial requirements-only repository reports that no application tests ran. A Windows runner verifies automated build/test behavior; interactive installer, printer, scanner, offline and low-end hardware acceptance tests remain part of SYS-09, SYS-10, SYS-12 and SYS-03.
+
 ## Delivery direction
 
 The first pilot is designed for one licensed chemist on a secure, low-end Windows PC. Use local authentication and an embedded transactional relational database with an authoritative stock ledger. Benchmark a lightweight native or local UI before fixing the desktop stack. Android invoice recognition is a core POC workflow with a bundled offline model. All OCR outputs require desktop review and approved purchase posting.
