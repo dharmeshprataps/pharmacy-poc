@@ -1678,6 +1678,11 @@ export function expireStaleReservations(
     for (const row of candidates) {
       const reservedBalance = stockStateBalance(db, row.lot_id, 'reserved')
       const releaseQty = Math.max(0, Math.min(Number(row.qty_base), reservedBalance))
+      const sweepReason = row.expires_at && row.expires_at <= nowStr ? 'expires_at_elapsed' : row.lot_expiry < bd ? 'lot_expired' : 'lot_recalled'
+      // Reserved units of a recalled batch must stay out of saleable stock. Only
+      // elapsed or lot-expired holds are released back to saleable; a hold removed
+      // because its batch was recalled moves to `recalled` (same as createRecall).
+      const targetState = sweepReason === 'lot_recalled' ? 'recalled' : 'saleable'
       let movementGroupId: string | null = null
       if (releaseQty > 0) {
         movementGroupId = moveStockState(db, {
@@ -1686,7 +1691,7 @@ export function expireStaleReservations(
           productId: row.product_id,
           type: 'reservation_expire',
           from: 'reserved',
-          to: 'saleable',
+          to: targetState,
           qtyBase: releaseQty,
           sourceType: 'reservation',
           sourceId: row.id,
@@ -1698,7 +1703,6 @@ export function expireStaleReservations(
         result.releasedQtyBase += releaseQty
       }
       db.prepare("UPDATE reservations SET status = 'expired', released_at = ? WHERE id = ? AND store_id = ? AND status = 'active'").run(nowStr, row.id, storeId)
-      const sweepReason = row.expires_at && row.expires_at <= nowStr ? 'expires_at_elapsed' : row.lot_expiry < bd ? 'lot_expired' : 'lot_recalled'
       writeAudit(db, {
         storeId,
         actorUserId: ctx.actor.userId,

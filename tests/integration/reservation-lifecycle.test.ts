@@ -196,6 +196,58 @@ describe('CRM-02 reservation expiry sweep', () => {
     expect(releasedAudit).toHaveLength(1)
   })
 
+  it('moves a recalled batch hold to recalled (never saleable) and does not make recalled stock saleable', async () => {
+    const h = harness()
+    const s = await sessions(h, ['owner', 'cashier'])
+    const para = para80(h.db)
+    const lotId = para.lotIds[0]
+    const batchNo = (h.db.prepare('SELECT batch_no FROM lots WHERE id = ?').get(lotId) as { batch_no: string }).batch_no
+    const held = await request(h.app).post('/api/reservations').set(authHeaders(s.owner)).send({ lotId, qtyBase: 10, sourceType: 'manual', sourceId: 'recall-sweep' })
+    expect(held.status, JSON.stringify(held.body)).toBe(200)
+    expect(stateQty(h.db, lotId, 'saleable')).toBe(110)
+    expect(stateQty(h.db, lotId, 'reserved')).toBe(10)
+    const recalled = await request(h.app).post('/api/inventory/recalls').set(authHeaders(s.owner)).send({ productId: para.productId, batchNo, reason: 'Synthetic safety recall (reservation sweep)' })
+    expect(recalled.status, JSON.stringify(recalled.body)).toBe(200)
+    expect(stateQty(h.db, lotId, 'saleable')).toBe(0)
+    expect(stateQty(h.db, lotId, 'recalled')).toBe(110)
+    expect(stateQty(h.db, lotId, 'reserved')).toBe(10)
+    const sweep = await request(h.app).post('/api/reservations/expire').set(authHeaders(s.owner)).send({ reason: 'Recall sweep' })
+    expect(sweep.status).toBe(200)
+    expect(sweep.body.expiredIds).toContain(held.body.reservation.id)
+    // The held 10 units join the recall, not saleable stock.
+    expect(stateQty(h.db, lotId, 'saleable')).toBe(0)
+    expect(stateQty(h.db, lotId, 'recalled')).toBe(120)
+    expect(stateQty(h.db, lotId, 'reserved')).toBe(0)
+    const expired = reservationRow(h, held.body.reservation.id)
+    expect(expired.status).toBe('expired')
+    const audits = auditRows(h, 'inventory.reservation.expired', held.body.reservation.id)
+    expect(audits).toHaveLength(1)
+    expect(JSON.parse(audits[0].after_json)).toMatchObject({ sweepReason: 'lot_recalled', status: 'expired', releasedQtyBase: 10 })
+    // A second explicit sweep is idempotent.
+    const again = await request(h.app).post('/api/reservations/expire').set(authHeaders(s.owner)).send({})
+    expect(again.body.expiredIds).toEqual([])
+  })
+
+  it('releases an elapsed-valid hold back to saleable when its lot has expired by the business date', async () => {
+    const h = harness()
+    const s = await sessions(h, ['owner', 'cashier'])
+    const para = para80(h.db)
+    const lotId = para.lotIds[0]
+    const held = await request(h.app).post('/api/reservations').set(authHeaders(s.owner)).send({ lotId, qtyBase: 10, sourceType: 'manual', sourceId: 'lot-expired-sweep', expiresAt: '2026-12-23T12:00:00.000Z' })
+    expect(held.status, JSON.stringify(held.body)).toBe(200)
+    // Keep the hold's own deadline in the future, but make the lot expired for the business date.
+    h.db.prepare("UPDATE lots SET expiry_date = '2026-12-01' WHERE id = ?").run(lotId)
+    const sweep = await request(h.app).post('/api/reservations/expire').set(authHeaders(s.owner)).send({ reason: 'Expired lot sweep' })
+    expect(sweep.status).toBe(200)
+    expect(sweep.body.expiredIds).toContain(held.body.reservation.id)
+    expect(stateQty(h.db, lotId, 'saleable')).toBe(120)
+    expect(stateQty(h.db, lotId, 'reserved')).toBe(0)
+    expect(stateQty(h.db, lotId, 'recalled')).toBe(0)
+    const audits = auditRows(h, 'inventory.reservation.expired', held.body.reservation.id)
+    expect(audits).toHaveLength(1)
+    expect(JSON.parse(audits[0].after_json)).toMatchObject({ sweepReason: 'lot_expired', status: 'expired', releasedQtyBase: 10 })
+  })
+
   it('downgrades customer-request readiness as holds expire (ready -> partially_ready -> waiting) and on manual release', async () => {
     const h = harness()
     const s = await sessions(h, ['owner', 'cashier'])
