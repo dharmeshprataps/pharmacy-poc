@@ -1,5 +1,5 @@
 {
-  "startedAt": "2026-12-23T00:58:09+0530",
+  "startedAt": "2026-12-23T01:27:53+0530",
   "host": "http://10.0.2.2:18787",
   "mode": "emulator + synthetic invoice + mock host",
   "steps": [
@@ -33,9 +33,9 @@
   ],
   "photoClear": "Photo looks clear — ready to read.",
   "readingStep": "",
-  "offlineOcrLog": "12-23 00:59:30.679 13078 13078 I PharmacyScanner: OCR_OK scanId=c4fbe2ea-c24b-4736-934a-ae9546232ff0 rows=10 lines=33 jpeg=80924B json=127671B pending=true",
+  "offlineOcrLog": "12-23 01:29:53.581  3899  3899 I PharmacyScanner: OCR_OK scanId=f067e9af-95c6-4a8c-ab8c-b67bc434ceeb rows=10 lines=33 jpeg=80924B json=127671B pending=true",
   "scan1": {
-    "scanId": "c4fbe2ea-c24b-4736-934a-ae9546232ff0",
+    "scanId": "f067e9af-95c6-4a8c-ab8c-b67bc434ceeb",
     "rows": 10,
     "lines": 33,
     "jpegBytes": 80924,
@@ -45,43 +45,43 @@
   "exportedFiles": [
     ".nomedia",
     "README-EXPORT.txt",
-    "scan-c4fbe2ea-c24b-4736-934a-ae9546232ff0.jpg",
-    "scan-c4fbe2ea-c24b-4736-934a-ae9546232ff0.json"
+    "invoice-20261223-0131-f067e9af.jpg",
+    "invoice-20261223-0131-f067e9af.json"
   ],
   "usbFallbackText": [
     "No connection? Save a copy for USB",
-    "Save the invoice file to this phone, copy it to a USB stick, then open it on the store computer with Scanner → Import file. An imported invoice still needs the same review and is added only once.",
+    "Save the invoice file to this phone, copy it to a USB stick, then hand it to office staff to import on the store computer. An imported invoice still needs the same review and is added only once.",
     "Copy saved on this phone. On a real phone, use “Save invoice for USB” to choose where to put it."
   ],
   "pairedHeadline": "Connected to Shree Medical Store, Pune",
   "pairedDetail": [
     "Paired as “Pharmacy Scanner (sdk_gphone64_arm64)”."
   ],
-  "pendingAfterFailure": "{\"scanId\":\"c4fbe2ea-c24b-4736-934a-ae9546232ff0\",\"capturedAt\":\"2026-12-22T19:29:29.705Z\",\"savedAt\":1797967770672,\"status\":\"failed\",\"attempts\":1,\"lastError\":\"The store computer is busy right now. Your invoice is still saved on this phone — try again in a moment.\",\"lastAttemptAt\":\"2026-12-22T19:31:47.323Z\"}",
+  "pendingAfterFailure": "{\"scanId\":\"f067e9af-95c6-4a8c-ab8c-b67bc434ceeb\",\"capturedAt\":\"2026-12-22T19:59:50.185Z\",\"savedAt\":1797969593571,\"status\":\"failed\",\"attempts\":1,\"lastError\":\"The store computer is busy right now. Your invoice is still saved on this phone — try again in a moment.\",\"lastAttemptAt\":\"2026-12-22T20:02:12.636Z\"}",
   "scan2": {
-    "scanId": "1efa099d-e934-419b-9c05-55e73a8d818f",
+    "scanId": "22ff617c-3445-4e98-a538-d59aa596aa10",
     "rows": 10,
     "lines": 33
   },
   "rescanTexts": [
     "Needs attention — 1 invoice still saved on this phone",
     "Send 2 invoices now",
-    "Invoice from 19:32 UTC\nWaiting to send",
-    "Invoice from 19:29 UTC\nNeeds attention — could not send\nThe invoice is still saved on this phone. Check the phone and computer are on the same Wi-Fi or hotspot, then try again."
+    "Invoice from 20:02 UTC\nWaiting to send",
+    "Invoice from 19:59 UTC\nNeeds attention — could not send\nThe invoice is still saved on this phone. Check the phone and computer are on the same Wi-Fi or hotspot, then try again."
   ],
   "afterRevoked": [
-    "1. On the store computer, open Pharmacy POC, then Scanner → Pair a phone. A code appears for 5 minutes.\n2. Type the 8-character code shown on the computer into this phone.\n3. Tap Pair phone. The computer’s address is shown on that same screen.",
+    "Needs attention — 1 invoice still saved on this phone",
+    "1. On the store computer, open Pharmacy POC, then Invoice scanner → Devices & pairing.\n2. Under “Pair a shop Android phone”, choose Generate pairing code. A one-time 8-character code appears for 5 minutes.\n3. Type that code into this phone and tap Pair phone.\n4. For the address, ask the computer operator for this computer’s local address — the pairing screen shows the port to add after it.",
     "Pair phone",
-    "Invoice from 19:29 UTC\nNeeds attention — pair the computer again\nPair the computer again with a new code. The invoice stays on this phone.",
-    "✓ Sent 19:32 UTC — received for desktop review\nThe store computer has received this invoice. Office staff will verify the rows before anything is posted to stock.",
-    "Save the invoice file to this phone, copy it to a USB stick, then open it on the store computer with Scanner → Import file. An imported invoice still needs the same review and is added only once.",
+    "Invoice from 19:59 UTC\nNeeds attention — pair the computer again\nPair the computer again with a new code. The invoice stays on this phone.",
+    "✓ Sent 20:03 UTC — received for desktop review\nThe store computer has received this invoice. Office staff will verify the rows before anything is posted to stock.",
+    "Save the invoice file to this phone, copy it to a USB stick, then hand it to office staff to import on the store computer. An imported invoice still needs the same review and is added only once.",
     "Save invoice for USB",
-    "Copy saved on this phone. On a real phone, use “Save invoice for USB” to choose where to put it.",
-    "01:02  Sent 1 invoice(s); 1 kept on this phone.\n01:02  Invoice read and saved on this phone — awaiting verification.\n01:02  Sample invoice added.\n01:01  Couldn’t send — invoice kept on this phone.\n01:01  Connected to the store computer."
+    "Copy saved on this phone. On a real phone, use “Save invoice for USB” to choose where to put it."
   ],
   "mockScans": [
-    "1efa099d-e934-419b-9c05-55e73a8d818f",
-    "c4fbe2ea-c24b-4736-934a-ae9546232ff0"
+    "22ff617c-3445-4e98-a538-d59aa596aa10",
+    "f067e9af-95c6-4a8c-ab8c-b67bc434ceeb"
   ],
   "diagnosticsHiddenByDefault": true,
   "cameraDenied": {
@@ -93,7 +93,7 @@
   "cancel": {
     "cancelled": true,
     "followUp": "targeted cancel follow-up after the main run, on freshly cleared app data (pending list empty; not part of the main flow)",
-    "log": "12-23 01:13:39.478 17082 17082 I PharmacyScanner: OCR_CANCELLED",
+    "log": "12-23 01:37:36.800  7599  7599 I PharmacyScanner: OCR_CANCELLED",
     "statusTexts": [
       "Step 2 of 4 — Check the photo, then read the invoice.",
       "Reading cancelled. Nothing was saved; invoices already on this phone are unchanged."
@@ -101,7 +101,7 @@
     "pendingBefore": "",
     "pendingAfter": ""
   },
-  "finishedAt": "2026-12-23T01:05:04+0530",
+  "finishedAt": "2026-12-23T01:37:05+0530",
   "screenshots": [
     "ux-01-capture.png",
     "ux-02-photo-clear.png",
@@ -124,17 +124,18 @@
     "ux-19-usb-picker.png",
     "ux-20-usb-saved.png"
   ],
-  "wallSeconds": 414.9,
+  "wallSeconds": 551.9,
   "usbPicker": {
     "followUp": "targeted USB file-picker follow-up after the main run (DocumentsUI Save to Downloads); not part of the main flow",
     "pickerOpened": true,
     "saveTapped": true,
-    "suggestedName": "invoice-20261223-0115-d6bf7069.json",
-    "log": "12-23 01:15:32.519 17082 17082 I PharmacyScanner: USB_SAVE_DONE count=1",
-    "savedText": "Invoice file saved. Copy it to a USB stick and import it on the store computer (Scanner → Import file).",
-    "activity": "Saved 1 invoice file for USB.",
+    "log": "12-23 01:38:56.782  7599  7599 I PharmacyScanner: USB_SAVE_DONE count=1",
+    "savedTexts": [
+      "Save the invoice file to this phone, copy it to a USB stick, then hand it to office staff to import on the store computer. An imported invoice still needs the same review and is added only once.",
+      "Invoice file saved. Copy it to a USB stick and hand it to office staff to import on the store computer. An imported invoice still needs the same review.",
+      "01:38  Saved 1 invoice file for USB.\n01:37  Invoice read and saved on this phone — awaiting verification.\n01:37  Reading cancelled — nothing saved.\n01:37  Sample invoice added.\n01:37  Ready. Add a photo of the supplier invoice."
+    ],
     "pickerScreenshot": "ux-19-usb-picker.png",
-    "savedScreenshot": "ux-20-usb-saved.png",
-    "note": "The saved pending scan d6bf7069… from this follow-up is on the emulator only; evidence/exports and mock-received are from the main run."
+    "savedScreenshot": "ux-20-usb-saved.png"
   }
 }

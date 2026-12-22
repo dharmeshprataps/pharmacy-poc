@@ -1,9 +1,3 @@
-Office staff must check the product, batch, expiry, quantity, price and tax on the store computer before anything is posted to stock. Nothing is posted from this phone.
-
-10 text rows recognised · saved on this phone
-
-See what was read
-
 Send to the store computer
 
 Sent — received for desktop review
@@ -14,15 +8,15 @@ Paired as “Pharmacy Scanner (sdk_gphone64_arm64)”.
 
 Forget this computer
 
-✓ Sent 19:32 UTC — received for desktop review
-✓ Sent 19:32 UTC — received for desktop review
+✓ Sent 20:03 UTC — received for desktop review
+✓ Sent 20:03 UTC — received for desktop review
 The store computer has received this invoice. Office staff will verify the rows before anything is posted to stock.
 
 Nothing waiting to send. Read a new invoice when you have one.
 
 No connection? Save a copy for USB
 
-Save the invoice file to this phone, copy it to a USB stick, then open it on the store computer with Scanner → Import file. An imported invoice still needs the same review and is added only once.
+Save the invoice file to this phone, copy it to a USB stick, then hand it to office staff to import on the store computer. An imported invoice still needs the same review and is added only once.
 
 Save invoice for USB
 
@@ -32,23 +26,23 @@ Copy saved on this phone. On a real phone, use “Save invoice for USB” to cho
 
 Recent activity
 
-01:02  Invoice sent — received for desktop review.
-01:02  Connected to the store computer.
-01:02  Sent 1 invoice(s); 1 kept on this phone.
-01:02  Invoice read and saved on this phone — awaiting verification.
-01:02  Sample invoice added.
+01:33  Invoice sent — received for desktop review.
+01:33  Connected to the store computer.
+01:33  Sent 1 invoice(s); 1 kept on this phone.
+01:32  Invoice read and saved on this phone — awaiting verification.
+01:32  Sample invoice added.
 
 Hide diagnostic details
 
-Scan ID: 1efa099d-e934-419b-9c05-55e73a8d818f
-Captured (UTC): 2026-12-22T19:32:12.199Z
+Scan ID: 22ff617c-3445-4e98-a538-d59aa596aa10
+Captured (UTC): 2026-12-22T20:02:52.465Z
 Image: 1140 x 1350 · rotation 0°
 JPEG: 80924 B · sha256 06816aadf3412fd0bb7c5954ae58cc78ba78cb27f2a1209989991c7e2f5f154f
 Package: 127757 B
 Read: 32 blocks / 33 lines / 64 elements / 10 rows
 Photo check: blur 6323 (min 120) · contrast 176 (min 120) · dark p2 79 · highlight 95% · usable true · warnings 0
 Source: sample:invoice.png
-Pairing: device dev_7171 @ http://10.0.2.2:18787 · shop=Shree Medical Store, Pune
+Pairing: device dev_c750 @ http://10.0.2.2:18787 · shop=Shree Medical Store, Pune
 Pending: 0 · recent acks: 2
 Build: P0 PUR-10/PUR-11 companion · app 0.1.0
 Files: /data/user/0/com.pharmacy.poc.scanner/files

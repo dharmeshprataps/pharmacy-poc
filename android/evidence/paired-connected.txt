@@ -12,12 +12,12 @@ Forget this computer
 
 Send invoice now
 
-Invoice from 19:29 UTC
+Invoice from 19:59 UTC
 Waiting to send
 
 No connection? Save a copy for USB
 
-Save the invoice file to this phone, copy it to a USB stick, then open it on the store computer with Scanner → Import file. An imported invoice still needs the same review and is added only once.
+Save the invoice file to this phone, copy it to a USB stick, then hand it to office staff to import on the store computer. An imported invoice still needs the same review and is added only once.
 
 Save invoice for USB
 
@@ -27,11 +27,11 @@ Copy saved on this phone. On a real phone, use “Save invoice for USB” to cho
 
 Recent activity
 
-01:01  Connected to the store computer.
-01:01  Couldn’t connect: That code has already been used. Ask the computer for a new code.
-01:01  Couldn’t connect: That code isn’t right. Check the 8 characters shown on the computer and try again.
-01:01  Couldn’t connect: That code has expired. Ask the computer to show a new code — codes last 5 minutes.
-01:00  Saved 1 copy on this phone.
+01:32  Connected to the store computer.
+01:31  Couldn’t connect: That code has already been used. Ask the computer for a new code.
+01:31  Couldn’t connect: That code isn’t right. Check the 8 characters shown on the computer and try again.
+01:31  Couldn’t connect: That code has expired. Ask the computer to show a new code — codes last 5 minutes.
+01:31  Saved 1 copy on this phone.
 
 Diagnostic details (support)
 

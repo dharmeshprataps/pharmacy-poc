@@ -97,14 +97,29 @@ public class ScannerStatesTest {
 
     @Test
     public void pairingDirectionsAreReadableStepByStepAndShowShopAndDeviceNames() {
+        // These must match the real host UI: Invoice scanner -> Devices & pairing ->
+        // Pair a shop Android phone -> Generate pairing code. The host shows only
+        // the PORT; it never displays the PC's LAN address.
         List<String> steps = ScannerStates.pairSteps();
-        assertEquals(3, steps.size());
+        assertEquals(4, steps.size());
         assertTrue(steps.get(0).contains("Pharmacy POC"));
-        assertTrue(steps.get(0).contains("Scanner → Pair a phone"));
-        assertTrue(steps.get(0).contains("5 minutes"));
+        assertTrue(steps.get(0).contains("Invoice scanner → Devices & pairing"));
+        assertTrue(steps.get(1).contains("Pair a shop Android phone"));
+        assertTrue(steps.get(1).contains("Generate pairing code"));
         assertTrue(steps.get(1).contains("8-character code"));
+        assertTrue(steps.get(1).contains("5 minutes"));
         assertTrue(steps.get(2).contains("Pair phone"));
-        assertTrue(steps.get(2).contains("address"));
+        assertTrue(steps.get(3).contains("operator"));
+        assertTrue(steps.get(3).contains("local address"));
+        assertTrue(steps.get(3).contains("port"));
+        String allSteps = String.join("\n", steps).toLowerCase();
+        // Guard against the old, false host labels / address promise coming back.
+        assertFalse("old host label 'Scanner → Pair a phone' must not return: " + allSteps, allSteps.contains("scanner → pair a phone"));
+        assertFalse("steps must not claim the LAN address is shown on the host", allSteps.contains("address is shown"));
+        assertFalse("steps must not name a nonexistent 'Import file' control", allSteps.contains("import file"));
+        assertTrue(ScannerStates.PAIR_ADDRESS_HINT.contains("Ask the operator"));
+        assertTrue(ScannerStates.PAIR_ADDRESS_HINT.contains("port"));
+        assertFalse(ScannerStates.PAIR_ADDRESS_HINT.toLowerCase().contains("shown on the computer’s pair a phone screen"));
 
         assertEquals("Connected to Sunrise Demo Pharmacy", ScannerStates.pairedHeadline("Sunrise Demo Pharmacy"));
         assertEquals("Connected to the store computer", ScannerStates.pairedHeadline(""));
@@ -112,7 +127,7 @@ public class ScannerStatesTest {
         assertTrue(ScannerStates.pairedDetail("Pharmacy Scanner (Pixel 6)", "Sunrise Demo Pharmacy")
                 .contains("Paired as “Pharmacy Scanner (Pixel 6)”"));
         assertTrue(ScannerStates.pairedDetail("Pharmacy Scanner (Pixel 6)", "")
-                .contains("shop name is shown on the computer’s Scanner screen"));
+                .contains("shop name is shown on the computer’s Invoice scanner screen"));
         assertTrue(ScannerStates.FORGET_BUTTON.equals("Forget this computer"));
     }
 
@@ -120,13 +135,22 @@ public class ScannerStatesTest {
     public void localFileUsbFallbackExplainsWhatToDoAndImportIsReviewed() {
         assertTrue(ScannerStates.USB_TITLE.contains("USB"));
         assertTrue(ScannerStates.USB_BODY.contains("USB stick"));
-        assertTrue(ScannerStates.USB_BODY.contains("Scanner → Import file"));
+        // The host has no desktop "Import file" control at main 7cdbc05, so the
+        // fallback must hand the file to office staff rather than point at one.
+        assertTrue(ScannerStates.USB_BODY.contains("hand it to office staff"));
+        assertTrue(ScannerStates.USB_BODY.contains("import on the store computer"));
         assertTrue(ScannerStates.USB_BODY.contains("same review"));
         assertTrue(ScannerStates.USB_BODY.contains("added only once"));
+        assertFalse(ScannerStates.USB_BODY.contains("Import file"));
+        assertFalse(ScannerStates.USB_BODY.contains("Scanner →"));
         String one = ScannerStates.savedForUsb(1);
         assertTrue(one.startsWith("Invoice file saved."));
         assertTrue(one.contains("USB stick"));
-        assertTrue(ScannerStates.savedForUsb(2).startsWith("2 invoice files saved."));
+        assertTrue(one.contains("office staff"));
+        assertTrue(one.contains("same review"));
+        String two = ScannerStates.savedForUsb(2);
+        assertTrue(two.startsWith("2 invoice files saved."));
+        assertFalse(two.contains("Import file"));
         assertFalse(ScannerStates.savedOnPhone(1).isEmpty());
     }
 

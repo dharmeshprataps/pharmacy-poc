@@ -169,17 +169,25 @@ public final class ScannerStates {
     }
 
     // ---- Pairing
+    /**
+     * These labels match the actual Pharmacy POC host UI (main 7cdbc05):
+     * nav "Invoice scanner" -> tab "Devices & pairing" -> panel "Pair a shop
+     * Android phone" -> button "Generate pairing code". The host shows only the
+     * PORT, never the PC's LAN address, so the instructions tell the user to ask
+     * the operator for the local address and add the port shown on that screen.
+     */
     public static List<String> pairSteps() {
         return Arrays.asList(
-                "1. On the store computer, open Pharmacy POC, then Scanner → Pair a phone. A code appears for 5 minutes.",
-                "2. Type the 8-character code shown on the computer into this phone.",
-                "3. Tap Pair phone. The computer’s address is shown on that same screen."
+                "1. On the store computer, open Pharmacy POC, then Invoice scanner → Devices & pairing.",
+                "2. Under “Pair a shop Android phone”, choose Generate pairing code. A one-time 8-character code appears for 5 minutes.",
+                "3. Type that code into this phone and tap Pair phone.",
+                "4. For the address, ask the computer operator for this computer’s local address — the pairing screen shows the port to add after it."
         );
     }
 
     public static final String CODE_FIELD_HINT = "8-character code from the computer";
     public static final String ADDRESS_FIELD_HINT = "Store computer address (for example 192.168.1.20:4310)";
-    public static final String PAIR_ADDRESS_HINT = "Shown on the computer’s Pair a phone screen. Ask your installer if you are unsure.";
+    public static final String PAIR_ADDRESS_HINT = "Ask the operator for this computer’s local address. The pairing screen shows the port number to add after it, for example 192.168.1.20:4310.";
     public static final String PAIR_BUTTON = "Pair phone";
     public static final String PAIR_BUTTON_BUSY = "Pairing…";
     public static final String FORGET_BUTTON = "Forget this computer";
@@ -194,7 +202,7 @@ public final class ScannerStates {
     public static String pairedDetail(String deviceName, String storeName) {
         String base = "Paired as “" + deviceName + "”";
         if (storeName == null || storeName.trim().isEmpty()) {
-            base += ". The shop name is shown on the computer’s Scanner screen.";
+            base += ". The shop name is shown on the computer’s Invoice scanner screen.";
         } else {
             base += ".";
         }
@@ -203,14 +211,21 @@ public final class ScannerStates {
 
     // ---- Local file / USB fallback
     public static final String USB_TITLE = "No connection? Save a copy for USB";
-    public static final String USB_BODY = "Save the invoice file to this phone, copy it to a USB stick, then open it on the store computer with Scanner → Import file. An imported invoice still needs the same review and is added only once.";
+    /*
+     * The host's desktop file-import control is a recorded host follow-up (POST
+     * /api/ocr/import exists, but the scanner screen has no "Import file" button
+     * at main 7cdbc05). The fallback therefore does NOT name a PC control; it
+     * tells the user to hand the file to office staff for import on the store
+     * computer and explains the review/dedupe rule.
+     */
+    public static final String USB_BODY = "Save the invoice file to this phone, copy it to a USB stick, then hand it to office staff to import on the store computer. An imported invoice still needs the same review and is added only once.";
     public static final String USB_BUTTON = "Save invoice for USB";
     public static final String USB_PHONE_BUTTON = "Save copies on this phone";
 
     public static String savedForUsb(int count) {
         return count == 1
-                ? "Invoice file saved. Copy it to a USB stick and import it on the store computer (Scanner → Import file)."
-                : count + " invoice files saved. Copy them to a USB stick and import them on the store computer (Scanner → Import file).";
+                ? "Invoice file saved. Copy it to a USB stick and hand it to office staff to import on the store computer. An imported invoice still needs the same review."
+                : count + " invoice files saved. Copy them to a USB stick and hand them to office staff to import on the store computer. An imported invoice still needs the same review.";
     }
 
     public static String savedOnPhone(int count) {

@@ -326,24 +326,32 @@ public final class ScanStore {
             throw new IOException("Could not create export folder " + exportsDir.getAbsolutePath());
         }
         int count = 0;
+        // Same naming pattern as the "Save invoice for USB" system picker:
+        // invoice-<yyyyMMdd-HHmm>-<shortid>.json. Both fallback paths therefore
+        // produce an "invoice-*.json" file that office staff can recognise.
+        String stamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(new java.util.Date());
         for (PendingItem item : items) {
             File srcDir = scanDir(item.scanId);
             byte[] json = readAll(new File(srcDir, "package.json"));
             byte[] jpg = readAll(new File(srcDir, "image.jpg"));
-            writeAtomic(new File(exportsDir, "scan-" + item.scanId + ".json"), json);
-            writeAtomic(new File(exportsDir, "scan-" + item.scanId + ".jpg"), jpg);
+            String sid = item.scanId.length() > 8 ? item.scanId.substring(0, 8) : item.scanId;
+            String baseName = "invoice-" + stamp + "-" + sid;
+            writeAtomic(new File(exportsDir, baseName + ".json"), json);
+            writeAtomic(new File(exportsDir, baseName + ".jpg"), jpg);
             count++;
         }
         String readme = "Pharmacy Scanner - invoice file for USB / local import\n"
                 + "======================================================\n"
                 + "What to do:\n"
-                + "  1. Copy the invoice-*.json file to a USB stick (or to the store computer).\n"
-                + "  2. On the store computer open Pharmacy POC, then Scanner -> Import file.\n"
-                + "  3. Pick the invoice file. Importing it twice does not add a second invoice.\n"
+                + "  1. Copy the invoice-<date>-<shortid>.json file to a USB stick. Files saved with\n"
+                + "     'Save invoice for USB' in the app use the same invoice-<date>-<shortid>.json naming.\n"
+                + "  2. Hand the file to office staff to import on the store computer. The desktop 'Import file'\n"
+                + "     control is a separate host follow-up in this POC build - keep the file until it is available.\n"
+                + "  3. Importing the same invoice twice must not add a second invoice or draft.\n"
                 + "  4. Office staff still verify the rows before anything is posted to stock.\n\n"
                 + "The invoice file is the complete package: schemaVersion 1, scanId, capturedAt,\n"
                 + "imageBase64 (JPEG), mime, pages[] with positioned text blocks, textBlocks\n"
-                + "(lines/elements), row candidates and quality diagnostics. scan-<scanId>.jpg is\n"
+                + "(lines/elements), row candidates and quality diagnostics. invoice-<date>-<shortid>.jpg is\n"
                 + "the same photo as a standalone file (not needed for import).\n\n"
                 + "The pairing token is NOT in these files.\n";
         writeAtomic(new File(exportsDir, "README-EXPORT.txt"), readme.getBytes(StandardCharsets.UTF_8));

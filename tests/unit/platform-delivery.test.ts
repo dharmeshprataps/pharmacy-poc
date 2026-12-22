@@ -94,7 +94,8 @@ function validPackage(scanId = randomUUID()): Record<string, any> {
 describe('Android scan package validator (schemaVersion 1, host OCR contract)', () => {
   it('accepts the real package exported by the emulator run', () => {
     const dir = join(REPO_ROOT, 'android', 'evidence', 'exports')
-    const files = readdirSync(dir).filter((f) => /^scan-.*\.json$/.test(f))
+    // Android exports and the USB file picker both produce invoice-<date>-<shortid>.json
+    const files = readdirSync(dir).filter((f) => /^invoice-.*\.json$/.test(f))
     expect(files.length).toBeGreaterThanOrEqual(1)
     const pkg = JSON.parse(readFileSync(join(dir, files[0]), 'utf8'))
     const result = validateScanPackage(pkg)

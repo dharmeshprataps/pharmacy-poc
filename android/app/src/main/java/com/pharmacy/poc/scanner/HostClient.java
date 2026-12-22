@@ -116,7 +116,7 @@ public final class HostClient {
         }
         String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
         if (!scheme.equals("http") && !scheme.equals("https")) {
-            throw invalid("Enter the address shown on the computer, for example 192.168.1.20:4310.");
+            throw invalid("Enter the computer’s local address and port, for example 192.168.1.20:4310. Ask the operator for the local address — the pairing screen shows the port.");
         }
         String host = uri.getHost();
         if (host == null || host.isEmpty()) {
@@ -285,7 +285,7 @@ public final class HostClient {
                 return "That code has already been used. Ask the computer for a new code.";
             default:
                 if (status == 404) {
-                    return "This computer doesn’t seem to be showing the Pair a phone screen. Open Pharmacy POC on the computer, then Scanner → Pair a phone, and try again.";
+                    return "This computer doesn’t seem to be showing the pairing screen. Open Pharmacy POC on the computer, then Invoice scanner → Devices & pairing, and try again.";
                 }
                 if (status == 410) {
                     return "That code has expired. Ask the computer to show a new code — codes last 5 minutes.";
@@ -311,7 +311,7 @@ public final class HostClient {
             return "Can’t reach the store computer. Check the phone and computer are on the same Wi-Fi or hotspot and that Pharmacy POC is open, then try again. The invoice is still saved on this phone.";
         }
         if (e instanceof UnknownHostException) {
-            return "Can’t find the store computer. Check the address shown on the computer’s Pair a phone screen. The invoice is still saved on this phone.";
+            return "Can’t find the store computer. Check the local address from the computer operator and the port shown on the pairing screen. The invoice is still saved on this phone.";
         }
         return "Couldn’t reach the store computer. Check the Wi-Fi or hotspot and that Pharmacy POC is open, then try again. The invoice is still saved on this phone.";
     }

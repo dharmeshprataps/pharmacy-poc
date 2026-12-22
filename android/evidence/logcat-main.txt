@@ -1,112 +1,112 @@
 --------- beginning of main
-12-23 00:58:11.609 12649 12649 I PharmacyScanner: ACTIVITY_START build=P0 PUR-10/PUR-11 companion app=0.1.0
-12-23 00:58:11.611 12649 12649 I PharmacyScanner: UX Ready. Add a photo of the supplier invoice.
-12-23 00:58:19.156 12763 12763 I PharmacyScanner: ACTIVITY_START build=P0 PUR-10/PUR-11 companion app=0.1.0
-12-23 00:58:19.157 12763 12763 I PharmacyScanner: UX Ready. Add a photo of the supplier invoice.
-12-23 00:58:23.474 12763 12763 I PharmacyScanner: IMAGE_LOADED source=sample:invoice_blur.png size=1140x1350
-12-23 00:58:23.474 12763 12763 I PharmacyScanner: UX Sample invoice added.
-12-23 00:58:23.578 12763 12763 I PharmacyScanner: QUALITY blur=27 contrast=91 darkP2=164 highlight=86% usable=false warnings=2 blurry=true glare=true
-12-23 00:58:36.612 12927 12927 I PharmacyScanner: ACTIVITY_START build=P0 PUR-10/PUR-11 companion app=0.1.0
-12-23 00:58:36.613 12927 12927 I PharmacyScanner: UX Ready. Add a photo of the supplier invoice.
-12-23 00:58:41.006 12927 12927 I PharmacyScanner: IMAGE_LOADED source=sample:invoice_glare.png size=1140x1350
-12-23 00:58:41.008 12927 12927 I PharmacyScanner: UX Sample invoice added.
-12-23 00:58:41.164 12927 12927 I PharmacyScanner: QUALITY blur=2713 contrast=97 darkP2=158 highlight=95% usable=false warnings=1 blurry=false glare=true
-12-23 00:58:52.023 13078 13078 I PharmacyScanner: ACTIVITY_START build=P0 PUR-10/PUR-11 companion app=0.1.0
-12-23 00:58:52.024 13078 13078 I PharmacyScanner: UX Ready. Add a photo of the supplier invoice.
-12-23 00:59:00.013 13078 13078 I PharmacyScanner: IMAGE_LOADED source=sample:invoice.png size=1140x1350
-12-23 00:59:00.013 13078 13078 I PharmacyScanner: UX Sample invoice added.
-12-23 00:59:00.161 13078 13078 I PharmacyScanner: QUALITY blur=6323 contrast=176 darkP2=79 highlight=95% usable=true warnings=0 blurry=false glare=false
-12-23 00:59:12.640 13078 13078 I PharmacyScanner: IMAGE_TRIMMED size=1098x526
-12-23 00:59:12.647 13078 13078 I PharmacyScanner: QUALITY blur=12562 contrast=247 darkP2=8 highlight=87% usable=true warnings=0 blurry=false glare=false
-12-23 00:59:24.858 13078 13078 I PharmacyScanner: IMAGE_RESET size=1140x1350
-12-23 00:59:24.890 13078 13078 I PharmacyScanner: QUALITY blur=6323 contrast=176 darkP2=79 highlight=95% usable=true warnings=0 blurry=false glare=false
-12-23 00:59:29.710 13078 13078 I PharmacyScanner: OCR_START scanId=c4fbe2ea-c24b-4736-934a-ae9546232ff0 size=1140x1350 rotation=0 qualityWarnings=0
-12-23 00:59:30.548 13078 13078 I PharmacyScanner: OCR_SUCCESS scanId=c4fbe2ea-c24b-4736-934a-ae9546232ff0 durationMs=842 textBlocks=32 lines=33 elements=64 rows=10
-12-23 00:59:30.548 13078 13078 I PharmacyScanner: OCR_ROW 0: SUNRISE PHARMA DISTRIBUTORS
-12-23 00:59:30.548 13078 13078 I PharmacyScanner: OCR_ROW 1: GSTIN: 27ABCDE1234F125 Invoice No: INV-2026-0042 | Date: 22-12-2026
-12-23 00:59:30.548 13078 13078 I PharmacyScanner: OCR_ROW 2: Supplier: Sunrise Pharma Distributors, Mumbai
-12-23 00:59:30.548 13078 13078 I PharmacyScanner: OCR_ROW 3: Buyer: Shree Medical Store, Pune
-12-23 00:59:30.548 13078 13078 I PharmacyScanner: OCR_ROW 4: Medicine | Batch | Exp | Qty | Rate | Amount
-12-23 00:59:30.548 13078 13078 I PharmacyScanner: OCR_ROW 5: 1 | Paracetamol 500mg | PC-2401 | 08/2027 | 10 | 25.50 | 255.00
-12-23 00:59:30.548 13078 13078 I PharmacyScanner: OCR_ROW 6: 2 | Amoxicillin 250mg | AM-1187 | 03/2027 | 5 | 62.00 | 310.00
-12-23 00:59:30.548 13078 13078 I PharmacyScanner: OCR_ROW 7: 3 | Cetirizine 10mg | CT-5520 | 11/2026 | 8 | 18.75 | 150.00
-12-23 00:59:30.548 13078 13078 I PharmacyScanner: OCR_ROW 8: Total: Rs. 715.00
-12-23 00:59:30.548 13078 13078 I PharmacyScanner: OCR_ROW 9: GST @ 12%: Rs. 85.80 | Grand Total: Rs. 800.80
-12-23 00:59:30.679 13078 13078 I PharmacyScanner: UX Invoice read and saved on this phone — awaiting verification.
-12-23 00:59:30.679 13078 13078 I PharmacyScanner: OCR_OK scanId=c4fbe2ea-c24b-4736-934a-ae9546232ff0 rows=10 lines=33 jpeg=80924B json=127671B pending=true
-12-23 00:59:30.679 13078 13078 I PharmacyScanner: PACKAGE_SAVED scanId=c4fbe2ea-c24b-4736-934a-ae9546232ff0 imageSha256=06816aadf3412fd0bb7c5954ae58cc78ba78cb27f2a1209989991c7e2f5f154f ms=968
-12-23 01:00:35.929 13078 13078 I PharmacyScanner: EXPORT_BEGIN
-12-23 01:00:35.975 13078 13078 I PharmacyScanner: UX Saved 1 copy on this phone.
-12-23 01:00:35.975 13078 13078 I PharmacyScanner: EXPORT_OK count=1 dir=/storage/emulated/0/Android/data/com.pharmacy.poc.scanner/files/exports
-12-23 01:01:00.801 13078 13078 I PharmacyScanner: PAIR_BEGIN host=http://10.0.2.2:18787 device=Pharmacy Scanner (sdk_gphone64_arm64)
-12-23 01:01:01.334 13078 13078 I PharmacyScanner: UX Couldn’t connect: That code has expired. Ask the computer to show a new code — codes last 5 minutes.
-12-23 01:01:01.334 13078 13078 I PharmacyScanner: PAIR_FAIL code=PAIRING_CODE_EXPIRED http=410
-12-23 01:01:12.937 13078 13078 I PharmacyScanner: PAIR_BEGIN host=http://10.0.2.2:18787 device=Pharmacy Scanner (sdk_gphone64_arm64)
-12-23 01:01:13.445 13078 13078 I PharmacyScanner: UX Couldn’t connect: That code isn’t right. Check the 8 characters shown on the computer and try again.
-12-23 01:01:13.445 13078 13078 I PharmacyScanner: PAIR_FAIL code=PAIRING_CODE_INVALID http=400
-12-23 01:01:22.983 13078 13078 I PharmacyScanner: PAIR_BEGIN host=http://10.0.2.2:18787 device=Pharmacy Scanner (sdk_gphone64_arm64)
-12-23 01:01:23.495 13078 13078 I PharmacyScanner: UX Couldn’t connect: That code has already been used. Ask the computer for a new code.
-12-23 01:01:23.495 13078 13078 I PharmacyScanner: PAIR_FAIL code=PAIRING_CODE_USED http=409
-12-23 01:01:35.070 13078 13078 I PharmacyScanner: PAIR_BEGIN host=http://10.0.2.2:18787 device=Pharmacy Scanner (sdk_gphone64_arm64)
-12-23 01:01:36.092 13078 13078 I PharmacyScanner: UX Connected to the store computer.
-12-23 01:01:36.092 13078 13078 I PharmacyScanner: PAIR_OK deviceId=dev_f8ca host=http://10.0.2.2:18787 shop=Shree Medical Store, Pune
-12-23 01:01:46.779 13078 13078 I PharmacyScanner: UPLOAD_BEGIN host=http://10.0.2.2:18787
-12-23 01:01:46.799 13078 13078 I PharmacyScanner: UPLOAD_START c4fbe2ea-c24b-4736-934a-ae9546232ff0
-12-23 01:01:47.325 13078 13078 I PharmacyScanner: UPLOAD_FAIL c4fbe2ea-c24b-4736-934a-ae9546232ff0 code=MOCK_UNAVAILABLE http=503 The store computer is busy right now. Your invoice is still saved on this phone — try again in a moment.
-12-23 01:01:47.334 13078 13078 I PharmacyScanner: UX Couldn’t send — invoice kept on this phone.
-12-23 01:01:47.334 13078 13078 I PharmacyScanner: UPLOAD_DONE ok=0 failed=1
-12-23 01:02:07.343 13078 13078 I PharmacyScanner: IMAGE_LOADED source=sample:invoice.png size=1140x1350
-12-23 01:02:07.345 13078 13078 I PharmacyScanner: UX Sample invoice added.
-12-23 01:02:07.365 13078 13078 I PharmacyScanner: QUALITY blur=6323 contrast=176 darkP2=79 highlight=95% usable=true warnings=0 blurry=false glare=false
-12-23 01:02:12.202 13078 13078 I PharmacyScanner: OCR_START scanId=1efa099d-e934-419b-9c05-55e73a8d818f size=1140x1350 rotation=0 qualityWarnings=0
-12-23 01:02:12.507 13078 13078 I PharmacyScanner: OCR_SUCCESS scanId=1efa099d-e934-419b-9c05-55e73a8d818f durationMs=307 textBlocks=32 lines=33 elements=64 rows=10
-12-23 01:02:12.507 13078 13078 I PharmacyScanner: OCR_ROW 0: SUNRISE PHARMA DISTRIBUTORS
-12-23 01:02:12.507 13078 13078 I PharmacyScanner: OCR_ROW 1: GSTIN: 27ABCDE1234F125 Invoice No: INV-2026-0042 | Date: 22-12-2026
-12-23 01:02:12.507 13078 13078 I PharmacyScanner: OCR_ROW 2: Supplier: Sunrise Pharma Distributors, Mumbai
-12-23 01:02:12.507 13078 13078 I PharmacyScanner: OCR_ROW 3: Buyer: Shree Medical Store, Pune
-12-23 01:02:12.507 13078 13078 I PharmacyScanner: OCR_ROW 4: Medicine | Batch | Exp | Qty | Rate | Amount
-12-23 01:02:12.507 13078 13078 I PharmacyScanner: OCR_ROW 5: 1 | Paracetamol 500mg | PC-2401 | 08/2027 | 10 | 25.50 | 255.00
-12-23 01:02:12.507 13078 13078 I PharmacyScanner: OCR_ROW 6: 2 | Amoxicillin 250mg | AM-1187 | 03/2027 | 5 | 62.00 | 310.00
-12-23 01:02:12.507 13078 13078 I PharmacyScanner: OCR_ROW 7: 3 | Cetirizine 10mg | CT-5520 | 11/2026 | 8 | 18.75 | 150.00
-12-23 01:02:12.507 13078 13078 I PharmacyScanner: OCR_ROW 8: Total: Rs. 715.00
-12-23 01:02:12.507 13078 13078 I PharmacyScanner: OCR_ROW 9: GST @ 12%: Rs. 85.80 | Grand Total: Rs. 800.80
-12-23 01:02:12.556 13078 13078 I PharmacyScanner: UX Invoice read and saved on this phone — awaiting verification.
-12-23 01:02:12.556 13078 13078 I PharmacyScanner: OCR_OK scanId=1efa099d-e934-419b-9c05-55e73a8d818f rows=10 lines=33 jpeg=80924B json=127757B pending=true
-12-23 01:02:12.556 13078 13078 I PharmacyScanner: PACKAGE_SAVED scanId=1efa099d-e934-419b-9c05-55e73a8d818f imageSha256=06816aadf3412fd0bb7c5954ae58cc78ba78cb27f2a1209989991c7e2f5f154f ms=354
-12-23 01:02:24.220 13078 13078 I PharmacyScanner: UPLOAD_BEGIN host=http://10.0.2.2:18787
-12-23 01:02:24.239 13078 13078 I PharmacyScanner: UPLOAD_START 1efa099d-e934-419b-9c05-55e73a8d818f
-12-23 01:02:24.575 13078 13078 I PharmacyScanner: UPLOAD_OK 1efa099d-e934-419b-9c05-55e73a8d818f status=received
-12-23 01:02:24.576 13078 13078 I PharmacyScanner: UPLOAD_START c4fbe2ea-c24b-4736-934a-ae9546232ff0
-12-23 01:02:24.662 13078 13078 I PharmacyScanner: UPLOAD_FAIL c4fbe2ea-c24b-4736-934a-ae9546232ff0 code=DEVICE_REVOKED http=401 This phone was removed on the store computer. Pair again with a new code — your invoice is still saved on this phone.
-12-23 01:02:24.667 13078 13078 I PharmacyScanner: UX Sent 1 invoice(s); 1 kept on this phone.
-12-23 01:02:24.667 13078 13078 I PharmacyScanner: UPLOAD_DONE ok=1 failed=1 stoppedEarly=true authCleared=true
-12-23 01:02:45.679 13078 13078 I PharmacyScanner: PAIR_BEGIN host=http://10.0.2.2:18787 device=Pharmacy Scanner (sdk_gphone64_arm64)
-12-23 01:02:46.701 13078 13078 I PharmacyScanner: UX Connected to the store computer.
-12-23 01:02:46.701 13078 13078 I PharmacyScanner: PAIR_OK deviceId=dev_7171 host=http://10.0.2.2:18787 shop=Shree Medical Store, Pune
-12-23 01:02:51.271 13078 13078 I PharmacyScanner: UPLOAD_BEGIN host=http://10.0.2.2:18787
-12-23 01:02:51.288 13078 13078 I PharmacyScanner: UPLOAD_START c4fbe2ea-c24b-4736-934a-ae9546232ff0
-12-23 01:02:51.788 13078 13078 I PharmacyScanner: UPLOAD_OK c4fbe2ea-c24b-4736-934a-ae9546232ff0 status=received
-12-23 01:02:51.791 13078 13078 I PharmacyScanner: UX Invoice sent — received for desktop review.
-12-23 01:02:51.791 13078 13078 I PharmacyScanner: UPLOAD_DONE ok=1 failed=0
-12-23 01:04:04.642 15865 15865 I PharmacyScanner: ACTIVITY_START build=P0 PUR-10/PUR-11 companion app=0.1.0
-12-23 01:04:04.660 15865 15865 I PharmacyScanner: UX Ready. Add a photo of the supplier invoice.
-12-23 01:04:12.426 15865 15865 I PharmacyScanner: UX Camera permission not allowed — gallery is still available.
-12-23 01:04:12.432 15865 15865 I PharmacyScanner: CAMERA_PERMISSION_DENIED
-12-23 01:04:33.448 15865 15865 I PharmacyScanner: IMAGE_LOADED source=sample:invoice.png size=1140x1350
-12-23 01:04:33.451 15865 15865 I PharmacyScanner: UX Sample invoice added.
-12-23 01:04:33.555 15865 15865 I PharmacyScanner: QUALITY blur=6323 contrast=176 darkP2=79 highlight=95% usable=true warnings=0 blurry=false glare=false
-12-23 01:04:38.289 15865 15865 I PharmacyScanner: OCR_START scanId=62984b9a-5da8-433b-8113-321d64c15827 size=1140x1350 rotation=0 qualityWarnings=0
-12-23 01:04:39.336 15865 15865 I PharmacyScanner: OCR_SUCCESS scanId=62984b9a-5da8-433b-8113-321d64c15827 durationMs=1050 textBlocks=32 lines=33 elements=64 rows=10
-12-23 01:04:39.336 15865 15865 I PharmacyScanner: OCR_ROW 0: SUNRISE PHARMA DISTRIBUTORS
-12-23 01:04:39.336 15865 15865 I PharmacyScanner: OCR_ROW 1: GSTIN: 27ABCDE1234F125 Invoice No: INV-2026-0042 | Date: 22-12-2026
-12-23 01:04:39.336 15865 15865 I PharmacyScanner: OCR_ROW 2: Supplier: Sunrise Pharma Distributors, Mumbai
-12-23 01:04:39.336 15865 15865 I PharmacyScanner: OCR_ROW 3: Buyer: Shree Medical Store, Pune
-12-23 01:04:39.336 15865 15865 I PharmacyScanner: OCR_ROW 4: Medicine | Batch | Exp | Qty | Rate | Amount
-12-23 01:04:39.336 15865 15865 I PharmacyScanner: OCR_ROW 5: 1 | Paracetamol 500mg | PC-2401 | 08/2027 | 10 | 25.50 | 255.00
-12-23 01:04:39.336 15865 15865 I PharmacyScanner: OCR_ROW 6: 2 | Amoxicillin 250mg | AM-1187 | 03/2027 | 5 | 62.00 | 310.00
-12-23 01:04:39.336 15865 15865 I PharmacyScanner: OCR_ROW 7: 3 | Cetirizine 10mg | CT-5520 | 11/2026 | 8 | 18.75 | 150.00
-12-23 01:04:39.336 15865 15865 I PharmacyScanner: OCR_ROW 8: Total: Rs. 715.00
-12-23 01:04:39.336 15865 15865 I PharmacyScanner: OCR_ROW 9: GST @ 12%: Rs. 85.80 | Grand Total: Rs. 800.80
-12-23 01:04:39.541 15865 15865 I PharmacyScanner: UX Invoice read and saved on this phone — awaiting verification.
-12-23 01:04:39.544 15865 15865 I PharmacyScanner: OCR_OK scanId=62984b9a-5da8-433b-8113-321d64c15827 rows=10 lines=33 jpeg=80924B json=127757B pending=true
-12-23 01:04:39.549 15865 15865 I PharmacyScanner: PACKAGE_SAVED scanId=62984b9a-5da8-433b-8113-321d64c15827 imageSha256=06816aadf3412fd0bb7c5954ae58cc78ba78cb27f2a1209989991c7e2f5f154f ms=1248
+12-23 01:28:21.395  1881  1881 I PharmacyScanner: ACTIVITY_START build=P0 PUR-10/PUR-11 companion app=0.1.0
+12-23 01:28:21.397  1881  1881 I PharmacyScanner: UX Ready. Add a photo of the supplier invoice.
+12-23 01:28:37.817  3137  3137 I PharmacyScanner: ACTIVITY_START build=P0 PUR-10/PUR-11 companion app=0.1.0
+12-23 01:28:37.832  3137  3137 I PharmacyScanner: UX Ready. Add a photo of the supplier invoice.
+12-23 01:28:43.719  3137  3137 I PharmacyScanner: IMAGE_LOADED source=sample:invoice_blur.png size=1140x1350
+12-23 01:28:43.720  3137  3137 I PharmacyScanner: UX Sample invoice added.
+12-23 01:28:43.961  3137  3137 I PharmacyScanner: QUALITY blur=27 contrast=91 darkP2=164 highlight=86% usable=false warnings=2 blurry=true glare=true
+12-23 01:28:56.578  3748  3748 I PharmacyScanner: ACTIVITY_START build=P0 PUR-10/PUR-11 companion app=0.1.0
+12-23 01:28:56.579  3748  3748 I PharmacyScanner: UX Ready. Add a photo of the supplier invoice.
+12-23 01:29:01.090  3748  3748 I PharmacyScanner: IMAGE_LOADED source=sample:invoice_glare.png size=1140x1350
+12-23 01:29:01.090  3748  3748 I PharmacyScanner: UX Sample invoice added.
+12-23 01:29:01.257  3748  3748 I PharmacyScanner: QUALITY blur=2713 contrast=97 darkP2=158 highlight=95% usable=false warnings=1 blurry=false glare=true
+12-23 01:29:12.288  3899  3899 I PharmacyScanner: ACTIVITY_START build=P0 PUR-10/PUR-11 companion app=0.1.0
+12-23 01:29:12.289  3899  3899 I PharmacyScanner: UX Ready. Add a photo of the supplier invoice.
+12-23 01:29:20.253  3899  3899 I PharmacyScanner: IMAGE_LOADED source=sample:invoice.png size=1140x1350
+12-23 01:29:20.254  3899  3899 I PharmacyScanner: UX Sample invoice added.
+12-23 01:29:20.410  3899  3899 I PharmacyScanner: QUALITY blur=6323 contrast=176 darkP2=79 highlight=95% usable=true warnings=0 blurry=false glare=false
+12-23 01:29:32.486  3899  3899 I PharmacyScanner: IMAGE_TRIMMED size=1098x526
+12-23 01:29:32.496  3899  3899 I PharmacyScanner: QUALITY blur=12562 contrast=247 darkP2=8 highlight=87% usable=true warnings=0 blurry=false glare=false
+12-23 01:29:45.163  3899  3899 I PharmacyScanner: IMAGE_RESET size=1140x1350
+12-23 01:29:45.187  3899  3899 I PharmacyScanner: QUALITY blur=6323 contrast=176 darkP2=79 highlight=95% usable=true warnings=0 blurry=false glare=false
+12-23 01:29:50.191  3899  3899 I PharmacyScanner: OCR_START scanId=f067e9af-95c6-4a8c-ab8c-b67bc434ceeb size=1140x1350 rotation=0 qualityWarnings=0
+12-23 01:29:53.125  3899  3899 I PharmacyScanner: OCR_SUCCESS scanId=f067e9af-95c6-4a8c-ab8c-b67bc434ceeb durationMs=2938 textBlocks=32 lines=33 elements=64 rows=10
+12-23 01:29:53.127  3899  3899 I PharmacyScanner: OCR_ROW 0: SUNRISE PHARMA DISTRIBUTORS
+12-23 01:29:53.127  3899  3899 I PharmacyScanner: OCR_ROW 1: GSTIN: 27ABCDE1234F125 Invoice No: INV-2026-0042 | Date: 22-12-2026
+12-23 01:29:53.127  3899  3899 I PharmacyScanner: OCR_ROW 2: Supplier: Sunrise Pharma Distributors, Mumbai
+12-23 01:29:53.127  3899  3899 I PharmacyScanner: OCR_ROW 3: Buyer: Shree Medical Store, Pune
+12-23 01:29:53.127  3899  3899 I PharmacyScanner: OCR_ROW 4: Medicine | Batch | Exp | Qty | Rate | Amount
+12-23 01:29:53.127  3899  3899 I PharmacyScanner: OCR_ROW 5: 1 | Paracetamol 500mg | PC-2401 | 08/2027 | 10 | 25.50 | 255.00
+12-23 01:29:53.127  3899  3899 I PharmacyScanner: OCR_ROW 6: 2 | Amoxicillin 250mg | AM-1187 | 03/2027 | 5 | 62.00 | 310.00
+12-23 01:29:53.127  3899  3899 I PharmacyScanner: OCR_ROW 7: 3 | Cetirizine 10mg | CT-5520 | 11/2026 | 8 | 18.75 | 150.00
+12-23 01:29:53.127  3899  3899 I PharmacyScanner: OCR_ROW 8: Total: Rs. 715.00
+12-23 01:29:53.127  3899  3899 I PharmacyScanner: OCR_ROW 9: GST @ 12%: Rs. 85.80 | Grand Total: Rs. 800.80
+12-23 01:29:53.581  3899  3899 I PharmacyScanner: UX Invoice read and saved on this phone — awaiting verification.
+12-23 01:29:53.581  3899  3899 I PharmacyScanner: OCR_OK scanId=f067e9af-95c6-4a8c-ab8c-b67bc434ceeb rows=10 lines=33 jpeg=80924B json=127671B pending=true
+12-23 01:29:53.581  3899  3899 I PharmacyScanner: PACKAGE_SAVED scanId=f067e9af-95c6-4a8c-ab8c-b67bc434ceeb imageSha256=06816aadf3412fd0bb7c5954ae58cc78ba78cb27f2a1209989991c7e2f5f154f ms=3389
+12-23 01:31:00.724  3899  3899 I PharmacyScanner: EXPORT_BEGIN
+12-23 01:31:00.750  3899  3899 I PharmacyScanner: UX Saved 1 copy on this phone.
+12-23 01:31:00.750  3899  3899 I PharmacyScanner: EXPORT_OK count=1 dir=/storage/emulated/0/Android/data/com.pharmacy.poc.scanner/files/exports
+12-23 01:31:26.225  3899  3899 I PharmacyScanner: PAIR_BEGIN host=http://10.0.2.2:18787 device=Pharmacy Scanner (sdk_gphone64_arm64)
+12-23 01:31:26.741  3899  3899 I PharmacyScanner: UX Couldn’t connect: That code has expired. Ask the computer to show a new code — codes last 5 minutes.
+12-23 01:31:26.741  3899  3899 I PharmacyScanner: PAIR_FAIL code=PAIRING_CODE_EXPIRED http=410
+12-23 01:31:38.301  3899  3899 I PharmacyScanner: PAIR_BEGIN host=http://10.0.2.2:18787 device=Pharmacy Scanner (sdk_gphone64_arm64)
+12-23 01:31:38.809  3899  3899 I PharmacyScanner: UX Couldn’t connect: That code isn’t right. Check the 8 characters shown on the computer and try again.
+12-23 01:31:38.809  3899  3899 I PharmacyScanner: PAIR_FAIL code=PAIRING_CODE_INVALID http=400
+12-23 01:31:48.516  3899  3899 I PharmacyScanner: PAIR_BEGIN host=http://10.0.2.2:18787 device=Pharmacy Scanner (sdk_gphone64_arm64)
+12-23 01:31:49.024  3899  3899 I PharmacyScanner: UX Couldn’t connect: That code has already been used. Ask the computer for a new code.
+12-23 01:31:49.024  3899  3899 I PharmacyScanner: PAIR_FAIL code=PAIRING_CODE_USED http=409
+12-23 01:32:00.577  3899  3899 I PharmacyScanner: PAIR_BEGIN host=http://10.0.2.2:18787 device=Pharmacy Scanner (sdk_gphone64_arm64)
+12-23 01:32:01.587  3899  3899 I PharmacyScanner: UX Connected to the store computer.
+12-23 01:32:01.587  3899  3899 I PharmacyScanner: PAIR_OK deviceId=dev_7ffd host=http://10.0.2.2:18787 shop=Shree Medical Store, Pune
+12-23 01:32:12.113  3899  3899 I PharmacyScanner: UPLOAD_BEGIN host=http://10.0.2.2:18787
+12-23 01:32:12.129  3899  3899 I PharmacyScanner: UPLOAD_START f067e9af-95c6-4a8c-ab8c-b67bc434ceeb
+12-23 01:32:12.648  3899  3899 I PharmacyScanner: UPLOAD_FAIL f067e9af-95c6-4a8c-ab8c-b67bc434ceeb code=MOCK_UNAVAILABLE http=503 The store computer is busy right now. Your invoice is still saved on this phone — try again in a moment.
+12-23 01:32:12.665  3899  3899 I PharmacyScanner: UX Couldn’t send — invoice kept on this phone.
+12-23 01:32:12.668  3899  3899 I PharmacyScanner: UPLOAD_DONE ok=0 failed=1
+12-23 01:32:47.062  3899  3899 I PharmacyScanner: IMAGE_LOADED source=sample:invoice.png size=1140x1350
+12-23 01:32:47.065  3899  3899 I PharmacyScanner: UX Sample invoice added.
+12-23 01:32:47.140  3899  3899 I PharmacyScanner: QUALITY blur=6323 contrast=176 darkP2=79 highlight=95% usable=true warnings=0 blurry=false glare=false
+12-23 01:32:52.483  3899  3899 I PharmacyScanner: OCR_START scanId=22ff617c-3445-4e98-a538-d59aa596aa10 size=1140x1350 rotation=0 qualityWarnings=0
+12-23 01:32:55.194  3899  3899 I PharmacyScanner: OCR_SUCCESS scanId=22ff617c-3445-4e98-a538-d59aa596aa10 durationMs=2694 textBlocks=32 lines=33 elements=64 rows=10
+12-23 01:32:55.194  3899  3899 I PharmacyScanner: OCR_ROW 0: SUNRISE PHARMA DISTRIBUTORS
+12-23 01:32:55.195  3899  3899 I PharmacyScanner: OCR_ROW 1: GSTIN: 27ABCDE1234F125 Invoice No: INV-2026-0042 | Date: 22-12-2026
+12-23 01:32:55.195  3899  3899 I PharmacyScanner: OCR_ROW 2: Supplier: Sunrise Pharma Distributors, Mumbai
+12-23 01:32:55.195  3899  3899 I PharmacyScanner: OCR_ROW 3: Buyer: Shree Medical Store, Pune
+12-23 01:32:55.195  3899  3899 I PharmacyScanner: OCR_ROW 4: Medicine | Batch | Exp | Qty | Rate | Amount
+12-23 01:32:55.195  3899  3899 I PharmacyScanner: OCR_ROW 5: 1 | Paracetamol 500mg | PC-2401 | 08/2027 | 10 | 25.50 | 255.00
+12-23 01:32:55.195  3899  3899 I PharmacyScanner: OCR_ROW 6: 2 | Amoxicillin 250mg | AM-1187 | 03/2027 | 5 | 62.00 | 310.00
+12-23 01:32:55.195  3899  3899 I PharmacyScanner: OCR_ROW 7: 3 | Cetirizine 10mg | CT-5520 | 11/2026 | 8 | 18.75 | 150.00
+12-23 01:32:55.195  3899  3899 I PharmacyScanner: OCR_ROW 8: Total: Rs. 715.00
+12-23 01:32:55.195  3899  3899 I PharmacyScanner: OCR_ROW 9: GST @ 12%: Rs. 85.80 | Grand Total: Rs. 800.80
+12-23 01:32:56.213  3899  3899 I PharmacyScanner: UX Invoice read and saved on this phone — awaiting verification.
+12-23 01:32:56.213  3899  3899 I PharmacyScanner: OCR_OK scanId=22ff617c-3445-4e98-a538-d59aa596aa10 rows=10 lines=33 jpeg=80924B json=127757B pending=true
+12-23 01:32:56.224  3899  3899 I PharmacyScanner: PACKAGE_SAVED scanId=22ff617c-3445-4e98-a538-d59aa596aa10 imageSha256=06816aadf3412fd0bb7c5954ae58cc78ba78cb27f2a1209989991c7e2f5f154f ms=3693
+12-23 01:33:10.514  3899  3899 I PharmacyScanner: UPLOAD_BEGIN host=http://10.0.2.2:18787
+12-23 01:33:10.561  3899  3899 I PharmacyScanner: UPLOAD_START 22ff617c-3445-4e98-a538-d59aa596aa10
+12-23 01:33:11.420  3899  3899 I PharmacyScanner: UPLOAD_OK 22ff617c-3445-4e98-a538-d59aa596aa10 status=received
+12-23 01:33:11.420  3899  3899 I PharmacyScanner: UPLOAD_START f067e9af-95c6-4a8c-ab8c-b67bc434ceeb
+12-23 01:33:12.161  3899  3899 I PharmacyScanner: UPLOAD_FAIL f067e9af-95c6-4a8c-ab8c-b67bc434ceeb code=DEVICE_REVOKED http=401 This phone was removed on the store computer. Pair again with a new code — your invoice is still saved on this phone.
+12-23 01:33:12.254  3899  3899 I PharmacyScanner: UX Sent 1 invoice(s); 1 kept on this phone.
+12-23 01:33:12.267  3899  3899 I PharmacyScanner: UPLOAD_DONE ok=1 failed=1 stoppedEarly=true authCleared=true
+12-23 01:33:36.078  3899  3899 I PharmacyScanner: PAIR_BEGIN host=http://10.0.2.2:18787 device=Pharmacy Scanner (sdk_gphone64_arm64)
+12-23 01:33:37.164  3899  3899 I PharmacyScanner: UX Connected to the store computer.
+12-23 01:33:37.164  3899  3899 I PharmacyScanner: PAIR_OK deviceId=dev_c750 host=http://10.0.2.2:18787 shop=Shree Medical Store, Pune
+12-23 01:33:43.203  3899  3899 I PharmacyScanner: UPLOAD_BEGIN host=http://10.0.2.2:18787
+12-23 01:33:43.216  3899  3899 I PharmacyScanner: UPLOAD_START f067e9af-95c6-4a8c-ab8c-b67bc434ceeb
+12-23 01:33:43.755  3899  3899 I PharmacyScanner: UPLOAD_OK f067e9af-95c6-4a8c-ab8c-b67bc434ceeb status=received
+12-23 01:33:43.772  3899  3899 I PharmacyScanner: UX Invoice sent — received for desktop review.
+12-23 01:33:43.772  3899  3899 I PharmacyScanner: UPLOAD_DONE ok=1 failed=0
+12-23 01:36:01.609  7081  7081 I PharmacyScanner: ACTIVITY_START build=P0 PUR-10/PUR-11 companion app=0.1.0
+12-23 01:36:01.619  7081  7081 I PharmacyScanner: UX Ready. Add a photo of the supplier invoice.
+12-23 01:36:11.643  7081  7081 I PharmacyScanner: UX Camera permission not allowed — gallery is still available.
+12-23 01:36:11.644  7081  7081 I PharmacyScanner: CAMERA_PERMISSION_DENIED
+12-23 01:36:33.856  7081  7081 I PharmacyScanner: IMAGE_LOADED source=sample:invoice.png size=1140x1350
+12-23 01:36:33.857  7081  7081 I PharmacyScanner: UX Sample invoice added.
+12-23 01:36:33.981  7081  7081 I PharmacyScanner: QUALITY blur=6323 contrast=176 darkP2=79 highlight=95% usable=true warnings=0 blurry=false glare=false
+12-23 01:36:39.063  7081  7081 I PharmacyScanner: OCR_START scanId=fa263bf5-0fd3-4444-9f8c-9b75672f6cd3 size=1140x1350 rotation=0 qualityWarnings=0
+12-23 01:36:40.540  7081  7081 I PharmacyScanner: OCR_SUCCESS scanId=fa263bf5-0fd3-4444-9f8c-9b75672f6cd3 durationMs=1494 textBlocks=32 lines=33 elements=64 rows=10
+12-23 01:36:40.540  7081  7081 I PharmacyScanner: OCR_ROW 0: SUNRISE PHARMA DISTRIBUTORS
+12-23 01:36:40.540  7081  7081 I PharmacyScanner: OCR_ROW 1: GSTIN: 27ABCDE1234F125 Invoice No: INV-2026-0042 | Date: 22-12-2026
+12-23 01:36:40.540  7081  7081 I PharmacyScanner: OCR_ROW 2: Supplier: Sunrise Pharma Distributors, Mumbai
+12-23 01:36:40.540  7081  7081 I PharmacyScanner: OCR_ROW 3: Buyer: Shree Medical Store, Pune
+12-23 01:36:40.540  7081  7081 I PharmacyScanner: OCR_ROW 4: Medicine | Batch | Exp | Qty | Rate | Amount
+12-23 01:36:40.540  7081  7081 I PharmacyScanner: OCR_ROW 5: 1 | Paracetamol 500mg | PC-2401 | 08/2027 | 10 | 25.50 | 255.00
+12-23 01:36:40.540  7081  7081 I PharmacyScanner: OCR_ROW 6: 2 | Amoxicillin 250mg | AM-1187 | 03/2027 | 5 | 62.00 | 310.00
+12-23 01:36:40.540  7081  7081 I PharmacyScanner: OCR_ROW 7: 3 | Cetirizine 10mg | CT-5520 | 11/2026 | 8 | 18.75 | 150.00
+12-23 01:36:40.540  7081  7081 I PharmacyScanner: OCR_ROW 8: Total: Rs. 715.00
+12-23 01:36:40.540  7081  7081 I PharmacyScanner: OCR_ROW 9: GST @ 12%: Rs. 85.80 | Grand Total: Rs. 800.80
+12-23 01:36:40.731  7081  7081 I PharmacyScanner: UX Invoice read and saved on this phone — awaiting verification.
+12-23 01:36:40.731  7081  7081 I PharmacyScanner: OCR_OK scanId=fa263bf5-0fd3-4444-9f8c-9b75672f6cd3 rows=10 lines=33 jpeg=80924B json=127757B pending=true
+12-23 01:36:40.731  7081  7081 I PharmacyScanner: PACKAGE_SAVED scanId=fa263bf5-0fd3-4444-9f8c-9b75672f6cd3 imageSha256=06816aadf3412fd0bb7c5954ae58cc78ba78cb27f2a1209989991c7e2f5f154f ms=1670

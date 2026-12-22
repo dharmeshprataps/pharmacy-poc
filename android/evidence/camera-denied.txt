@@ -40,13 +40,13 @@ Forget this computer
 
 Nothing waiting to send. Read a new invoice when you have one.
 
-✓ Sent 19:32 UTC — received for desktop review
-✓ Sent 19:32 UTC — received for desktop review
+✓ Sent 20:03 UTC — received for desktop review
+✓ Sent 20:03 UTC — received for desktop review
 The store computer has received this invoice. Office staff will verify the rows before anything is posted to stock.
 
 No connection? Save a copy for USB
 
-Save the invoice file to this phone, copy it to a USB stick, then open it on the store computer with Scanner → Import file. An imported invoice still needs the same review and is added only once.
+Save the invoice file to this phone, copy it to a USB stick, then hand it to office staff to import on the store computer. An imported invoice still needs the same review and is added only once.
 
 Save invoice for USB
 

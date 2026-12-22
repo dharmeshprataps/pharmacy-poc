@@ -43,4 +43,6 @@ These are the lines the phone read. Office staff check them on the store compute
 
 Send to the store computer
 
+1 invoice saved on this phone — pair the computer to send
+
 Pharmacy Scanner

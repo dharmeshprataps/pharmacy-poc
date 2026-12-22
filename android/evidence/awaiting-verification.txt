@@ -32,16 +32,13 @@ Send to the store computer
 
 1 invoice saved on this phone — pair the computer to send
 
-1. On the store computer, open Pharmacy POC, then Scanner → Pair a phone. A code appears for 5 minutes.
-2. Type the 8-character code shown on the computer into this phone.
-3. Tap Pair phone. The computer’s address is shown on that same screen.
+1. On the store computer, open Pharmacy POC, then Invoice scanner → Devices & pairing.
+2. Under “Pair a shop Android phone”, choose Generate pairing code. A one-time 8-character code appears for 5 minutes.
+3. Type that code into this phone and tap Pair phone.
+4. For the address, ask the computer operator for this computer’s local address — the pairing screen shows the port to add after it.
 
 Pairing code from the computer
 
 8-character code from the computer
-
-Store computer address
-
-Store computer address (for example 192.168.1.20:4310)
 
 Pharmacy Scanner

@@ -14,15 +14,15 @@ Paired as “Pharmacy Scanner (sdk_gphone64_arm64)”.
 
 Forget this computer
 
-✓ Sent 19:32 UTC — received for desktop review
-✓ Sent 19:32 UTC — received for desktop review
+✓ Sent 20:03 UTC — received for desktop review
+✓ Sent 20:03 UTC — received for desktop review
 The store computer has received this invoice. Office staff will verify the rows before anything is posted to stock.
 
 Nothing waiting to send. Read a new invoice when you have one.
 
 No connection? Save a copy for USB
 
-Save the invoice file to this phone, copy it to a USB stick, then open it on the store computer with Scanner → Import file. An imported invoice still needs the same review and is added only once.
+Save the invoice file to this phone, copy it to a USB stick, then hand it to office staff to import on the store computer. An imported invoice still needs the same review and is added only once.
 
 Save invoice for USB
 
@@ -32,11 +32,11 @@ Copy saved on this phone. On a real phone, use “Save invoice for USB” to cho
 
 Recent activity
 
-01:02  Invoice sent — received for desktop review.
-01:02  Connected to the store computer.
-01:02  Sent 1 invoice(s); 1 kept on this phone.
-01:02  Invoice read and saved on this phone — awaiting verification.
-01:02  Sample invoice added.
+01:33  Invoice sent — received for desktop review.
+01:33  Connected to the store computer.
+01:33  Sent 1 invoice(s); 1 kept on this phone.
+01:32  Invoice read and saved on this phone — awaiting verification.
+01:32  Sample invoice added.
 
 Diagnostic details (support)
 
