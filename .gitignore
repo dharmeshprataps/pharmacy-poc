@@ -8,6 +8,15 @@ bin/
 obj/
 .vs/
 node_modules/
+node_modules
+dist/
+coverage/
+test-results/
+playwright-report/
+.e2e-data/
+.data/
+.tmp/
+.npm-cache/
 .gradle/
 build/
 local.properties
@@ -17,3 +26,11 @@ local.properties
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
+android/.gradle/
+android/app/build/
+android/build/
+android/local.properties
+*.apk
+*.aab
+*.zip
+*.exe

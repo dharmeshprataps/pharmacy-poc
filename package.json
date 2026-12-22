@@ -1,0 +1,51 @@
+{
+  "name": "pharmacy-poc",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Offline-first pharmacy operating system POC for independent Indian retail chemists",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev:api": "tsx watch src/server/index.ts",
+    "dev:web": "vite",
+    "build:web": "node scripts/build-web.mjs",
+    "build:server": "node scripts/build-server.mjs",
+    "build": "npm run build:web && npm run build:server",
+    "start": "node dist/server.mjs",
+    "start:demo": "PHARMACY_SEED_DEMO=1 node dist/server.mjs",
+    "demo": "npm run build && PHARMACY_SEED_DEMO=1 PHARMACY_RESET_DATA=1 node dist/server.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:unit": "vitest run tests/unit",
+    "test:integration": "vitest run tests/integration",
+    "test:watch": "vitest",
+    "test:e2e": "npm run build && playwright test",
+    "test:all": "npm run typecheck && npm test && npm run test:e2e"
+  },
+  "dependencies": {
+    "express": "5.1.0",
+    "qrcode": "1.5.4",
+    "react": "19.1.10",
+    "react-dom": "19.1.10",
+    "xlsx": "0.18.5",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.64.1",
+    "@types/express": "5.0.6",
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@types/supertest": "6.0.3",
+    "@vitejs/plugin-react": "5.2.0",
+    "esbuild": "0.25.12",
+    "playwright": "1.64.1",
+    "supertest": "7.1.4",
+    "tsx": "4.20.6",
+    "typescript": "5.9.3",
+    "vite": "7.3.8",
+    "vitest": "3.2.7"
+  }
+}

@@ -1,0 +1,59 @@
+import { describe, expect, it } from 'vitest'
+import { ALL_PERMISSIONS, ROLES, hasPermission, listPermissions, permissionsForRoles } from '../../src/shared/permissions'
+
+describe('SYS-01 permission matrix', () => {
+  it('owner holds every permission except clinical authority (Rx verification and return disposition)', () => {
+    const owner = new Set(listPermissions(['owner']))
+    expect(owner.has('rx.read')).toBe(true)
+    expect(owner.has('rx.export')).toBe(true)
+    expect(owner.has('rx.attachment.read')).toBe(true)
+    expect(owner.has('rx.verify')).toBe(false)
+    expect(owner.has('return.disposition')).toBe(false)
+    // Everything else remains with the owner baseline.
+    const expected = new Set(ALL_PERMISSIONS.filter((p) => p !== 'rx.verify' && p !== 'return.disposition'))
+    expect(owner).toEqual(expected)
+  })
+  it('an owner who is also a pharmacist gains clinical authority through the additive pharmacist role', () => {
+    expect(hasPermission(['owner'], 'rx.verify')).toBe(false)
+    expect(hasPermission(['owner', 'pharmacist'], 'rx.verify')).toBe(true)
+    expect(hasPermission(['owner', 'pharmacist'], 'return.disposition')).toBe(true)
+    expect(hasPermission(['owner'], 'return.disposition')).toBe(false)
+  })
+  it('cashier cannot export Rx, adjust stock or manage users', () => {
+    const p = permissionsForRoles(['cashier'])
+    expect(p.has('sale.create')).toBe(true)
+    expect(p.has('inventory.adjust')).toBe(false)
+    expect(p.has('rx.export')).toBe(false)
+    expect(p.has('rx.read')).toBe(false)
+    expect(p.has('users.manage')).toBe(false)
+    expect(p.has('purchase.post')).toBe(false)
+  })
+  it('pharmacist can verify and export prescriptions, but cannot settle claims or manage users', () => {
+    const p = permissionsForRoles(['pharmacist'])
+    expect(p.has('rx.verify')).toBe(true)
+    expect(p.has('rx.attachment.read')).toBe(true)
+    expect(p.has('return.disposition')).toBe(true)
+    expect(p.has('claim.settle')).toBe(false)
+    expect(p.has('store.manage')).toBe(false)
+  })
+  it('stock clerk can submit counts but not approve them or post purchases', () => {
+    const p = permissionsForRoles(['stock_clerk'])
+    expect(p.has('inventory.count.submit')).toBe(true)
+    expect(p.has('inventory.count.approve')).toBe(false)
+    expect(p.has('purchase.manage')).toBe(true)
+    expect(p.has('purchase.post')).toBe(false)
+  })
+  it('accountant can read financials and audit but cannot create sales or change stock', () => {
+    const p = permissionsForRoles(['accountant'])
+    expect(p.has('report.financial')).toBe(true)
+    expect(p.has('audit.read')).toBe(true)
+    expect(p.has('sale.create')).toBe(false)
+    expect(p.has('inventory.adjust')).toBe(false)
+  })
+  it('multiple roles union their permissions and unknown roles add none', () => {
+    expect(hasPermission(['cashier', 'pharmacist'], 'rx.verify')).toBe(true)
+    expect(hasPermission(['cashier', 'pharmacist'], 'inventory.adjust')).toBe(true)
+    expect(hasPermission(['nonsense'], 'sale.create')).toBe(false)
+    expect(new Set(Object.keys(ROLES))).toBeDefined()
+  })
+})

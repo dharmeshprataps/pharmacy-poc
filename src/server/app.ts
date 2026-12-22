@@ -1,0 +1,116 @@
+import express, { type NextFunction, type Request, type Response } from 'express'
+import { existsSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import type { Db } from './db'
+import { AppError } from '../shared/errors'
+import { requireCsrf } from './auth'
+import { authRouter } from './routes/auth'
+import { platformRouter } from './routes/platform'
+
+export interface AppOptions {
+  db: Db
+  dataDir: string
+  publicDir?: string
+  now?: () => Date
+}
+
+const CSRF_EXEMPT_PREFIXES = ['/api/health', '/api/setup', '/api/auth/login', '/api/auth/unlock', '/api/devices/pair']
+
+function isCsrfExempt(req: Request): boolean {
+  const path = (req.originalUrl || req.url || '').split('?')[0]
+  // Device-token scan uploads are authenticated by a Bearer token, not by a
+  // browser session. A cookie-authenticated scan upload/import must still send
+  // a CSRF token; only requests that actually present a device Bearer token
+  // are exempt, and only on the scan-upload route (not /api/ocr/import).
+  if (path === '/api/ocr/scans' || path.startsWith('/api/ocr/scans/')) {
+    return Boolean(req.header('authorization')?.startsWith('Bearer '))
+  }
+  return CSRF_EXEMPT_PREFIXES.some((p) => path === p || path.startsWith(p + '/'))
+}
+
+export function createApp(options: AppOptions): express.Express {
+  const { db } = options
+  const now = options.now ?? (() => new Date())
+  const dataDir = resolve(options.dataDir)
+  const app = express()
+  app.disable('x-powered-by')
+  app.use(express.json({ limit: '12mb' }))
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader('Referrer-Policy', 'no-referrer')
+    res.setHeader('X-Frame-Options', 'DENY')
+    next()
+  })
+
+  const authOptions = { db, dataDir, now }
+  // attachRequestContext is installed by authRouter; everything mounted after
+  // it shares the same request context and CSRF check.
+  app.use('/api', authRouter(authOptions))
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    // req.path is mount-relative inside `app.use('/api', ...)`; the exemption
+    // helper compares the full URL path (and requires a device Bearer token for
+    // the scan-upload route).
+    if (isCsrfExempt(req)) return next()
+    requireCsrf(req, res, next)
+  })
+  app.use('/api', platformRouter())
+  app.use('/api', (req: Request, res: Response) => {
+    res.status(404).json({ error: { code: 'NOT_FOUND', message: `No API route for ${req.method} ${req.originalUrl}` }, requestId: req.requestId })
+  })
+
+  const publicDir = options.publicDir ?? join(process.cwd(), 'dist', 'public')
+  if (existsSync(publicDir)) {
+    app.use(express.static(publicDir, { index: false, maxAge: 0 }))
+    app.use((req: Request, res: Response, next: NextFunction) => {
+      if (req.method !== 'GET' || req.path.startsWith('/api')) return next()
+      const indexFile = join(publicDir, 'index.html')
+      if (existsSync(indexFile)) return res.sendFile(indexFile)
+      next()
+    })
+  }
+
+  app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
+    const requestId = req.requestId
+    if (res.headersSent) return
+    if (err instanceof AppError) {
+      const payload = err.toJSON()
+      res.status(err.status).json({ ...payload, requestId })
+      return
+    }
+    const anyErr = err as { type?: string; status?: number; message?: string; code?: string }
+    if (anyErr?.type === 'entity.parse.failed' || anyErr?.status === 400) {
+      res.status(400).json({ error: { code: 'INVALID_JSON', message: 'Request body is not valid JSON' }, requestId })
+      return
+    }
+    if (anyErr?.type === 'entity.too.large') {
+      res.status(413).json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'Request body is too large' }, requestId })
+      return
+    }
+    const message = String(anyErr?.message ?? err)
+    if (/UNIQUE constraint failed/i.test(message)) {
+      res.status(409).json({ error: { code: 'CONFLICT', message: 'That record conflicts with an existing record', details: message }, requestId })
+      return
+    }
+    if (/FOREIGN KEY constraint failed/i.test(message)) {
+      res.status(409).json({ error: { code: 'REFERENCE_CONFLICT', message: 'A referenced record is missing or still in use', details: message }, requestId })
+      return
+    }
+    if (/would make state balance negative/i.test(message)) {
+      res.status(409).json({ error: { code: 'STOCK_CONFLICT', message: 'The stock ledger rejected a movement that would make a state balance negative' }, requestId })
+      return
+    }
+    if (/append-only/i.test(message)) {
+      res.status(409).json({ error: { code: 'IMMUTABLE_RECORD', message: 'This record is append-only and cannot be modified or deleted' }, requestId })
+      return
+    }
+    if (/database is locked|SQLITE_BUSY/i.test(message)) {
+      res.status(503).json({ error: { code: 'DATABASE_BUSY', message: 'The local database is busy. Please retry.' }, requestId })
+      return
+    }
+    // Do not leak stack traces or secrets; log a compact diagnostic for the operator.
+    console.error(`[${requestId}] ${req.method} ${req.originalUrl}:`, err)
+    res.status(500).json({ error: { code: 'INTERNAL_ERROR', message: 'An unexpected local error occurred. No changes were committed if this was a posting action.' }, requestId })
+  })
+
+  return app
+}
