@@ -6,7 +6,7 @@
       "route": "/catalogue",
       "viewport": "1366x768",
       "image": "catalogue-1366.png",
-      "capturedAt": "2026-12-22T18:41:39.675Z",
+      "capturedAt": "2026-12-22T18:46:06.857Z",
       "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
       "notes": "Seeded demo medicines with real saleable quantities, lot counts, nearest expiry, classification and GST. The unverified-classification notice comes from the catalogue API."
     },
@@ -16,7 +16,7 @@
       "route": "/catalogue",
       "viewport": "1366x768",
       "image": "catalogue-detail-1366.png",
-      "capturedAt": "2026-12-22T18:41:40.095Z",
+      "capturedAt": "2026-12-22T18:46:07.290Z",
       "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
       "notes": "Product detail opened from the list: classification rule, stock summary and the two real lots (DP500-A, DP500-B)."
     },
@@ -26,7 +26,7 @@
       "route": "/catalogue",
       "viewport": "1366x768",
       "image": "catalogue-create-1366.png",
-      "capturedAt": "2026-12-22T18:41:40.550Z",
+      "capturedAt": "2026-12-22T18:46:07.741Z",
       "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
       "notes": "Minimal product-master create form: SKU, name, pack hierarchy, HSN/GST and classification schedule. Synthetic values shown; the capture does not submit it."
     },
@@ -36,7 +36,7 @@
       "route": "/catalogue",
       "viewport": "1366x768",
       "image": "catalogue-empty-1366.png",
-      "capturedAt": "2026-12-22T18:41:41.041Z",
+      "capturedAt": "2026-12-22T18:46:08.234Z",
       "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
       "notes": "A real empty result from /api/products for a term that matches nothing; no fabricated fallback rows."
     },
@@ -46,7 +46,7 @@
       "route": "/inventory",
       "viewport": "1366x768",
       "image": "inventory-1366.png",
-      "capturedAt": "2026-12-22T18:41:41.996Z",
+      "capturedAt": "2026-12-22T18:46:09.167Z",
       "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
       "notes": "Summary cards from /api/inventory/summary and lot rows from /api/inventory/lots with state chips, expiry countdown against the business date, rack and value."
     },
@@ -56,7 +56,7 @@
       "route": "/customers",
       "viewport": "1366x768",
       "image": "customers-1366.png",
-      "capturedAt": "2026-12-22T18:41:42.893Z",
+      "capturedAt": "2026-12-22T18:46:10.059Z",
       "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
       "notes": "Seeded demo customers plus the synthetic capture customer created through /api/customers. Credit limit and outstanding come from the customer ledger."
     },
@@ -66,7 +66,7 @@
       "route": "/customers",
       "viewport": "1366x768",
       "image": "customers-add-1366.png",
-      "capturedAt": "2026-12-22T18:41:43.289Z",
+      "capturedAt": "2026-12-22T18:46:10.465Z",
       "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
       "notes": "Customer add form with inline validation and duplicate-phone protection on the server. Synthetic values shown; not submitted."
     },
@@ -76,7 +76,7 @@
       "route": "/customers",
       "viewport": "1366x768",
       "image": "customer-requests-1366.png",
-      "capturedAt": "2026-12-22T18:41:43.707Z",
+      "capturedAt": "2026-12-22T18:46:10.874Z",
       "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
       "notes": "The synthetic request created through /api/customer-requests (status waiting, 10 tablets of Demo Para 500) also opened a linked shortage in the same transaction."
     },
@@ -86,7 +86,7 @@
       "route": "/customers",
       "viewport": "1366x768",
       "image": "customer-request-add-1366.png",
-      "capturedAt": "2026-12-22T18:41:44.114Z",
+      "capturedAt": "2026-12-22T18:46:11.298Z",
       "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
       "notes": "Request form: optional saved customer, medicine picker from the catalogue API, base-unit quantity, notes and the “add to shortage book” toggle. Not submitted."
     },
@@ -96,7 +96,7 @@
       "route": "/reorder",
       "viewport": "1366x768",
       "image": "reorder-shortages-1366.png",
-      "capturedAt": "2026-12-22T18:41:45.019Z",
+      "capturedAt": "2026-12-22T18:46:12.187Z",
       "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
       "notes": "Synthetic capture data: one shortage created by the customer request (10 tablets Demo Para 500, linked to the waiting request) and one manual shortage (3 tablets Demo Azith 500)."
     },
@@ -106,7 +106,7 @@
       "route": "/reorder",
       "viewport": "1366x768",
       "image": "reorder-proposals-1366.png",
-      "capturedAt": "2026-12-22T18:41:45.436Z",
+      "capturedAt": "2026-12-22T18:46:12.593Z",
       "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
       "notes": "Proposals calculated from the last 30 days of demand, saleable stock, inbound orders, lead time, safety stock and policy target. Open shortages are shown separately as a demand signal."
     },
@@ -116,7 +116,7 @@
       "route": "/reorder",
       "viewport": "1366x768",
       "image": "reorder-purchase-orders-1366.png",
-      "capturedAt": "2026-12-22T18:41:45.835Z",
+      "capturedAt": "2026-12-22T18:46:12.979Z",
       "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
       "notes": "Read-only in this slice. The synthetic draft order was created through the real /api/purchase-orders endpoint by the capture script; no purchase-order create UI is claimed."
     },
@@ -126,7 +126,7 @@
       "route": "/reorder",
       "viewport": "1366x768",
       "image": "reorder-purchase-order-detail-1366.png",
-      "capturedAt": "2026-12-22T18:41:46.254Z",
+      "capturedAt": "2026-12-22T18:46:13.396Z",
       "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
       "notes": "Order ORDER-0001: Demo Distributors, 24 bottles of Demo Cough Syrup at ₹6.50, expected value ₹156.00, status draft."
     },
@@ -136,7 +136,7 @@
       "route": "/expiry",
       "viewport": "1366x768",
       "image": "expiry-queue-1366.png",
-      "capturedAt": "2026-12-22T18:41:47.119Z",
+      "capturedAt": "2026-12-22T18:46:14.280Z",
       "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
       "notes": "Two lots in the default 90-day window: the 30-day lot past its supplier return deadline, and the 68-day Demo Para 500 lot still inside the 45-day return window. Days are counted from the store business date 22 Dec 2026."
     },
@@ -146,7 +146,7 @@
       "route": "/expiry",
       "viewport": "1366x768",
       "image": "expiry-queue-rows-1366.png",
-      "capturedAt": "2026-12-22T18:41:47.459Z",
+      "capturedAt": "2026-12-22T18:46:14.632Z",
       "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
       "notes": "The same 90-day queue scrolled to the action table: the 30-day lot is past its return deadline (no recoverable value) and Demo Para 500 is inside its supplier return window (₹2.16 recoverable)."
     },
@@ -156,7 +156,7 @@
       "route": "/expiry",
       "viewport": "1366x768",
       "image": "expiry-returns-1366.png",
-      "capturedAt": "2026-12-22T18:41:47.845Z",
+      "capturedAt": "2026-12-22T18:46:15.022Z",
       "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
       "notes": "Honest empty state: the seeded lots are opening stock with no posted source purchase, and supplier returns require one. Return/claim creation is outside this read-only slice."
     },
@@ -166,7 +166,7 @@
       "route": "/suppliers",
       "viewport": "1366x768",
       "image": "suppliers-1366.png",
-      "capturedAt": "2026-12-22T18:41:48.740Z",
+      "capturedAt": "2026-12-22T18:46:15.899Z",
       "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
       "notes": "Read-only supplier list from /api/suppliers: licence details, payment terms, lead time, return window and verified/unverified return terms."
     },
@@ -176,7 +176,7 @@
       "route": "/catalogue",
       "viewport": "1366x768",
       "image": "cashier-catalogue-1366.png",
-      "capturedAt": "2026-12-22T18:41:50.354Z",
+      "capturedAt": "2026-12-22T18:46:17.499Z",
       "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
       "notes": "Cashier has catalog.read but not catalog.manage: the add-medicine action is absent and an explicit read-only note is shown."
     },
@@ -186,7 +186,7 @@
       "route": "/reorder",
       "viewport": "1366x768",
       "image": "cashier-reorder-1366.png",
-      "capturedAt": "2026-12-22T18:41:51.236Z",
+      "capturedAt": "2026-12-22T18:46:18.387Z",
       "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
       "notes": "Cashier holds shortage.manage only: the shortage book and add-shortage action are available, while reorder proposals and purchase orders are hidden with an honest explanation."
     },
@@ -196,7 +196,7 @@
       "route": "/catalogue",
       "viewport": "1366x768",
       "image": "catalogue-error-1366.png",
-      "capturedAt": "2026-12-22T18:41:52.865Z",
+      "capturedAt": "2026-12-22T18:46:19.996Z",
       "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
       "notes": "The catalogue request was failed once by the capture harness (HTTP 500 with a real error envelope): the screen shows the server message and a Try again action, and renders no stale or fake rows. Automated E2E covers the successful retry."
     },
@@ -206,7 +206,7 @@
       "route": "/catalogue",
       "viewport": "1024x768",
       "image": "catalogue-1024.png",
-      "capturedAt": "2026-12-22T18:41:54.570Z",
+      "capturedAt": "2026-12-22T18:46:21.584Z",
       "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
       "notes": "1024×768 layout check: header, toolbar, stat/table regions stay within the viewport; the table scrolls inside its own wrapper."
     },
@@ -216,7 +216,7 @@
       "route": "/inventory",
       "viewport": "1024x768",
       "image": "inventory-1024.png",
-      "capturedAt": "2026-12-22T18:41:55.454Z",
+      "capturedAt": "2026-12-22T18:46:22.453Z",
       "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
       "notes": "1024×768 layout check: summary cards wrap to two columns; filters and lot table remain usable."
     },
@@ -226,7 +226,7 @@
       "route": "/customers",
       "viewport": "1024x768",
       "image": "customers-1024.png",
-      "capturedAt": "2026-12-22T18:41:56.367Z",
+      "capturedAt": "2026-12-22T18:46:23.324Z",
       "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
       "notes": "1024×768 layout check."
     },
@@ -236,7 +236,7 @@
       "route": "/customers",
       "viewport": "1024x768",
       "image": "customer-requests-1024.png",
-      "capturedAt": "2026-12-22T18:41:56.746Z",
+      "capturedAt": "2026-12-22T18:46:23.690Z",
       "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
       "notes": "1024×768 layout check: tabs, search and request table."
     },
@@ -246,7 +246,7 @@
       "route": "/reorder",
       "viewport": "1024x768",
       "image": "reorder-shortages-1024.png",
-      "capturedAt": "2026-12-22T18:41:57.625Z",
+      "capturedAt": "2026-12-22T18:46:24.552Z",
       "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
       "notes": "1024×768 layout check: tabs, summary strip and both shortage tables."
     },
@@ -256,7 +256,7 @@
       "route": "/reorder",
       "viewport": "1024x768",
       "image": "reorder-proposals-1024.png",
-      "capturedAt": "2026-12-22T18:41:58.020Z",
+      "capturedAt": "2026-12-22T18:46:24.942Z",
       "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
       "notes": "1024×768 layout check: the wide proposal table scrolls inside its wrapper without page overflow."
     },
@@ -266,7 +266,7 @@
       "route": "/expiry",
       "viewport": "1024x768",
       "image": "expiry-queue-1024.png",
-      "capturedAt": "2026-12-22T18:41:58.893Z",
+      "capturedAt": "2026-12-22T18:46:25.802Z",
       "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
       "notes": "1024×768 layout check: window chips, summary cards and bucket strip."
     },
@@ -276,7 +276,7 @@
       "route": "/suppliers",
       "viewport": "1024x768",
       "image": "suppliers-1024.png",
-      "capturedAt": "2026-12-22T18:41:59.767Z",
+      "capturedAt": "2026-12-22T18:46:26.675Z",
       "evidence": "node scripts/capture-ui-operations.mjs --base-url http://127.0.0.1:4340 --out docs/agent-ops/screens/pr-103",
       "notes": "1024×768 layout check."
     }
