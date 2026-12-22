@@ -102,13 +102,13 @@ try {
 
     // Lock state — the same local session, with private records hidden.
     await page.goto(`${base}/`, { waitUntil: 'networkidle' })
-    await page.getByRole('heading', { name: 'Workspace readiness' }).waitFor()
+    await page.getByRole('heading', { name: 'Today at the counter' }).waitFor()
     await page.locator('.lock-quick').click()
     await page.getByRole('heading', { name: 'This workspace is locked' }).waitFor()
     await shot(page, 'lock-1366.png')
     await page.locator('input[name="lock-password"]').fill('Owner#2026')
     await page.getByRole('button', { name: /Unlock workspace/ }).click()
-    await page.getByRole('heading', { name: 'Workspace readiness' }).waitFor()
+    await page.getByRole('heading', { name: 'Today at the counter' }).waitFor()
 
     const placeholders = [
       ['billing', 'Counter billing'], ['invoices', 'Invoices & returns'], ['catalogue', 'Medicine catalogue'],
@@ -150,7 +150,7 @@ try {
     await small.page.getByRole('heading', { name: 'Welcome back' }).waitFor()
     await shot(small.page, 'login-1024.png')
     await loginOwner(small.page)
-    await small.page.getByRole('heading', { name: 'Workspace readiness' }).waitFor()
+    await small.page.getByRole('heading', { name: 'Today at the counter' }).waitFor()
     await shot(small.page, 'overview-1024.png')
     await small.page.goto(`${base}/settings`, { waitUntil: 'networkidle' })
     await small.page.getByRole('heading', { name: 'Settings', exact: true }).waitFor()

@@ -20,7 +20,7 @@ async function signIn(page: Page, username: string, password: string): Promise<v
   await page.locator('input[name="username"]').fill(username)
   await page.locator('input[name="password"]').fill(password)
   await page.getByRole('button', { name: /Sign in to workspace/ }).click()
-  await expect(page.getByRole('heading', { name: /Good (morning|afternoon|evening), Demo\./ })).toBeVisible()
+  await expect(page.locator('.app-shell')).toBeVisible()
 }
 
 async function signOut(page: Page): Promise<void> {
@@ -185,7 +185,7 @@ test.describe('UI phase 2d — reports & exports (RPT-01..04, FIN-04/05)', () =>
     // Overview now carries real owner metrics from GET /reports/dashboard (no placeholder totals).
     await expect(page.getByRole('heading', { name: 'Today at the counter' })).toBeVisible()
     await expect(page.getByText('Live from the local ledger')).toBeVisible()
-    await expect(page.getByText('Net sales', { exact: true })).toBeVisible()
+    await expect(page.getByText('Sales billed (incl. GST)', { exact: true })).toBeVisible()
     await expect(page.getByText(/Figures for business date/)).toBeVisible()
 
     await page.goto('/reports')
@@ -196,7 +196,7 @@ test.describe('UI phase 2d — reports & exports (RPT-01..04, FIN-04/05)', () =>
     await expect(page.getByRole('heading', { name: /Today at the counter/ })).toBeVisible()
     await expect(page.getByText('Full financial view')).toBeVisible()
     await expect(page.locator('[data-testid="redaction-notice"]')).toHaveCount(0)
-    await expect(page.getByText('Net sales', { exact: true })).toBeVisible()
+    await expect(page.getByText('Sales billed (incl. GST)', { exact: true })).toBeVisible()
     await expect(page.getByText('Customer dues', { exact: true })).toBeVisible()
     await expect(page.getByText('Collections', { exact: true })).toBeVisible()
 
@@ -273,12 +273,14 @@ test.describe('UI phase 2d — reports & exports (RPT-01..04, FIN-04/05)', () =>
   })
 
   test('cashier and pharmacist get role-filtered reports and redaction; a failed report is shown honestly and recovers on retry', async ({ page }) => {
-    // Cashier: the Overview live panel is redacted too (financial sections absent, not zero).
+    // Cashier starts in the counter workspace; the sidebar Overview is the redacted live panel.
     await signIn(page, 'cashier', 'Cashier#2026')
+    await expect(page.getByRole('heading', { name: 'Counter billing', exact: true })).toBeVisible()
+    await page.goto('/')
     await expect(page.getByRole('heading', { name: 'Today at the counter' })).toBeVisible()
     await expect(page.getByText('Redacted view for your role')).toBeVisible()
     await expect(page.getByText('Financial figures are hidden for your role')).toBeVisible()
-    await expect(page.getByText('Net sales', { exact: true })).toHaveCount(0)
+    await expect(page.getByText('Sales billed (incl. GST)', { exact: true })).toHaveCount(0)
 
     // Cashier: only the safe dashboard subset — no sales, dues, COGS or cost valuations; no CSV exports.
     await page.goto('/reports')
@@ -287,7 +289,7 @@ test.describe('UI phase 2d — reports & exports (RPT-01..04, FIN-04/05)', () =>
     await expect(page.getByRole('tab', { name: /Owner dashboard/ })).toBeVisible()
     await expect(page.getByText('Financial figures are hidden for your role')).toBeVisible()
     await expect(page.locator('[data-testid="redaction-notice"]')).toBeVisible()
-    await expect(page.getByText('Net sales', { exact: true })).toHaveCount(0)
+    await expect(page.getByText('Sales billed (incl. GST)', { exact: true })).toHaveCount(0)
     await expect(page.getByText('Customer dues', { exact: true })).toHaveCount(0)
     await expect(page.getByText('Collections', { exact: true })).toBeVisible()
     await expect(page.locator('a.rpt-csv')).toHaveCount(0)

@@ -216,8 +216,11 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
   const [searchError, setSearchError] = useState('')
   const [searchNote, setSearchNote] = useState('')
   const [addingId, setAddingId] = useState('')
+  const [activeResult, setActiveResult] = useState(-1)
   const searchRef = useRef<HTMLInputElement>(null)
   const searchSeq = useRef(0)
+  const postingRef = useRef(false)
+  const postActionRef = useRef<() => void>(() => {})
 
   const [cart, setCart] = useState<CartLine[]>([])
   const [customers, setCustomers] = useState<CustomerOption[]>([])
@@ -272,6 +275,20 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
     const timer = window.setTimeout(() => void runSearch(query), 250)
     return () => window.clearTimeout(timer)
   }, [query, runSearch])
+
+  // Keyboard selection starts at the top whenever the result list changes.
+  useEffect(() => {
+    setActiveResult(-1)
+  }, [results])
+
+  // Primary input autofocus: on entering the counter workspace and whenever the success view is dismissed.
+  useEffect(() => {
+    if (postedSale) return
+    const timer = window.setTimeout(() => {
+      if (document.activeElement === document.body || document.activeElement === null) searchRef.current?.focus()
+    }, 60)
+    return () => window.clearTimeout(timer)
+  }, [postedSale])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -353,6 +370,16 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
     } finally {
       setAddingId('')
     }
+  }
+
+  async function addFromKeyboard(item: ProductSearchItem) {
+    if (productBlockReason(item) || item.totalSaleable <= 0) return
+    await addProduct(item)
+    setQuery('')
+    setResults([])
+    setActiveResult(-1)
+    setSearchState('idle')
+    searchRef.current?.focus()
   }
 
   function updateLine(key: string, patch: Partial<CartLine>) {
@@ -475,7 +502,8 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
     !tenderSummary.issue
 
   async function postSale() {
-    if (!quote || posting || !canPost) return
+    if (!quote || posting || postingRef.current || !canPost) return
+    postingRef.current = true
     setPosting(true)
     setPostError(null)
     const key = idemRef.current ?? newIdempotencyKey('sale')
@@ -511,9 +539,25 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
       setPostError({ code: errorCode(error), message: errorMessage(error) })
       if (!(error instanceof ApiError) || error.status !== 0) idemRef.current = null
     } finally {
+      postingRef.current = false
       setPosting(false)
     }
   }
+
+  // Ctrl+Enter (⌘+Enter on macOS) posts the current bill; the synchronous postingRef guard
+  // makes a repeated or held keystroke a no-op while the first post is in flight.
+  postActionRef.current = () => {
+    void postSale()
+  }
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.key !== 'Enter') return
+      event.preventDefault()
+      postActionRef.current()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   function openInvoice(invoiceNo: string) {
     window.history.pushState(null, '', `/invoices?invoice=${encodeURIComponent(invoiceNo)}`)
@@ -574,6 +618,34 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 autoComplete="off"
+                autoFocus
+                aria-controls="pos-result-list"
+                aria-activedescendant={activeResult >= 0 && results[activeResult] ? `pos-result-${results[activeResult].id}` : undefined}
+                onKeyDown={(event) => {
+                  if (event.key === 'ArrowDown') {
+                    if (results.length === 0) return
+                    event.preventDefault()
+                    setActiveResult((index) => (index < 0 ? 0 : Math.min(results.length - 1, index + 1)))
+                  } else if (event.key === 'ArrowUp') {
+                    if (results.length === 0) return
+                    event.preventDefault()
+                    setActiveResult((index) => Math.max(0, index - 1))
+                  } else if (event.key === 'Enter') {
+                    const item = activeResult >= 0 ? results[activeResult] : undefined
+                    if (item) {
+                      event.preventDefault()
+                      void addFromKeyboard(item)
+                    }
+                  } else if (event.key === 'Escape') {
+                    if (query !== '' || results.length > 0) {
+                      event.preventDefault()
+                      setQuery('')
+                      setResults([])
+                      setActiveResult(-1)
+                      setSearchError('')
+                    }
+                  }
+                }}
               />
               {searchState === 'loading' && <Spinner size={18} />}
             </div>
@@ -600,13 +672,20 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
                   <span>{results.length} of {results.length} match{results.length === 1 ? '' : 'es'} shown</span>
                   <span className="pos-result-hint">Choose the exact strength / pack before adding</span>
                 </div>
-                <ul className="pos-result-list" aria-label="Product search results">
-                  {results.map((item) => {
+                <ul className="pos-result-list" id="pos-result-list" aria-label="Product search results">
+                  {results.map((item, index) => {
                     const blocked = productBlockReason(item)
                     const schedule = item.rule?.schedule ?? 'unverified'
                     const isRx = Boolean(item.rule?.prescriptionRequired)
                     return (
-                      <li className="pos-result" key={item.id} data-testid="product-result">
+                      <li
+                        className={`pos-result ${activeResult === index ? 'pos-result-active' : ''}`}
+                        key={item.id}
+                        id={`pos-result-${item.id}`}
+                        data-testid="product-result"
+                        data-active={activeResult === index ? 'true' : undefined}
+                        onMouseEnter={() => setActiveResult(index)}
+                      >
                         <div className="pos-result-main">
                           <div className="pos-result-title">
                             <strong>{item.name}</strong>
@@ -1074,7 +1153,8 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
               {posting ? 'Posting sale…' : quote ? `Post sale · ${formatMoney(quote.totals.totalPaise)}` : 'Post sale'}
             </button>
             <p className="pos-post-hint">
-              Stock, invoice number, tenders and the audit trail commit in one transaction. If a retry is needed after a network fault the same idempotency key is reused, so the sale cannot post twice.
+              Stock, invoice number, tenders and the audit trail commit in one transaction. Press <kbd>Ctrl</kbd>+<kbd>Enter</kbd> (<kbd>⌘</kbd>+<kbd>Enter</kbd> on macOS) to post; the button
+              and shortcut share one in-flight guard so a repeated press cannot post twice. If a retry is needed after a network fault the same idempotency key is reused.
             </p>
             {!quote && cart.length > 0 && !cartIssue && !quoteLoading && !quoteError && discountPaise !== null && (
               <p className="pos-hint">Waiting for the server quote before posting.</p>

@@ -185,7 +185,14 @@ export default function ReorderPage({ user }: { user: User }) {
     return list
   }, [canShortages, canProposals, canPurchaseOrders])
 
-  const [activeTab, setActiveTab] = useState<string>(() => tabs[0]?.id ?? 'shortages')
+  const [activeTab, setActiveTab] = useState<string>(() => {
+    try {
+      const raw = new URLSearchParams(window.location.search).get('tab')
+      return tabs.find((tab) => tab.id === raw)?.id ?? tabs[0]?.id ?? 'shortages'
+    } catch {
+      return tabs[0]?.id ?? 'shortages'
+    }
+  })
   const [notice, setNotice] = useState('')
   const [showShortageForm, setShowShortageForm] = useState(false)
   const [shortageForm, setShortageForm] = useState(EMPTY_SHORTAGE)
@@ -333,6 +340,7 @@ export default function ReorderPage({ user }: { user: User }) {
                       value={shortageForm.productId}
                       onChange={shortageUpdate('productId')}
                       required
+                      autoFocus
                       error={shortageErrors.productId}
                       options={[
                         { value: '', label: productOptions.loading ? 'Loading medicines…' : 'Choose a medicine…' },
@@ -483,8 +491,7 @@ export default function ReorderPage({ user }: { user: User }) {
                   setProposalSearchInput('')
                   setProposalSearch('')
                 }}
-                placeholder="Medicine or SKU…"
-              />
+                placeholder="Medicine or SKU…" autoFocus />
             </div>
 
             {proposalData && (

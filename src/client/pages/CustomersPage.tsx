@@ -338,8 +338,7 @@ export default function CustomersPage({ user }: { user: User }) {
                     setCustomerQueryInput('')
                     setCustomerQuery('')
                   }}
-                  placeholder="Name, phone or GSTIN…"
-                />
+                  placeholder="Name, phone or GSTIN…" autoFocus />
               </div>
 
               {customerData && (
@@ -501,8 +500,7 @@ export default function CustomersPage({ user }: { user: User }) {
                     setRequestQueryInput('')
                     setRequestQuery('')
                   }}
-                  placeholder="Customer, phone or medicine…"
-                />
+                  placeholder="Customer, phone or medicine…" autoFocus />
               </div>
 
               {requestData && (

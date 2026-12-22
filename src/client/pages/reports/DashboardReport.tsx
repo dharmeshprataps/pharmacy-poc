@@ -228,7 +228,7 @@ export default function DashboardReport({
 
       {sales ? (
         <div className="stat-grid rpt-metrics" aria-label="Sales and margin for the selected date">
-          <MetricCard label="Net sales" value={formatPaise(sales.totalPaise)} detail={`${formatCount(sales.count)} posted bill${sales.count === 1 ? '' : 's'} · includes GST`} icon="reports" tone="good" />
+          <MetricCard label="Sales billed (incl. GST)" value={formatPaise(sales.totalPaise)} detail={`${formatCount(sales.count)} posted bill${sales.count === 1 ? '' : 's'} · total incl. GST · not net of returns`} icon="reports" tone="good" />
           <MetricCard
             label="Taxable sales"
             value={formatPaise(sales.taxablePaise)}

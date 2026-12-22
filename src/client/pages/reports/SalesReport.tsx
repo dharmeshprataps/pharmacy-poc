@@ -80,7 +80,7 @@ export default function SalesReport({ from, to, refreshKey }: { from: string; to
         <>
           <div className="stat-grid rpt-metrics" aria-label="Sales summary totals">
             <MetricCard label="Posted bills" value={formatCount(summary.count)} detail={`Gross ${formatPaise(summary.grossPaise)} · discounts ${formatPaise(summary.discountPaise)} · round-off ${formatPaise(summary.roundoffPaise)}`} icon="invoices" tone="good" />
-            <MetricCard label="Net sales value" value={formatPaise(net.netSalesValuePaise)} detail={`Sales ${formatPaise(summary.totalPaise)} less returns ${formatPaise(returns.refundTotalPaise)} · includes GST`} icon="reports" tone="good" />
+            <MetricCard label="Sales less returns (incl. GST)" value={formatPaise(net.netSalesValuePaise)} detail={`Billed ${formatPaise(summary.totalPaise)} less returns ${formatPaise(returns.refundTotalPaise)} · includes GST`} icon="reports" tone="good" />
             <MetricCard label="Net revenue (ex-tax)" value={formatPaise(net.revenueExTaxPaise)} detail={`Taxable ${formatPaise(summary.taxablePaise)} · GST ${formatPaise(net.netTaxPaise)} · returns reversed`} icon="shield" />
             <MetricCard
               label="Gross profit (accrual)"
