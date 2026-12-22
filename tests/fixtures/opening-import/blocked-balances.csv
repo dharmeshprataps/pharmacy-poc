@@ -1,0 +1,4 @@
+Source ID,Party Type,Party Source ID,Opening Balance,As Of Date,Reference,Notes
+ERR-BAL-1,supplier,SUP-01,150.00,2026-12-22,ERR-OPEN-1,Error fixture opening payable
+ERR-BAL-2,supplier,SUP-NOT-THERE,75.00,2026-12-22,ERR-OPEN-2,Unknown party
+ERR-BAL-3,customer,9000000101,0.00,2026-12-22,ERR-OPEN-3,Zero balance

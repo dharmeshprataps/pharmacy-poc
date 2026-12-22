@@ -3,7 +3,27 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MIGRATIONS } from '../../src/server/migrations'
-import { openDatabase, runMigrations } from '../../src/server/db'
+import { openDatabase, runMigrations, type Db } from '../../src/server/db'
+
+/** Simulate an installed database at an earlier schema version (applies v1..version and records them). */
+function applyMigrationsThrough(db: Db, version: number): void {
+  db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
+    version INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    applied_at TEXT NOT NULL
+  )`)
+  for (const migration of MIGRATIONS.filter((candidate) => candidate.version <= version)) {
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      db.exec(migration.sql)
+      db.prepare('INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)').run(migration.version, migration.name, '2026-12-01T00:00:00.000Z')
+      db.exec('COMMIT')
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+  }
+}
 
 /**
  * Cross-PR migration hygiene (task-72, FIN-01 follow-up): the merged migration list must stay
@@ -71,6 +91,59 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
         expect(rows).toHaveLength(MIGRATIONS.length)
       } finally {
         reopened.close()
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('upgrades an existing previous-version database to the FIN-01 migration without re-applying earlier migrations or losing schema', () => {
+    const fin01 = MIGRATIONS.find((migration) => migration.name === 'shift_variance_acknowledgement_and_corrections')
+    expect(fin01).toBeDefined()
+    const previousVersion = (fin01 as { version: number }).version - 1
+    expect(previousVersion).toBeGreaterThanOrEqual(4)
+    const dir = mkdtempSync(join(tmpdir(), 'pharmacy-upgrade-'))
+    const dbPath = join(dir, 'upgrade.sqlite')
+    try {
+      const db = openDatabase(dbPath)
+      try {
+        // Build a real database at the previous schema version (v7 at the freeze head: v1..v7 applied,
+        // FIN-01 v8 absent) with the same runner bookkeeping the app writes.
+        applyMigrationsThrough(db, previousVersion)
+        const recordedBefore = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
+        expect(recordedBefore.map((row) => row.version)).toEqual(MIGRATIONS.filter((m) => m.version <= previousVersion).map((m) => m.version))
+        expect(recordedBefore.some((row) => row.name === 'shift_variance_acknowledgement_and_corrections')).toBe(false)
+        const tablesBefore = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name)
+        expect(tablesBefore).not.toContain('shift_variance_acknowledgements')
+        expect(tablesBefore).not.toContain('shift_corrections')
+
+        // Startup on the existing data directory: runMigrations must apply only the not-yet-recorded FIN-01
+        // migration and leave the earlier migration rows (and their timestamps) untouched.
+        expect(runMigrations(db)).toBe(MIGRATIONS.length)
+        const recordedAfter = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
+        expect(recordedAfter).toHaveLength(MIGRATIONS.length)
+        const recordedAfterByVersion = new Map(recordedAfter.map((row) => [row.version, row]))
+        for (const before of recordedBefore) {
+          expect(recordedAfterByVersion.get(before.version)).toMatchObject({ name: before.name, applied_at: before.applied_at })
+        }
+        expect(recordedAfterByVersion.get(fin01!.version)).toMatchObject({ name: 'shift_variance_acknowledgement_and_corrections' })
+
+        // Nothing pre-existing disappeared, and the FIN-01 tables/triggers are live on the upgraded DB.
+        const tablesAfter = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name)
+        for (const table of tablesBefore) expect(tablesAfter).toContain(table)
+        expect(tablesAfter).toEqual(expect.arrayContaining(['shift_variance_acknowledgements', 'shift_corrections']))
+        const triggersAfter = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all() as Array<{ name: string }>).map((row) => row.name)
+        expect(triggersAfter).toEqual(expect.arrayContaining(['shift_variance_ack_requires_variance', 'shift_corrections_original_closed', 'shift_corrections_cash_effect', 'shift_corrections_ledger_party']))
+
+        // The upgraded database enforces the FIN-01 rules (the ack INSERT trigger aborts a non-qualifying row).
+        expect(() =>
+          db
+            .prepare("INSERT INTO shift_variance_acknowledgements(id, store_id, shift_id, acknowledged_by, acknowledged_at, note, created_at) VALUES ('ack-x', 'no-store', 'no-shift', 'no-user', '2026-12-22T00:00:00.000Z', 'note', '2026-12-22T00:00:00.000Z')")
+            .run(),
+        ).toThrow(/VARIANCE_ACK_NOT_REQUIRED/)
+        expect((db.prepare('PRAGMA integrity_check').get() as Record<string, unknown>) ?? {}).toMatchObject({ integrity_check: 'ok' })
+      } finally {
+        db.close()
       }
     } finally {
       rmSync(dir, { recursive: true, force: true })

@@ -12,6 +12,7 @@ import DashboardPage from './pages/DashboardPage'
 import ExpiryPage from './pages/ExpiryPage'
 import InventoryPage from './pages/InventoryPage'
 import InvoicesPage from './pages/InvoicesPage'
+import OpeningImportPage from './pages/OpeningImportPage'
 import LockPage from './pages/LockPage'
 import LoginPage from './pages/LoginPage'
 import ModulePage from './pages/ModulePage'
@@ -267,6 +268,8 @@ export default function App() {
       page = <ExpiryPage user={auth.user} />
     } else if (path === '/suppliers') {
       page = <SuppliersPage />
+    } else if (path === '/imports') {
+      page = <OpeningImportPage user={auth.user} navigate={navigate} />
     } else {
       page = <ModulePage module={module} />
     }
