@@ -1,0 +1,235 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import type { User } from '../api'
+import { formatBusinessDate, initials, roleLabel } from '../api'
+import { Icon } from './Icons'
+import { visibleNav } from '../routes'
+
+interface ShellProps {
+  user: User
+  storeName: string
+  businessDate: string
+  path: string
+  navigate: (path: string) => void
+  onLock: () => Promise<void>
+  onLogout: () => Promise<void>
+  children: ReactNode
+}
+
+function BrandMark({ size = 36 }: { size?: number }) {
+  return (
+    <span className="brand-mark" style={{ width: size, height: size }} aria-hidden="true">
+      <svg viewBox="0 0 40 40" width={size} height={size} fill="none">
+        <rect width="40" height="40" rx="11" fill="currentColor" />
+        <path d="M20 10.5v19M10.5 20h19" stroke="#0b3735" strokeWidth="5.2" strokeLinecap="round" />
+        <circle cx="29" cy="11" r="3" fill="#e7ad78" />
+      </svg>
+    </span>
+  )
+}
+
+export { BrandMark }
+
+export default function Shell({ user, storeName, businessDate, path, navigate, onLock, onLogout, children }: ShellProps) {
+  const [online, setOnline] = useState(typeof navigator === 'undefined' ? true : navigator.onLine)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [mobileNav, setMobileNav] = useState(false)
+  const [busy, setBusy] = useState<'lock' | 'logout' | null>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const sections = visibleNav(user.permissions)
+  const primaryRole = user.roles.includes('owner') ? 'owner' : user.roles[0] ?? ''
+
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine)
+    window.addEventListener('online', update)
+    window.addEventListener('offline', update)
+    return () => {
+      window.removeEventListener('online', update)
+      window.removeEventListener('offline', update)
+    }
+  }, [])
+
+  useEffect(() => {
+    setMenuOpen(false)
+    setMobileNav(false)
+  }, [path])
+
+  useEffect(() => {
+    if (!menuOpen) return
+    const close = (event: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) setMenuOpen(false)
+    }
+    document.addEventListener('mousedown', close)
+    return () => document.removeEventListener('mousedown', close)
+  }, [menuOpen])
+
+  const handleLock = async () => {
+    setBusy('lock')
+    try {
+      await onLock()
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const handleLogout = async () => {
+    setBusy('logout')
+    try {
+      await onLogout()
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const link = (to: string) => (event: React.MouseEvent<HTMLAnchorElement>) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+    event.preventDefault()
+    navigate(to)
+  }
+
+  return (
+    <div className="app-shell">
+      <a className="skip-link" href="#main-content">
+        Skip to main content
+      </a>
+      <aside className={`sidebar ${mobileNav ? 'sidebar-open' : ''}`} aria-label="Workspace navigation">
+        <div className="sidebar-brand">
+          <BrandMark />
+          <div className="sidebar-brand-text">
+            <strong>Pharmacy POC</strong>
+            <span>Offline workspace</span>
+          </div>
+          <button className="sidebar-close icon-button" type="button" onClick={() => setMobileNav(false)} aria-label="Close navigation">
+            <Icon name="close" size={18} />
+          </button>
+        </div>
+
+        <nav className="sidebar-nav" aria-label="Primary">
+          {sections.map((section) => (
+            <div className="nav-section" key={section.label}>
+              <div className="nav-section-label">{section.label}</div>
+              <div className="nav-items">
+                {section.items.map((item) => {
+                  const active = path === item.path || (item.path !== '/' && path.startsWith(item.path + '/'))
+                  return (
+                    <a
+                      key={item.path}
+                      href={item.path}
+                      className={`nav-item ${active ? 'nav-item-active' : ''}`}
+                      aria-current={active ? 'page' : undefined}
+                      onClick={link(item.path)}
+                    >
+                      <Icon name={item.icon} size={19} />
+                      <span>{item.label}</span>
+                    </a>
+                  )
+                })}
+              </div>
+            </div>
+          ))}
+        </nav>
+
+        <div className="sidebar-foot">
+          <div className="local-card">
+            <span className="local-card-icon">
+              <Icon name="shield" size={17} />
+            </span>
+            <div>
+              <strong>Local-first by design</strong>
+              <span>Core records stay on this PC.</span>
+            </div>
+          </div>
+          <div className="sidebar-meta">
+            <span>Build 0.1 · SQLite ledger</span>
+            <span className={online ? 'dot dot-ok' : 'dot dot-warn'} aria-hidden="true" />
+          </div>
+        </div>
+      </aside>
+
+      {mobileNav && <button className="sidebar-scrim" type="button" aria-label="Close navigation" onClick={() => setMobileNav(false)} />}
+
+      <div className="app-body">
+        <header className="topbar">
+          <div className="topbar-left">
+            <button className="icon-button mobile-menu-button" type="button" onClick={() => setMobileNav(true)} aria-label="Open navigation">
+              <Icon name="menu" size={21} />
+            </button>
+            <div className="topbar-store">
+              <span className="topbar-eyebrow">Workspace</span>
+              <span className="topbar-store-name">{storeName}</span>
+            </div>
+            <span className="topbar-rule" aria-hidden="true" />
+            <div className="topbar-date" title="Business date used for new transactions">
+              <Icon name="clock" size={16} />
+              <span className="topbar-eyebrow">Business day</span>
+              <strong>{formatBusinessDate(businessDate)}</strong>
+            </div>
+          </div>
+
+          <div className="topbar-right">
+            <span className={`connectivity-pill ${online ? 'connectivity-online' : 'connectivity-offline'}`} title="Core workflows run from this PC; internet is optional.">
+              <Icon name={online ? 'shield' : 'wifiOff'} size={14} />
+              {online ? 'Offline-ready' : 'Local mode'}
+            </span>
+
+            <div className="user-menu" ref={menuRef}>
+              <button
+                type="button"
+                className="user-chip"
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                onClick={() => setMenuOpen((open) => !open)}
+              >
+                <span className="avatar" aria-hidden="true">
+                  {initials(user.displayName)}
+                </span>
+                <span className="user-chip-text">
+                  <strong>{user.displayName}</strong>
+                  <span>{roleLabel(primaryRole)}</span>
+                </span>
+                <Icon name="chevronDown" size={15} />
+              </button>
+              {menuOpen && (
+                <div className="user-popover" role="menu" aria-label="Account menu">
+                  <div className="user-popover-head">
+                    <span className="avatar avatar-large" aria-hidden="true">
+                      {initials(user.displayName)}
+                    </span>
+                    <div>
+                      <strong>{user.displayName}</strong>
+                      <span>@{user.username}</span>
+                    </div>
+                  </div>
+                  <div className="user-popover-roles">
+                    {user.roles.map((role) => (
+                      <span className="role-chip" key={role}>
+                        {roleLabel(role)}
+                      </span>
+                    ))}
+                  </div>
+                  <div className="popover-divider" />
+                  <button type="button" className="popover-item" onClick={handleLock} disabled={busy !== null} role="menuitem">
+                    <Icon name="lock" size={17} />
+                    {busy === 'lock' ? 'Locking…' : 'Lock workspace'}
+                    <span className="popover-hint">Protect patient data</span>
+                  </button>
+                  <button type="button" className="popover-item popover-item-danger" onClick={handleLogout} disabled={busy !== null} role="menuitem">
+                    <Icon name="logout" size={17} />
+                    {busy === 'logout' ? 'Signing out…' : 'Switch user / sign out'}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <button type="button" className="icon-button lock-quick" onClick={handleLock} disabled={busy !== null} aria-label="Lock workspace" title="Lock workspace">
+              <Icon name="lock" size={18} />
+            </button>
+          </div>
+        </header>
+
+        <main id="main-content" className="main-content" tabIndex={-1}>
+          <div className="page-container">{children}</div>
+        </main>
+      </div>
+    </div>
+  )
+}

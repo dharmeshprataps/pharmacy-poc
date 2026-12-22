@@ -6,6 +6,12 @@ import { AppError } from '../shared/errors'
 import { requireCsrf } from './auth'
 import { authRouter } from './routes/auth'
 import { platformRouter } from './routes/platform'
+import { inventoryRouter } from './routes/inventory'
+import { catalogRouter } from './routes/catalog'
+import { reorderRouter } from './routes/reorder'
+import { expiryRouter } from './routes/expiry'
+import { claimsRouter } from './routes/claims'
+import { customersRouter } from './routes/customers'
 import { financeRouter } from './routes/finance'
 import { ledgerRouter } from './routes/ledger'
 import { reportsRouter } from './routes/reports'
@@ -57,6 +63,12 @@ export function createApp(options: AppOptions): express.Express {
     requireCsrf(req, res, next)
   })
   app.use('/api', platformRouter())
+  app.use('/api', inventoryRouter())
+  app.use('/api', catalogRouter())
+  app.use('/api', reorderRouter())
+  app.use('/api', expiryRouter())
+  app.use('/api', claimsRouter())
+  app.use('/api', customersRouter())
   app.use('/api', financeRouter())
   app.use('/api', ledgerRouter())
   app.use('/api', reportsRouter())
@@ -70,7 +82,7 @@ export function createApp(options: AppOptions): express.Express {
     app.use((req: Request, res: Response, next: NextFunction) => {
       if (req.method !== 'GET' || req.path.startsWith('/api')) return next()
       const indexFile = join(publicDir, 'index.html')
-      if (existsSync(indexFile)) return res.sendFile(indexFile)
+      if (existsSync(indexFile)) return res.sendFile(indexFile, { dotfiles: 'allow' })
       next()
     })
   }
