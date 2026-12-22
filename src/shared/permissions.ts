@@ -68,8 +68,16 @@ export type Permission = (typeof PERMISSIONS)[number]
 
 export const ALL_PERMISSIONS: readonly Permission[] = PERMISSIONS
 
+// Ownership grants commercial/administrative control, but it does not confer
+// clinical authority: verifying a prescription and approving a returned
+// medicine for saleable stock require the pharmacist role. An owner who is a
+// registered pharmacist holds both roles (roles are additive).
+const ownerBaselinePermissions = PERMISSIONS.filter(
+  (permission) => permission !== 'rx.verify' && permission !== 'return.disposition',
+)
+
 const rolePermissions: Record<Role, readonly Permission[]> = {
-  owner: PERMISSIONS,
+  owner: ownerBaselinePermissions,
   pharmacist: [
     'store.read',
     'catalog.read',
