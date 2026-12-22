@@ -76,6 +76,37 @@ function failuresList(result) {
   return result.failures.map((failure) => `- \`${failure.id}\`: ${failure.detail}`).join('\n');
 }
 
+// If the gate throws while evaluating (e.g. an API/token permission error),
+// revoke `merge:approved` and comment the error. Without this, an auto-merge
+// run could crash before the normal "not eligible" cleanup and leave a stale
+// approval label on the PR. Best-effort only: the caller still rethrows.
+function revokeOnEvaluationError({ repo, pr, config, auto, error }) {
+  const label = config.mergeLabel;
+  const heading = auto
+    ? 'Auto-merge could not evaluate the gate — approval revoked'
+    : 'Merge could not evaluate the gate — approval revoked';
+  try {
+    const current = getPrMeta(repo, pr);
+    if (!current || current.state !== 'OPEN' || !current.labels.includes(label)) return;
+    editPrLabels(repo, pr, { remove: [label] });
+    const message = [
+      `## ${heading}`,
+      '',
+      `The evidence gate threw an error while evaluating PR #${pr} at head \`${current.headRefOid}\`; \`${label}\` was removed and the PR was **not merged**.`,
+      '',
+      `Error: ${escapeCommentText(error.message)}`,
+      '',
+      'If this was the auto-merge workflow, confirm it has `actions: read` in addition to `checks: read` (needed to read statusCheckRollup workflow metadata on this private repo). Fix the API/CI state, then re-run `agent-gate.mjs evaluate --pr ' + pr + '` and re-approve only if the full gate passes. Do not bypass the gate.',
+      '',
+    ].join('\n');
+    postPrComment(repo, pr, message);
+    appendStepSummary(`### Gate evaluation error\n\nPR #${pr}: ${escapeCommentText(error.message)}\n\n\`${label}\` removed; PR not merged.\n`);
+    process.stderr.write(`PR #${pr}: evaluation failed; removed ${label} and posted the error.\n`);
+  } catch (cleanupError) {
+    process.stderr.write(`warning: could not revoke ${label} after evaluation error: ${cleanupError.message}\n`);
+  }
+}
+
 function loadGateContext(repo, pr) {
   const config = loadConfig();
   const context = buildPrContext({ repo, pr, config });
@@ -222,10 +253,18 @@ async function main() {
       return;
     }
 
-    const meta = getPrMeta(repo, pr);
-    if (!meta) throw new Error(`PR #${pr} was not found`);
-    const { context } = loadGateContext(repo, pr);
-    const result = evaluateGate(context, { stage: 'merge' });
+    let context;
+    let result;
+    try {
+      const meta = getPrMeta(repo, pr);
+      if (!meta) throw new Error(`PR #${pr} was not found`);
+      const loaded = loadGateContext(repo, pr);
+      context = loaded.context;
+      result = evaluateGate(context, { stage: 'merge' });
+    } catch (error) {
+      revokeOnEvaluationError({ repo, pr, config, auto, error });
+      throw error;
+    }
     const head = context.pr.headRefOid;
 
     if (!result.eligible) {

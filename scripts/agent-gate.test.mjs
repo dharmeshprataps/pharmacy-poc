@@ -3,8 +3,12 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 
-import { loadConfig } from './agent-lib/runtime.mjs';
+import { loadConfig, REPO_ROOT } from './agent-lib/runtime.mjs';
 import { formatMarker, parseMarkers, collectMarkers } from './agent-lib/markers.mjs';
 import { evaluateGate, evaluatePolicy, evaluateChecks } from './agent-lib/gate-core.mjs';
 
@@ -890,4 +894,72 @@ test('policy: wrong base, main as head branch, empty body, missing type label wa
   assert.equal(noType.ok, true);
   assert.equal(noType.warnings.length, 1);
   assert.match(noType.warnings[0], /type:\*/);
+});
+
+// ---------------------------------------------------------------------------
+// Auto-merge error recovery (trusted workflow permissions regression)
+// ---------------------------------------------------------------------------
+
+test('auto-merge: evaluation errors revoke merge:approved and comment instead of leaving a stale label', { skip: process.platform === 'win32' }, () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-gate-eval-error-'));
+  try {
+    const log = path.join(tmp, 'gh-calls.log');
+    const stub = [
+      '#!/bin/sh',
+      'printf "%s\\n" "$*" >> "$GH_STUB_LOG"',
+      'case "$*" in',
+      '  "pr view"*statusCheckRollup*)',
+      '    echo "GraphQL: Resource not accessible by integration (repository.pullRequest.statusCheckRollup...checkSuite.workflowRun)" >&2',
+      '    exit 1',
+      '    ;;',
+      'esac',
+      'case "$*" in',
+      '  *"--json labels"*)',
+      '    echo \'{"labels":[{"name":"merge:approved"},{"name":"type:process"}]}\'',
+      '    ;;',
+      '  *"pr view"*)',
+      `    echo '{"number":123,"url":"https://github.com/test/repo/pull/123","state":"OPEN","isDraft":false,"headRefOid":"${HEAD}","headRefName":"feat/x","baseRefName":"main","mergedAt":null,"mergeCommit":null,"labels":[{"name":"merge:approved"}],"title":"Example","isCrossRepository":false,"headRepositoryOwner":{"login":"test"},"changedFiles":1}'`,
+      '    ;;',
+      '  *"pr edit"*)',
+      '    echo "https://github.com/test/repo/pull/123"',
+      '    ;;',
+      '  *"pr comment"*)',
+      '    echo "https://github.com/test/repo/pull/123#issuecomment-1"',
+      '    ;;',
+      '  *)',
+      '    echo "unexpected gh call: $*" >&2',
+      '    exit 2',
+      '    ;;',
+      'esac',
+      '',
+    ].join('\n');
+    const stubPath = path.join(tmp, 'gh');
+    fs.writeFileSync(stubPath, stub, { mode: 0o755 });
+    const run = spawnSync(process.execPath, [
+      'scripts/agent-gate.mjs', 'auto-merge', '--pr', '123', '--event', 'labeled', '--repo', 'test/repo',
+    ], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${tmp}${path.delimiter}${process.env.PATH ?? ''}`,
+        GH_TOKEN: 'test-token',
+        GH_STUB_LOG: log,
+        GITHUB_STEP_SUMMARY: path.join(tmp, 'summary.md'),
+      },
+    });
+    const calls = fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '';
+    assert.notEqual(run.status, 0, 'evaluation error must fail the auto-merge run');
+    assert.match(run.stderr, /Resource not accessible by integration/);
+    assert.match(calls, /pr edit 123 --repo test\/repo --remove-label merge:approved/);
+    assert.match(calls, /pr comment 123 --repo test\/repo --body/);
+    assert.match(calls, /Auto-merge could not evaluate the gate/);
+    assert.match(calls, /actions: read/);
+    assert.ok(!/pr merge/.test(calls), 'must not attempt to merge after an evaluation error');
+    assert.match(run.stderr, /evaluation failed; removed merge:approved/);
+    const summary = fs.readFileSync(path.join(tmp, 'summary.md'), 'utf8');
+    assert.match(summary, /Gate evaluation error/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

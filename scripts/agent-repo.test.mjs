@@ -250,14 +250,20 @@ test('workflows: auto-merge uses trusted main code, merge:approved label, exact-
   assert.ok(yml.includes('ref: main'));
   assert.ok(yml.includes('node scripts/agent-gate.mjs auto-merge'));
   assert.ok(yml.includes('GH_TOKEN: ${{ github.token }}'));
-  assert.ok(yml.includes('contents: write'));
-  assert.ok(yml.includes('pull-requests: write'));
+  // Private-repo statusCheckRollup workflow metadata needs actions: read in
+  // addition to checks: read; without it the label-triggered run fails before
+  // evaluating the gate (PR #97 review, run 51124026070).
+  for (const permission of ['contents: write', 'pull-requests: write', 'issues: write', 'actions: read', 'checks: read', 'statuses: read']) {
+    assert.ok(new RegExp(`^  ${permission}$`, 'm').test(yml), `auto-merge.yml missing permission: ${permission}`);
+  }
+  assert.ok(read('docs/agent-ops/GITHUB-WORKFLOW.md').includes('actions: read'), 'workflow docs must document actions: read');
   assert.ok(!yml.includes('secrets.'));
   assert.ok(!yml.includes('github.event.pull_request.head'), 'auto-merge must never check out PR head code');
   assert.ok(!yml.includes('pull_request_target:\n    types: [opened'), 'auto-merge must not trigger on PR opened');
   const gate = read('scripts/agent-gate.mjs');
   assert.ok(gate.includes('--match-head-commit'));
   assert.ok(gate.includes('auto-merge'));
+  assert.ok(gate.includes('revokeOnEvaluationError'), 'evaluation errors must revoke stale merge:approved');
 });
 
 test('PR template: contains every required policy section and the agent checklist', () => {

@@ -33,6 +33,10 @@ permissions:
   contents: write
   pull-requests: write
   issues: write
+  # statusCheckRollup's workflowName/checkSuite metadata needs actions: read on
+  # private repos (checks: read alone is not enough: GraphQL
+  # "Resource not accessible by integration ... checkSuite.workflowRun").
+  actions: read
   checks: read
   statuses: read
 

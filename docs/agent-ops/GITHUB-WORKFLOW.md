@@ -288,8 +288,12 @@ private plan. The trade-off is that this gate is procedural, not server-enforced
   number. Job condition: only on the `merge:approved` label for `labeled`
   events.
 - Permissions: `contents: write`, `pull-requests: write`, `issues: write`,
-  `checks: read`, `statuses: read`; uses only the built-in token
-  (`GH_TOKEN: ${{ github.token }}`) — no repository secrets.
+  `actions: read`, `checks: read`, `statuses: read`; uses only the built-in
+  token (`GH_TOKEN: ${{ github.token }}`) — no repository secrets.
+  `actions: read` is required in addition to `checks: read` because reading
+  `statusCheckRollup`'s workflow metadata (`checkSuite.workflowRun`) on a
+  private repo needs Actions read; without it the workflow fails on every PR
+  with `GraphQL: Resource not accessible by integration`.
 - Checks out `main` (`ref: main`) for the trusted gate script/config; never
   checks out PR head code. Runs `node scripts/agent-gate.mjs auto-merge --pr N --event <action>`.
 - Behavior:
@@ -302,6 +306,10 @@ private plan. The trade-off is that this gate is procedural, not server-enforced
     writes a job summary.
   - **not eligible with `merge:approved` present:** removes `merge:approved`,
     comments the exact failing checks, posts a job summary; does not merge.
+  - **evaluation error (API permission/outage):** if `merge:approved` is
+    present, removes it, comments the error (and the `actions: read` hint for
+    statusCheckRollup), posts a job summary, and fails the run; the PR is not
+    merged. This prevents a crashed run from leaving a stale approval label.
   - **not eligible without the label:** does nothing (exit 0).
 - **Loop avoidance:** the workflow never listens to `issue_comment`/`pull_request_review`
   events; all GitHub writes use `GITHUB_TOKEN`, and events triggered by
@@ -332,6 +340,7 @@ private plan. The trade-off is that this gate is procedural, not server-enforced
 | `architecture:required` requested, then new head | Signoff at old head ignored; `architecture:approved` may remain but gate requires fresh signoff | Architect re-signs at new head (or reviewer removes the request label for a non-major revision) |
 | Fork PR / wrong base | `authorized-author` / `base-branch` fail | Not part of the workflow; open a branch PR to `main` from this repo |
 | Auto-merge workflow unavailable | `merge:approved` set but no merge; or bootstrap | Reviewer runs `agent-gate.mjs merge --pr N` (full gate) |
+| Auto-merge evaluation error (e.g. missing `actions: read`) | Run fails; workflow attempts to remove `merge:approved` and comment the error; PR not merged | Fix workflow permissions/API state, re-run `evaluate --pre-merge`, then re-approve |
 | Board and GitHub disagree | Labels/comments are immediate; board is the mirror | `agent-board.mjs sync`/`--check`; re-read GitHub; never hand-edit labels to fake state |
 
 ## Screenshot approval registry
