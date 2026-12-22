@@ -55,7 +55,12 @@ export function saveAttachment(db: Db, input: SaveAttachmentInput): AttachmentSa
   const cipher = createCipheriv('aes-256-gcm', key, iv)
   const ciphertext = Buffer.concat([cipher.update(input.bytes), cipher.final()])
   const authTag = cipher.getAuthTag()
-  const rel = join('attachments', input.storeId, `${id}.bin`)
+  // Persist a POSIX-normalized relative path (forward slashes) in the database:
+  // it is stable across platforms and lets API/tests compare `attachments/...`
+  // on Windows too. `resolve()` accepts both separators for the actual file
+  // operation, and `safeAttachmentPath()` validates containment with
+  // path.relative (correct on Windows).
+  const rel = `attachments/${input.storeId}/${id}.bin`
   const abs = resolve(input.dataDir, rel)
   mkdirSync(resolve(abs, '..'), { recursive: true })
   writeFileSync(abs, ciphertext, { mode: 0o600 })
