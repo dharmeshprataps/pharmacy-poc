@@ -2176,8 +2176,11 @@ interface MigrationBatchLink {
 function migrationLinkedToImportBatch(ctx: ServiceContext, batchId: string): MigrationBatchLink | undefined {
   try {
     return ctx.db.prepare('SELECT id, status FROM migration_runs WHERE store_id = ? AND import_batch_id = ? LIMIT 1').get(ctx.actor.storeId, batchId) as MigrationBatchLink | undefined
-  } catch {
-    return undefined
+  } catch (error) {
+    // Only an isolated unit-test DB without the ON-03 table fails open; a real
+    // production DB error must propagate rather than silently bypass the guard.
+    if (/no such table:\s*migration_runs/i.test(String((error as { message?: unknown })?.message ?? ''))) return undefined
+    throw error
   }
 }
 

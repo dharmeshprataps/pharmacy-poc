@@ -409,3 +409,11 @@ captures + `screens.json`; the conductor-approved manifest lives at
 - No Windows/Android hardware benchmark for this feature; the migration is local
   SQLite + browser and measured only by the automated test timings in the PR.
   Browser captures are macOS Chromium at 1366×768 and 1024×768.
+- **Backup-freshness data stamp residual limitation:** the data stamp is a hash
+  of business-table row counts + stock/sales/ledger/attachment aggregates (the
+  approach accepted by the architect). It catches inserts/deletes and stock,
+  valuation, sales, ledger or attachment aggregate changes after the backup, but
+  it does **not** detect a pure in-place edit that leaves counts and aggregates
+  unchanged (e.g. changing a customer's phone number or a shelf label after the
+  backup). If any in-place master/settings edit is made after the backup, take a
+  fresh pre-migration backup immediately before approval.
