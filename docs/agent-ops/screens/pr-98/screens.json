@@ -1,0 +1,144 @@
+{
+  "screens": [
+    {
+      "id": "scanner-sample-quality",
+      "title": "Invoice scanner — sample invoice loaded, quality usable",
+      "route": "android://invoice-scanner/sample-quality",
+      "viewport": "1080x2400",
+      "image": "scanner-sample-quality.png",
+      "capturedAt": "2026-12-22T17:24:23Z",
+      "evidence": "python3 android/scripts/emulator-smoke.py --skip-install --host http://10.0.2.2:18787 --mock-state-url http://127.0.0.1:18787 --evidence-dir android/evidence; screenshot via `adb exec-out screencap -p`",
+      "notes": "Bundled synthetic invoice loaded before OCR. Quality panel: 'Quality looks usable for OCR' (blur 6323, contrast 176, dark p2 79, highlight 95%, 0 warnings). Airplane mode was on during this run. Emulator Medium_Phone_API_37.0 (Android 17 / API 37), 1080x2400; synthetic data only."
+    },
+    {
+      "id": "scanner-ocr-result",
+      "title": "Invoice scanner — on-device OCR result (scan ID, image/package summary)",
+      "route": "android://invoice-scanner/ocr-result",
+      "viewport": "1080x2400",
+      "image": "scanner-ocr-result.png",
+      "capturedAt": "2026-12-22T17:24:34Z",
+      "evidence": "python3 android/scripts/emulator-smoke.py --skip-install --host http://10.0.2.2:18787 --mock-state-url http://127.0.0.1:18787 --evidence-dir android/evidence; screenshot via `adb exec-out screencap -p`",
+      "notes": "After offline OCR finished: status 'OCR complete: 10 row candidates saved to the pending queue for review (4117 ms)'. Result panel shows scanId 066b6f16-0719-45d1-8aee-481653028511, image 1140x1350 JPEG 79 KB, package 125 KB, OCR 32 ML Kit blocks / 33 lines / 64 elements / 10 row candidates. The OCR_SUCCESS log line measured 2954 ms; the status duration includes JPEG encode + JSON build + pending save. Emulator + synthetic invoice + mock host only."
+    },
+    {
+      "id": "scanner-ocr-rows",
+      "title": "Invoice scanner — row candidates reconstructed from bboxes",
+      "route": "android://invoice-scanner/ocr-rows",
+      "viewport": "1080x2400",
+      "image": "scanner-ocr-rows.png",
+      "capturedAt": "2026-12-22T17:24:36Z",
+      "evidence": "python3 android/scripts/emulator-smoke.py --skip-install --host http://10.0.2.2:18787 --mock-state-url http://127.0.0.1:18787 --evidence-dir android/evidence; screenshot via `adb exec-out screencap -p`",
+      "notes": "Scrolled result panel showing all 10 y-centre/x-order row candidates, e.g. '1 | Paracetamol 500mg | PC-2401 | 08/2027 | 10 | 25.50 | 255.00'. Rows are review candidates only; the PC parses positioned blocks[] and no fields are auto-posted. Known OCR noise on this synthetic bill: GSTIN ...F1Z5 read as ...F125 and the '#' column as 1/2/3. Emulator evidence only."
+    },
+    {
+      "id": "scanner-pending-queue",
+      "title": "Invoice scanner — pending queue after OCR (offline)",
+      "route": "android://invoice-scanner/pending-queue",
+      "viewport": "1080x2400",
+      "image": "scanner-pending-queue.png",
+      "capturedAt": "2026-12-22T17:24:44Z",
+      "evidence": "python3 android/scripts/emulator-smoke.py --skip-install --host http://10.0.2.2:18787 --mock-state-url http://127.0.0.1:18787 --evidence-dir android/evidence; screenshot via `adb exec-out screencap -p`",
+      "notes": "Pending scans (1): scan 066b6f16 ... pending, attempts 0, 124 KB, saved automatically right after OCR before any upload attempt. Airplane mode was still on; WAN ping was unreachable (android/evidence/offline-proof.txt). Emulator only."
+    },
+    {
+      "id": "scanner-export-files-saved",
+      "title": "Invoice scanner — USB/file export saved (app exports folder)",
+      "route": "android://invoice-scanner/export-files-saved",
+      "viewport": "1080x2400",
+      "image": "scanner-export-files-saved.png",
+      "capturedAt": "2026-12-22T17:24:49Z",
+      "evidence": "python3 android/scripts/emulator-smoke.py --skip-install --host http://10.0.2.2:18787 --mock-state-url http://127.0.0.1:18787 --evidence-dir android/evidence; screenshot via `adb exec-out screencap -p`",
+      "notes": "Taken immediately after tapping 'Save export files (pending)'. The view stays on the pending queue; the 'Saved 1 package(s) + JPEG(s) to /storage/emulated/0/Android/data/com.pharmacy.poc.scanner/files/exports' confirmation is in the top status banner (off-frame here). Export success is evidenced by EXPORT_OK in logcat and the pulled scan-066b6f16-....json + .jpg in android/evidence/exports/. Emulator only."
+    },
+    {
+      "id": "scanner-pairing-errors",
+      "title": "Invoice scanner — pairing error shown for an already-used code",
+      "route": "android://invoice-scanner/pairing-errors",
+      "viewport": "1080x2400",
+      "image": "scanner-pairing-errors.png",
+      "capturedAt": "2026-12-22T17:25:50Z",
+      "evidence": "python3 android/scripts/emulator-smoke.py --skip-install --host http://10.0.2.2:18787 --mock-state-url http://127.0.0.1:18787 --evidence-dir android/evidence; screenshot via `adb exec-out screencap -p`",
+      "notes": "Screenshot shows the final pairing-error state: 'That pairing code was already used. Generate a new code on the PC.' (code USED0001, mock 409 PAIRING_CODE_USED). Earlier in the same flow the UI showed the expired-code (EXPIRED1, 410) and wrong-code (WRONG999, 400) messages; all three are recorded in android/evidence/pairing-*.txt and logcat-main.txt. Host URL http://10.0.2.2:18787 is the emulator alias for the local mock host. Emulator + mock host only."
+    },
+    {
+      "id": "scanner-paired",
+      "title": "Invoice scanner — paired with the store PC using a single-use code",
+      "route": "android://invoice-scanner/paired",
+      "viewport": "1080x2400",
+      "image": "scanner-paired.png",
+      "capturedAt": "2026-12-22T17:26:04Z",
+      "evidence": "python3 android/scripts/emulator-smoke.py --skip-install --host http://10.0.2.2:18787 --mock-state-url http://127.0.0.1:18787 --evidence-dir android/evidence; screenshot via `adb exec-out screencap -p`",
+      "notes": "Paired with http://10.0.2.2:18787 as 'Pharmacy Scanner (sdk_gphone64_arm64)' (device dev_677b...). The pairing token is stored app-privately and is not shown in the UI or exported. Pending scan still queued. Emulator + mock host only."
+    },
+    {
+      "id": "scanner-upload-failed-kept-pending",
+      "title": "Invoice scanner — upload failure kept the scan pending for retry",
+      "route": "android://invoice-scanner/upload-failed",
+      "viewport": "1080x2400",
+      "image": "scanner-upload-failed-kept-pending.png",
+      "capturedAt": "2026-12-22T17:26:11Z",
+      "evidence": "python3 android/scripts/emulator-smoke.py --skip-install --host http://10.0.2.2:18787 --mock-state-url http://127.0.0.1:18787 --evidence-dir android/evidence; screenshot via `adb exec-out screencap -p`",
+      "notes": "Mock host returned 503 MOCK_UNAVAILABLE on the first upload attempt. Queue shows scan 066b6f16 ... failed, attempts 1, last error 'Mock host: simulated temporary outage; retry'; status: '0 acknowledged, 1 failed and kept pending'. Pending meta file: android/evidence/pending-meta-after-failure.json. Emulator + mock host only."
+    },
+    {
+      "id": "scanner-upload-acknowledged",
+      "title": "Invoice scanner — retry acknowledged, scanned removed from the pending queue",
+      "route": "android://invoice-scanner/upload-acknowledged",
+      "viewport": "1080x2400",
+      "image": "scanner-upload-acknowledged.png",
+      "capturedAt": "2026-12-22T17:26:17Z",
+      "evidence": "python3 android/scripts/emulator-smoke.py --skip-install --host http://10.0.2.2:18787 --mock-state-url http://127.0.0.1:18787 --evidence-dir android/evidence; screenshot via `adb exec-out screencap -p`",
+      "notes": "Second upload attempt after the 503 succeeded (201 received). The scan is removed from pending only after the host acknowledgement: 'No pending scans'. Mock stored the package (33 blocks / 10 rows / 80,924 B image); receipt in android/evidence/mock-received/ and mock-state-after-retry.json. Emulator + mock host only."
+    },
+    {
+      "id": "scanner-revoked-token-kept-pending",
+      "title": "Invoice scanner — revoked device token: pairing cleared, scan kept pending",
+      "route": "android://invoice-scanner/revoked-token",
+      "viewport": "1080x2400",
+      "image": "scanner-revoked-token-kept-pending.png",
+      "capturedAt": "2026-12-22T17:27:33Z",
+      "evidence": "python3 android/scripts/emulator-smoke.py --skip-install --host http://10.0.2.2:18787 --mock-state-url http://127.0.0.1:18787 --evidence-dir android/evidence; screenshot via `adb exec-out screencap -p`",
+      "notes": "The mock auto-revoked the device after the first acknowledged upload; the next scan's upload returned 401 DEVICE_REVOKED. UI shows 'Not paired...' while pending keeps scan bae91198 ... failed, attempts 1, last error 'This device was revoked on the PC. Pair again with a new code; pending scans are kept.' Emulator + mock host only."
+    },
+    {
+      "id": "scanner-repaired-upload-acknowledged",
+      "title": "Invoice scanner — re-paired with a fresh code; pending scan uploaded and acknowledged",
+      "route": "android://invoice-scanner/repaired-upload-acknowledged",
+      "viewport": "1080x2400",
+      "image": "scanner-repaired-upload-acknowledged.png",
+      "capturedAt": "2026-12-22T17:27:58Z",
+      "evidence": "python3 android/scripts/emulator-smoke.py --skip-install --host http://10.0.2.2:18787 --mock-state-url http://127.0.0.1:18787 --evidence-dir android/evidence; screenshot via `adb exec-out screencap -p`",
+      "notes": "After the revocation, a fresh single-use code from the mock was entered, pairing succeeded (device dev_de2f...), and the kept scan bae91198 was uploaded (201 received); 'No pending scans'. Mock holds both scans; pending-final is empty. Emulator + mock host only."
+    },
+    {
+      "id": "scanner-ocr-cancelled",
+      "title": "Invoice scanner — OCR cancelled: no package created, pending unchanged",
+      "route": "android://invoice-scanner/ocr-cancelled",
+      "viewport": "1080x2400",
+      "image": "scanner-ocr-cancelled.png",
+      "capturedAt": "2026-12-22T17:29:45Z",
+      "evidence": "targeted follow-up: adb shell input tap (right half of the 'Run OCR on-device' row = Cancel) then `adb exec-out screencap -p`; OCR_CANCELLED in logcat (see android/evidence/ocr-cancelled.txt)",
+      "notes": "Targeted follow-up cancel test (not part of the main driver run): Run OCR was tapped, then Cancel via the right half of the same button row, because uiautomator dump waits for UI idle and missed the transient button in the main run. UI: 'OCR cancelled. No package was created; pending scans are unchanged.' OCR_CANCELLED logged; pending list identical before/after (android/evidence/ocr-cancelled.txt). Emulator only."
+    },
+    {
+      "id": "scanner-quality-blur",
+      "title": "Invoice scanner — blur / low-contrast quality warning (bundled degraded test asset)",
+      "route": "android://invoice-scanner/quality-blur",
+      "viewport": "1080x2400",
+      "image": "scanner-quality-blur.png",
+      "capturedAt": "2026-12-22T17:28:48Z",
+      "evidence": "python3 android/scripts/emulator-smoke.py ... ; app relaunched with `adb shell am start -W -n com.pharmacy.poc.scanner/.MainActivity --es debugSample invoice_blur.png` (debug-only degraded asset) then `adb exec-out screencap -p`",
+      "notes": "Bundled synthetic invoice blurred (Gaussian radius 3.2) and loaded through the debug-only 'invoice_blur.png' test asset hook; UI warns 'Image may be blurry...' and 'Washed-out contrast - possible glare or overexposure' (blur 27, contrast 91, dark p2 164). The subsequent OCR found only 2 lines and the UI added 'very little text was found' (android/evidence/blur-ocr-status.txt). Advisory guidance only; no fields are invented. Emulator only."
+    },
+    {
+      "id": "scanner-quality-glare",
+      "title": "Invoice scanner — glare / overexposure quality warning (bundled degraded test asset)",
+      "route": "android://invoice-scanner/quality-glare",
+      "viewport": "1080x2400",
+      "image": "scanner-quality-glare.png",
+      "capturedAt": "2026-12-22T17:29:17Z",
+      "evidence": "python3 android/scripts/emulator-smoke.py ... ; app relaunched with `adb shell am start -W -n com.pharmacy.poc.scanner/.MainActivity --es debugSample invoice_glare.png` (debug-only degraded asset) then `adb exec-out screencap -p`",
+      "notes": "Bundled synthetic invoice with an overexposed diagonal band + haze, loaded through the debug-only 'invoice_glare.png' test asset hook; UI warns 'Washed-out contrast - possible glare or overexposure. Retake away from direct light or shadow.' (blur 2713, contrast 97, dark p2 158, highlight 95%). Emulator only."
+    }
+  ]
+}
