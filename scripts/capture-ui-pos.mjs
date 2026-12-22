@@ -47,7 +47,7 @@ async function openSession(username, password, viewport = { width: 1366, height:
   await page.locator('input[name="username"]').fill(username)
   await page.locator('input[name="password"]').fill(password)
   await page.getByRole('button', { name: /Sign in to workspace/ }).click()
-  await page.getByRole('heading', { name: /Good (morning|afternoon|evening), Demo\./ }).waitFor()
+  await page.locator('.app-shell').waitFor()
   return { context, page }
 }
 

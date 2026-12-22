@@ -1,4 +1,4 @@
-import { useMemo, useState, type KeyboardEvent } from 'react'
+import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'
 import type { User } from '../api'
 import { formatBusinessDate, roleLabel } from '../api'
 import { Icon, type IconName } from '../components/Icons'
@@ -40,11 +40,38 @@ const TABS: TabDef[] = [
   { id: 'audit', label: 'Operator audit', req: 'RPT-03', icon: 'shield', permissions: ['report.audit', 'audit.read'] },
 ]
 
+function tabFromSearch(search: string): TabId | null {
+  try {
+    const raw = new URLSearchParams(search).get('tab')
+    return TABS.find((item) => item.id === raw)?.id ?? null
+  } catch {
+    return null
+  }
+}
+
 export default function ReportsPage({ user, businessDate, fiscalYearStart, navigate }: ReportsPageProps) {
   const can = (permission: string) => user.permissions.includes(permission)
   const visibleTabs = useMemo(() => TABS.filter((tab) => tab.permissions.some((permission) => user.permissions.includes(permission))), [user.permissions])
-  const [tab, setTab] = useState<TabId>(() => visibleTabs[0]?.id ?? 'dashboard')
+  const [tab, setTab] = useState<TabId>(() => {
+    const fromQuery = tabFromSearch(window.location.search)
+    return fromQuery && visibleTabs.some((item) => item.id === fromQuery) ? fromQuery : visibleTabs[0]?.id ?? 'dashboard'
+  })
   const activeTab = visibleTabs.find((item) => item.id === tab) ?? visibleTabs[0]
+
+  // Deep links from the Overview cards use /reports?tab=<id>; keep the tab in sync on browser back/forward and in-app navigation.
+  useEffect(() => {
+    const syncFromUrl = () => {
+      const fromQuery = tabFromSearch(window.location.search)
+      if (fromQuery && visibleTabs.some((item) => item.id === fromQuery)) setTab(fromQuery)
+      else if (!fromQuery) setTab(visibleTabs[0]?.id ?? 'dashboard')
+    }
+    window.addEventListener('popstate', syncFromUrl)
+    window.addEventListener('pharmacy:navigate', syncFromUrl)
+    return () => {
+      window.removeEventListener('popstate', syncFromUrl)
+      window.removeEventListener('pharmacy:navigate', syncFromUrl)
+    }
+  }, [visibleTabs])
 
   const [date, setDate] = useState(businessDate)
   const [from, setFrom] = useState(businessDate)
@@ -74,7 +101,16 @@ export default function ReportsPage({ user, businessDate, fiscalYearStart, navig
   const rangeValid = isValidIsoDate(from) && isValidIsoDate(to) && from <= to
   const valid = singleDate ? dateValid : rangeValid
 
-  const selectTab = (next: TabId) => setTab(next)
+  const selectTab = (next: TabId) => {
+    setTab(next)
+    try {
+      const url = new URL(window.location.href)
+      url.searchParams.set('tab', next)
+      window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`)
+    } catch {
+      /* URL updates are a convenience; the tab still changes without them */
+    }
+  }
   const onTabKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return
     if (!activeTab || visibleTabs.length === 0) return
@@ -87,7 +123,7 @@ export default function ReportsPage({ user, businessDate, fiscalYearStart, navig
     else if (event.key === 'End') next = visibleTabs.length - 1
     const target = visibleTabs[next]
     if (!target) return
-    setTab(target.id)
+    selectTab(target.id)
     document.getElementById(`rpt-tab-${target.id}`)?.focus()
   }
 

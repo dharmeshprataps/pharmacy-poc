@@ -21,14 +21,10 @@
     "lastSyncedAt": "2026-12-22T18:04:44.383Z",
     "note": "GitHub Project V2 sync restored (gh token has project scope). BLOCK-001 resolved 2026-12-22. Post-merge acceptance audit updated Project Statuses; see docs/agent-ops/audits/2026-12-22-post-merge.md. Never claim a Project change without an actual verified write.",
     "lastAudit": {
-      "at": "2026-12-22T18:39:29.507Z",
-      "mainCommit": "f5b964e8759bb3b9e2d2f3da1bf13f4d6301ebe2",
-      "previousAudit": {
-        "mainCommit": "71f2e7caa4",
-        "at": "2026-12-22T18:04:44.383Z",
-        "report": "docs/agent-ops/audits/2026-12-22-post-merge.md"
-      },
-      "report": "docs/agent-ops/audits/2026-12-22-post-merge-refresh.md",
+      "at": "2026-12-22T19:31:44.722Z",
+      "mainCommit": "7e75c50639d3263a7914a85296ea8d576ad6916a",
+      "previousReport": "docs/agent-ops/audits/2026-12-22-post-merge-refresh.md",
+      "report": "docs/agent-ops/audits/2026-12-22-owner-ux-acceptance-update.md",
       "done": [
         14,
         30,
@@ -100,7 +96,7 @@
         "in-progress": 56,
         "todo": 26
       },
-      "note": "Audit refresh at main f5b964e (= code cc1bee1 + docs-only f5b964e). Newly Done: SYS-06 #76, PUR-04 #37, PUR-07 #40, RX-02 #30, RX-04 #32 (plus INV-05 #14 from the prior audit). FIN-01 is NOT complete; UI-dependent issues stay In Progress (operational UI phase 2 on feat/ui-operations, no PR yet); real-phone/Windows and 25k benchmark gaps remain."
+      "note": "Post-UI-slice record after UI phase 2b-2d merged (main 7e75c50). Owner-directed chemist UX acceptance criteria added to 17 requirements; PRs #103/#104/#105/#106 accepted as partial slices; no requirement marked Done; counts unchanged 6 Done / 56 In Progress / 26 Todo."
     }
   },
   "next": [
@@ -2705,15 +2701,15 @@
     }
   ],
   "mergeState": {
-    "recordedAt": "2026-12-22T18:39:29.507Z",
-    "mainCommit": "f5b964e8759bb3b9e2d2f3da1bf13f4d6301ebe2",
+    "recordedAt": "2026-12-22T19:31:44.722Z",
+    "mainCommit": "7e75c50639d3263a7914a85296ea8d576ad6916a",
     "auditSnapshot": {
-      "mainCommit": "f5b964e8759bb3b9e2d2f3da1bf13f4d6301ebe2",
-      "recordedAt": "2026-12-22T18:39:29.507Z"
+      "mainCommit": "7e75c50639d3263a7914a85296ea8d576ad6916a",
+      "recordedAt": "2026-12-22T19:31:44.722Z"
     },
     "previousAudit": {
-      "mainCommit": "71f2e7caa4",
-      "recordedAt": "2026-12-22T18:04:44.383Z"
+      "mainCommit": "f5b964e8759bb3b9e2d2f3da1bf13f4d6301ebe2",
+      "recordedAt": "2026-12-22T18:39:29.507Z"
     },
     "merged": [
       "#90",
@@ -2726,13 +2722,50 @@
       "#95",
       "#96",
       "#98",
-      "#99"
+      "#99",
+      "#100",
+      "#101",
+      "#102",
+      "#103",
+      "#104",
+      "#105",
+      "#106"
     ],
-    "inReview": [
-      "#100 chore/demo-docs"
-    ],
+    "inReview": [],
     "notCoveredByAudit": [],
-    "note": "Audit refresh snapshot main f5b964e (= code cc1bee1 + docs-only f5b964e). All code-slice PRs merged: #89/#91/#92/#93/#94/#95/#96/#98 plus agent-ops #90/#97/#99. Only open PR: #100 (chore/demo-docs, demo launcher + README). UI phase 2 operational screens are in progress on feat/ui-operations with no PR yet. Prior snapshot was 71f2e7c; #93/#95/#96/#98/#99 are covered by this refresh.",
-    "updatedAt": "2026-12-22T18:39:29.507Z"
+    "note": "UI phase 2 slices merged after the f5b964e audit refresh: #103 UI 2a (244bc2d), #106 UI 2c (5f5f8f6), #105 UI 2d (801ebad), #104 UI 2b (7e75c50); plus #100/#101/#102. All merged PRs are in `merged`; no open PRs. Owner UX acceptance update recorded (17 requirements updated; PRs #103/#104/#105/#106 accepted as partial slices only; no new Done; counts unchanged 6/56/26). See docs/agent-ops/audits/2026-12-22-owner-ux-acceptance-update.md.",
+    "updatedAt": "2026-12-22T19:31:44.722Z"
+  },
+  "ownerUxUpdate": {
+    "recordedAt": "2026-12-22T19:31:44.722Z",
+    "source": "Owner comments on PRs #104/#105/#106 at 2026-12-22T19:00:28Z and updated issue bodies; lead partial-slice decision 2026-12-22T19:02:31Z",
+    "updatedIssues": [
+      7,
+      13,
+      18,
+      19,
+      23,
+      24,
+      35,
+      43,
+      44,
+      45,
+      46,
+      48,
+      51,
+      60,
+      67,
+      72,
+      80
+    ],
+    "decision": "PRs #103/#104/#105/#106 accepted as partial slices only; no affected requirement marked Done; counts remain 6 Done / 56 In Progress / 26 Todo; all 17 updated requirements remain In Progress/Todo.",
+    "gapsReport": "docs/agent-ops/audits/2026-12-22-owner-ux-acceptance-update.md",
+    "followUpTasks": [
+      50,
+      51,
+      52,
+      53
+    ],
+    "followUpNote": "task-50 Android UX (#43/#44); task-51 receiving grid + OCR review (#35/#45); task-52 #72 shell/keyboard/overview; task-53 POS keyboard/holds (#7/#18/#19/#23/#24). Proposed: ops queue compact UX (#13/#46/#48/#51), #80 benchmark, hardware validation."
   }
 }

@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { SessionInfo } from '../api'
 import { api, formatBusinessDate, roleLabel } from '../api'
-import { Icon } from '../components/Icons'
+import { Icon, type IconName } from '../components/Icons'
 import { Alert, PageHeader, Spinner, StatusPill } from '../components/Ui'
 import { formatCount, formatPaise, formatQty } from '../format'
 import { MODULES, canAccess } from '../routes'
@@ -11,29 +11,39 @@ interface DashboardPageProps {
   navigate: (path: string) => void
 }
 
-interface StoreApiResponse {
-  store: {
-    name: string
-    gst_mode: string
-    business_date: string
-    setup_complete: number
-    drug_licence_no: string | null
-    gstin: string | null
-  }
-  invoiceSeries: Array<{ id: string; code: string; prefix: string; fiscal_year: string; next_number: number; is_default: number; active: number }>
-}
-
 interface OverviewDashboard {
   date: string
   financialsRedacted: boolean
   sales?: { count: number; totalPaise: number; taxablePaise: number; cogsPaise: number }
   collections: { totalPaise: number }
   pendingDigital: { count: number; amountPaise: number }
-  dues?: { customer: { totalPaise: number; partiesWithDues: number }; supplier: { totalPaise: number; partiesWithDues: number } }
+  dues?: {
+    customer: { totalPaise: number; partiesWithDues: number }
+    supplier: { totalPaise: number; partiesWithDues: number }
+  }
   openShortages: { count: number; qtyBase: number }
   openClaims: { count: number }
-  openShift: { id: string } | null
+  expiryActions?: {
+    expired?: { lots: number; qtyBase: number }
+    expiringWithin30?: { lots: number; qtyBase: number }
+    returnable?: { lots: number; qtyBase: number }
+    returnWindowClosed?: { lots: number; qtyBase: number }
+    termsUnverified?: { lots: number; qtyBase: number }
+  }
+  openShift: { id: string; openingCashPaise?: number; expectedCashPaise?: number; cashDetailsRedacted?: boolean } | null
   redaction: { requiredPermission: string }
+}
+
+interface OverviewCard {
+  id: string
+  label: string
+  value: string
+  detail: string
+  icon: IconName
+  path: string
+  tone: 'neutral' | 'good' | 'warn' | 'bad' | 'info'
+  /** Short label for the drill-down link underneath the value. */
+  action: string
 }
 
 function greeting(): string {
@@ -43,11 +53,17 @@ function greeting(): string {
   return 'Good evening'
 }
 
+const QUICK_ACTIONS: Array<{ label: string; path: string; icon: IconName; permissions?: string[]; combo?: string; title: string }> = [
+  { label: 'New bill', path: '/billing', icon: 'billing', permissions: ['sale.create'], combo: 'Alt+Shift+B', title: 'Start a new counter bill' },
+  { label: 'Medicine lookup', path: '/catalogue', icon: 'catalogue', title: 'Search the medicine catalogue' },
+  { label: 'Receive stock', path: '/receiving', icon: 'receiving', permissions: ['purchase.read'], combo: 'Alt+Shift+R', title: 'Receive a supplier invoice' },
+  { label: 'Shortage book', path: '/reorder', icon: 'reorder', permissions: ['shortage.manage', 'reorder.manage', 'purchase_order.manage'], combo: 'Alt+Shift+S', title: 'Capture and review shortages / reorder' },
+  { label: 'Expiry review', path: '/expiry', icon: 'expiry', permissions: ['expiry.read'], combo: 'Alt+Shift+E', title: 'Review expiry risk and supplier claims' },
+  { label: 'Daily close', path: '/closing', icon: 'closing', permissions: ['shift.open', 'shift.close', 'report.financial'], combo: 'Alt+Shift+D', title: 'Open, reconcile or close the cash drawer' },
+]
+
 export default function DashboardPage({ session, navigate }: DashboardPageProps) {
   const { user, store } = session
-  const [storeData, setStoreData] = useState<StoreApiResponse | null>(null)
-  const [storeError, setStoreError] = useState('')
-  const [loading, setLoading] = useState(true)
   const canSeeDashboard = user.permissions.includes('report.dashboard')
   const [overview, setOverview] = useState<OverviewDashboard | null>(null)
   const [overviewLoading, setOverviewLoading] = useState(false)
@@ -83,318 +99,310 @@ export default function DashboardPage({ session, navigate }: DashboardPageProps)
     }
   }, [canSeeDashboard, store.businessDate, overviewReload])
 
-  useEffect(() => {
-    let cancelled = false
-    api<StoreApiResponse>('/store')
-      .then((data) => {
-        if (!cancelled) setStoreData(data)
-      })
-      .catch(() => {
-        if (!cancelled) setStoreError('Store settings could not be loaded from the local server.')
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [])
-
   const firstName = user.displayName.split(/\s+/)[0] ?? user.displayName
-  const series = storeData?.invoiceSeries ?? []
-  const activeSeries = series.filter((item) => item.active)
   const roleText = user.roles.map(roleLabel).join(' · ')
   const modules = MODULES.filter((module) => canAccess(user.permissions, module.permissions))
+  const quickActions = useMemo(
+    () => QUICK_ACTIONS.filter((action) => !action.permissions || canAccess(user.permissions, action.permissions)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [user.permissions],
+  )
 
-  const readiness = [
-    {
-      label: 'Local server',
-      value: 'Connected',
-      detail: 'The workspace is answering on this PC.',
-      tone: 'good' as const,
-      icon: 'shield' as const,
-    },
-    {
-      label: 'Store profile',
-      value: storeData ? 'Configured' : loading ? 'Loading…' : 'Needs attention',
-      detail: storeData ? `${storeData.store.name} · ${storeData.store.gst_mode === 'unregistered' ? 'Unregistered' : storeData.store.gst_mode === 'composition' ? 'Composition GST' : 'Regular GST'}` : storeError || 'Reading local settings…',
-      tone: storeData ? ('good' as const) : loading ? ('neutral' as const) : ('warn' as const),
-      icon: 'store' as const,
-    },
-    {
-      label: 'Invoice series',
-      value: loading ? 'Loading…' : `${activeSeries.length} active`,
-      detail: activeSeries[0] ? `${activeSeries[0].prefix}… · next ${activeSeries[0].next_number}` : 'Configure a series before billing.',
-      tone: activeSeries.length > 0 ? ('good' as const) : loading ? ('neutral' as const) : ('warn' as const),
-      icon: 'invoices' as const,
-    },
-    {
-      label: 'Your access',
-      value: roleText || 'Staff',
-      detail: `${user.permissions.length} permissions granted for this store.`,
-      tone: 'neutral' as const,
-      icon: 'user' as const,
-    },
-  ]
+  const cards = useMemo<OverviewCard[]>(() => {
+    if (!overview) return []
+    const list: OverviewCard[] = []
+    if (overview.sales) {
+      list.push({
+        id: 'sales',
+        label: 'Sales billed (incl. GST)',
+        value: formatPaise(overview.sales.totalPaise),
+        detail: `${formatCount(overview.sales.count)} posted bill${overview.sales.count === 1 ? '' : 's'} · not net of returns`,
+        icon: 'reports',
+        path: '/reports?tab=sales',
+        tone: 'good',
+        action: 'Open sales summary',
+      })
+    }
+    list.push({
+      id: 'collections',
+      label: 'Collections',
+      value: formatPaise(overview.collections.totalPaise),
+      detail: 'Confirmed cash/UPI/card + customer receipts · pending digital excluded',
+      icon: 'closing',
+      path: '/reports?tab=dashboard',
+      tone: 'good',
+      action: 'Open collection detail',
+    })
+    list.push({
+      id: 'pending-digital',
+      label: 'Pending digital',
+      value: formatPaise(overview.pendingDigital.amountPaise),
+      detail: `${formatCount(overview.pendingDigital.count)} UPI/card tender${overview.pendingDigital.count === 1 ? '' : 's'} awaiting confirmation · not settled cash`,
+      icon: 'clock',
+      path: '/reports?tab=dashboard',
+      tone: overview.pendingDigital.count > 0 ? 'warn' : 'neutral',
+      action: 'Review pending tenders',
+    })
+    if (overview.openShift) {
+      const expected = overview.openShift.expectedCashPaise
+      list.push({
+        id: 'open-shift',
+        label: 'Open shift',
+        value: 'Open now',
+        detail: expected !== undefined ? `Expected ${formatPaise(expected)} in the drawer` : 'Cash details hidden for your role',
+        icon: 'closing',
+        path: '/closing',
+        tone: 'good',
+        action: 'Continue daily close',
+      })
+    } else {
+      list.push({
+        id: 'open-shift',
+        label: 'Open shift',
+        value: 'No shift open',
+        detail: 'Open the cash drawer before taking cash sales',
+        icon: 'closing',
+        path: '/closing',
+        tone: 'warn',
+        action: 'Open the cash shift',
+      })
+    }
+    list.push({
+      id: 'shortages',
+      label: 'Open shortages',
+      value: formatCount(overview.openShortages.count),
+      detail: `${formatQty(overview.openShortages.qtyBase)} base unit${overview.openShortages.qtyBase === 1 ? '' : 's'} short · shortage & reorder book`,
+      icon: 'reorder',
+      path: '/reorder',
+      tone: overview.openShortages.count > 0 ? 'warn' : 'neutral',
+      action: 'Open shortage book',
+    })
+    const within30 = overview.expiryActions?.expiringWithin30
+    const expired = overview.expiryActions?.expired
+    const returnable = overview.expiryActions?.returnable
+    list.push({
+      id: 'expiring',
+      label: 'Expiring in 30 days',
+      value: `${formatCount(within30?.lots ?? 0)} lot${(within30?.lots ?? 0) === 1 ? '' : 's'}`,
+      detail: `${formatQty(within30?.qtyBase ?? 0)} base units · ${formatCount(expired?.lots ?? 0)} expired · ${formatCount(returnable?.lots ?? 0)} returnable to supplier`,
+      icon: 'expiry',
+      path: '/expiry?window=30',
+      tone: (within30?.lots ?? 0) > 0 ? 'warn' : 'neutral',
+      action: 'Review expiry & claims',
+    })
+    if (!overview.financialsRedacted && overview.dues) {
+      list.push({
+        id: 'supplier-dues',
+        label: 'Supplier dues',
+        value: formatPaise(overview.dues.supplier.totalPaise),
+        detail: `${formatCount(overview.dues.supplier.partiesWithDues)} supplier${overview.dues.supplier.partiesWithDues === 1 ? '' : 's'} with dues · as-of snapshot`,
+        icon: 'suppliers',
+        path: '/reports?tab=dashboard',
+        tone: 'neutral',
+        action: 'Open dues detail',
+      })
+      list.push({
+        id: 'customer-dues',
+        label: 'Customer dues',
+        value: formatPaise(overview.dues.customer.totalPaise),
+        detail: `${formatCount(overview.dues.customer.partiesWithDues)} customer${overview.dues.customer.partiesWithDues === 1 ? '' : 's'} with dues · as-of snapshot`,
+        icon: 'customers',
+        path: '/reports?tab=dashboard',
+        tone: 'neutral',
+        action: 'Open dues detail',
+      })
+    } else {
+      list.push({
+        id: 'claims',
+        label: 'Open supplier claims',
+        value: formatCount(overview.openClaims.count),
+        detail: 'Draft, dispatched or partially settled supplier returns · current queue',
+        icon: 'expiry',
+        path: '/expiry?tab=returns',
+        tone: overview.openClaims.count > 0 ? 'warn' : 'neutral',
+        action: 'Open supplier returns',
+      })
+    }
+    return list
+  }, [overview])
 
   return (
-    <div className="dashboard-page">
+    <div className="dashboard-page ov-page">
       <PageHeader
         eyebrow="Workspace overview"
         title={`${greeting()}, ${firstName}.`}
-        description={`Everything starts from the local ledger. Today’s business date is ${formatBusinessDate(store.businessDate)} and the counter data lives on this PC.`}
+        description={`Business day ${formatBusinessDate(store.businessDate)} · ${store.name} · ${roleText || 'Staff'}. What needs attention today, with a direct route to each source.`}
         actions={
           canAccess(user.permissions, ['sale.create']) ? (
-            <button type="button" className="btn btn-primary" onClick={() => navigate('/billing')}>
-              <Icon name="billing" size={18} /> Open counter billing
+            <button type="button" className="btn btn-primary ov-new-bill" onClick={() => navigate('/billing')} title="Start a new counter bill (Alt+Shift+B)">
+              <Icon name="billing" size={18} /> New bill
+            </button>
+          ) : canAccess(user.permissions, ['sale.reprint', 'report.financial']) ? (
+            <button type="button" className="btn btn-secondary" onClick={() => navigate('/reports?tab=dashboard')}>
+              <Icon name="reports" size={17} /> Open reports
             </button>
           ) : undefined
         }
       />
 
-      <section className="overview-banner">
-        <div className="overview-banner-copy">
-          <div className="overview-banner-badge">
-            <span className="pulse-dot" aria-hidden="true" /> Local workspace ready
-          </div>
-          <h2>
-            {store.name}
-            <span> is running on this PC.</span>
-          </h2>
-          <p>
-            {navigator.onLine
-              ? 'The internet is available, but none of the core workflows depend on it. You can keep working if it drops.'
-              : 'You are offline. Sign-in, records and the local ledger continue to work from this PC.'}
-          </p>
-          <div className="overview-banner-meta">
-            <span>
-              <Icon name="clock" size={15} /> Business day {formatBusinessDate(store.businessDate)}
-            </span>
-            <span>
-              <Icon name="store" size={15} /> {store.gstMode === 'unregistered' ? 'Unregistered store' : store.gstMode === 'composition' ? 'Composition GST' : 'Regular GST'}
-            </span>
-            <span>
-              <Icon name="user" size={15} /> {roleText}
-            </span>
-          </div>
-        </div>
-        <div className="overview-banner-art" aria-hidden="true">
-          <div className="art-ring art-ring-one" />
-          <div className="art-ring art-ring-two" />
-          <div className="art-tile art-tile-ledger">
-            <span className="art-tile-label">Local ledger</span>
-            <div className="art-lines">
-              <span style={{ width: '82%' }} />
-              <span style={{ width: '64%' }} />
-              <span style={{ width: '74%' }} />
-            </div>
-            <span className="art-tile-foot">
-              <Icon name="check" size={13} /> SQLite · durable commits
-            </span>
-          </div>
-          <div className="art-tile art-tile-stamp">
-            <Icon name="shield" size={22} />
-            <span>Offline-first</span>
-          </div>
-        </div>
-      </section>
+      <div className="ov-context" aria-label="Working context">
+        <span className="ov-context-item">
+          <Icon name="store" size={14} /> {store.name}
+        </span>
+        <span className="ov-context-item">
+          <Icon name="clock" size={14} /> Business day <strong>{formatBusinessDate(store.businessDate)}</strong>
+        </span>
+        <span className="ov-context-item">
+          <Icon name="user" size={14} /> {roleText || 'Staff'}
+        </span>
+        <span className="ov-context-item ov-context-ok">
+          <Icon name="shield" size={14} /> Local ledger on this PC · offline-ready
+        </span>
+        <span className="ov-context-spacer" />
+        <span className="ov-context-hint">
+          Press <kbd>?</kbd> for keyboard shortcuts
+        </span>
+      </div>
 
-      <div className="section-heading">
+      {quickActions.length > 0 && (
+        <nav className="ov-quickbar" aria-label="Frequent actions">
+          {quickActions.map((action) => (
+            <button
+              key={action.path}
+              type="button"
+              className={`ov-quick ${action.path === '/billing' ? 'ov-quick-primary' : ''}`}
+              onClick={() => navigate(action.path)}
+              title={action.combo ? `${action.title} (${action.combo})` : action.title}
+              data-testid={`ov-quick-${action.path.replace(/^\//, '')}`}
+            >
+              <Icon name={action.icon} size={16} />
+              <span>{action.label}</span>
+              {action.combo && <kbd className="ov-quick-kbd">{action.combo.replace('Alt+Shift+', 'A+S+')}</kbd>}
+            </button>
+          ))}
+        </nav>
+      )}
+
+      <div className="section-heading ov-section-head">
         <div>
-          <span className="eyebrow">At a glance</span>
-          <h2>Workspace readiness</h2>
+          <span className="eyebrow">Live actionable signals</span>
+          <h2>Today at the counter</h2>
         </div>
-        <button type="button" className="text-button" onClick={() => navigate('/settings')}>
-          Open settings <Icon name="arrowRight" size={15} />
-        </button>
+        <div className="ov-section-actions">
+          {canSeeDashboard && overview ? (
+            <StatusPill tone={overview.financialsRedacted ? 'info' : 'good'}>{overview.financialsRedacted ? 'Redacted view for your role' : 'Live from the local ledger'}</StatusPill>
+          ) : (
+            <span className="status-pill status-warn">{canSeeDashboard ? 'Reading ledger…' : 'Role-restricted'}</span>
+          )}
+          {canSeeDashboard && (
+            <button type="button" className="btn btn-ghost btn-sm" onClick={loadOverview} disabled={overviewLoading} aria-label="Refresh overview figures">
+              <Icon name="refresh" size={14} /> Refresh
+            </button>
+          )}
+        </div>
       </div>
 
-      {storeError && <p className="inline-error">{storeError}</p>}
-
-      <div className="stat-grid">
-        {readiness.map((item) => (
-          <article className="stat-card" key={item.label}>
-            <div className="stat-top">
-              <span className="stat-icon">
-                <Icon name={item.icon} size={20} />
-              </span>
-              <span className={`stat-indicator stat-${item.tone}`} />
-            </div>
-            <div className="stat-label">{item.label}</div>
-            <div className="stat-value">{item.value}</div>
-            <div className="stat-detail">{item.detail}</div>
-          </article>
-        ))}
-      </div>
-
-      <div className="dashboard-columns">
-        <section className="panel">
-          <div className="panel-heading">
-            <div>
-              <span className="eyebrow">Operational picture</span>
-              <h3>Today at the counter</h3>
-            </div>
-            {canSeeDashboard && overview ? (
-              <StatusPill tone={overview.financialsRedacted ? 'info' : 'good'}>{overview.financialsRedacted ? 'Redacted view for your role' : 'Live from the local ledger'}</StatusPill>
-            ) : (
-              <span className="status-pill status-warn">{canSeeDashboard ? 'Reading ledger…' : 'Role-restricted'}</span>
-            )}
-          </div>
-          {!canSeeDashboard ? (
-            <div className="coming-panel">
-              <div className="coming-icon">
-                <Icon name="lock" size={22} />
-              </div>
-              <div>
-                <strong>Your role does not include the owner dashboard.</strong>
-                <p>
-                  Today’s sales, collections and action queues are available to roles with the <code>report.dashboard</code> permission. No figures are shown here because the server would refuse
-                  them for this account.
-                </p>
-                <button type="button" className="btn btn-secondary btn-sm" onClick={() => navigate('/reports')}>
-                  See what your role can report <Icon name="arrowRight" size={15} />
-                </button>
-              </div>
-            </div>
-          ) : overviewLoading ? (
-            <div className="ov-live-loading" role="status" aria-live="polite">
-              <Spinner size={20} /> <span>Reading today’s committed records from the local ledger…</span>
-            </div>
-          ) : overviewError ? (
-            <Alert tone="error" title="Today’s figures could not be loaded">
-              {overviewError} No placeholder totals are shown in their place.
-              <div className="ov-live-actions">
-                <button type="button" className="btn btn-secondary btn-sm" onClick={loadOverview}>
-                  <Icon name="refresh" size={15} /> Try again
-                </button>
-              </div>
-            </Alert>
-          ) : overview ? (
-            <>
-              {overview.financialsRedacted && (
-                <Alert tone="info" title="Financial figures are hidden for your role">
-                  Your role sees the safe operational dashboard only. Sales, dues, COGS, cost valuations and shift cash details are omitted by the API — not shown as zero. Full figures need the{' '}
-                  <code>{overview.redaction.requiredPermission}</code> permission.
-                </Alert>
-              )}
-              <div className="ov-metrics" aria-label={`Live figures for ${formatBusinessDate(overview.date)}`}>
-                {overview.sales ? (
-                  <>
-                    <div className="ov-metric">
-                      <span className="ov-metric-label">Net sales</span>
-                      <strong className="ov-metric-value">{formatPaise(overview.sales.totalPaise)}</strong>
-                      <span className="ov-metric-detail">{formatCount(overview.sales.count)} posted bill(s) · includes GST</span>
-                    </div>
-                    <div className="ov-metric">
-                      <span className="ov-metric-label">Collections</span>
-                      <strong className="ov-metric-value">{formatPaise(overview.collections.totalPaise)}</strong>
-                      <span className="ov-metric-detail">Confirmed cash/UPI/card + customer receipts</span>
-                    </div>
-                    <div className="ov-metric">
-                      <span className="ov-metric-label">Pending digital</span>
-                      <strong className="ov-metric-value">{formatPaise(overview.pendingDigital.amountPaise)}</strong>
-                      <span className="ov-metric-detail">{formatCount(overview.pendingDigital.count)} UPI/card tender(s) · not settled money</span>
-                    </div>
-                    <div className="ov-metric">
-                      <span className="ov-metric-label">Customer dues</span>
-                      <strong className="ov-metric-value">{formatPaise(overview.dues?.customer.totalPaise)}</strong>
-                      <span className="ov-metric-detail">{formatCount(overview.dues?.customer.partiesWithDues)} customer(s) · as-of snapshot</span>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <div className="ov-metric">
-                      <span className="ov-metric-label">Collections</span>
-                      <strong className="ov-metric-value">{formatPaise(overview.collections.totalPaise)}</strong>
-                      <span className="ov-metric-detail">Confirmed cash/UPI/card + customer receipts</span>
-                    </div>
-                    <div className="ov-metric">
-                      <span className="ov-metric-label">Pending digital</span>
-                      <strong className="ov-metric-value">{formatPaise(overview.pendingDigital.amountPaise)}</strong>
-                      <span className="ov-metric-detail">{formatCount(overview.pendingDigital.count)} UPI/card tender(s) · not settled money</span>
-                    </div>
-                    <div className="ov-metric">
-                      <span className="ov-metric-label">Open shortages</span>
-                      <strong className="ov-metric-value">{formatCount(overview.openShortages.count)}</strong>
-                      <span className="ov-metric-detail">{formatQty(overview.openShortages.qtyBase)} base unit(s) short · current queue</span>
-                    </div>
-                    <div className="ov-metric">
-                      <span className="ov-metric-label">Open supplier claims</span>
-                      <strong className="ov-metric-value">{formatCount(overview.openClaims.count)}</strong>
-                      <span className="ov-metric-detail">Current draft, dispatched or partially settled claims</span>
-                    </div>
-                  </>
-                )}
-              </div>
-              <div className="ov-live-foot">
-                <span className="ov-live-note">
-                  <Icon name="clock" size={14} /> Figures for business date {formatBusinessDate(overview.date)}. {overview.openShift ? 'A cash shift is open now.' : 'No cash shift is open right now.'}
-                </span>
-                <span className="ov-live-actions">
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => navigate('/reports')}>
-                    <Icon name="reports" size={15} /> Open reports
-                  </button>
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => navigate('/closing')}>
-                    <Icon name="closing" size={15} /> Daily close
-                  </button>
-                </span>
-              </div>
-            </>
-          ) : null}
-          <div className="flow-strip" aria-label="Core local flow">
-            <span>
-              <Icon name="receiving" size={16} /> Receive
-            </span>
-            <Icon name="chevronRight" size={14} />
-            <span>
-              <Icon name="inventory" size={16} /> Stock ledger
-            </span>
-            <Icon name="chevronRight" size={14} />
-            <span>
-              <Icon name="billing" size={16} /> Bill
-            </span>
-            <Icon name="chevronRight" size={14} />
-            <span>
-              <Icon name="closing" size={16} /> Close day
-            </span>
+      {!canSeeDashboard ? (
+        <section className="panel ov-role-note" aria-label="Role-restricted overview">
+          <span className="ov-role-icon">
+            <Icon name="lock" size={22} />
+          </span>
+          <div>
+            <strong>Your role does not include the owner dashboard.</strong>
+            <p>
+              Today’s sales, collections and action queues are available to roles with the <code>report.dashboard</code> permission. No figures are shown here because the server would refuse them
+              for this account. Use the quick actions above to start work.
+            </p>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => navigate('/reports')}>
+              See what your role can report <Icon name="arrowRight" size={15} />
+            </button>
           </div>
         </section>
-
-        <section className="panel">
-          <div className="panel-heading">
-            <div>
-              <span className="eyebrow">Delivery map</span>
-              <h3>Modules you can explore</h3>
-            </div>
-            <span className="panel-count">{modules.length}</span>
+      ) : overviewLoading && !overview ? (
+        <div className="panel ov-live-loading" role="status" aria-live="polite">
+          <Spinner size={20} /> <span>Reading today’s committed records from the local ledger…</span>
+        </div>
+      ) : overviewError ? (
+        <Alert tone="error" title="Today’s figures could not be loaded">
+          {overviewError} No placeholder totals are shown in their place.
+          <div className="ov-live-actions">
+            <button type="button" className="btn btn-secondary btn-sm" onClick={loadOverview}>
+              <Icon name="refresh" size={15} /> Try again
+            </button>
           </div>
-          <div className="module-list">
-            {modules.slice(0, 6).map((module) => (
-              <button type="button" key={module.path} className="module-list-item" onClick={() => navigate(module.path)}>
-                <span className="module-list-icon">
-                  <Icon name={module.icon} size={19} />
+        </Alert>
+      ) : overview ? (
+        <>
+          {overview.financialsRedacted && (
+            <Alert tone="info" title="Financial figures are hidden for your role">
+              Your role sees the safe operational dashboard only. Sales, dues, COGS, cost valuations and shift cash details are omitted by the API — not shown as zero. Full figures need the{' '}
+              <code>{overview.redaction.requiredPermission}</code> permission.
+            </Alert>
+          )}
+          <div className="ov-card-grid" aria-label={`Actionable signals for ${formatBusinessDate(overview.date)}`}>
+            {cards.map((card) => (
+              <button
+                key={card.id}
+                type="button"
+                className={`ov-card ov-card-${card.tone}`}
+                onClick={() => navigate(card.path)}
+                aria-label={`${card.label}: ${card.value}. ${card.action}`}
+                data-testid={`ov-card-${card.id}`}
+                title={`${card.action} — ${card.detail}`}
+              >
+                <span className="ov-card-top">
+                  <span className="ov-card-icon">
+                    <Icon name={card.icon} size={16} />
+                  </span>
+                  <Icon name="arrowRight" size={14} />
                 </span>
-                <span className="module-list-text">
-                  <strong>{module.title}</strong>
-                  <span>{module.kicker}</span>
-                </span>
-                <Icon name="chevronRight" size={16} />
+                <span className="ov-card-label">{card.label}</span>
+                <strong className="ov-card-value">{card.value}</strong>
+                <span className="ov-card-detail">{card.detail}</span>
+                <span className="ov-card-action">{card.action}</span>
               </button>
             ))}
           </div>
-          {modules.length > 6 && (
-            <button type="button" className="text-button module-more" onClick={() => navigate('/settings')}>
-              All modules are listed in the sidebar <Icon name="arrowRight" size={15} />
-            </button>
-          )}
-        </section>
-      </div>
+          <div className="ov-live-foot">
+            <span className="ov-live-note">
+              <Icon name="clock" size={14} /> Figures for business date {formatBusinessDate(overview.date)}. {overview.openShift ? 'A cash shift is open now.' : 'No cash shift is open right now.'} Select any
+              card to open the filtered source.
+            </span>
+            <span className="ov-live-actions">
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => navigate('/reports?tab=dashboard')}>
+                <Icon name="reports" size={15} /> Full owner dashboard
+              </button>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => navigate('/closing')}>
+                <Icon name="closing" size={15} /> Daily close
+              </button>
+            </span>
+          </div>
+        </>
+      ) : null}
 
-      <div className="dashboard-footnote">
-        <Icon name="info" size={16} />
+      <details className="ov-more">
+        <summary>All workspaces ({modules.length})</summary>
+        <div className="ov-more-grid">
+          {modules.map((module) => (
+            <button type="button" key={module.path} className="ov-more-item" onClick={() => navigate(module.path)}>
+              <span className="module-list-icon">
+                <Icon name={module.icon} size={17} />
+              </span>
+              <span className="module-list-text">
+                <strong>{module.title}</strong>
+                <span>{module.kicker}</span>
+              </span>
+              <Icon name="chevronRight" size={15} />
+            </button>
+          ))}
+        </div>
+      </details>
+
+      <div className="dashboard-footnote ov-footnote">
+        <Icon name="info" size={15} />
         <span>
-          This workspace is being delivered in reviewed slices. <strong>Readiness cards above use live local data</strong>; operational modules show an honest preview until their screens
-          are approved.
+          This overview reads committed local records for the business date (bounded dashboard query, refreshed on open or with Refresh). Financial cards are omitted for roles without{' '}
+          <code>report.financial</code> — never replaced with zero. Resuming a held bill is not in this slice; held counter drafts are not exposed by the current POS screen.
         </span>
       </div>
     </div>

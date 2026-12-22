@@ -695,7 +695,7 @@ function PurchaseCreateForm({
             <label htmlFor="purchase-supplier">
               Supplier<span className="required-mark" aria-hidden="true"> *</span>
             </label>
-            <select id="purchase-supplier" name="purchaseSupplier" value={supplierId} onChange={(event) => setSupplierId(event.target.value)} required>
+            <select id="purchase-supplier" name="purchaseSupplier" value={supplierId} onChange={(event) => setSupplierId(event.target.value)} required autoFocus>
               <option value="">Choose an active supplier…</option>
               {activeSuppliers.map((supplier) => (
                 <option key={supplier.id} value={supplier.id}>

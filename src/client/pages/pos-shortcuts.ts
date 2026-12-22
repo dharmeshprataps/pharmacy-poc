@@ -74,7 +74,7 @@ export const POS_SHORTCUTS: PosShortcut[] = [
   {
     keys: 'Ctrl+Enter',
     action: 'Post the sale',
-    detail: 'Works from any field. While a post is in flight the button is disabled and a second Ctrl+Enter is ignored (no accidental double post). After a failed post the cart stays intact and the retry reuses the same idempotency key.',
+    detail: 'Works from any field. While a post is in flight the button is disabled and a second Ctrl+Enter is ignored (no accidental double post). After an unconfirmed post the cart stays intact and the retry reuses the same idempotency key; if the earlier attempt was posted and the cart changed, the committed invoice is recovered instead of posting twice.',
     group: 'Whole bill',
   },
   {

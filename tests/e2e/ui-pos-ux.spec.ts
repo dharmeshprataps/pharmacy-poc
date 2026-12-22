@@ -13,7 +13,7 @@ async function signIn(page: Page, username: string, password: string): Promise<v
   await page.locator('input[name="username"]').fill(username)
   await page.locator('input[name="password"]').fill(password)
   await page.getByRole('button', { name: /Sign in to workspace/ }).click()
-  await expect(page.getByRole('heading', { name: /Good (morning|afternoon|evening), Demo\./ })).toBeVisible()
+  await expect(page.locator('.app-shell')).toBeVisible()
 }
 
 async function apiCall<T = any>(page: Page, path: string, init: { method?: 'GET' | 'POST'; body?: unknown } = {}): Promise<T> {
@@ -260,6 +260,205 @@ test.describe('POS owner UX — keyboard-first counter', () => {
     expect(list.total).toBe(1)
   })
 
+  test('after a lost response, editing the cart and retrying recovers the committed invoice instead of posting a second sale', async ({ page }) => {
+    await signIn(page, 'cashier', 'Cashier#2026')
+    await page.goto('/billing')
+    await expect(page.getByRole('heading', { name: 'Counter billing', exact: true })).toBeVisible()
+    await expect(page.getByLabel('Search products')).toBeFocused()
+    await addVariantByKeyboard(page, 'Para 500', 'Demo Para 500')
+    await expect(page.getByTestId('action-total')).toHaveText('₹30.00')
+
+    const keys: string[] = []
+    let posts = 0
+    await page.route('**/api/sales', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue()
+      posts += 1
+      keys.push(JSON.parse(route.request().postData() ?? '{}').idempotencyKey)
+      if (posts === 1) {
+        // Committed server-side, response lost. The cart is then edited before retrying.
+        const response = await route.fetch()
+        expect(response.status()).toBe(200)
+        await route.abort('failed')
+        return
+      }
+      await route.continue()
+    })
+
+    await expect(page.getByRole('button', { name: 'Post sale' })).toBeEnabled()
+    await page.keyboard.press('Control+Enter')
+    await expect(page.getByTestId('retry-post')).toBeVisible()
+    await expect(page.getByTestId('cart-line')).toHaveCount(1)
+
+    // The first attempt committed: one sale exists under this key before any retry.
+    const before = await apiCall<{ total: number; items: Array<{ idempotency_key: string }> }>(page, '/sales?limit=100')
+    expect(before.items.filter((sale) => sale.idempotency_key === keys[0])).toHaveLength(1)
+    const totalBefore = before.total
+
+    // Edit the cart after the ambiguous failure: qty 1 → 2 and re-confirm the new FEFO allocation.
+    await page.getByLabel('Quantity for Demo Para 500').fill('2')
+    await expect(page.getByTestId('action-total')).toHaveText('₹60.00')
+    await expect(page.getByTestId('lots-confirmed')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Confirm lots for Demo Para 500' }).click()
+    await expect(page.getByTestId('lots-confirmed')).toContainText('DP500-A × 20')
+    await expect(page.getByTestId('lots-confirmed').filter({ hasText: '× 20' })).toBeVisible()
+    // The ambiguous state (and its error) survives editing; Post becomes a same-key retry.
+    await expect(page.getByTestId('retry-post')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Post sale' })).toBeEnabled()
+    await page.keyboard.press('Control+Enter')
+
+    // Same key + changed payload → 409 IDEMPOTENCY_CONFLICT. That proves the earlier attempt posted, so the UI must
+    // recover that committed invoice (₹30, qty 1) and must not claim "no sale was posted" or post a second sale.
+    const success = page.getByTestId('sale-success')
+    await expect(success).toBeVisible()
+    await expect(success).toContainText('Recovered after a retry')
+    await expect(success).toContainText('had already posted invoice')
+    await expect(success).toContainText('edits made after the failed attempt were not posted')
+    await expect(success).toContainText('₹30.00')
+    await expect(success).not.toContainText('₹60.00')
+    const invoiceNo = invoiceFromText(await success.innerText())
+    expect(keys).toHaveLength(2)
+    expect(keys[0]).toBe(keys[1])
+    await expect(page.getByTestId('cart-line')).toHaveCount(0)
+
+    const after = await apiCall<{ total: number; items: Array<{ idempotency_key: string; invoice_no: string }> }>(page, '/sales?limit=100')
+    expect(after.total).toBe(totalBefore) // no second sale
+    expect(after.items.filter((sale) => sale.idempotency_key === keys[0])).toHaveLength(1)
+    expect(after.items[0].invoice_no).toBe(invoiceNo)
+  })
+
+  test('an unconfirmed post pauses Hold and held bills; the same-key retry resolves without a held draft or duplicate sale', async ({ page }) => {
+    await signIn(page, 'cashier', 'Cashier#2026')
+    await page.goto('/billing')
+    await expect(page.getByRole('heading', { name: 'Counter billing', exact: true })).toBeVisible()
+    await expect(page.getByLabel('Search products')).toBeFocused()
+    await addVariantByKeyboard(page, 'Para 500', 'Demo Para 500')
+    await expect(page.getByTestId('action-total')).toHaveText('₹30.00')
+
+    const keys: string[] = []
+    let posts = 0
+    await page.route('**/api/sales', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue()
+      posts += 1
+      keys.push(JSON.parse(route.request().postData() ?? '{}').idempotencyKey)
+      if (posts === 1) {
+        const response = await route.fetch()
+        expect(response.status()).toBe(200)
+        await route.abort('failed')
+        return
+      }
+      await route.continue()
+    })
+
+    await expect(page.getByRole('button', { name: 'Post sale' })).toBeEnabled()
+    await page.keyboard.press('Control+Enter')
+    await expect(page.getByTestId('retry-post')).toBeVisible()
+
+    const heldBefore = await apiCall<{ items: Array<{ id: string }> }>(page, '/sale-drafts?status=held')
+
+    // Holding and opening held bills are paused: the key must not be abandoned while the attempt is unresolved.
+    await expect(page.getByRole('button', { name: 'Hold bill' })).toBeDisabled()
+    await expect(page.getByRole('button', { name: /Held bills \(/ })).toBeDisabled()
+    await page.keyboard.press('F2')
+    await expect(page.getByText(/Retry the unconfirmed post first/)).toBeVisible()
+    await page.keyboard.press('F3')
+    await expect(page.getByTestId('held-bills')).toHaveCount(0)
+    await expect(page.getByText(/Retry the unconfirmed post first/)).toBeVisible()
+    // No draft was created and the cart is untouched.
+    const heldAfter = await apiCall<{ items: Array<{ id: string }> }>(page, '/sale-drafts?status=held')
+    expect(heldAfter.items.length).toBe(heldBefore.items.length)
+    await expect(page.getByTestId('cart-line')).toHaveCount(1)
+    await expect(page.getByTestId('lots-confirmed')).toBeVisible()
+
+    // Resolving via the same-key retry replays the committed sale; still no extra invoice and no held draft.
+    await page.getByTestId('retry-post').click()
+    const success = page.getByTestId('sale-success')
+    await expect(success).toBeVisible()
+    await expect(success).toContainText('Recovered after a retry')
+    expect(keys).toHaveLength(2)
+    expect(keys[0]).toBe(keys[1])
+    const invoiceNo = invoiceFromText(await success.innerText())
+    const list = await apiCall<{ total: number }>(page, `/sales?invoiceNo=${invoiceNo}`)
+    expect(list.total).toBe(1)
+    const heldEnd = await apiCall<{ items: Array<{ id: string }> }>(page, '/sale-drafts?status=held')
+    expect(heldEnd.items.length).toBe(heldBefore.items.length)
+  })
+
+  test('if the committed invoice cannot be located, the conflict blocks Post/Hold honestly and "Check again" recovers it once found', async ({ page }) => {
+    await signIn(page, 'cashier', 'Cashier#2026')
+    await page.goto('/billing')
+    await expect(page.getByRole('heading', { name: 'Counter billing', exact: true })).toBeVisible()
+    await expect(page.getByLabel('Search products')).toBeFocused()
+    await addVariantByKeyboard(page, 'Para 500', 'Demo Para 500')
+    await expect(page.getByTestId('action-total')).toHaveText('₹30.00')
+
+    const keys: string[] = []
+    let posts = 0
+    await page.route('**/api/sales', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue()
+      posts += 1
+      keys.push(JSON.parse(route.request().postData() ?? '{}').idempotencyKey)
+      if (posts === 1) {
+        const response = await route.fetch()
+        expect(response.status()).toBe(200)
+        await route.abort('failed')
+        return
+      }
+      await route.continue()
+    })
+    // Simulate a lookup that cannot see the committed sale just yet (e.g. a stale list), so the UI must show the
+    // honest blocking state instead of guessing.
+    let hideLookup = true
+    await page.route(/\/api\/sales\?limit=100$/, async (route) => {
+      if (hideLookup && route.request().method() === 'GET') {
+        hideLookup = false
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [], total: 0, limit: 100, offset: 0 }) })
+        return
+      }
+      await route.continue()
+    })
+
+    await expect(page.getByRole('button', { name: 'Post sale' })).toBeEnabled()
+    await page.keyboard.press('Control+Enter')
+    await expect(page.getByTestId('retry-post')).toBeVisible()
+    const before = await apiCall<{ total: number }>(page, '/sales?limit=1')
+    expect(keys).toHaveLength(1)
+
+    // Change the cart so the retry conflicts with the already-committed sale.
+    await page.getByLabel('Quantity for Demo Para 500').fill('2')
+    await expect(page.getByTestId('action-total')).toHaveText('₹60.00')
+    await page.getByRole('button', { name: 'Confirm lots for Demo Para 500' }).click()
+    await expect(page.getByTestId('lots-confirmed')).toContainText('DP500-A × 20')
+    await expect(page.getByRole('button', { name: 'Post sale' })).toBeEnabled()
+    await page.keyboard.press('Control+Enter')
+
+    await expect(page.getByText('Post already attempted — check Invoices before posting again', { exact: true })).toBeVisible()
+    // Blocking state: Post and Hold are disabled, the cart is kept, and extra Ctrl+Enter sends nothing.
+    await expect(page.getByRole('button', { name: 'Post sale' })).toBeDisabled()
+    await expect(page.getByRole('button', { name: 'Hold bill' })).toBeDisabled()
+    await page.keyboard.press('Control+Enter')
+    await page.waitForTimeout(250)
+    expect(posts).toBe(2)
+    await expect(page.getByTestId('cart-line')).toHaveCount(1)
+    expect(keys[0]).toBe(keys[1])
+    // No sale was posted by the changed retry (it was a conflict).
+    const during = await apiCall<{ total: number }>(page, '/sales?limit=1')
+    expect(during.total).toBe(before.total)
+
+    // "Check again" finds the committed original invoice; the changed cart is not posted and no second sale appears.
+    await page.getByTestId('recheck-committed-sale').click()
+    const success = page.getByTestId('sale-success')
+    await expect(success).toBeVisible()
+    await expect(success).toContainText('Recovered after a retry')
+    await expect(success).toContainText('had already posted invoice')
+    await expect(success).toContainText('₹30.00')
+    await expect(success).not.toContainText('₹60.00')
+    const invoiceNo = invoiceFromText(await success.innerText())
+    const after = await apiCall<{ total: number }>(page, '/sales?limit=1')
+    expect(after.total).toBe(before.total)
+    const list = await apiCall<{ total: number }>(page, `/sales?invoiceNo=${invoiceNo}`)
+    expect(list.total).toBe(1)
+  })
+
   test('failed receipt print is retried without re-posting; the posted sale and single print event are preserved', async ({ page }) => {
     await signIn(page, 'cashier', 'Cashier#2026')
     await page.goto('/billing')
@@ -406,15 +605,20 @@ test.describe('POS owner UX — keyboard-first counter', () => {
     await expect(page.getByTestId('action-total')).toHaveText('₹60.00')
     await expect(page.getByRole('button', { name: 'Post sale' })).toBeEnabled()
 
-    // Shortcut guide: F1 works from the search field, lists the documented keys; Esc closes and returns focus.
+    // Shortcut guide (the shell's one published guide, fed by the same POS metadata as the handlers):
+    // F1 works from the search field, lists the documented keys; focus moves into the dialog, Esc closes
+    // and returns focus to the search field.
     await page.getByLabel('Search products').focus()
     await page.keyboard.press('F1')
-    const guide = page.getByRole('dialog', { name: 'POS shortcut guide' })
+    const guide = page.getByTestId('shortcut-guide')
     await expect(guide).toBeVisible()
+    await expect(guide).toBeFocused()
+    await expect(guide).toContainText('Counter billing')
     for (const key of ['Ctrl+Enter', 'F2', 'F3', 'Alt+C', 'Alt+T', '↑ / ↓', 'Enter (in quantity)', 'F1 / ?']) {
       await expect(guide).toContainText(key)
     }
-    await expect(guide.getByRole('button', { name: /Close/ })).toBeFocused()
+    await expect(guide).toContainText('Post the sale')
+    await expect(guide).toContainText('Hold the current bill')
     await page.keyboard.press('Escape')
     await expect(guide).toHaveCount(0)
     await expect(page.getByLabel('Search products')).toBeFocused()

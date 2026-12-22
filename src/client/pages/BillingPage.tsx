@@ -21,7 +21,6 @@ import {
   type TenderDrafts,
   type TenderMode,
 } from '../pos'
-import { POS_SHORTCUT_GROUPS, POS_SHORTCUTS } from './pos-shortcuts'
 
 interface BillingPageProps {
   user: User
@@ -299,10 +298,12 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
   const [postRetryable, setPostRetryable] = useState(false)
   const [postedSale, setPostedSale] = useState<SaleDetail | null>(null)
   const [postedRecovered, setPostedRecovered] = useState(false)
+  const [recoveryKind, setRecoveryKind] = useState<'replay' | 'conflict' | null>(null)
+  const [conflictUnresolved, setConflictUnresolved] = useState(false)
+  const [conflictAck, setConflictAck] = useState(false)
 
   const [notice, setNotice] = useState('')
   const [activeResult, setActiveResult] = useState(0)
-  const [guideOpen, setGuideOpen] = useState(false)
   const [heldOpen, setHeldOpen] = useState(false)
   const [heldDrafts, setHeldDrafts] = useState<HeldDraft[]>([])
   const [heldLoading, setHeldLoading] = useState(false)
@@ -323,8 +324,7 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
   const customerRef = useRef<HTMLSelectElement>(null)
   const cashRef = useRef<HTMLInputElement>(null)
   const heldPanelRef = useRef<HTMLElement>(null)
-  const guideReturnRef = useRef<HTMLElement | null>(null)
-  const uiFlagsRef = useRef({ guideOpen: false, heldOpen: false, query: '' })
+  const uiFlagsRef = useRef({ heldOpen: false, query: '' })
   const postSaleRef = useRef<() => void>(() => {})
   const holdBillRef = useRef<() => void>(() => {})
   const toggleHeldRef = useRef<() => void>(() => {})
@@ -385,16 +385,6 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
     setActiveResult(0)
   }
 
-  function openGuide() {
-    guideReturnRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    setGuideOpen(true)
-  }
-
-  function closeGuide() {
-    setGuideOpen(false)
-    window.setTimeout(() => guideReturnRef.current?.focus?.(), 0)
-  }
-
   function closeHeld() {
     setHeldOpen(false)
     setHeldCancelId('')
@@ -409,24 +399,13 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      // Read UI flags from a ref so the listener never acts on a stale guide/held/query closure.
-      const { guideOpen: guideOpenNow, heldOpen: heldOpenNow, query: queryNow } = uiFlagsRef.current
+      // The shell's published shortcut guide (F1 / ? / topbar) owns the dialog: counter shortcuts stay inert while it is open.
+      if (document.querySelector('[data-testid="shortcut-guide"]')) return
+      // Read UI flags from a ref so the listener never acts on a stale held/query closure.
+      const { heldOpen: heldOpenNow, query: queryNow } = uiFlagsRef.current
       const target = event.target as HTMLElement | null
       const tag = target?.tagName ?? ''
       const editable = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(target?.isContentEditable)
-      if (guideOpenNow) {
-        // The guide dialog owns Escape (focus return) and Tab trapping; F1/F2/F3 stay inert behind it.
-        if (event.code === 'F1') {
-          event.preventDefault()
-          closeGuide()
-        }
-        return
-      }
-      if (event.code === 'F1') {
-        event.preventDefault()
-        if (!event.repeat) openGuide()
-        return
-      }
       if (event.altKey && event.code === 'KeyC') {
         event.preventDefault()
         customerRef.current?.focus()
@@ -459,11 +438,6 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
           event.preventDefault()
           closeHeld()
         }
-        return
-      }
-      if (event.key === '?' && !editable) {
-        event.preventDefault()
-        openGuide()
         return
       }
       if (event.key === '/' && !editable) {
@@ -573,6 +547,7 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
       setAddingId('')
     }
   }
+
 
   function updateLine(key: string, patch: Partial<CartLine>) {
     setCart((lines) => lines.map((line) => (line.key === key ? { ...line, ...patch } : line)))
@@ -754,8 +729,10 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
     !posting &&
     !rxBlocked &&
     !discountBlocked &&
-    !tenderSummary.issue
-  const canHold = cart.length > 0 && !cartIssue && discountPaise !== null && !posting && !holding
+    !tenderSummary.issue &&
+    !conflictUnresolved
+  // An unconfirmed post keeps its idempotency key: holding/held bills are paused until it is resolved.
+  const canHold = cart.length > 0 && !cartIssue && discountPaise !== null && !posting && !holding && !postRetryable
 
   // ── Draft (held bill) payload building ───────────────────────────────────
   function currentItemsPayload(): DraftItem[] {
@@ -788,6 +765,12 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
 
   // ── Held bills (POS-02 sale drafts) ──────────────────────────────────────
   async function holdBill() {
+    if (postRetryable) {
+      setHoldError(
+        'Retry the unconfirmed post first — the same idempotency key is still in use, so holding and held bills are paused until it resolves.',
+      )
+      return
+    }
     if (holding || posting || !canHold) return
     setHolding(true)
     setHoldError('')
@@ -836,6 +819,12 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
   }
 
   async function toggleHeld() {
+    if (postRetryable) {
+      setHoldError(
+        'Retry the unconfirmed post first — the same idempotency key is still in use, so held bills are paused until it resolves.',
+      )
+      return
+    }
     if (heldOpen) {
       closeHeld()
       return
@@ -859,6 +848,10 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
   }
 
   async function resumeDraft(draftId: string) {
+    if (postRetryable) {
+      setHeldError('Retry the unconfirmed post first — held bills are paused until it resolves.')
+      return
+    }
     setHeldError('')
     setHeldLoading(true)
     try {
@@ -973,12 +966,86 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
 
   useEffect(() => {
     // Removing every line detaches a resumed draft; the draft itself stays held and resumable via F3.
-    if (cart.length === 0 && activeDraftId && !holding && !posting) {
+    if (cart.length === 0 && activeDraftId && !holding && !posting && !postRetryable) {
       setActiveDraftId('')
       setActiveDraftLabel('')
       setDraftBaseline(null)
     }
-  }, [cart.length, activeDraftId, holding, posting])
+  }, [cart.length, activeDraftId, holding, posting, postRetryable])
+
+  /**
+   * An idempotency conflict proves an earlier attempt under this key was recorded (with a different
+   * payload, e.g. the cart was edited after an unconfirmed post). Find that committed sale by key and
+   * recover it: never claim "no sale was posted", never clear the key into a second post.
+   */
+  async function recoverCommittedSale(key: string): Promise<boolean> {
+    try {
+      const list = await api<{ items: Array<{ id: string; invoice_no: string; idempotency_key?: string | null }> }>('/sales?limit=100')
+      const match = list.items.find((item) => item.idempotency_key === key)
+      if (!match) return false
+      const detail = await api<SaleDetail>(`/sales/${match.id}`)
+      idemRef.current = null
+      networkFailureRef.current = false
+      setPostedRecovered(true)
+      setRecoveryKind('conflict')
+      setPostedSale(detail)
+      setPostError(null)
+      setPostRetryable(false)
+      setConflictUnresolved(false)
+      setConflictAck(false)
+      setHeldOpen(false)
+      setHeldCancelId('')
+      setActiveDraftId('')
+      setActiveDraftLabel('')
+      setDraftBaseline(null)
+      setCart([])
+      setQuote(null)
+      setQuoteError('')
+      setTenders(emptyTenderDrafts())
+      setTendersTouched(false)
+      setBillDiscount('')
+      setRoundOff(false)
+      setPrescriptionId('')
+      setCustomerId('')
+      setHoldError('')
+      resetSearch()
+      void loadPrescriptions()
+      void loadHeldDrafts()
+      window.scrollTo({ top: 0, behavior: 'auto' })
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /** Explicit, acknowledged abandon of an unresolved conflict: the key is cleared only after the operator confirms they checked Invoices. */
+  function discardAmbiguousBill() {
+    idemRef.current = null
+    networkFailureRef.current = false
+    setPostError(null)
+    setPostRetryable(false)
+    setConflictUnresolved(false)
+    setConflictAck(false)
+    setHeldOpen(false)
+    setActiveDraftId('')
+    setActiveDraftLabel('')
+    setDraftBaseline(null)
+    setCart([])
+    setQuote(null)
+    setQuoteError('')
+    setTenders(emptyTenderDrafts())
+    setTendersTouched(false)
+    setBillDiscount('')
+    setRoundOff(false)
+    setPrescriptionId('')
+    setCustomerId('')
+    setHoldError('')
+    resetSearch()
+    setNotice('Cart discarded after checking Invoices. If the earlier attempt was posted it is listed there — do not bill it again.')
+    void loadPrescriptions()
+    void loadHeldDrafts()
+    window.setTimeout(() => searchRef.current?.focus(), 0)
+  }
 
   async function postSale() {
     if (!quote || posting || postLockRef.current || !canPost) return
@@ -986,6 +1053,8 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
     setPosting(true)
     setPostError(null)
     setPostRetryable(false)
+    setConflictAck(false)
+    setHoldError('')
     setNotice('')
     const key = idemRef.current ?? newIdempotencyKey(activeDraftId ? 'draft-post' : 'sale')
     idemRef.current = key
@@ -1030,13 +1099,18 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
           },
         })
       }
+      const wasAmbiguous = networkFailureRef.current
       idemRef.current = null
-      setPostedRecovered(networkFailureRef.current)
+      setPostedRecovered(wasAmbiguous)
+      setRecoveryKind(wasAmbiguous ? 'replay' : null)
       networkFailureRef.current = false
       setPostedSale(res)
       setPostError(null)
       setPostRetryable(false)
+      setConflictUnresolved(false)
+      setConflictAck(false)
       setHeldOpen(false)
+      setHeldCancelId('')
       setActiveDraftId('')
       setActiveDraftLabel('')
       setDraftBaseline(null)
@@ -1054,8 +1128,21 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
       void loadHeldDrafts()
       window.scrollTo({ top: 0, behavior: 'auto' })
     } catch (error) {
+      const code = errorCode(error)
+      setPostError({ code, message: errorMessage(error) })
+      setHeldOpen(false)
+      setHeldCancelId('')
+      if (code === 'IDEMPOTENCY_CONFLICT') {
+        // The server already recorded this key under a different payload (e.g. the cart was edited after an
+        // unconfirmed post). That proves an earlier attempt exists: keep the key, never say "no sale was posted",
+        // and recover the committed invoice by idempotency key instead of allowing a second sale.
+        networkFailureRef.current = true
+        setPostRetryable(true)
+        const recovered = await recoverCommittedSale(key)
+        if (!recovered) setConflictUnresolved(true)
+        return
+      }
       const retryable = !(error instanceof ApiError && error.status >= 400 && error.status < 500)
-      setPostError({ code: errorCode(error), message: errorMessage(error) })
       setPostRetryable(retryable)
       if (retryable) {
         // The server may already have committed: keep the key so the next attempt replays instead of duplicating.
@@ -1063,6 +1150,9 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
       } else {
         idemRef.current = null
         networkFailureRef.current = false
+        setConflictUnresolved(false)
+        setConflictAck(false)
+        setRecoveryKind(null)
       }
     } finally {
       postLockRef.current = false
@@ -1070,7 +1160,7 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
     }
   }
 
-  uiFlagsRef.current = { guideOpen, heldOpen, query }
+  uiFlagsRef.current = { heldOpen, query }
   postSaleRef.current = () => {
     void postSale()
   }
@@ -1129,7 +1219,14 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
         description="Search the live catalogue with ↑/↓ and Enter, confirm the unit, quantity and lot, preview GST and take payment. The bill total and Post action stay pinned at the bottom."
         actions={
           <div className="pos-head-actions">
-            <button type="button" className="btn btn-secondary btn-sm" onClick={openGuide} aria-keyshortcuts="F1" aria-label="Shortcut guide">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => window.dispatchEvent(new CustomEvent('pharmacy:open-shortcut-guide'))}
+              aria-keyshortcuts="F1"
+              aria-label="Shortcut guide"
+              title="Open the published keyboard shortcut guide (F1 or ?)"
+            >
               <Icon name="info" size={15} /> Shortcut guide <kbd>F1</kbd>
             </button>
             <StatusPill tone="info">
@@ -1155,12 +1252,14 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
           sale={postedSale}
           store={store}
           recovered={postedRecovered}
+          recoveryKind={recoveryKind}
           canManagePayments={canManagePayments}
           onSaleUpdate={setPostedSale}
           onOpenInvoice={openInvoice}
           onDismiss={() => {
             setPostedSale(null)
             setPostedRecovered(false)
+            setRecoveryKind(null)
             window.setTimeout(() => searchRef.current?.focus(), 0)
           }}
         />
@@ -1235,7 +1334,6 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
         </section>
       )}
 
-      {guideOpen && <ShortcutGuide onClose={closeGuide} />}
 
       <div className="pos-billing-layout">
         <div className="pos-billing-main">
@@ -1835,24 +1933,67 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
 
             {postError && !rxError && !shiftError && (
               <div id="billing-post-error">
-                <Alert tone="error" title={postRetryable ? 'Sale not confirmed — safe to retry' : 'Sale not posted'} onDismiss={() => setPostError(null)}>
-                  <p>{postError.message}</p>
-                  {postRetryable ? (
-                    <>
-                      <p className="pos-alert-guidance">
-                        The local server did not confirm this post. Your cart, lots and tender amounts are still here. Retrying reuses the same idempotency key, so an invoice that already
-                        committed is returned instead of being posted again.
-                      </p>
-                      <div className="pos-recovery-actions">
-                        <button type="button" className="btn btn-primary btn-sm" data-testid="retry-post" onClick={() => void postSale()} disabled={posting || !canPost}>
-                          {posting ? <Spinner size={14} /> : <Icon name="refresh" size={14} />} {posting ? 'Retrying…' : 'Retry post with the same key'}
+                {conflictUnresolved ? (
+                  <Alert tone="error" title="Post already attempted — check Invoices before posting again">
+                    <p>{postError.message}</p>
+                    <p className="pos-alert-guidance">
+                      The server rejected this retry because this idempotency key was already used for a different request. That means an earlier attempt was very likely posted. This bill is
+                      locked: do not post it again. Open Invoices to find it, or check again for the committed invoice.
+                    </p>
+                    <div className="pos-recovery-actions">
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        data-testid="recheck-committed-sale"
+                        onClick={() => void recoverCommittedSale(idemRef.current ?? '')}
+                        disabled={posting}
+                      >
+                        {posting ? <Spinner size={14} /> : <Icon name="refresh" size={14} />} Check again for the committed invoice
+                      </button>
+                      <a
+                        href="/invoices"
+                        className="btn btn-secondary btn-sm text-link"
+                        onClick={(event) => {
+                          event.preventDefault()
+                          navigate('/invoices')
+                        }}
+                      >
+                        Open invoices
+                      </a>
+                      {!conflictAck ? (
+                        <button type="button" className="btn btn-secondary btn-sm" data-testid="ack-conflict-checked" onClick={() => setConflictAck(true)}>
+                          I have checked Invoices — discard this cart
                         </button>
-                      </div>
-                    </>
-                  ) : (
+                      ) : (
+                        <button type="button" className="btn btn-danger btn-sm" data-testid="confirm-discard-ambiguous" onClick={discardAmbiguousBill}>
+                          Confirm discard cart (does not undo a posted sale)
+                        </button>
+                      )}
+                    </div>
+                    <p className="pos-alert-guidance">
+                      Discarding clears the cart and this retry state only. If the earlier attempt posted, the invoice remains in Invoices and must not be billed again.
+                    </p>
+                  </Alert>
+                ) : postRetryable ? (
+                  <Alert tone="error" title="Sale not confirmed — safe to retry">
+                    <p>{postError.message}</p>
+                    <p className="pos-alert-guidance">
+                      The local server did not confirm this post. Your cart, lots and tender amounts are still here. Retrying reuses the same idempotency key, so an invoice that already
+                      committed is returned instead of being posted again. Hold and held bills are paused until this is resolved — if you change the cart first, a changed retry will be
+                      rejected and the committed invoice will be recovered instead of posting a second sale.
+                    </p>
+                    <div className="pos-recovery-actions">
+                      <button type="button" className="btn btn-primary btn-sm" data-testid="retry-post" onClick={() => void postSale()} disabled={posting || !canPost}>
+                        {posting ? <Spinner size={14} /> : <Icon name="refresh" size={14} />} {posting ? 'Retrying…' : 'Retry post with the same key'}
+                      </button>
+                    </div>
+                  </Alert>
+                ) : (
+                  <Alert tone="error" title="Sale not posted" onDismiss={() => setPostError(null)}>
+                    <p>{postError.message}</p>
                     <p className="pos-alert-guidance">No sale was posted. The cart and every entered value were kept — correct the issue and post again.</p>
-                  )}
-                </Alert>
+                  </Alert>
+                )}
               </div>
             )}
             {rxError && postError && (
@@ -1894,7 +2035,8 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
 
             <p className="pos-post-hint">
               The bill total and primary <strong>Post sale</strong> action stay pinned at the bottom of the screen, or press <kbd>Ctrl+Enter</kbd>. Stock, invoice number, tenders and the
-              audit trail commit in one transaction; a retry after a failed post reuses the same idempotency key so the sale cannot post twice.
+              audit trail commit in one transaction; a retry after an unconfirmed post reuses the same idempotency key so the sale cannot post twice. If the server already posted it and the
+              cart changed, the committed invoice is recovered instead of posting a second sale.
             </p>
             {!quote && cart.length > 0 && !cartIssue && !quoteLoading && !quoteError && discountPaise !== null && (
               <p className="pos-hint">Waiting for the server quote before posting.</p>
@@ -1916,7 +2058,15 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
               </span>
             </div>
             <div className="pos-action-buttons">
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => void holdBill()} disabled={!canHold} aria-keyshortcuts="F2" aria-label="Hold bill">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => void holdBill()}
+                disabled={!canHold}
+                aria-keyshortcuts="F2"
+                aria-label="Hold bill"
+                title={postRetryable ? 'Resolve the unconfirmed post first — holding is paused' : undefined}
+              >
                 {holding ? <Spinner size={15} /> : <Icon name="invoices" size={15} />} Hold bill <kbd>F2</kbd>
               </button>
               <button
@@ -1925,6 +2075,8 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
                 onClick={() => void toggleHeld()}
                 aria-keyshortcuts="F3"
                 aria-label={`Held bills (${heldDrafts.length})`}
+                disabled={postRetryable}
+                title={postRetryable ? 'Resolve the unconfirmed post first' : undefined}
               >
                 <Icon name="clock" size={15} /> Held bills <span className="pos-held-count">{heldDrafts.length}</span> <kbd>F3</kbd>
               </button>
@@ -1937,7 +2089,9 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
                 aria-label="Post sale"
               >
                 {posting ? <Spinner size={16} /> : <Icon name="check" size={17} />}
-                {posting ? 'Posting sale…' : `Post sale${totalPaise !== null ? ` · ${formatMoney(totalPaise)}` : ''}`}
+                {posting
+                  ? 'Posting sale…'
+                  : `${postRetryable && !conflictUnresolved ? 'Retry post' : 'Post sale'}${totalPaise !== null ? ` · ${formatMoney(totalPaise)}` : ''}`}
                 <kbd>Ctrl+Enter</kbd>
               </button>
             </div>
@@ -1952,6 +2106,7 @@ function SaleSuccessPanel({
   sale,
   store,
   recovered,
+  recoveryKind,
   canManagePayments,
   onSaleUpdate,
   onOpenInvoice,
@@ -1960,6 +2115,7 @@ function SaleSuccessPanel({
   sale: SaleDetail
   store: StoreSummary
   recovered: boolean
+  recoveryKind: 'replay' | 'conflict' | null
   canManagePayments: boolean
   onSaleUpdate: (sale: SaleDetail) => void
   onOpenInvoice: (invoiceNo: string) => void
@@ -2066,7 +2222,14 @@ function SaleSuccessPanel({
 
       {recovered && (
         <Alert tone="success" title="Recovered after a retry">
-          <p>The retry reused the same idempotency key, so invoice {row.invoice_no} was posted once. No duplicate sale was created.</p>
+          {recoveryKind === 'conflict' ? (
+            <p>
+              The earlier attempt under this idempotency key had already posted invoice {row.invoice_no}. That committed invoice was recovered — edits made after the failed attempt were not
+              posted, and no second sale was created.
+            </p>
+          ) : (
+            <p>The retry reused the same idempotency key, so invoice {row.invoice_no} was posted once. No duplicate sale was created.</p>
+          )}
         </Alert>
       )}
       <p className="pos-hint">
@@ -2238,90 +2401,5 @@ function SaleSuccessPanel({
         </div>
       )}
     </section>
-  )
-}
-
-function ShortcutGuide({ onClose }: { onClose: () => void }) {
-  const dialogRef = useRef<HTMLDivElement>(null)
-  const closeRef = useRef<HTMLButtonElement>(null)
-
-  useEffect(() => {
-    closeRef.current?.focus()
-  }, [])
-
-  function onKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
-    if (event.key === 'Escape') {
-      event.preventDefault()
-      event.stopPropagation()
-      onClose()
-      return
-    }
-    if (event.key !== 'Tab') return
-    const focusables = Array.from(
-      dialogRef.current?.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-      ) ?? [],
-    )
-    if (focusables.length === 0) {
-      event.preventDefault()
-      return
-    }
-    const first = focusables[0]
-    const last = focusables[focusables.length - 1]
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault()
-      last.focus()
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault()
-      first.focus()
-    }
-  }
-
-  return (
-    <div
-      className="pos-guide-overlay"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose()
-      }}
-    >
-      <div ref={dialogRef} className="pos-guide" role="dialog" aria-modal="true" aria-labelledby="pos-guide-heading" onKeyDown={onKeyDown}>
-        <div className="pos-guide-head">
-          <div>
-            <span className="eyebrow">Keyboard-first counter · #72 contract</span>
-            <h2 id="pos-guide-heading">POS shortcut guide</h2>
-            <p className="panel-sub">Published for the counter billing workspace. Esc closes this guide and returns focus to the control you came from.</p>
-          </div>
-          <button ref={closeRef} type="button" className="btn btn-secondary btn-sm" onClick={onClose}>
-            <Icon name="close" size={14} /> Close <kbd>Esc</kbd>
-          </button>
-        </div>
-        <div className="pos-guide-groups">
-          {POS_SHORTCUT_GROUPS.map((group) => (
-            <section className="pos-guide-group" key={group} aria-label={group}>
-              <h3>{group}</h3>
-              <dl className="pos-guide-list">
-                {POS_SHORTCUTS.filter((shortcut) => shortcut.group === group).map((shortcut) => (
-                  <div className="pos-guide-row" key={`${shortcut.keys}-${shortcut.action}`}>
-                    <dt>
-                      <kbd>{shortcut.keys}</kbd>
-                    </dt>
-                    <dd>
-                      <strong>{shortcut.action}</strong>
-                      <span>{shortcut.detail}</span>
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            </section>
-          ))}
-        </div>
-        <p className="pos-hint">
-          The same guide is available from the Shortcut guide button. Mouse users can do everything with the visible buttons; this guide matches the SYS-02 (#72) keyboard contract:{' '}
-          <kbd>/</kbd> search, <kbd>F1</kbd>/<kbd>?</kbd> guide, <kbd>F2</kbd> hold, <kbd>F3</kbd> held bills, <kbd>Alt+C</kbd> customer, <kbd>Alt+T</kbd> tender, <kbd>Ctrl+Enter</kbd> post,{' '}
-          <kbd>Esc</kbd> back/close.
-        </p>
-      </div>
-    </div>
   )
 }

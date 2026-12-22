@@ -43,7 +43,7 @@ async function openSession(username, password, viewport = { width: 1366, height:
   await page.locator('input[name="username"]').fill(username)
   await page.locator('input[name="password"]').fill(password)
   await page.getByRole('button', { name: /Sign in to workspace/ }).click()
-  await page.getByRole('heading', { name: /Good (morning|afternoon|evening), Demo\./ }).waitFor()
+  await page.locator('.app-shell').waitFor()
   return { context, page }
 }
 
@@ -142,11 +142,18 @@ try {
 
   // ── C. Shortcut guide (F1), closed with Esc and focus returned ────────────
   await page.keyboard.press('F1')
-  await page.getByRole('dialog', { name: 'POS shortcut guide' }).waitFor()
+  await page.getByTestId('shortcut-guide').waitFor()
   await page.waitForTimeout(300)
   await shot(page, 'billing-shortcut-guide-1366')
+  // The Counter billing group is long: scroll the overlay to capture the F2/F3/Alt+C/Alt+T/Ctrl+Enter part too.
+  await page.evaluate(() => {
+    const scrim = document.querySelector('.shortcut-scrim')
+    if (scrim instanceof HTMLElement) scrim.scrollTop = scrim.scrollHeight
+  })
+  await page.waitForTimeout(350)
+  await shot(page, 'billing-shortcut-guide-counter-1366')
   await page.keyboard.press('Escape')
-  await page.getByRole('dialog', { name: 'POS shortcut guide' }).waitFor({ state: 'detached' })
+  await page.getByTestId('shortcut-guide').waitFor({ state: 'detached' })
 
   // ── D. Hold (F2), reload, held-bills panel (F3), keyboard resume ──────────
   await page.keyboard.press('F2')
@@ -263,6 +270,112 @@ try {
   await page.waitForTimeout(400)
   await shot(page, 'billing-tender-confirmed-1366', '.pos-success-totals')
   console.log('pending tender confirmed on invoice:', await invoiceFromText(await page.getByTestId('sale-success').innerText()))
+
+  // ── G2. B1: lost response → edit cart → same-key retry → IDEMPOTENCY_CONFLICT → recover the committed invoice ──
+  await page.getByTestId('sale-success').getByRole('button', { name: 'Dismiss', exact: true }).click()
+  await page.waitForTimeout(600)
+  await page.unroute('**/api/sales')
+
+  let b1Posts = 0
+  const b1Keys = []
+  await page.route('**/api/sales', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue()
+    b1Posts += 1
+    b1Keys.push(JSON.parse(route.request().postData() ?? '{}').idempotencyKey)
+    if (b1Posts === 1) {
+      const response = await route.fetch()
+      console.log('B1 first attempt committed server-side:', response.status(), '; response dropped')
+      await route.abort('failed')
+      return
+    }
+    await route.continue()
+  })
+  await page.keyboard.type('Para 500')
+  await page.getByRole('button', { name: 'Add Demo Para 500' }).waitFor()
+  await page.keyboard.press('Enter')
+  await page.getByLabel('Quantity for Demo Para 500').waitFor()
+  await waitConfirmEnabled(page)
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(400)
+  await waitPostEnabled(page)
+  await page.keyboard.press('Control+Enter')
+  await page.getByTestId('retry-post').waitFor()
+  // Edit the cart after the ambiguous failure: qty 1 → 2, re-confirm the new FEFO split.
+  await page.getByLabel('Quantity for Demo Para 500').fill('2')
+  await page.getByTestId('action-total').filter({ hasText: '₹60.00' }).waitFor()
+  await page.getByTestId('lots-confirmed').waitFor({ state: 'detached' })
+  await waitConfirmEnabled(page)
+  await page.getByRole('button', { name: 'Confirm lots for Demo Para 500' }).click()
+  await page.getByTestId('lots-confirmed').filter({ hasText: 'DP500-A × 20' }).waitFor()
+  await waitPostEnabled(page)
+  await page.waitForTimeout(300)
+  await page.keyboard.press('Control+Enter')
+  await page.getByTestId('sale-success').waitFor()
+  await page.getByTestId('sale-success').filter({ hasText: 'had already posted invoice' }).waitFor()
+  const conflictInvoice = await invoiceFromText(await page.getByTestId('sale-success').innerText())
+  await page.waitForTimeout(300)
+  await shot(page, 'billing-post-conflict-recovered-1366', '.pos-success')
+  console.log('B1 conflict recovered committed invoice:', conflictInvoice, '| same key:', b1Keys[0] === b1Keys[1], '| posts:', b1Posts)
+
+  // ── G3. B1: conflict whose invoice lookup cannot see the sale yet → honest blocking state, then Check again ──
+  await page.getByTestId('sale-success').getByRole('button', { name: 'Dismiss', exact: true }).click()
+  await page.waitForTimeout(600)
+  await page.unroute('**/api/sales')
+  let b2Posts = 0
+  const b2Keys = []
+  await page.route('**/api/sales', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue()
+    b2Posts += 1
+    b2Keys.push(JSON.parse(route.request().postData() ?? '{}').idempotencyKey)
+    if (b2Posts === 1) {
+      const response = await route.fetch()
+      console.log('B1 blocked-state attempt committed server-side:', response.status(), '; response dropped')
+      await route.abort('failed')
+      return
+    }
+    await route.continue()
+  })
+  let hideLookup = true
+  await page.route(/\/api\/sales\?limit=100$/, async (route) => {
+    if (hideLookup && route.request().method() === 'GET') {
+      hideLookup = false
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [], total: 0, limit: 100, offset: 0 }) })
+      return
+    }
+    await route.continue()
+  })
+  await page.keyboard.type('Para 650')
+  await page.getByRole('button', { name: 'Add Demo Para 650' }).waitFor()
+  await page.keyboard.press('Enter')
+  await page.getByLabel('Quantity for Demo Para 650').waitFor()
+  await waitConfirmEnabled(page)
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(400)
+  await waitPostEnabled(page)
+  await page.keyboard.press('Control+Enter')
+  await page.getByTestId('retry-post').waitFor()
+  await page.getByLabel('Quantity for Demo Para 650').fill('2')
+  await page.getByTestId('action-total').filter({ hasText: '₹72.00' }).waitFor()
+  await page.getByTestId('lots-confirmed').waitFor({ state: 'detached' })
+  await waitConfirmEnabled(page)
+  await page.getByRole('button', { name: 'Confirm lots for Demo Para 650' }).click()
+  await page.getByTestId('lots-confirmed').filter({ hasText: 'DP650-A × 20' }).waitFor()
+  await waitPostEnabled(page)
+  await page.waitForTimeout(300)
+  await page.keyboard.press('Control+Enter')
+  await page.getByTestId('recheck-committed-sale').waitFor()
+  await page.waitForTimeout(400)
+  console.log(
+    'B1 conflict unresolved: Post disabled =',
+    await page.getByRole('button', { name: 'Post sale' }).isDisabled(),
+    '| Hold disabled =',
+    await page.getByRole('button', { name: 'Hold bill' }).isDisabled(),
+  )
+  await shot(page, 'billing-post-conflict-blocked-1366', '#billing-post-error')
+  await page.getByTestId('recheck-committed-sale').click()
+  await page.getByTestId('sale-success').waitFor()
+  await page.getByTestId('sale-success').filter({ hasText: 'had already posted invoice' }).waitFor()
+  console.log('B1 check-again recovered:', await invoiceFromText(await page.getByTestId('sale-success').innerText()), '| same key:', b2Keys[0] === b2Keys[1], '| posts:', b2Posts)
 
   // ── H. 1024×768 and 125%-scaling-equivalent (819×614 CSS px) layouts ──────
   for (const [name, width, height] of [
