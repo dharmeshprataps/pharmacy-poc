@@ -211,7 +211,7 @@ export const MODULES: ModuleDefinition[] = [
     title: 'Reports & exports',
     kicker: 'RPT-01 – RPT-03 · FIN-04 – FIN-05',
     icon: 'reports',
-    permissions: ['report.dashboard', 'report.financial'],
+    permissions: ['report.dashboard', 'report.financial', 'report.inventory'],
     summary: 'Owner oversight of sales, margin, stock value, tax and operator activity — all derived from committed records.',
     requirements: ['RPT-01', 'RPT-02', 'RPT-03', 'FIN-04', 'FIN-05'],
     capabilities: [
