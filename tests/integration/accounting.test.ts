@@ -18,6 +18,12 @@ function setup(): TestHarness {
   return h
 }
 
+function setupAt(now: Date): TestHarness {
+  const h = makeHarness({ now })
+  cleanups.push(h.close)
+  return h
+}
+
 type Session = Awaited<ReturnType<typeof login>>
 const BUSINESS_DATE = '2026-12-22'
 let sequence = 0
@@ -1245,6 +1251,44 @@ describe('FIN-06 accounting journals — balanced double-entry, trial balance an
     expect(closedState.body.periodStatus).toBe('closed')
     expect(closedState.body.periodLocked).toBe(true)
     expect(closedState.body.closedThrough).toBe('2026-12')
+  })
+
+
+  it('B5: the seeded shift uses the declared store business date (2026-12-22), not the UTC seeding date, so opening cash is journaled and the period closes even when the seed runs after UTC midnight', async () => {
+    // 00:15Z on 23 Dec = 05:45 IST; a naive now.toISOString().slice(0,10) would give the shift 23 Dec
+    // while the store business date is fixed 2026-12-22 (store closing "today" is still 22 Dec).
+    const h = setupAt(new Date('2026-12-23T00:15:00.000Z'))
+    const ids = seedLookup(h.db)
+    const { owner, accountant } = await sessions(h, ['owner', 'accountant'])
+    const store = h.db.prepare('SELECT business_date FROM stores WHERE id = ?').get(ids.storeId) as { business_date: string }
+    expect(store.business_date).toBe('2026-12-22')
+    const seededShift = h.db.prepare("SELECT id, opened_at, opening_cash_paise, business_date, closed_business_date FROM shifts WHERE store_id = ? ORDER BY opened_at ASC LIMIT 1").get(ids.storeId) as { id: string; opened_at: string; opening_cash_paise: number; business_date: string; closed_business_date: string | null }
+    expect(seededShift.opening_cash_paise).toBe(200000)
+    expect(seededShift.opened_at.slice(0, 10)).toBe('2026-12-23') // real clock still tells the truth
+    expect(seededShift.business_date).toBe('2026-12-22') // ...but the accounting business date is the declared store day
+
+    // Posting as-of the store business date must include the ₹2,000 shift opening (not omit it as a 23 Dec entry).
+    const posted = await postJournals(h, owner, '2026-12-22')
+    expect(posted.status, JSON.stringify(posted.body)).toBe(200)
+    expect(posted.body.postedBySourceType).toEqual({ shift_opening: 1, opening_inventory: 1 })
+    expect(posted.body.postedEntries).toBe(2)
+    const state = await overview(h, owner, '2026-12-22')
+    const entries = state.body.journals.items as Array<Record<string, any>>
+    const openingEntry = entries.find((entry) => entry.sourceType === 'shift_opening')!
+    expect(openingEntry.sourceId).toBe(seededShift.id)
+    expect(openingEntry.entryDate).toBe('2026-12-22')
+    expect(openingEntry.lines.find((line: any) => line.accountCode === '1000').debitPaise).toBe(200000)
+    expect(reconOf(state.body).cash.reconciles).toBe(true)
+    expect(reconOf(state.body).cash.glPaise).toBe(200000)
+    expect(reconOf(state.body).cash.sourcePaise).toBe(200000)
+    expect(state.body.reconciliation.reconciles).toBe(true)
+    expect(state.body.trialBalance.entryCount).toBe(2)
+
+    // The December period can close cleanly (before the fix the shift_opening entry could never be posted
+    // on 22 Dec and close returned 409 PERIOD_NOT_READY with an unposted 23 Dec source).
+    const closed = await request(h.app).post('/api/accounting/periods/2026-12/close').set(authHeaders(accountant)).send({})
+    expect(closed.status, JSON.stringify(closed.body)).toBe(200)
+    expect(closed.body).toMatchObject({ period: '2026-12', status: 'closed' })
   })
 
 })

@@ -91,8 +91,11 @@ const DEMO_PRODUCTS: DemoProduct[] = [
 
 export function seedDemo(db: Db, options: { dataDir: string; now?: Date } = { dataDir: '' }): { storeId: string } {
   const now = options.now ?? new Date()
-  const today = now.toISOString().slice(0, 10)
-  // The demo uses a fixed declared business date so expiry buckets are meaningful.
+  // The demo uses a fixed declared business date so expiry buckets are meaningful. Every seeded
+  // accounting document (opening stock AND the synthetic open shift) must use this declared store
+  // business date, never the UTC date of the seeding clock — seeding after UTC midnight (e.g. 00:30
+  // IST, when UTC is still the previous day or has rolled over) must not put the shift opening in a
+  // different accounting period from the store. FIN-06 B5.
   const businessDate = '2026-12-22'
   const fy = fiscalYearFor(businessDate)
   const setup = createFirstRun(
@@ -217,7 +220,7 @@ export function seedDemo(db: Db, options: { dataDir: string; now?: Date } = { da
   // A synthetic open shift for the cashier so the counter works immediately.
   db.prepare(
     `INSERT INTO shifts(id, store_id, status, opened_by, opened_at, opening_cash_paise, notes, business_date) VALUES (?, ?, 'open', ?, ?, 200000, 'Synthetic opening shift', ?)`,
-  ).run(newId(), storeId, cashierId, ts, today)
+  ).run(newId(), storeId, cashierId, ts, businessDate)
   writeAudit(db, {
     storeId,
     actorUserId: setup.owner.id,
