@@ -6,7 +6,7 @@
       "route": "/closing",
       "viewport": "1366x768",
       "image": "closing-open-owner-1366.png",
-      "capturedAt": "2026-12-22T21:29:52.323Z",
+      "capturedAt": "2026-12-22T22:14:04.310Z",
       "evidence": "node scripts/capture-ui-fin01-followup.mjs --base-url http://127.0.0.1:4321 --out docs/agent-ops/screens/pr-119 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
       "notes": "Seeded open shift (opening ₹2,000, expected ₹2,000). The header now describes owner acknowledgement + linked post-close corrections; Recent shifts carries the new “Awaiting owner ack” filter chip. Close form unchanged."
     },
@@ -16,7 +16,7 @@
       "route": "/closing",
       "viewport": "1366x768",
       "image": "closing-owner-ack-pending-1366.png",
-      "capturedAt": "2026-12-22T21:29:53.061Z",
+      "capturedAt": "2026-12-22T22:14:05.495Z",
       "evidence": "node scripts/capture-ui-fin01-followup.mjs --base-url http://127.0.0.1:4321 --out docs/agent-ops/screens/pr-119 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
       "notes": "After the owner closes the seeded shift at counted ₹1,990 vs expected ₹2,000 (variance -₹10.00, reason “Short change given without a bill”). The recorded closed snapshot is unchanged; an “Owner acknowledgement required” alert and required owner note form appear in the new follow-up section. The owner is the only role with shift.variance.acknowledge."
     },
@@ -26,7 +26,7 @@
       "route": "/closing",
       "viewport": "1366x768",
       "image": "closing-owner-ack-queue-1366.png",
-      "capturedAt": "2026-12-22T21:29:53.764Z",
+      "capturedAt": "2026-12-22T22:14:06.660Z",
       "evidence": "node scripts/capture-ui-fin01-followup.mjs --base-url http://127.0.0.1:4321 --out docs/agent-ops/screens/pr-119 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
       "notes": "The new filter chip lists the closed ₹2,000 shift with the “Awaiting owner ack” flag under Closed. The owner can open its summary to acknowledge; the queue clears once acknowledged."
     },
@@ -36,7 +36,7 @@
       "route": "/closing",
       "viewport": "1024x768",
       "image": "closing-owner-ack-pending-1024.png",
-      "capturedAt": "2026-12-22T21:29:54.401Z",
+      "capturedAt": "2026-12-22T22:14:07.771Z",
       "evidence": "node scripts/capture-ui-fin01-followup.mjs --base-url http://127.0.0.1:4321 --out docs/agent-ops/screens/pr-119 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
       "notes": "The pending acknowledgement alert + owner note form fit 1024×768 without page-level horizontal overflow (the correction form was separately checked at 1024 by Playwright)."
     },
@@ -46,9 +46,9 @@
       "route": "/closing",
       "viewport": "1366x768",
       "image": "closing-cashier-readonly-1366.png",
-      "capturedAt": "2026-12-22T21:29:55.458Z",
+      "capturedAt": "2026-12-22T22:14:10.146Z",
       "evidence": "node scripts/capture-ui-fin01-followup.mjs --base-url http://127.0.0.1:4321 --out docs/agent-ops/screens/pr-119 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
-      "notes": "Cashier (shift.open/shift.close, no shift.variance.acknowledge or shift.correction.manage): the pending variance alert is visible, the owner note form is replaced by “Only the store owner can acknowledge this variance”, and the correction form is replaced by the read-only shift.correction.manage note. No sign-off or correction control is rendered; the API returns 403 for both."
+      "notes": "Cashier (shift.open/shift.close, no shift.variance.acknowledge or shift.correction.manage): the viewport is scrolled to the FIN-01 follow-up section (the capture script asserts both read-only notes are in view and no forms/controls are rendered). The pending variance alert is followed by “Only the store owner can acknowledge this variance”, and the correction form is replaced by the read-only shift.correction.manage note. The API returns 403 for both; no sign-off or correction control is rendered."
     },
     {
       "id": "closing-owner-ack-done-1366",
@@ -56,7 +56,7 @@
       "route": "/closing",
       "viewport": "1366x768",
       "image": "closing-owner-ack-done-1366.png",
-      "capturedAt": "2026-12-22T21:29:56.572Z",
+      "capturedAt": "2026-12-22T22:14:11.764Z",
       "evidence": "node scripts/capture-ui-fin01-followup.mjs --base-url http://127.0.0.1:4321 --out docs/agent-ops/screens/pr-119 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
       "notes": "Owner acknowledgement recorded with the note “Reviewed the counter log and CCTV; accepts the ₹10 short change.”: the done block shows “Owner acknowledged”, the owner name, timestamp and note; the recorded variance -₹10.00 / expected ₹2,000.00 / counted ₹1,990.00 stay unchanged. The closed shift row is never edited; the acknowledgement is an append-only row + audit event."
     },
@@ -66,7 +66,7 @@
       "route": "/closing",
       "viewport": "1366x768",
       "image": "closing-correction-form-1366.png",
-      "capturedAt": "2026-12-22T21:29:57.421Z",
+      "capturedAt": "2026-12-22T22:14:13.097Z",
       "evidence": "node scripts/capture-ui-fin01-followup.mjs --base-url http://127.0.0.1:4321 --out docs/agent-ops/screens/pr-119 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
       "notes": "The owner opened the “Record post-close correction” form on the acknowledged closed shift: cash correction, Money out (−), ₹5, reference BILL-778, reason “Late cleaning bill paid from the drawer after close”. The next ₹5,000 shift is open; a cash correction posts its movement there and stays linked to the closed shift (needs shift.correction.manage: owner or accountant)."
     },
@@ -76,7 +76,7 @@
       "route": "/closing",
       "viewport": "1024x768",
       "image": "closing-correction-form-1024.png",
-      "capturedAt": "2026-12-22T21:29:58.051Z",
+      "capturedAt": "2026-12-22T22:14:14.207Z",
       "evidence": "node scripts/capture-ui-fin01-followup.mjs --base-url http://127.0.0.1:4321 --out docs/agent-ops/screens/pr-119 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
       "notes": "The correction form (correction type, direction, amount, reference, reason, actions) stays inside the 1024×768 viewport without page-level horizontal scrolling; Playwright asserts no horizontal overflow with the form open."
     },
@@ -86,7 +86,7 @@
       "route": "/closing",
       "viewport": "1366x768",
       "image": "closing-owner-cash-correction-1366.png",
-      "capturedAt": "2026-12-22T21:29:58.758Z",
+      "capturedAt": "2026-12-22T22:14:15.392Z",
       "evidence": "node scripts/capture-ui-fin01-followup.mjs --base-url http://127.0.0.1:4321 --out docs/agent-ops/screens/pr-119 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
       "notes": "The posted cash correction is an append-only row linked to the closed ₹2,000 shift: SC-0001, Cash correction, -₹5.00, reason/reference BILL-778, operator and time, “Cash movement posted to the open shift …”. The recorded expected ₹2,000.00 and variance -₹10.00 are unchanged; the analytical adjusted expected ₹1,995.00 and adjusted variance -₹5.00 are labelled analytical. The cash movement itself is in the open effect shift’s drawer."
     },
@@ -96,7 +96,7 @@
       "route": "/closing",
       "viewport": "1366x768",
       "image": "closing-effect-shift-1366.png",
-      "capturedAt": "2026-12-22T21:29:59.455Z",
+      "capturedAt": "2026-12-22T22:14:16.588Z",
       "evidence": "node scripts/capture-ui-fin01-followup.mjs --base-url http://127.0.0.1:4321 --out docs/agent-ops/screens/pr-119 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
       "notes": "The next shift (opening ₹5,000) closed at counted ₹4,995 vs expected ₹4,995 because SC-0001’s −₹5 cash movement posted to this drawer. The detail shows “Cash corrections posted to this shift’s drawer” with the linked SC-0001 row, its original closed shift and reason/reference; this effect shift has no corrections attributed to itself."
     },
@@ -106,7 +106,7 @@
       "route": "/closing",
       "viewport": "1366x768",
       "image": "closing-ledger-correction-form-1366.png",
-      "capturedAt": "2026-12-22T21:30:00.488Z",
+      "capturedAt": "2026-12-22T22:14:18.082Z",
       "evidence": "node scripts/capture-ui-fin01-followup.mjs --base-url http://127.0.0.1:4321 --out docs/agent-ops/screens/pr-119 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
       "notes": "Accountant (shift.correction.manage, not the owner): the acknowledged shift shows the read-only owner ack state with no acknowledgement form, but the correction form is available. Ledger adjustment selected → Increase party balance (charge, +), ₹12.50, party Demo Customer, reference ADJ-REF-1, reason “Late delivery charge recovered from the customer”. No cash movement is created for a ledger correction."
     },
@@ -116,7 +116,7 @@
       "route": "/closing",
       "viewport": "1366x768",
       "image": "closing-ledger-correction-linked-1366.png",
-      "capturedAt": "2026-12-22T21:30:01.174Z",
+      "capturedAt": "2026-12-22T22:14:19.249Z",
       "evidence": "node scripts/capture-ui-fin01-followup.mjs --base-url http://127.0.0.1:4321 --out docs/agent-ops/screens/pr-119 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
       "notes": "The accountant posted ledger correction SC-0002 (+₹12.50, customer Demo Customer, reference ADJ-REF-1) on the same closed shift. The linked list now shows two append-only corrections (cash SC-0001 posted to the open effect shift; ledger SC-0002 on the customer ledger) and “2 linked corrections”. Recorded expected ₹2,000.00 / variance -₹10.00 and analytical cash adjustments are unchanged by the ledger correction; no effect-shift block appears for it."
     }
