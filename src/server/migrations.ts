@@ -1476,6 +1476,44 @@ BEGIN
 END;
 `
 
+const v10 = `
+-- v10: SYS-15 signed offline update state.
+-- update_jobs tracks one update attempt through its lifecycle:
+--   validated (preflight token issued) -> backup_created -> applying ->
+--   applied | failed | rolled_back. Rejected packages get a 'rejected' row.
+-- The signed package is only applied after preflight + a pre-update encrypted
+-- backup; a pending marker file survives a crash so startup can reconcile the
+-- job (the migration itself runs in one SQLite transaction, so a crash rolls
+-- the schema/data back automatically).
+CREATE TABLE update_jobs (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  token_hash TEXT,
+  package_id TEXT NOT NULL,
+  package_version TEXT NOT NULL,
+  package_kind TEXT NOT NULL CHECK (package_kind IN ('software','catalogue','configuration','combined','unknown')),
+  package_sha256 TEXT NOT NULL,
+  package_path TEXT,
+  key_id TEXT,
+  from_schema_version INTEGER NOT NULL,
+  to_schema_version INTEGER NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('validated','backup_created','applying','applied','failed','rolled_back','rejected')),
+  backup_run_id TEXT,
+  backup_path TEXT,
+  backup_sha256 TEXT,
+  error_code TEXT,
+  error_message TEXT,
+  summary_json TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  finished_at TEXT
+);
+CREATE INDEX idx_update_jobs_store_created ON update_jobs(store_id, created_at);
+CREATE INDEX idx_update_jobs_status ON update_jobs(status);
+CREATE UNIQUE INDEX uq_update_jobs_token_hash ON update_jobs(token_hash) WHERE token_hash IS NOT NULL;
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'initial_schema', sql: v1 },
   { version: 2, name: 'ledger_non_negative_and_single_open_shift', sql: v2 },
@@ -1486,4 +1524,5 @@ export const MIGRATIONS: Migration[] = [
   { version: 7, name: 'reservation_lifecycle_links', sql: v7 },
   { version: 8, name: 'shift_variance_acknowledgement_and_corrections', sql: v8 },
   { version: 9, name: 'cold_storage_temperature_logs_and_excursions', sql: v9 },
+  { version: 10, name: 'offline_update_jobs', sql: v10 },
 ]
