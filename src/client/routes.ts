@@ -25,6 +25,7 @@ export const MODULES: ModuleDefinition[] = [
     kicker: 'POS-01 – POS-10 · RX-02',
     icon: 'billing',
     permissions: ['sale.create'],
+    implemented: true,
     summary: 'A focused counter workspace for searching medicines, confirming the physical lot, clearing prescription gates and taking payment.',
     requirements: ['POS-01', 'POS-03', 'POS-04', 'POS-06', 'POS-07', 'RX-02'],
     capabilities: [
@@ -41,6 +42,7 @@ export const MODULES: ModuleDefinition[] = [
     kicker: 'POS-07 – POS-10',
     icon: 'invoices',
     permissions: ['sale.reprint', 'report.financial', 'rx.read'],
+    implemented: true,
     summary: 'Search immutable invoices, reprint an original receipt, and reverse a sale only through linked, auditable records.',
     requirements: ['POS-08', 'POS-09', 'POS-10'],
     capabilities: [
@@ -173,7 +175,8 @@ export const MODULES: ModuleDefinition[] = [
     title: 'Prescription workspace',
     kicker: 'RX-01 – RX-04',
     icon: 'prescriptions',
-    permissions: ['rx.read'],
+    permissions: ['rx.read', 'sale.create'],
+    implemented: true,
     summary: 'A pharmacist-led verification record for every restricted supply, with H1 register export and partial fulfilment control.',
     requirements: ['RX-01', 'RX-02', 'RX-03', 'RX-04'],
     capabilities: [
