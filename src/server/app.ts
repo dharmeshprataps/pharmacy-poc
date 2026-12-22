@@ -8,6 +8,10 @@ import { authRouter } from './routes/auth'
 import { platformRouter } from './routes/platform'
 import { inventoryRouter } from './routes/inventory'
 import { catalogRouter } from './routes/catalog'
+import { reorderRouter } from './routes/reorder'
+import { expiryRouter } from './routes/expiry'
+import { claimsRouter } from './routes/claims'
+import { customersRouter } from './routes/customers'
 import { ocrRouter } from './routes/ocr'
 import { purchasingRouter } from './routes/purchasing'
 
@@ -58,14 +62,19 @@ export function createApp(options: AppOptions): express.Express {
     requireCsrf(req, res, next)
   })
   app.use('/api', platformRouter())
-  // purchasing + OCR are mounted before inventory/catalog: those routers apply
-  // a blanket `router.use(requireAuth)`, while /api/devices/pair is public and
-  // /api/ocr/scans authenticates a device Bearer token (no session). Route
-  // paths are otherwise disjoint.
+  // purchasing + OCR are mounted before inventory/catalog/reorder/...: those
+  // routers apply a blanket `router.use(requireAuth)`, while /api/devices/pair
+  // is public and /api/ocr/scans authenticates a device Bearer token (no
+  // session). Their route paths are otherwise disjoint from the main routers,
+  // which keep their main-branch order below.
   app.use('/api', purchasingRouter())
   app.use('/api', ocrRouter({ db, now, dataDir }))
   app.use('/api', inventoryRouter())
   app.use('/api', catalogRouter())
+  app.use('/api', reorderRouter())
+  app.use('/api', expiryRouter())
+  app.use('/api', claimsRouter())
+  app.use('/api', customersRouter())
   app.use('/api', (req: Request, res: Response) => {
     res.status(404).json({ error: { code: 'NOT_FOUND', message: `No API route for ${req.method} ${req.originalUrl}` }, requestId: req.requestId })
   })
