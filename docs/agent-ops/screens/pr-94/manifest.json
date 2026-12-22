@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "pr": 94,
-  "head": "46893b8d23a00b9d9f6b4bccc759d87dc03f55f7",
-  "generatedAt": "2026-12-22T17:34:17.501Z",
+  "head": "1feaf960f3eb83807e69f43ed90cb3acabd2a2eb",
+  "generatedAt": "2026-12-22T17:44:27.508Z",
   "generator": "scripts/agent-screens.mjs manifest",
   "screens": [
     {
@@ -11,7 +11,7 @@
       "route": "/setup",
       "viewport": "1366x768",
       "image": "setup-identity-1366.png",
-      "capturedAt": "2026-12-22T17:34:17.434Z",
+      "capturedAt": "2026-12-22T17:44:27.457Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Step 1 of 3 on a fresh, unseeded database: empty store-identity form. Synthetic store details are entered in the next screenshots.",
       "sha256": "f1f7b9eaedff548321729f9683021150fee33d0254a7d05208be1d47283646d6"
@@ -22,7 +22,7 @@
       "route": "/setup",
       "viewport": "1366x768",
       "image": "setup-tax-1366.png",
-      "capturedAt": "2026-12-22T17:34:17.434Z",
+      "capturedAt": "2026-12-22T17:44:27.457Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Step 2 of 3; GSTIN, drug licence and Indian fiscal-year fields with validation.",
       "sha256": "1d179f740873b69b87f99a50796e687835396e7307747f37d6a5f578e5ff546b"
@@ -33,7 +33,7 @@
       "route": "/setup",
       "viewport": "1366x768",
       "image": "setup-owner-1366.png",
-      "capturedAt": "2026-12-22T17:34:17.434Z",
+      "capturedAt": "2026-12-22T17:44:27.457Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Step 3 of 3; owner account creation and invoice prefix.",
       "sha256": "ce7cf08a6a92f4448d72156a5ec5fd9393ae8ae88f8e4b90f306c20f4c87c5a5"
@@ -44,9 +44,9 @@
       "route": "/login",
       "viewport": "1366x768",
       "image": "login-1366.png",
-      "capturedAt": "2026-12-22T17:34:17.434Z",
+      "capturedAt": "2026-12-22T17:44:27.457Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
-      "notes": "README at this head now includes the synthetic demo accounts section referenced by the sign-in note.",
+      "notes": "README at this head includes the synthetic demo accounts section referenced by the sign-in note.",
       "sha256": "e0b64c5721f3af115eedcdbc565bd007d8e1cad2026fffa3e4f02ba91ba13745"
     },
     {
@@ -55,7 +55,7 @@
       "route": "/login",
       "viewport": "1024x768",
       "image": "login-1024.png",
-      "capturedAt": "2026-12-22T17:34:17.434Z",
+      "capturedAt": "2026-12-22T17:44:27.457Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Low-resolution layout check; no horizontal overflow.",
       "sha256": "177d0275507881f41c702d293c89e928f3683c38e4942d8043a98aec9d5acf7b"
@@ -66,10 +66,10 @@
       "route": "/",
       "viewport": "1366x768",
       "image": "overview-1366.png",
-      "capturedAt": "2026-12-22T17:34:17.434Z",
+      "capturedAt": "2026-12-22T17:44:27.457Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Live local readiness data from /api/store; operational metrics panel is explicitly not connected yet.",
-      "sha256": "c45cfcac197ab5b7a9fd5faa638deaca69b8f6f439f499e188c03e8ebe20efac"
+      "sha256": "4074c714193f97b7dfb1ec16b19476dcd86a27775477e03131c38e438e489190"
     },
     {
       "id": "overview-1024",
@@ -77,7 +77,7 @@
       "route": "/",
       "viewport": "1024x768",
       "image": "overview-1024.png",
-      "capturedAt": "2026-12-22T17:34:17.434Z",
+      "capturedAt": "2026-12-22T17:44:27.457Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Low-resolution layout check; no horizontal overflow.",
       "sha256": "68c49d435e8103cc057087ded83370250e95ef9e21defa96d0fd305bbf191ab9"
@@ -88,10 +88,10 @@
       "route": "/settings",
       "viewport": "1366x768",
       "image": "settings-profile-1366.png",
-      "capturedAt": "2026-12-22T17:34:17.434Z",
+      "capturedAt": "2026-12-22T17:44:27.457Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Owner-editable store identity, licence, fiscal year, business date, printer fields.",
-      "sha256": "5fa0c931bd56585eca9da2bcc3611144dda9dea4238ebe6ef9097a6fc5569852"
+      "sha256": "0a97297bff082f81c1182d7779f1292a9c07971790bb7d98e6a105ed7175639d"
     },
     {
       "id": "settings-series-1366",
@@ -99,7 +99,7 @@
       "route": "/settings",
       "viewport": "1366x768",
       "image": "settings-series-1366.png",
-      "capturedAt": "2026-12-22T17:34:17.434Z",
+      "capturedAt": "2026-12-22T17:44:27.457Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Invoice series list and creation form.",
       "sha256": "2d4d772e874b226f21f4d9f26f6ec3524af315a4bad26c318ed10301deb77851"
@@ -110,7 +110,7 @@
       "route": "/settings",
       "viewport": "1366x768",
       "image": "settings-users-1366.png",
-      "capturedAt": "2026-12-22T17:34:17.434Z",
+      "capturedAt": "2026-12-22T17:44:27.457Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Seeded synthetic staff accounts with least-privilege role chips and edit controls.",
       "sha256": "cacbc9980e031e9e96a8ebfc43028a1c387aeb11e1067316076236101b23f190"
@@ -121,10 +121,10 @@
       "route": "/settings",
       "viewport": "1366x768",
       "image": "settings-audit-1366.png",
-      "capturedAt": "2026-12-22T17:34:17.434Z",
+      "capturedAt": "2026-12-22T17:44:27.457Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Seeded synthetic events; append-only notice and expandable before/after snapshots.",
-      "sha256": "1cba726c9f0d998937b433d4a0c6504da2842655da9dd96f96f9a7fe3d3bf4a8"
+      "sha256": "530fe5afb335ecbb31563effa5e234773018dc6f2c30b232b2025a06ee19a3ca"
     },
     {
       "id": "settings-profile-1024",
@@ -132,10 +132,10 @@
       "route": "/settings",
       "viewport": "1024x768",
       "image": "settings-profile-1024.png",
-      "capturedAt": "2026-12-22T17:34:17.434Z",
+      "capturedAt": "2026-12-22T17:44:27.457Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Low-resolution layout check; no horizontal overflow.",
-      "sha256": "7db562d4a8aa49b243abb369e616f25a4415191e6c0ca6a36e4ff56448f37dad"
+      "sha256": "37e0fd83304d367050528880c9eb10cc786862ef3ac33fc67e5fc31d4d59fe8f"
     },
     {
       "id": "lock-1366",
@@ -143,9 +143,9 @@
       "route": "/lock",
       "viewport": "1366x768",
       "image": "lock-1366.png",
-      "capturedAt": "2026-12-22T17:34:17.434Z",
+      "capturedAt": "2026-12-22T17:44:27.457Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
-      "notes": "Locked state triggered from Overview (address bar remains on the current workspace route); private records hidden until password. Identifier /lock names this transient screen.",
+      "notes": "Locked state triggered from Overview (address bar remains on current route); private records hidden until password. Identifier /lock names this transient screen.",
       "sha256": "17d544506c8dda8cfb8f6fdc8f1a6827fe8ff9f4bcea0ae460e9f0085ba52e96"
     },
     {
@@ -154,7 +154,7 @@
       "route": "/billing",
       "viewport": "1366x768",
       "image": "module-billing-1366.png",
-      "capturedAt": "2026-12-22T17:34:17.434Z",
+      "capturedAt": "2026-12-22T17:44:27.457Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Honest placeholder: scope, requirements and delivery path; no live or fabricated figures.",
       "sha256": "8e03667eff32bfede61a0ac2ed9ce467b86da5dcd87174069bbc5deba0d58ff9"
@@ -165,7 +165,7 @@
       "route": "/invoices",
       "viewport": "1366x768",
       "image": "module-invoices-1366.png",
-      "capturedAt": "2026-12-22T17:34:17.434Z",
+      "capturedAt": "2026-12-22T17:44:27.457Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Honest placeholder: scope, requirements and delivery path; no live or fabricated figures.",
       "sha256": "950f60d0f5b431112d57d2a371eb773b9aef95d64be9c3b55deef356c8c108c1"
@@ -176,7 +176,7 @@
       "route": "/catalogue",
       "viewport": "1366x768",
       "image": "module-catalogue-1366.png",
-      "capturedAt": "2026-12-22T17:34:17.434Z",
+      "capturedAt": "2026-12-22T17:44:27.457Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Honest placeholder: scope, requirements and delivery path; no live or fabricated figures.",
       "sha256": "fb2432c429c3ba2ebb37ffe7e8adaa1b6b4ed424c11736167c994b5b41fa28c4"
@@ -187,7 +187,7 @@
       "route": "/inventory",
       "viewport": "1366x768",
       "image": "module-inventory-1366.png",
-      "capturedAt": "2026-12-22T17:34:17.434Z",
+      "capturedAt": "2026-12-22T17:44:27.457Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Honest placeholder: scope, requirements and delivery path; no live or fabricated figures.",
       "sha256": "a77fb0abbb815943e67cc8b7f4517627170a9f07ad754ab8a4e918982b294645"
@@ -198,7 +198,7 @@
       "route": "/receiving",
       "viewport": "1366x768",
       "image": "module-receiving-1366.png",
-      "capturedAt": "2026-12-22T17:34:17.434Z",
+      "capturedAt": "2026-12-22T17:44:27.457Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Honest placeholder: scope, requirements and delivery path; no live or fabricated figures.",
       "sha256": "d5fec93eecd16f800e1fee7fe73db1fa2740d809935e8a6dca3153e4ec2bde36"
@@ -209,7 +209,7 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "module-scanner-1366.png",
-      "capturedAt": "2026-12-22T17:34:17.434Z",
+      "capturedAt": "2026-12-22T17:44:27.457Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Honest placeholder: scope, requirements and delivery path; no live or fabricated figures.",
       "sha256": "1b25d4b259c58c121a08cdde0ef87f0e3314b45252b1a2deecc96d285fa03300"
@@ -220,7 +220,7 @@
       "route": "/reorder",
       "viewport": "1366x768",
       "image": "module-reorder-1366.png",
-      "capturedAt": "2026-12-22T17:34:17.434Z",
+      "capturedAt": "2026-12-22T17:44:27.457Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Honest placeholder: scope, requirements and delivery path; no live or fabricated figures.",
       "sha256": "2484a02f2ddb1b04da6cee1de2fdecab9c36cf99c90b234bc4b9797e153d2c1f"
@@ -231,7 +231,7 @@
       "route": "/expiry",
       "viewport": "1366x768",
       "image": "module-expiry-1366.png",
-      "capturedAt": "2026-12-22T17:34:17.434Z",
+      "capturedAt": "2026-12-22T17:44:27.457Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Honest placeholder: scope, requirements and delivery path; no live or fabricated figures.",
       "sha256": "06907b88a358ee4723344c0b1e35b20d44fd01a65dd59102bc27c0c1174019fe"
@@ -242,7 +242,7 @@
       "route": "/customers",
       "viewport": "1366x768",
       "image": "module-customers-1366.png",
-      "capturedAt": "2026-12-22T17:34:17.434Z",
+      "capturedAt": "2026-12-22T17:44:27.457Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Honest placeholder: scope, requirements and delivery path; no live or fabricated figures.",
       "sha256": "59a8f91bc1615a9438e3d0173cde31e9c5a21a0dc3ae71125fcd1c0be67d76e9"
@@ -253,7 +253,7 @@
       "route": "/prescriptions",
       "viewport": "1366x768",
       "image": "module-prescriptions-1366.png",
-      "capturedAt": "2026-12-22T17:34:17.434Z",
+      "capturedAt": "2026-12-22T17:44:27.457Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Honest placeholder: scope, requirements and delivery path; no live or fabricated figures.",
       "sha256": "3cffec05f64d0f9756aac35fae6c671e227aaa593a0064aef45e4e2288097aaa"
@@ -264,7 +264,7 @@
       "route": "/suppliers",
       "viewport": "1366x768",
       "image": "module-suppliers-1366.png",
-      "capturedAt": "2026-12-22T17:34:17.434Z",
+      "capturedAt": "2026-12-22T17:44:27.457Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Honest placeholder: scope, requirements and delivery path; no live or fabricated figures.",
       "sha256": "a536ce0692ec98546047cdacb6f98a242cb73178c6bed11938922a0336b58369"
@@ -275,7 +275,7 @@
       "route": "/closing",
       "viewport": "1366x768",
       "image": "module-closing-1366.png",
-      "capturedAt": "2026-12-22T17:34:17.434Z",
+      "capturedAt": "2026-12-22T17:44:27.457Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Honest placeholder: scope, requirements and delivery path; no live or fabricated figures.",
       "sha256": "d6b39494472a7de22237bc03157b00d9968afb6c19f13147ede1ff3fddd68963"
@@ -286,7 +286,7 @@
       "route": "/reports",
       "viewport": "1366x768",
       "image": "module-reports-1366.png",
-      "capturedAt": "2026-12-22T17:34:17.434Z",
+      "capturedAt": "2026-12-22T17:44:27.457Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Honest placeholder: scope, requirements and delivery path; no live or fabricated figures.",
       "sha256": "11784f640ebb51889fad7496264842ed22de7e9cf233bfd21f04ca749c986937"
@@ -297,7 +297,7 @@
       "route": "/billing",
       "viewport": "1024x768",
       "image": "module-billing-1024.png",
-      "capturedAt": "2026-12-22T17:34:17.434Z",
+      "capturedAt": "2026-12-22T17:44:27.457Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Low-resolution layout check for the shared module preview template.",
       "sha256": "884e11dd9d844cff16c8172343550a6b35519e368d0006b029ebb11ee7d2e289"
@@ -308,7 +308,7 @@
       "route": "/this-page-does-not-exist",
       "viewport": "1366x768",
       "image": "not-found-1366.png",
-      "capturedAt": "2026-12-22T17:34:17.434Z",
+      "capturedAt": "2026-12-22T17:44:27.457Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Signed-in shell with a safe not-found state for an unknown workspace route; navigation remains available.",
       "sha256": "1d5d253586317abbf2f74b5c7c24d656c57e7b9bb1ad3ff90dc9ebca52f89bfe"
@@ -319,7 +319,7 @@
       "route": "/prescriptions",
       "viewport": "1366x768",
       "image": "permission-required-1366.png",
-      "capturedAt": "2026-12-22T17:34:17.434Z",
+      "capturedAt": "2026-12-22T17:44:27.457Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Cashier (role without rx.read) is refused the prescription route with a clear permission state; no private data is shown.",
       "sha256": "ac6156bd673a92bf60393c48928f3fea818204d3b2f25d2ad9de4dc640fe8363"
@@ -330,10 +330,10 @@
       "route": "/settings",
       "viewport": "1366x768",
       "image": "settings-readonly-1366.png",
-      "capturedAt": "2026-12-22T17:34:17.434Z",
+      "capturedAt": "2026-12-22T17:44:27.457Z",
       "evidence": "node scripts/capture-ui-phase1.mjs --base-url <local seeded or first-run server> --out docs/agent-ops/screens/pr-94",
       "notes": "Cashier sees store settings read-only; save controls and owner-only tabs are absent.",
-      "sha256": "23755e6db92b73fd7e1272c673ec8f62f03ec3a4d6caf19b40493e36dbdfa773"
+      "sha256": "ed5069de725580bbc89ff83c284a98f34ff335b64debdda7d686d002e430f1ec"
     }
   ]
 }
