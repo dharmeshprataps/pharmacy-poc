@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "tool": "scripts/sys14-restore-drill.ts (SYS-14 #84 acceptance drill)",
-  "generatedAt": "2026-12-23T13:02:36.018Z",
-  "startedAt": "2026-12-23T13:02:31.329Z",
-  "durationMs": 4650,
+  "generatedAt": "2026-12-23T13:08:49.498Z",
+  "startedAt": "2026-12-23T13:08:44.793Z",
+  "durationMs": 4663.2,
   "status": "PASS_LOCAL_SYNTHETIC_DRILL",
   "acceptance": {
     "localSyntheticMacDrill": "PASS",
@@ -20,7 +20,7 @@
     "hostNote": "shared macOS development host — NOT the 4 GB Windows target PC"
   },
   "git": {
-    "sha": "df6ca42432637d77dc288b39fdf4f952b2edc125",
+    "sha": "94fb828364ee9cdb92af8ea57ef19c1131e110da",
     "branch": "feat/sys14-fresh-restore-drill",
     "dirty": false
   },
@@ -47,13 +47,14 @@
     ],
     "backup": "Encrypted manual backup via POST /api/backups to a separate scratch destination folder (AES-256-GCM + scrypt; archive verified/decrypted by service after write)",
     "freshRestore": "Empty fresh data dir → real fresh-install guided restore endpoints → explicit RESTORE confirmation → stop/restart built server → startup applies staged restore before opening DB → verify via real logins/APIs + direct read-only state snapshot",
-    "existingRestore": "Restored fresh install used as existing installation → add later sale → preflight/activate (safety backup + staging only) → cancel test → re-stage → restart applies → verify previous state replaced and safety archive contains later-sale state",
+    "existingRestore": "Restored fresh install used as existing installation → add later sale → preflight/activate (safety backup + staging only) → safety archive measured/decrypted immediately before cancel → cancel test → re-stage → restart applies → verify previous state replaced and safety archive contains later-sale state",
     "rollback": "Existing install with later sale → stage restore → tamper first byte of staged attachment and update marker sha256/size (pre-swap checks still pass) → restart → post-swap reconciliation must fail and automatically roll back to previous data",
-    "stateHash": "Canonical SHA-256 over all non-volatile DB tables/rows (ordered) after stopping the server; volatile tables excluded: sessions, audit_events, backups; users columns updated_at, failed_attempts, locked_until excluded because login updates them. Aggregates/checks from computeReconciliation. Raw values never written to evidence.",
-    "scratch": "OS temp dirs with .data in the name; source data dir, fresh data dir, backup destination and tampered archive copies are all scratch only and removed after the run unless --keep-scratch. No actual/kept-trial data touched.",
+    "stateHash": "Canonical SHA-256 over all non-volatile DB tables/rows (ordered) after stopping the server; volatile tables excluded: sessions, audit_events, backups; users columns updated_at, failed_attempts, locked_until excluded because login updates them. Aggregates/checks from computeReconciliation. Raw values never written to evidence. Source is re-snapshotted after the whole drill to prove it was unchanged.",
+    "scratch": "OS temp dirs with .data in the name; source data dir, fresh data dir, backup destination and tampered archive copies are all under scratchRoot and removed before evidence is written (unless --keep-scratch); scratchRemoved is measured from existsSync after rm, not assumed.",
     "passphrase": "Synthetic drill passphrase only; never logged or written to evidence; local backup.key is inside scratch data dir and removed.",
     "timing": "performance.now() around HTTP calls and server start-to-health; warm local SSD, shared Mac; not the ≤30 min 4 GB/HDD target measurement.",
-    "preImportBackup": "ON-03 createPreMigrationBackup calls the same createManualBackup engine exercised here and records/verifies the archive before owner approval (source review; not re-exercised in this drill). Existing-install restore independently creates & verifies an encrypted pre-restore safety archive of current data before staging/swap (measured here)."
+    "preImportBackup": "ON-03 createPreMigrationBackup calls the same createManualBackup engine exercised here and records/verifies the archive before owner approval (source review; not re-exercised in this drill). Existing-install restore independently creates & verifies an encrypted pre-restore safety archive of current data before staging/swap (measured before cancel/restart here).",
+    "evidenceScan": "Before writing, JSON + Markdown + server log are scanned for repo/home/scratch/absolute paths, synthetic passphrases, synthetic raw row values (store/phone/Rx/user names), actual-backup filename/hash markers and UUIDs; only hit counts are recorded. Hygiene booleans and PASS checks are derived from this measured scan and actual cleanup."
   },
   "backup": {
     "kind": "manual",
@@ -66,12 +67,12 @@
         "DESTINATION_SAME_DEVICE"
       ]
     },
-    "filename": "backup-pharmacy-manual-20261223T130232Z-f3c518.phb",
-    "archiveSha256": "7f126b71b801ca7d39b469034b213c5ece4926f45281957ae44592a4f1397cf5",
+    "filename": "backup-pharmacy-manual-20261223T130845Z-0d052e.phb",
+    "archiveSha256": "b9bf78a6202ef300b716ca86edcfb43c9d97b1019cddc4c39aab9d5c97dc98a2",
     "filenamePatternOk": true,
     "archive": {
       "bytes": 1802155,
-      "sha256": "7f126b71b801ca7d39b469034b213c5ece4926f45281957ae44592a4f1397cf5",
+      "sha256": "b9bf78a6202ef300b716ca86edcfb43c9d97b1019cddc4c39aab9d5c97dc98a2",
       "magic": "PHARMBK1",
       "plaintextMarkerLeaks": 0,
       "containsDatabasePlaintext": false,
@@ -200,8 +201,10 @@
     "passed": true
   },
   "safetyBackup": {
+    "measuredAt": "immediately after POST /api/restore/activate, before cancel/stop/restart (live data still had later sale)",
+    "presentAndVerifiedBeforeSwap": true,
     "kind": "pre-restore",
-    "sha256": "e104058120fa56a61593f5c43562e467ccb6298593954e68b4a717c435722097",
+    "sha256": "70080311f1bd73f1b9162807d0bdc90bf6ef56bea1e5370c061d4f90ad5a6357",
     "bytes": 1826756,
     "archiveShaMatchesApi": true,
     "manifestSales": 3,
@@ -253,6 +256,12 @@
       "equal": true,
       "aggregateMismatch": [],
       "hashMismatches": []
+    },
+    "sourceAfterDrill": {
+      "equal": true,
+      "aggregateMismatch": [],
+      "hashMismatches": [],
+      "note": "source installation re-snapshotted after the entire drill (server stopped); compared to initial source state"
     },
     "aggregatesAfterFreshRestore": {
       "stockMovements": 13,
@@ -475,15 +484,15 @@
       },
       "attachments": {
         "rows": 1,
-        "sha256": "d9438a8322b07d62c2ea5c4efb1ea2864f97fb8d99d93f2da806d07d8d2dde8e"
+        "sha256": "e7d0870327b89f47f7f04920eeaf5811414b50a6c3a347e4401b15f76044f866"
       },
       "backup_settings": {
         "rows": 1,
-        "sha256": "8271dbfa9beeb839946ee9d74bf9ac2068c998c6288f29520699a850ba42c14c"
+        "sha256": "637befc87f7dd7d017ddc473cadac0b26b6673c3db9176a694185d6b03d85881"
       },
       "cash_movements": {
         "rows": 1,
-        "sha256": "8041de4e662f56bc57fcc9929a8f1e86af0b34099172cac6696e4fd4899aed6a"
+        "sha256": "59f6379c7e5f5a8bdb936c2026a33c40bed59a823f6ea5be2cbe66065fd9037c"
       },
       "catalogue_field_provenance": {
         "rows": 0,
@@ -507,7 +516,7 @@
       },
       "customers": {
         "rows": 2,
-        "sha256": "0fcaf84f71158793b138d36ce4fecd26b4738d0541e301b4aa3642e0c336c753"
+        "sha256": "04a7f1985d4e2b6565a654c765d4df7c65e62c54f5613d510105293880d19ee9"
       },
       "desktop_extract_jobs": {
         "rows": 0,
@@ -539,7 +548,7 @@
       },
       "idempotency_keys": {
         "rows": 2,
-        "sha256": "34c08f2b37bb9c8e5130bf4c6e49f137987fab81d9a3d8c6c5c265e6caff0553"
+        "sha256": "afdc6c32a0d77f37b40005871554c95e1b44565e92be2ba78746e8d716efa8d4"
       },
       "import_applied_items": {
         "rows": 0,
@@ -555,7 +564,7 @@
       },
       "invoice_series": {
         "rows": 1,
-        "sha256": "b134904d3b7caddb9c4085657ab8578019bda56d57ca6b461b0396741fe9e305"
+        "sha256": "6b146f89a4ba42d77aa4f7e24df807b50bd0f432e89bb442b4b58ce802566e0a"
       },
       "journal_entries": {
         "rows": 0,
@@ -567,11 +576,11 @@
       },
       "ledger_entries": {
         "rows": 1,
-        "sha256": "ee725c27ddc85a99199737d5989456dc8de1d04f146a6a1600ba223781a865aa"
+        "sha256": "dc406b65b6e301a8ca1687f02fba16e5b0c9d8ce9db98dc9b1c4614c1c46ddbb"
       },
       "lots": {
         "rows": 11,
-        "sha256": "34bd9e84d52bf0c2c1b2d98304808f8fdae775caaa55609bbf92bd51820847ea"
+        "sha256": "31fed76907bbc011fd25aecf82dcb15b0cb7dd74c83fdd4fa6fd92fd1106ccbd"
       },
       "migration_runs": {
         "rows": 0,
@@ -607,11 +616,11 @@
       },
       "prescription_lines": {
         "rows": 1,
-        "sha256": "8591fad256f880b6f5d6eff0cfb5d63f166cb647a7107cc3684afed98b006e29"
+        "sha256": "fab3fa6ec03e2894f6944ae892e77028053c7b3a25a5f49c62e09a77f809c32e"
       },
       "prescriptions": {
         "rows": 1,
-        "sha256": "ce5d71095bc920974220d5ad0d385ee3547611fef7317f1c940fe412b0599290"
+        "sha256": "73514c904e90c53c77769eef9d4d9a3dd5a7445416709c9fbe532cf7e3d2856a"
       },
       "print_attempts": {
         "rows": 0,
@@ -631,15 +640,15 @@
       },
       "product_rules": {
         "rows": 10,
-        "sha256": "dac9cbb622c465edece2488c6653d0203ce30533afa4eafa6ea1c2a160d3d033"
+        "sha256": "10152f18fea47c30093484033b687fe5abf2356450166d647acefec57dc5d110"
       },
       "product_units": {
         "rows": 20,
-        "sha256": "100372292595703646b20eb1bf530d0495db61ae2832a9067a23493f6846da7a"
+        "sha256": "67c875548a72e52ad2036bc14c36148e1e7146ba44eb2bd66fb2338ffd4b06fe"
       },
       "products": {
         "rows": 10,
-        "sha256": "5a4bd474a08724e5e28a354c0bd1d944b0a5cf9cf6e31530828ea2bfa05bf1e6"
+        "sha256": "2beb0d3081d0ff162378bffed20eecd51cc8c9f8b2445f3a68eb57a4410be555"
       },
       "purchase_lines": {
         "rows": 0,
@@ -683,11 +692,11 @@
       },
       "sale_line_lots": {
         "rows": 2,
-        "sha256": "fa854f0481cbbe04979750be3ac125edd085ea492461ad924b82384a1e6a0577"
+        "sha256": "0e5e1b551c9ad6fbe9a1d1307d9ab3e471e76931a63e11c16a448c514515aae2"
       },
       "sale_lines": {
         "rows": 2,
-        "sha256": "8728f0647405a82a28e8729ec285fc0918dd190dffd4979677bb9fd2c29a36c6"
+        "sha256": "1e6a7ffac94b429bb95f471e3c20c6c0375743c61817ffd28697fb1bd10a976a"
       },
       "sale_offers": {
         "rows": 0,
@@ -711,11 +720,11 @@
       },
       "sales": {
         "rows": 2,
-        "sha256": "7f0fcce70aa08276a1e1e56d05a4a9116ebcc703f1e34c5537903ae4b89fc69e"
+        "sha256": "d7efaf5cd27002bc46771857bc2814f7e45fc08d3490770742cb6904649ae991"
       },
       "schema_migrations": {
         "rows": 22,
-        "sha256": "3602678b63d58ea6f27bd49e8d3e77bb19077d8efbc2f89c5356b657e0074007"
+        "sha256": "85103402f2e6f0dcf3871a20e00a7a51a4b50510329e8d5a4ab0efeba2e01064"
       },
       "shift_corrections": {
         "rows": 0,
@@ -727,7 +736,7 @@
       },
       "shifts": {
         "rows": 1,
-        "sha256": "b30883314158784895dd2802d3b95b747e886005f90c1fdd08076ed3981454a3"
+        "sha256": "a468ba1053172d07f38be7a1bf0226188fb77d794e4fef671310c72e67a4d720"
       },
       "shortages": {
         "rows": 0,
@@ -763,11 +772,11 @@
       },
       "stock_movements": {
         "rows": 13,
-        "sha256": "770056e75c6d3f2b389b6686cc246899d7daf748a62d8bf917e5df5edb545af8"
+        "sha256": "8de9b88ea694a0c6a8d086408115c7a26781a597b1337d0b1d8b2ea955e36099"
       },
       "stock_policies": {
         "rows": 10,
-        "sha256": "411cd063a0eab848b54c7070e172d1bb8192339a6442052a2cc6ef13943e953d"
+        "sha256": "90f1d3c050408db9b2219eb777975669b30ff71d6f81553d04e590096f63dfab"
       },
       "storage_locations": {
         "rows": 0,
@@ -775,11 +784,11 @@
       },
       "store_settings": {
         "rows": 3,
-        "sha256": "f2c17a34a5eed69eb593f61c15aebefde68fd9fc69c73da9c349c261f748602e"
+        "sha256": "6c520241c97604d48f43824979139868e98a1c18ebc0182c29b9b6dd59b94631"
       },
       "stores": {
         "rows": 1,
-        "sha256": "7d727c67ce2990a2bd0b4f02487c745932de7cd2aa8349262a0bfd9ac9361664"
+        "sha256": "dcedc8d325b665356ce3a72fc5a8467686640d583afd77d514d295b135bb42c4"
       },
       "supplier_products": {
         "rows": 0,
@@ -795,7 +804,7 @@
       },
       "suppliers": {
         "rows": 3,
-        "sha256": "d60b4042b9bb4d611ede3a6cd771b1a85487dfe291173e45a90357dacbd0a092"
+        "sha256": "871fcbd31d662a3c12d91f53ec2d34bca488ec51c8f38858947acc6ae95a5284"
       },
       "temperature_excursion_events": {
         "rows": 0,
@@ -815,11 +824,11 @@
       },
       "tender_events": {
         "rows": 2,
-        "sha256": "7432d0a20a203ffc5e276072c33612e1ebe714fbc414299258d8de053531d936"
+        "sha256": "77f810c2522267471e177b02814f57626aa4fae37ab6e203bf265b8a5d036260"
       },
       "tenders": {
         "rows": 2,
-        "sha256": "a2f5575bd8152da7a5a83804921b74b8680a7e2f556e8fe6c7fd929c2372b8db"
+        "sha256": "3af4fbd69aac7d9faf7a3f3af7507f94398ab31a7b95c4b6f76465dbb8060476"
       },
       "update_jobs": {
         "rows": 0,
@@ -831,15 +840,15 @@
       },
       "user_roles": {
         "rows": 6,
-        "sha256": "39f3fc11ed06be1fd24b1cc0f0c77cbc9737070b51f675e9fec1f1039039fdd8"
+        "sha256": "1281a113fe096c511637f75338a422498b48b9d46bbd44a1fb8a401c2c6a234e"
       },
       "user_stores": {
         "rows": 6,
-        "sha256": "e769af7f612fd0fe9d407880c83ec28b1eaea8e99f355f89b2e12aeef2b54c64"
+        "sha256": "c4f951d7429ce15bf5b02a96216c4108eab940741b42fcee122ceab6eec89410"
       },
       "users": {
         "rows": 6,
-        "sha256": "e0580e02c12505bb122a504cfaa384c3b07d148a396ca915b19a6725ac551dc1"
+        "sha256": "a4067cb6bfa0c97b0e91ddc76e41d10c67f5d6ca4e80715f2f6cc61f5acbd23e"
       },
       "wholesale_price_rules": {
         "rows": 0,
@@ -980,7 +989,7 @@
   },
   "restoreLog": [
     {
-      "at": "2026-12-23T13:02:32.955Z",
+      "at": "2026-12-23T13:08:46.469Z",
       "status": "applied",
       "error": null,
       "reason": null,
@@ -989,7 +998,7 @@
       "countsIncludeSales": 2
     },
     {
-      "at": "2026-12-23T13:02:34.256Z",
+      "at": "2026-12-23T13:08:47.822Z",
       "status": "cancelled",
       "error": null,
       "reason": "cancelled by owner before restart",
@@ -998,7 +1007,7 @@
       "countsIncludeSales": null
     },
     {
-      "at": "2026-12-23T13:02:34.599Z",
+      "at": "2026-12-23T13:08:48.177Z",
       "status": "applied",
       "error": null,
       "reason": null,
@@ -1007,7 +1016,7 @@
       "countsIncludeSales": 2
     },
     {
-      "at": "2026-12-23T13:02:35.804Z",
+      "at": "2026-12-23T13:08:49.279Z",
       "status": "rolled_back",
       "error": "Restored data failed reconciliation: restored attachment checksum mismatch: <id>; previous artifacts restored",
       "reason": null,
@@ -1017,21 +1026,21 @@
     }
   ],
   "timingsMs": {
-    "sourceStartupMs": 489.6,
-    "manualBackupMs": 23.34,
-    "freshColdStartupMs": 214,
-    "freshRestorePreflightMs": 59.95,
-    "freshRestoreActivateMs": 62.79,
-    "freshRestoreRestartApplyMs": 157,
-    "existingRestoreStartupMs": 161.7,
-    "existingPreflightStartupMs": 160,
-    "existingRestorePreflightMs": 63.83,
-    "existingRestoreActivateMs": 137.85,
-    "existingRestoreRestartApplyMs": 161.2,
-    "rollbackRestartMs": 214.9,
-    "totalDrillMs": 4650,
-    "freshRestorePathMs": 279.7,
-    "existingRestorePathMs": 362.9
+    "sourceStartupMs": 494.1,
+    "manualBackupMs": 24.12,
+    "freshColdStartupMs": 214.2,
+    "freshRestorePreflightMs": 62.27,
+    "freshRestoreActivateMs": 60.68,
+    "freshRestoreRestartApplyMs": 161,
+    "existingRestoreStartupMs": 159.7,
+    "existingPreflightStartupMs": 161.6,
+    "existingRestorePreflightMs": 68.51,
+    "existingRestoreActivateMs": 137.98,
+    "existingRestoreRestartApplyMs": 207.1,
+    "rollbackRestartMs": 160.7,
+    "totalDrillMs": 4663.2,
+    "freshRestorePathMs": 284,
+    "existingRestorePathMs": 413.6
   },
   "checks": {
     "encryptedBackupVerified": true,
@@ -1053,36 +1062,37 @@
     "existingInstallLaterSaleReplaced": true,
     "rollbackRestoredPreviousData": true,
     "sourceStateUnchangedAfterDrill": true,
+    "evidenceHygieneScanClean": true,
     "noRawActualDataUsed": true,
-    "scratchRemovedByDefault": true
+    "scratchCleanupVerified": true
   },
   "serverEvents": [
-    "[source] Pharmacy POC listening at http://127.0.0.1:51689",
+    "[source] Pharmacy POC listening at http://127.0.0.1:56531",
     "[source] Data directory: <scratch>/source-install",
-    "[fresh-before-apply] Pharmacy POC listening at http://127.0.0.1:51701",
+    "[fresh-before-apply] Pharmacy POC listening at http://127.0.0.1:56544",
     "[fresh-before-apply] Data directory: <scratch>/fresh-install",
     "[fresh-after-apply] [restore] Applied staged restore <id> (<synthetic-store>); reconciliation passed (11 lots, 2 invoices, 6 users, 1 attachments). Rollback copy: <scratch>/fresh-install/restore-rollback/<id>",
-    "[fresh-after-apply] Pharmacy POC listening at http://127.0.0.1:51708",
+    "[fresh-after-apply] Pharmacy POC listening at http://127.0.0.1:56551",
     "[fresh-after-apply] Data directory: <scratch>/fresh-install",
     "[fresh-after-apply] [backup] LAST_BACKUP_FAILED: The last backup attempt failed: The backup destination is not available: <scratch>/blocked-destination-parent/not-a-directory/pharmacy-backups — Connect the backup drive (or choose a writable folder under Settings → Backup & restore) and run the backup again.",
-    "[existing-before-later-sale] Pharmacy POC listening at http://127.0.0.1:51714",
+    "[existing-before-later-sale] Pharmacy POC listening at http://127.0.0.1:56558",
     "[existing-before-later-sale] Data directory: <scratch>/fresh-install",
     "[existing-before-later-sale] [backup] LAST_BACKUP_FAILED: The last backup attempt failed: The backup destination is not available: <scratch>/blocked-destination-parent/not-a-directory/pharmacy-backups — Connect the backup drive (or choose a writable folder under Settings → Backup & restore) and run the backup again.",
-    "[existing-before-apply] Pharmacy POC listening at http://127.0.0.1:51720",
+    "[existing-before-apply] Pharmacy POC listening at http://127.0.0.1:56564",
     "[existing-before-apply] Data directory: <scratch>/fresh-install",
     "[existing-before-apply] [backup] LAST_BACKUP_FAILED: The last backup attempt failed: The backup destination is not available: <scratch>/blocked-destination-parent/not-a-directory/pharmacy-backups — Connect the backup drive (or choose a writable folder under Settings → Backup & restore) and run the backup again.",
     "[existing-after-apply] [restore] Applied staged restore <id> (<synthetic-store>); reconciliation passed (11 lots, 2 invoices, 6 users, 1 attachments). Rollback copy: <scratch>/fresh-install/restore-rollback/<id>",
-    "[existing-after-apply] Pharmacy POC listening at http://127.0.0.1:51726",
+    "[existing-after-apply] Pharmacy POC listening at http://127.0.0.1:56571",
     "[existing-after-apply] Data directory: <scratch>/fresh-install",
     "[existing-after-apply] [backup] LAST_BACKUP_FAILED: The last backup attempt failed: The backup destination is not available: <scratch>/blocked-destination-parent/not-a-directory/pharmacy-backups — Connect the backup drive (or choose a writable folder under Settings → Backup & restore) and run the backup again.",
-    "[rollback-before-later-sale] Pharmacy POC listening at http://127.0.0.1:51732",
+    "[rollback-before-later-sale] Pharmacy POC listening at http://127.0.0.1:56578",
     "[rollback-before-later-sale] Data directory: <scratch>/fresh-install",
     "[rollback-before-later-sale] [backup] LAST_BACKUP_FAILED: The last backup attempt failed: The backup destination is not available: <scratch>/blocked-destination-parent/not-a-directory/pharmacy-backups — Connect the backup drive (or choose a writable folder under Settings → Backup & restore) and run the backup again.",
-    "[rollback-before-restart] Pharmacy POC listening at http://127.0.0.1:51739",
+    "[rollback-before-restart] Pharmacy POC listening at http://127.0.0.1:56584",
     "[rollback-before-restart] Data directory: <scratch>/fresh-install",
     "[rollback-before-restart] [backup] LAST_BACKUP_FAILED: The last backup attempt failed: The backup destination is not available: <scratch>/blocked-destination-parent/not-a-directory/pharmacy-backups — Connect the backup drive (or choose a writable folder under Settings → Backup & restore) and run the backup again.",
     "[rollback-after-restart] [restore] Staged restore <id> failed (RESTORE_RECONCILIATION_FAILED) and was rolled back. The previous database is active. See restore-log.json.",
-    "[rollback-after-restart] Pharmacy POC listening at http://127.0.0.1:51745",
+    "[rollback-after-restart] Pharmacy POC listening at http://127.0.0.1:56591",
     "[rollback-after-restart] Data directory: <scratch>/fresh-install"
   ],
   "hardwareBlockers": [
@@ -1101,6 +1111,17 @@
     "absoluteLocalPathsIncluded": false,
     "passphraseIncluded": false,
     "scratchRemoved": true,
-    "note": "Only counts, aggregates, SHA-256 hashes, error codes, timings and sanitized event lines are recorded. No store/customer/patient names, phones, invoice numbers or local paths appear."
+    "scratchContainedUnderTemp": true,
+    "scan": {
+      "passed": true,
+      "checkedStrings": 3,
+      "checkedBytes": 53805,
+      "pathHits": 0,
+      "secretHits": 0,
+      "rawMarkerHits": 0,
+      "actualDataMarkerHits": 0,
+      "uuidHits": 0
+    },
+    "note": "Only counts, aggregates, SHA-256 hashes, error codes, timings and sanitized event lines are recorded. No store/customer/patient names, phones, invoice numbers, passphrases, UUIDs or local paths appear (measured scan before writing)."
   }
 }

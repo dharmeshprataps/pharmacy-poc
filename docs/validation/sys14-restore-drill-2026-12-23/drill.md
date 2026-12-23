@@ -1,10 +1,10 @@
 # SYS-14 (#84) — encrypted backup → fresh-install restore acceptance drill (local synthetic)
 
-Generated: 2026-12-23T13:02:36.018Z · status: **PASS_LOCAL_SYNTHETIC_DRILL** · git: `df6ca42432637d77dc288b39fdf4f952b2edc125` (feat/sys14-fresh-restore-drill)
+Generated: 2026-12-23T13:08:49.498Z · status: **PASS_LOCAL_SYNTHETIC_DRILL** · git: `94fb828364ee9cdb92af8ea57ef19c1131e110da` (feat/sys14-fresh-restore-drill)
 
 > **Local macOS synthetic drill: PASS. Target-hardware acceptance: PENDING_TARGET_HARDWARE.** This runs the real built server/API on synthetic demo data in scratch directories. Real Windows clean-install/NTFS/ACL/file-locking, external USB, 4 GB/HDD/125% target and owner-witnessed timings remain pending; **#84 stays In Progress**.
 
-Synthetic-only: **yes** · no actual/kept-trial data: **yes** · raw row values in evidence: **no** · absolute local paths: **no** · passphrase in evidence: **no** · scratch removed: **true**
+Synthetic-only: **yes** · actual/kept-trial data used: **no** · raw row values in evidence: **no** · absolute local paths: **no** · passphrase in evidence: **no** · scratch removed: **true** · measured evidence scan: **PASS** (53805 bytes; path=0, secret=0, raw=0, actual=0, uuid=0)
 
 ## Environment
 
@@ -26,6 +26,7 @@ Synthetic-only: **yes** · no actual/kept-trial data: **yes** · raw row values 
 | Source ↔ fresh restore canonical DB state (all non-volatile tables/rows) | **MATCH** · 97 tables · 143 rows · aggregate mismatches 0 · hash mismatches 0 |
 | Source ↔ existing-install apply | **MATCH** |
 | Pre-rollback state ↔ after rollback | **MATCH** |
+| Source re-snapshotted after whole drill ↔ initial source | **MATCH** (aggregate mismatches 0, hash mismatches 0) |
 | Preflight aggregates ↔ source aggregates | **MATCH** |
 | Restored counts ↔ preflight counts (core; audit_events/sessions excluded as volatile) | **MATCH** · audit delta 10 · sessions delta 8 |
 
@@ -58,28 +59,28 @@ Key aggregates after fresh restore (equal to source):
 | fresh_restore_unconfirmed_activation | 400 / RESTORE_CONFIRMATION_REQUIRED | PASS |
 | existing_install_tampered_staged_attachment_rollback | — / RESTORE_RECONCILIATION_FAILED | PASS |
 
-- **Pre-restore safety backup (before swap, existing install):** kind `pre-restore`, SHA-256 `e104058120fa56a6…`, 1826756 bytes; decrypts with passphrase; manifest includes current data (sales=3, currentStateIncluded=true); archive SHA matches activation response; retained after apply.
+- **Pre-restore safety backup (before swap, existing install):** kind `pre-restore`, SHA-256 `70080311f1bd73f1…`, 1826756 bytes; decrypts with passphrase; manifest includes current data (sales=3, currentStateIncluded=true); archive SHA matches activation response; retained after apply.
 - **Rollback:** restore-log `rolled_back` / RESTORE_RECONCILIATION_FAILED (sanitized: “Restored data failed reconciliation: restored attachment checksum mismatch: <id>; previous artifacts restored”); previous data active (later sale readable), state hash equals pre-attempt state; rollback artifacts present; safety backup retained.
 
 ## Timing (Mac local observation only — NOT the ≤30-minute target measurement)
 
 | Step | ms |
 | --- | ---: |
-| sourceStartupMs | 489.6 |
-| manualBackupMs | 23.34 |
-| freshColdStartupMs | 214 |
-| freshRestorePreflightMs | 59.95 |
-| freshRestoreActivateMs | 62.79 |
-| freshRestoreRestartApplyMs | 157 |
-| existingRestoreStartupMs | 161.7 |
-| existingPreflightStartupMs | 160 |
-| existingRestorePreflightMs | 63.83 |
-| existingRestoreActivateMs | 137.85 |
-| existingRestoreRestartApplyMs | 161.2 |
-| rollbackRestartMs | 214.9 |
-| totalDrillMs | 4650 |
-| freshRestorePathMs | 279.7 |
-| existingRestorePathMs | 362.9 |
+| sourceStartupMs | 494.1 |
+| manualBackupMs | 24.12 |
+| freshColdStartupMs | 214.2 |
+| freshRestorePreflightMs | 62.27 |
+| freshRestoreActivateMs | 60.68 |
+| freshRestoreRestartApplyMs | 161 |
+| existingRestoreStartupMs | 159.7 |
+| existingPreflightStartupMs | 161.6 |
+| existingRestorePreflightMs | 68.51 |
+| existingRestoreActivateMs | 137.98 |
+| existingRestoreRestartApplyMs | 207.1 |
+| rollbackRestartMs | 160.7 |
+| totalDrillMs | 4663.2 |
+| freshRestorePathMs | 284 |
+| existingRestorePathMs | 413.6 |
 
 Tiny synthetic dataset on a warm local SSD; shared Mac. The ≤30-minute restore target on the 4 GB/HDD Windows baseline remains pending.
 
@@ -104,8 +105,9 @@ Tiny synthetic dataset on a warm local SSD; shared Mac. The ≤30-minute restore
 - PASS — `existingInstallLaterSaleReplaced`
 - PASS — `rollbackRestoredPreviousData`
 - PASS — `sourceStateUnchangedAfterDrill`
+- PASS — `evidenceHygieneScanClean`
 - PASS — `noRawActualDataUsed`
-- PASS — `scratchRemovedByDefault`
+- PASS — `scratchCleanupVerified`
 
 ## Remaining hardware blockers (#84 stays In Progress)
 

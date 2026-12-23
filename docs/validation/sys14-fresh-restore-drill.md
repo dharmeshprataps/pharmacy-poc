@@ -8,7 +8,7 @@ This drill supports #84 (SYS-14) and the #145 pre-import backup prerequisite. It
 - [`drill.json`](sys14-restore-drill-2026-12-23/drill.json) — machine-readable evidence (all checks, negative cases, timings, table hashes; no raw row values or local paths).
 - [`server-events.log`](sys14-restore-drill-2026-12-23/server-events.log) — sanitized startup/restore/rollback lines (paths, synthetic store name and IDs redacted).
 
-**Run at clean code head `df6ca42432637d77dc288b39fdf4f952b2edc125`** (`feat/sys14-fresh-restore-drill`; report `gitDirty:false`) on 23 Dec 2026, macOS arm64 (Apple M4, 16 GB, Node v26.8.1) — a shared development Mac, **not target hardware**. Reproduce: `npm ci && npm run build && npx tsx scripts/sys14-restore-drill.ts --out-dir docs/validation/sys14-restore-drill-2026-12-23` (runbook §11 in [`docs/operations/BACKUP-RESTORE.md`](../operations/BACKUP-RESTORE.md)).
+**Run at clean code head `94fb828364ee9cdb92af8ea57ef19c1131e110da`** (`feat/sys14-fresh-restore-drill`; report `gitDirty:false`) on 23 Dec 2026, macOS arm64 (Apple M4, 16 GB, Node v26.8.1) — a shared development Mac, **not target hardware**. Reproduce: `npm ci && npm run build && npx tsx scripts/sys14-restore-drill.ts --out-dir docs/validation/sys14-restore-drill-2026-12-23` (runbook §11 in [`docs/operations/BACKUP-RESTORE.md`](../operations/BACKUP-RESTORE.md)).
 
 ## Scope & safety
 
@@ -22,7 +22,7 @@ This drill supports #84 (SYS-14) and the #145 pre-import backup prerequisite. It
 | Step | Expected | Observed |
 | --- | --- | --- |
 | Synthetic dataset via APIs | 2 posted invoices (cash + credit), customer ledger balance, verified Rx with attachment, extra owner, settings change | 2 posted invoices (invoice total 6,000 paise; cash 10 base units + credit 10 base units), ledger 1 / customer balance 3,000 paise, 1 Rx attachment (70 bytes), 6 users / 2 active owners, store name + phone + receipt width updated |
-| Manual encrypted backup | `POST /api/backups` → verified; encrypted at rest; status last-success | **verified**; `PHARMBK1`, 1,802,155 bytes, SHA-256 `7f126b71…`; 0 plaintext markers; no SQLite header; last-success recorded; `LAST_BACKUP_FAILED` warning cleared after success (`DESTINATION_SAME_DEVICE` remains because scratch destination was on the same host volume — external-drive condition pending) |
+| Manual encrypted backup | `POST /api/backups` → verified; encrypted at rest; status last-success | **verified**; `PHARMBK1`, 1,802,155 bytes, SHA-256 `b9bf78a6…`; 0 plaintext markers; no SQLite header; last-success recorded; `LAST_BACKUP_FAILED` warning cleared after success (`DESTINATION_SAME_DEVICE` remains because scratch destination was on the same host volume — external-drive condition pending) |
 | Unavailable destination | 503 `DESTINATION_UNAVAILABLE`, failed run + actionable warning, no archive | **503** `DESTINATION_UNAVAILABLE`; failed run in status; `LAST_BACKUP_FAILED` warning present; no archive |
 | Wrong passphrase (fresh preflight) | 4xx `ARCHIVE_DECRYPT_FAILED`, no staging | **422** `ARCHIVE_DECRYPT_FAILED`; no pending marker/staging |
 | Tampered ciphertext (fresh preflight) | 4xx auth/decrypt failure, no staging | **422** `ARCHIVE_DECRYPT_FAILED`; no pending marker |
@@ -30,10 +30,10 @@ This drill supports #84 (SYS-14) and the #145 pre-import backup prerequisite. It
 | Missing archive path | 4xx `ARCHIVE_NOT_FOUND`, no staging | **400** `ARCHIVE_NOT_FOUND`; no pending marker |
 | Unconfirmed activation | 400 `RESTORE_CONFIRMATION_REQUIRED`, no staging | **400** `RESTORE_CONFIRMATION_REQUIRED`; no pending marker |
 | Fresh-install guided restore | Empty data dir → preflight (archive verified, checks pass, aggregates equal source) → explicit `RESTORE` → activate stages → restart applies → configured, archived logins work | Preflight checks all pass; 1 Rx attachment verified; aggregates equal source; activate `restart_required`, no safety backup (empty install), pending marker written; after restart: `needsSetup:false`, pending cleared, restore-log `applied`; owner/cashier/pharmacist/**added second owner** all log in; archived invoices/prescription/attachment readable; store name, phone, receipt width restored |
-| Existing-install restore | Add later sale → preflight shows −1 sales delta → activate creates encrypted `pre-restore` safety backup of **current** data before swap → cancel keeps data → re-stage → restart applies → later sale replaced by archive state; safety backup retained | Preflight `freshInstallation:false`, current sales=3, delta −1; activate creates `pre-restore` archive (1,826,756 bytes, SHA matches API; manifest sales=3, current state included, decrypts with passphrase) **before swap**; cancel removes marker/staging and later sale stays readable; re-stage + restart → restore-log `applied`, later sale 404, archived sale readable, state hash = source state; safety backup retained; rollback folder exists |
+| Existing-install restore | Add later sale → preflight shows −1 sales delta → activate creates encrypted `pre-restore` safety backup of **current** data before swap (measured/decrypted **immediately after activate, before cancel/restart**, while live data still had later sale) → cancel keeps data → re-stage → restart applies → later sale replaced by archive state; safety backup retained | Preflight `freshInstallation:false`, current sales=3, delta −1; activate creates `pre-restore` archive (1,826,756 bytes, SHA matches API; manifest sales=3, current state included, decrypts with passphrase) **before swap**; cancel removes marker/staging and later sale stays readable; re-stage + restart → restore-log `applied`, later sale 404, archived sale readable, state hash = source state; safety backup retained; rollback folder exists |
 | Rollback after post-swap verification failure | Tampered staged attachment (marker checksum/size kept consistent) → pre-swap checks pass → restart detects reconciliation failure → automatic rollback → server healthy with previous data | Restore-log `rolled_back`; error classified `RESTORE_RECONCILIATION_FAILED` (“restored attachment checksum mismatch … previous artifacts restored”); later sale still readable; DB state hash equals pre-attempt state; rollback artifacts and safety backup retained; server healthy |
 
-**Negative cases: 7/7 passed.** Full 21/21 drill checks passed (`drill.json.checks`).
+**Negative cases: 7/7 passed.** Full **22/22** drill checks passed (`drill.json.checks`), including measured evidence-integrity checks (see below).
 
 ## Reconciliation (exact, sanitized)
 
@@ -44,6 +44,7 @@ Canonical SHA-256 over **every non-volatile table/row** after stopping the serve
 | Source ↔ fresh restore (97 tables, 143 hashed rows; 0 aggregate mismatches, 0 hash mismatches) | **MATCH** |
 | Source ↔ existing-install apply | **MATCH** |
 | Pre-rollback state ↔ after rollback | **MATCH** |
+| **Source re-snapshotted after the whole drill ↔ initial source** (server stopped; 0 aggregate/hash mismatches) | **MATCH** |
 | Preflight aggregates ↔ source aggregates | **MATCH** |
 | Restored counts ↔ preflight counts (excluding volatile `audit_events` +1 restore event and `sessions` + verification logins) | **MATCH** |
 
@@ -71,21 +72,31 @@ Canonical SHA-256 over **every non-volatile table/row** after stopping the serve
 
 | Step | ms |
 | --- | ---: |
-| Source seed + startup | 489.6 |
-| Encrypted manual backup (1.8 MB archive incl. scrypt + write + read-back verify) | 23.3 |
-| Fresh empty startup | 214.0 |
-| Fresh restore preflight | 60.0 |
-| Fresh restore activate (stage) | 62.8 |
-| Restart → startup apply + reconciliation | 157.0 |
-| **Fresh restore path (preflight + activate + restart-apply)** | **279.7** |
-| Existing-install preflight | 63.8 |
-| Existing-install activate (+ encrypted safety backup of current data) | 137.9 |
-| Existing-install restart → apply | 161.2 |
-| **Existing-install restore path** | **362.9** |
-| Rollback restart (reconciliation failure → automatic rollback) | 214.9 |
-| Whole drill (including dataset creation + all negative cases) | 4,650.0 |
+| Source seed + startup | 494.1 |
+| Encrypted manual backup (1.8 MB archive incl. scrypt + write + read-back verify) | 24.1 |
+| Fresh empty startup | 214.2 |
+| Fresh restore preflight | 62.3 |
+| Fresh restore activate (stage) | 60.7 |
+| Restart → startup apply + reconciliation | 161.0 |
+| **Fresh restore path (preflight + activate + restart-apply)** | **284.0** |
+| Existing-install preflight | 68.5 |
+| Existing-install activate (+ encrypted safety backup of current data) | 138.0 |
+| Existing-install restart → apply | 207.1 |
+| **Existing-install restore path** | **413.6** |
+| Rollback restart (reconciliation failure → automatic rollback) | 160.7 |
+| Whole drill (including dataset creation + all negative cases) | 4,663.2 |
 
 Tiny synthetic dataset (~1.8 MB archive), warm local SSD, shared Apple-silicon Mac. This is **not** evidence for the ≤30-minute restore target or for 4 GB/HDD memory/disk pressure; target-PC measurement remains pending.
+
+## Evidence integrity — measured before writing (reviewer-required hardening)
+
+The evidence record is self-checking; none of these PASS fields are hardcoded:
+
+- **Source immutability measured:** after the final rollback and with all servers stopped, the source installation is re-snapshotted with the same canonical hash/aggregate function and compared with the initial source snapshot → **MATCH** (`reconciliation.sourceAfterDrill`; 0 aggregate/hash mismatches). `checks.sourceStateUnchangedAfterDrill` is derived from that comparison.
+- **Evidence text scan (before writing):** JSON + Markdown + server log are serialized and scanned for repo/home/scratch/absolute path fragments, the synthetic passphrases, synthetic raw row values (store/phone/Rx/user names), actual-backup filename/hash markers and UUIDs. Final run: 3 strings / **53,805 bytes**, hits: path 0, secret 0, raw 0, actual 0, UUID 0 → `evidenceHygiene.scan.passed:true`. `evidenceHygiene.*`, `checks.evidenceHygieneScanClean` and `checks.noRawActualDataUsed` are computed from this measured scan (plus a path-containment check that source/fresh/destination/tampered files all live under the scratch root).
+- **Scratch cleanup measured:** scratch paths are removed **before** evidence is written, then `scratchRemoved` is measured with `existsSync(scratchRoot)` (true); `checks.scratchCleanupVerified` is derived from that actual filesystem state (not from `--keep-scratch` intent). Default run: scratch removed; `--keep-scratch` is local debugging only.
+- **Safety backup before-swap measured:** immediately after `POST /api/restore/activate` — before cancel/stop/restart, while the live DB still had the later sale — the safety archive is opened/decrypted and its kind/current-state contents verified (`safetyBackup.presentAndVerifiedBeforeSwap:true`, `measuredAt` recorded). `checks.existingInstallSafetyBackupCreatedBeforeSwap` requires this measured value.
+- The run is executed on a clean committed code head (`gitDirty:false`); the evidence/validation-doc commit that follows contains only the generated evidence + docs.
 
 ## Known gap encountered (not a backup/restore defect; not fixed here)
 
