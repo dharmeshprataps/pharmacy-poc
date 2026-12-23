@@ -214,6 +214,43 @@ describe('POS-11 offer engine — overlap determinism (priority, exclusivity, st
     expect(none.hasIneligibleSelection).toBe(false)
   })
 
+  it('explicit selection resolves exclusive vs stackable and exclusive vs exclusive by priority — suppressed eligible offers are not rejected', () => {
+    const stack = offer({ id: 'o-s', code: 'S5', discount_bp: 500, priority: 1, stackable: 1 })
+    const excl = offer({ id: 'o-x', code: 'X15', discount_bp: 1500, priority: 10, stackable: 0 })
+    const exclLow = offer({ id: 'o-l', code: 'L20', discount_bp: 2000, priority: 5, stackable: 0 })
+    const expired = offer({ id: 'o-e', code: 'EX', discount_bp: 1000, priority: 50, valid_from: '2026-11-01', valid_to: '2026-11-30' })
+    const lines = [line({ index: 0 })] // gross 8400
+
+    // Explicitly selecting an eligible exclusive + an eligible stackable → exclusive wins alone,
+    // the stackable is eligible-but-suppressed (available, applied:false) and is NOT rejected.
+    const both = evaluateOffers({ businessDate: BIZ, customer: senior, lines, offers: [stack, excl], offerIds: ['o-s', 'o-x'] })
+    expect(both.mode).toBe('selected')
+    expect(both.applied.map((a) => [a.code, a.discountPaise])).toEqual([['X15', 1260]])
+    expect(both.totalOfferDiscountPaise).toBe(1260)
+    expect(both.rejected).toEqual([])
+    expect(both.hasIneligibleSelection).toBe(false)
+    expect(both.available.map((a) => [a.code, a.applied])).toEqual([['X15', true], ['S5', false]])
+
+    // Two explicitly selected exclusives → the higher priority wins even though the lower-priority
+    // one would give a bigger discount; the loser is eligible-but-suppressed, not rejected.
+    const twoExclusives = evaluateOffers({ businessDate: BIZ, customer: senior, lines, offers: [excl, exclLow], offerIds: ['o-x', 'o-l'] })
+    expect(twoExclusives.applied.map((a) => [a.code, a.discountPaise])).toEqual([['X15', 1260]])
+    expect(twoExclusives.rejected).toEqual([])
+    expect(twoExclusives.hasIneligibleSelection).toBe(false)
+    expect(twoExclusives.available.map((a) => [a.code, a.applied])).toEqual([['X15', true], ['L20', false]])
+
+    // A genuinely ineligible selection alongside eligible ones still reports ONLY the ineligible offer.
+    const mixed = evaluateOffers({ businessDate: BIZ, customer: senior, lines, offers: [stack, excl, expired], offerIds: ['o-s', 'o-x', 'o-e'] })
+    expect(mixed.applied.map((a) => a.code)).toEqual(['X15'])
+    expect(mixed.hasIneligibleSelection).toBe(true)
+    expect(mixed.rejected.map((r) => [r.offerId, r.reasons])).toEqual([['o-e', ['offer_expired']]])
+    // An eligible offer with zero effective discount on every eligible line is a zero-effect selection.
+    const manual = evaluateOffers({ businessDate: BIZ, customer: senior, lines: [line({ index: 0, manualDiscountPaise: 8400 })], offers: [stack], offerIds: ['o-s'] })
+    expect(manual.applied).toEqual([])
+    expect(manual.hasIneligibleSelection).toBe(true)
+    expect(manual.rejected[0].reasons).toEqual(['discount_amount_zero'])
+  })
+
   it('is order-independent (deterministic across offer input permutations)', () => {
     const offers = [
       offer({ id: 'o-a', code: 'A5', discount_bp: 500, priority: 1 }),

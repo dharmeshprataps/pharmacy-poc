@@ -46,13 +46,20 @@ the PR's `docs/agent-ops/screens/pr-<N>/` manifest (conductor-approved separatel
      exactly the existing `priceBill` behaviour.
 - **Selection**: `offerIds` on `POST /api/sales`, `/api/sales/quote` and sale drafts —
   omitted = auto-apply the deterministic best eligible offers (normal counter default);
-  `[]` = no offers; a list = apply exactly the selected eligible offers (still resolved by
-  priority/exclusivity if several are selected). Any explicitly selected offer that is
-  expired, archived, not-yet-valid, wrong customer/category/product/unit, below min qty,
-  not a non-drug line for a promotion, unknown or has zero effect on the cart →
-  **409 `OFFER_NOT_ELIGIBLE`** with per-offer reasons; nothing is priced, posted or
-  written. The quote still returns `offers.available` (all eligible offers for the cart,
-  with potential amount + why) so the UI can show tick-boxes even when none is selected.
+  `[]` = no offers; a list = apply the selected eligible offers, **still resolved by
+  priority/exclusivity if several are selected**. An explicit selection is refused with
+  **409 `OFFER_NOT_ELIGIBLE`** (per-offer reasons; nothing priced, posted or written)
+  **only** when a selected offer is unknown, ineligible for **every** cart line (expired,
+  archived, not-yet-valid, wrong customer/category/product/unit, below min qty, a
+  non-drug promotion on a Rx/scheduled-only cart) or has **zero effective discount** on
+  every line (e.g. the manual discount already consumes the whole gross). An **eligible
+  offer that is merely suppressed by overlap resolution is NOT rejected**: selecting an
+  eligible exclusive together with a stackable applies the exclusive only; selecting two
+  exclusives applies the higher-priority one (priority → computed discount → code); the
+  winners are resolved deterministically as above, non-winning eligible offers stay in
+  `offers.available` with `applied: false` and the UI explains why (“exclusive … wins”).
+  The quote still returns `offers.available` (all eligible offers for the cart, with
+  potential amount + why) so the UI can show tick-boxes even when none is selected.
 - **Pricing parity & threshold semantics**: the offer amount is part of the line
   `discountPaise` and goes through the same `priceBill` → GST/taxable/round-off/COGS and
   later return reversal arithmetic. `priceBill` now accepts `offerDiscountPaise` (the
@@ -131,6 +138,32 @@ the PR's `docs/agent-ops/screens/pr-<N>/` manifest (conductor-approved separatel
 - 1024×768 and 1366×768 captures cover the offers list/form, billing offer application,
   quotation form/detail lifecycle and an expired quotation, plus an accountant read-only
   view (see `docs/agent-ops/screens/pr-<N>/`).
+
+## Review follow-up — architect blocking finding: explicit selection overlap (fixed)
+
+The architect found that an explicit `offerIds` selection containing an eligible
+exclusive **plus** an eligible stackable (or two eligible exclusives) returned
+`409 OFFER_NOT_ELIGIBLE`: the deterministic engine correctly applied the exclusive
+winner, but the rejection pass marked every selected-but-not-applied offer as
+“no_applicable_lines” and `evaluateOffersForSale` threw on that. The contract is that
+selection is **still resolved by priority/exclusivity** — the exclusive wins — not that
+a suppressed-but-eligible offer invalidates the selection. Fixed in `evaluateOffers`:
+a selected offer is rejected only if it is unknown, not in `available` because it is
+ineligible for every line, or has zero effective discount everywhere it could apply
+(`discount_amount_zero`); any offer in `available` (eligible for ≥1 line) is never
+rejected merely because an exclusive/priority/cap resolution left it unapplied. The
+`available[].applied=false` state drives the UI note “Not applied — the exclusive offer
+… wins on these lines (priority first)”, and the billing panel copy states the
+exclusive/stackable rule. Tests: unit `offers-engine.test.ts` › “explicit selection
+resolves exclusive vs stackable and exclusive vs exclusive by priority — suppressed
+eligible offers are not rejected” (exclusive+stackable → exclusive only, no rejected;
+two exclusives → higher priority wins even with smaller discount; mixed with an expired
+id → only that id rejected; zero-effect manual-consumed selection → `discount_amount_zero`);
+integration › “selecting an eligible exclusive plus a stackable (or two exclusives)
+applies the winner instead of returning OFFER_NOT_ELIGIBLE” (quote 200 + winner 630,
+available applied flags, posted sale snapshot; archived id in selection still 409, no
+sale). This replace the earlier “any selected ineligible → 409” reading for
+eligible-suppressed offers; truly ineligible/unknown selections still 409 as before.
 
 ## Data model — migration v16 (branch-local placeholder)
 

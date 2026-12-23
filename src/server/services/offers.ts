@@ -768,7 +768,16 @@ export function evaluateOffers(params: {
   }
   available.sort((a, b) => b.priority - a.priority || a.code.localeCompare(b.code))
 
-  // Rejected explicit selections: only when an explicitly selected offer cannot apply at all.
+  // Rejected explicit selections: ONLY unknown offers, offers ineligible for every line, or
+  // offers with zero effective discount on every line. An eligible offer that is merely
+  // SUPPRESSED by overlap resolution is NOT rejected: if an exclusive winner (or a second
+  // selected exclusive, or another stackable's cap) took the line, the overlap is resolved
+  // deterministically by priority/exclusivity (the exclusive wins; two exclusives → higher
+  // priority, then larger discount, then code). Selecting an exclusive together with a
+  // stackable therefore applies just the exclusive, and selecting two exclusives applies
+  // the winner — it must not 409. Eligible-but-unapplied offers remain visible in
+  // `available` with applied:false so the UI can explain why they did not apply.
+  const availableIds = new Set(available.map((a) => a.offerId))
   const rejected: RejectedOfferView[] = []
   if (selected) {
     for (const offerId of selected) {
@@ -777,10 +786,11 @@ export function evaluateOffers(params: {
         rejected.push({ offerId, code: null, name: null, reasons: ['offer_not_found'], message: `${offerId}: offer was not found` })
         continue
       }
-      if (applied.some((a) => a.offerId === offer.id)) continue
+      if (availableIds.has(offer.id)) continue // eligible for >=1 line (applied or suppressed by overlap/cap)
       const reasonSet = new Set<string>()
       for (const line of lines) for (const r of lineReasons(offer, line, customer, bizDate)) reasonSet.add(r)
-      if (reasonSet.size === 0) reasonSet.add('no_applicable_lines')
+      // Eligible for some line(s) but the computed discount is zero everywhere it could apply.
+      if (reasonSet.size === 0) reasonSet.add('discount_amount_zero')
       const reasons = Array.from(reasonSet)
       rejected.push({
         offerId: offer.id,

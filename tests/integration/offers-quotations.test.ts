@@ -313,6 +313,55 @@ describe('POS-11 offers — acceptance scenario 1: apply allowed discount to eli
   })
 })
 
+describe('POS-11 offers — explicit selection resolves overlap by priority/exclusivity (architect fix)', () => {
+  it('selecting an eligible exclusive plus a stackable (or two exclusives) applies the winner instead of returning OFFER_NOT_ELIGIBLE', async () => {
+    const senior = await createCustomer({ name: 'Synthetic Senior', phone: '9000000301', type: 'individual', customerCategory: 'senior_citizen' })
+    const seniorId = senior.body.id as string
+    const stack = await createOffer({ code: 'SET-STACK5', name: 'Selected stackable 5%', kind: 'customer_discount', customerCategory: 'senior_citizen', productCategory: 'Wellness', discountBp: 500, priority: 1, stackable: true })
+    const excl = await createOffer({ code: 'SET-EXCL15', name: 'Selected exclusive 15%', kind: 'customer_discount', customerCategory: 'senior_citizen', productCategory: 'Wellness', discountBp: 1500, priority: 10, stackable: false })
+    const exclLow = await createOffer({ code: 'SET-EXCL20', name: 'Selected exclusive 20% (lower priority)', kind: 'customer_discount', customerCategory: 'senior_citizen', productCategory: 'Wellness', discountBp: 2000, priority: 5, stackable: false })
+    for (const r of [stack, excl, exclLow]) expect(r.status).toBe(200)
+    const items = [{ productId: VITC(), unitCode: 'pack', qtyUnits: 1 }] // gross 4200
+
+    // Explicitly selecting both the exclusive and the stackable must NOT 409: exclusive wins alone.
+    const bothQuote = await quote({ customerId: seniorId, items, offerIds: [stack.body.id, excl.body.id] })
+    expect(bothQuote.status).toBe(200)
+    expect(bothQuote.body.offers).toMatchObject({ mode: 'selected', rejected: [], hasIneligibleSelection: false, totalOfferDiscountPaise: 630 })
+    expect(bothQuote.body.offers.applied.map((a: { code: string; discountPaise: number }) => [a.code, a.discountPaise])).toEqual([['SET-EXCL15', 630]])
+    expect(bothQuote.body.offers.available).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: 'SET-EXCL15', applied: true, stackable: false }),
+      expect.objectContaining({ code: 'SET-STACK5', applied: false, stackable: true }),
+    ]))
+    expect(bothQuote.body.offers.lineDiscounts).toEqual([630])
+    expect(bothQuote.body.totals).toMatchObject({ discountPaise: 630, offerDiscountPaise: 630, totalPaise: 3570 })
+
+    // Two explicitly selected exclusives: priority 10 (15%) beats priority 5 (20%); no rejection.
+    const twoQuote = await quote({ customerId: seniorId, items, offerIds: [excl.body.id, exclLow.body.id] })
+    expect(twoQuote.status).toBe(200)
+    expect(twoQuote.body.offers).toMatchObject({ mode: 'selected', rejected: [], hasIneligibleSelection: false, totalOfferDiscountPaise: 630 })
+    expect(twoQuote.body.offers.applied.map((a: { code: string }) => a.code)).toEqual(['SET-EXCL15'])
+    expect(twoQuote.body.offers.available.map((a: { code: string; applied: boolean }) => [a.code, a.applied])).toEqual([['SET-EXCL15', true], ['SET-EXCL20', false], ['SET-STACK5', false]])
+    expect(twoQuote.body.totals.totalPaise).toBe(3570)
+
+    // Posting with the mixed explicit selection works and persists only the exclusive winner.
+    const sale = await postSale({ idempotencyKey: 'pos11-explicit-overlap-sale', customerId: seniorId, items, offerIds: [stack.body.id, excl.body.id], tenders: [{ mode: 'cash', amountPaise: 3570 }] })
+    expect(sale.status).toBe(200)
+    expect(sale.body.sale.total_paise).toBe(3570)
+    expect(sale.body.offers.map((o: { code: string }) => o.code)).toEqual(['SET-EXCL15'])
+    expect(sale.body.lines[0]).toMatchObject({ offer_discount_paise: 630, discount_paise: 630 })
+
+    // A genuinely ineligible id in the selection still rejects the whole selection; nothing is posted.
+    const rnd = await createOffer({ code: 'SET-ARCHIVED', name: 'Archived rule', kind: 'customer_discount', customerCategory: 'senior_citizen', productCategory: 'Wellness', discountBp: 1000 })
+    await request(h.app).post(`/api/offers/${rnd.body.id}/archive`).set(authHeaders(owner)).send({})
+    const withArchived = await quote({ customerId: seniorId, items, offerIds: [excl.body.id, rnd.body.id] })
+    expect(withArchived.status).toBe(409)
+    expect(withArchived.body.error.code).toBe('OFFER_NOT_ELIGIBLE')
+    expect(withArchived.body.error.details.selections.map((r: { offerId: string; reasons: string[] }) => [r.offerId, r.reasons])).toEqual([[rnd.body.id, ['offer_archived']]])
+    expect((await postSale({ idempotencyKey: 'pos11-explicit-overlap-bad', customerId: seniorId, items, offerIds: [excl.body.id, rnd.body.id], tenders: [{ mode: 'cash', amountPaise: 3570 }] })).status).toBe(409)
+    expect(countRows(h, 'SELECT COUNT(*) FROM sales')).toBe(1)
+  })
+})
+
 describe('POS-11 offers — acceptance scenario 2: ineligible offers and unauthorized overrides never alter price', () => {
   it('expired / wrong-customer / wrong-category sales are refused without changing price, non-drug promos skip Rx rows, and only an owner can override manual discounts above the limit', async () => {
     const senior = await createCustomer({ name: 'Synthetic Senior', phone: '9000000301', type: 'individual', customerCategory: 'senior_citizen' })

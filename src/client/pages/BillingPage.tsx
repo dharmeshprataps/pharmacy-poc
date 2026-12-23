@@ -1900,7 +1900,7 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
                 <div className="pos-offers-head">
                   <div>
                     <strong>Offers &amp; discounts</strong>
-                    <span className="pos-offers-sub">Authorized owner rules for this customer and cart. Applied automatically; untick to exclude or tick to add an eligible offer.</span>
+                    <span className="pos-offers-sub">Authorized owner rules for this customer and cart. Applied automatically; untick to exclude or tick to add an eligible offer. An exclusive offer (priority first) wins alone; stackable offers combine only when no eligible exclusive is applied.</span>
                   </div>
                   {selectedOfferIds !== null && (
                     <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSelectedOfferIds(null)}>
@@ -1925,6 +1925,11 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
                           <strong>{offer.name}</strong> <code className="ops-code">{offer.code}</code> <span className="pos-offer-kind">{offer.kind === 'non_drug_promotion' ? 'Non-drug promotion' : 'Customer discount'}</span>
                           {checked && <span className="pos-offer-amount">−{formatMoney(quote.offers!.applied.find((a) => a.offerId === offer.offerId)?.discountPaise ?? 0)}</span>}
                           <span className="pos-offer-why">{offer.why}</span>
+                          {!checked && quote.offers!.applied.some((a) => a.exclusive) && (
+                            <span className="pos-offer-why">
+                              Not applied — the exclusive offer “{quote.offers!.applied.find((a) => a.exclusive)?.name}” wins on these lines (priority first).
+                            </span>
+                          )}
                         </span>
                       </label>
                     )
