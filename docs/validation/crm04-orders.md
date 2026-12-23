@@ -133,9 +133,9 @@ per-line ready units, reserve-all, dispatch, cancel (reason), deposit form, bill
 invoice, linked invoices and the event timeline. Read-only roles see the queue/detail with a
 read-only note and no action controls; deposit controls are hidden without `payment.manage`.
 
-## Data model — migration v9 (branch-local placeholder)
+## Data model — migration v12 (after FIN-06 v11)
 
-`src/server/migrations.ts` adds **v9 `staff_orders_pickup_delivery`** after v8, creating:
+`src/server/migrations.ts` adds **v12 `staff_orders_pickup_delivery`** after v11, creating:
 
 | Table | Purpose |
 | --- | --- |
@@ -146,13 +146,14 @@ read-only note and no action controls; deposit controls are hidden without `paym
 | `staff_order_sales` | many-to-many invoice links with amount and actor (unique order+sale). |
 
 `reservations.source_type='staff_order'` is used without a schema change (no CHECK on
-source_type). `tests/unit/migrations.test.ts` asserts the contiguous v1–v9 list, the upgrade
-from an existing v5 database and the v9 tables/indexes/constraints.
+source_type). `tests/unit/migrations.test.ts` asserts the contiguous v1–v12 list, the upgrade
+from an existing v5 database and the v12 tables/indexes/constraints.
 
-**Merge note:** v9 is claimed here as the next free slot on `origin/main` at the branch
-base (`9a838b4`, after FIN-01 follow-up v8). If another branch authors a v9 before this
-merges, renumber this migration (and its tests) to the next free version; v1–v8 are
-untouched.
+**Merge note (resolved):** this branch started at `9a838b4` (through v8) with a branch-local
+v9 placeholder. After #122 (INV-08 v9), #121 (SYS-15 v10) and #125 (FIN-06 v11) merged to
+main `6f314bd`, the migration was renumbered to the next free slot, **v12** (constant, SQL
+comment, `MIGRATIONS` entry and tests updated); v5–v11 are untouched. Main also brings the
+earlier branches' tests (cold storage, offline updates, accounting journals), all kept.
 
 ## API summary (all under `/api`, authenticated + store-scoped)
 
@@ -205,7 +206,7 @@ model.
   Chromium). No Windows/Android hardware acceptance is claimed for this issue; Windows x64
   CI (`verify`) runs the same unit/integration/e2e suite. The target offline workflow has
   no network dependency.
-- **Migration v9 is a branch-local placeholder**; see the merge note above.
+- **Migration v12 is the CRM-04 slot** after renumbering the branch-local v9 placeholder on sync with main `6f314bd` (v9 INV-08, v10 SYS-15, v11 FIN-06); see the merge note above.
 
 ## Acceptance scenarios → evidence
 

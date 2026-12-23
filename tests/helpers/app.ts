@@ -26,6 +26,7 @@ export function makeHarness(
     networkInterfaces?: () => NodeJS.Dict<import('node:os').NetworkInterfaceInfo[]>
     /** Injectable free-space probe for backup/restore disk-precheck tests. */
     backupFreeBytes?: (dir: string) => number | null
+    updateTrustAnchors?: readonly import('../../src/server/services/update-trust').UpdateTrustAnchor[]
   } = {},
 ): TestHarness {
   const dir = options.dataDir ?? mkdtempSync(join(tmpdir(), 'pharmacy-test-'))
@@ -41,6 +42,7 @@ export function makeHarness(
     listenPort: options.listenPort,
     networkInterfaces: options.networkInterfaces,
     backupFreeBytes: options.backupFreeBytes,
+    updateTrustAnchors: options.updateTrustAnchors,
   })
   return {
     app,

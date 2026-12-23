@@ -5,6 +5,7 @@ import { Icon, type IconName } from '../components/Icons'
 import { Alert, Field, PageHeader } from '../components/Ui'
 import { isoAddDays, isValidIsoDate } from '../format'
 import AbcReport from './reports/AbcReport'
+import AccountingReport from './reports/AccountingReport'
 import AuditReport from './reports/AuditReport'
 import DashboardReport from './reports/DashboardReport'
 import InventoryReport from './reports/InventoryReport'
@@ -19,7 +20,7 @@ interface ReportsPageProps {
   navigate: (to: string) => void
 }
 
-type TabId = 'dashboard' | 'inventory' | 'tax' | 'profit' | 'abc' | 'sales' | 'audit'
+type TabId = 'dashboard' | 'inventory' | 'tax' | 'profit' | 'abc' | 'sales' | 'audit' | 'accounting'
 
 interface TabDef {
   id: TabId
@@ -38,6 +39,7 @@ const TABS: TabDef[] = [
   { id: 'abc', label: 'ABC & dead stock', req: 'RPT-04', icon: 'catalogue', permissions: ['report.financial', 'report.profit', 'report.inventory'] },
   { id: 'sales', label: 'Sales summary', req: 'RPT-01', icon: 'billing', permissions: ['report.financial'] },
   { id: 'audit', label: 'Operator audit', req: 'RPT-03', icon: 'shield', permissions: ['report.audit', 'audit.read'] },
+  { id: 'accounting', label: 'Accounting & journals', req: 'FIN-06', icon: 'reports', permissions: ['report.financial'], singleDate: true },
 ]
 
 function tabFromSearch(search: string): TabId | null {
@@ -130,7 +132,7 @@ export default function ReportsPage({ user, businessDate, fiscalYearStart, navig
   return (
     <div className="reports-page">
       <PageHeader
-        eyebrow="RPT-01 – RPT-04 · FIN-04 – FIN-05"
+        eyebrow="RPT-01 – RPT-04 · FIN-04 – FIN-06"
         title="Reports & exports"
         description={`Oversight derived from committed records. The store’s business date is ${formatBusinessDate(businessDate)}; reports opened from here are read-only and permission-filtered by role.`}
         actions={
@@ -177,7 +179,7 @@ export default function ReportsPage({ user, businessDate, fiscalYearStart, navig
           <div className="rpt-date-fields">
             {singleDate ? (
               <Field
-                label={activeTab?.id === 'inventory' ? 'Valuation as of' : 'Business date'}
+                label={activeTab?.id === 'inventory' ? 'Valuation as of' : activeTab?.id === 'accounting' ? 'Books as of' : 'Business date'}
                 name="reportDate"
                 type="date"
                 value={date}
@@ -245,6 +247,8 @@ export default function ReportsPage({ user, businessDate, fiscalYearStart, navig
           <AbcReport from={from} to={to} refreshKey={refreshKey} />
         ) : activeTab.id === 'sales' ? (
           <SalesReport from={from} to={to} refreshKey={refreshKey} />
+        ) : activeTab.id === 'accounting' ? (
+          <AccountingReport date={date} refreshKey={refreshKey} canExport={canExport} canManage={can('accounting.manage')} canReopen={can('store.manage')} />
         ) : (
           <AuditReport from={from} to={to} refreshKey={refreshKey} canExport={canExport} />
         )}

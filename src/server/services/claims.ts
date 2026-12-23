@@ -348,9 +348,9 @@ export function recordSupplierReturnEvent(ctx: ServiceContext, returnId: string,
 
   const eventId = newId()
   db.prepare(
-    `INSERT INTO supplier_return_events(id, return_id, type, qty_base, amount_paise, reference, note, purchase_id, created_by, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(eventId, returnId, type, qtyBase, amountPaise, input.reference ?? null, input.note ?? null, eventPurchaseId, ctx.actor.userId, now)
+    `INSERT INTO supplier_return_events(id, return_id, type, qty_base, amount_paise, reference, note, purchase_id, created_by, created_at, business_date)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(eventId, returnId, type, qtyBase, amountPaise, input.reference ?? null, input.note ?? null, eventPurchaseId, ctx.actor.userId, now, bd)
 
   let allocationResult: { paymentId: string | null; allocationIds: string[]; allocatedPaise: number } | null = null
   if (type === 'credit_note') {

@@ -1317,10 +1317,329 @@ BEGIN SELECT RAISE(ABORT, 'shift_corrections is append-only'); END;
 
 
 const v9 = `
--- v9 (CRM-04): staff-entered phone/messaging orders with pickup/delivery
+-- v9: INV-08 cold-storage locations, temperature logs and excursion quarantine.
+-- Branch-local placeholder: authored as v9 on top of main v1..v8 (v8 FIN-01
+-- follow-up). If another branch merges with a v9, renumber this migration and
+-- keep the list contiguous/unique (tests/unit/migrations.test.ts enforces it).
+--
+-- Temperature logs are append-only in their measured/identity columns: a correction inserts
+-- a new linked row and only status, superseded_by_log_id and correction_reason may be
+-- updated on the original. DELETE is always aborted. (See triggers below, after the tables.)
+--
+-- Storage locations carry approved temperature limits in milli-degrees Celsius
+-- (2000 = 2.000 C, 8000 = 8.000 C). Each log snapshots the limits in force at
+-- recording time so later limit edits do not rewrite history. An out-of-range
+-- reading opens a temperature_excursions review row and quarantines the
+-- saleable AND reserved stock of affected lots (lots explicitly assigned to the
+-- location, or lots with no explicit location whose effective product rule
+-- storage_class matches the location class; both saleable -> quarantined and
+-- reserved -> quarantined via the existing ledger). Reserved units are covered
+-- too: active holds on an affected lot are suspended (reservation expired,
+-- sweepReason 'cold_chain_excursion'), so a linked sale cannot consume held units
+-- and a later hold expiry/release cannot move affected stock back to saleable.
+-- A lot's storage_location_id is metadata only; it never changes stock.
+CREATE TABLE storage_locations (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  storage_class TEXT NOT NULL,
+  min_temp_milli_c INTEGER NOT NULL,
+  max_temp_milli_c INTEGER NOT NULL,
+  rack TEXT,
+  active INTEGER NOT NULL DEFAULT 1,
+  notes TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (store_id, code),
+  CHECK (min_temp_milli_c <= max_temp_milli_c)
+);
+CREATE INDEX idx_storage_locations_store ON storage_locations(store_id, active);
+
+ALTER TABLE lots ADD COLUMN storage_location_id TEXT REFERENCES storage_locations(id);
+CREATE INDEX idx_lots_storage_location ON lots(store_id, storage_location_id);
+
+CREATE TABLE temperature_logs (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  location_id TEXT NOT NULL REFERENCES storage_locations(id) ON DELETE RESTRICT,
+  observed_at TEXT NOT NULL,
+  recorded_at TEXT NOT NULL,
+  temp_milli_c INTEGER NOT NULL,
+  min_temp_milli_c INTEGER NOT NULL,
+  max_temp_milli_c INTEGER NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('manual','sensor_import')),
+  sensor_id TEXT NOT NULL,
+  operator_user_id TEXT NOT NULL,
+  notes TEXT,
+  status TEXT NOT NULL DEFAULT 'recorded' CHECK (status IN ('recorded','superseded')),
+  corrects_log_id TEXT REFERENCES temperature_logs(id) ON DELETE RESTRICT,
+  correction_reason TEXT,
+  superseded_by_log_id TEXT,
+  external_ref TEXT,
+  created_at TEXT NOT NULL,
+  CHECK (min_temp_milli_c <= max_temp_milli_c)
+);
+CREATE INDEX idx_temperature_logs_location_time ON temperature_logs(store_id, location_id, observed_at);
+CREATE INDEX idx_temperature_logs_store_time ON temperature_logs(store_id, observed_at);
+CREATE UNIQUE INDEX uq_temperature_logs_external ON temperature_logs(store_id, source, external_ref) WHERE external_ref IS NOT NULL;
+
+CREATE TABLE temperature_excursions (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  location_id TEXT NOT NULL REFERENCES storage_locations(id) ON DELETE RESTRICT,
+  log_id TEXT NOT NULL REFERENCES temperature_logs(id) ON DELETE RESTRICT,
+  status TEXT NOT NULL DEFAULT 'pending_review' CHECK (status IN ('pending_review','resolved')),
+  observed_at TEXT NOT NULL,
+  temp_milli_c INTEGER NOT NULL,
+  min_temp_milli_c INTEGER NOT NULL,
+  max_temp_milli_c INTEGER NOT NULL,
+  deviation_milli_c INTEGER NOT NULL DEFAULT 0,
+  review_owner_user_id TEXT,
+  resolution_disposition TEXT CHECK (resolution_disposition IN ('released_saleable','disposed','supplier_return','mixed','no_affected_lots')),
+  resolution_reason TEXT,
+  resolved_by TEXT,
+  resolved_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX idx_temperature_excursions_store_status ON temperature_excursions(store_id, status, created_at);
+
+CREATE TABLE temperature_excursion_lots (
+  id TEXT PRIMARY KEY,
+  excursion_id TEXT NOT NULL REFERENCES temperature_excursions(id) ON DELETE CASCADE,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  lot_id TEXT NOT NULL REFERENCES lots(id) ON DELETE RESTRICT,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  qty_base INTEGER NOT NULL CHECK (qty_base > 0),
+  saleable_qty_base INTEGER NOT NULL DEFAULT 0,
+  reserved_qty_base INTEGER NOT NULL DEFAULT 0,
+  quarantine_movement_group_id TEXT,
+  disposition TEXT NOT NULL DEFAULT 'pending' CHECK (disposition IN ('pending','released_saleable','disposed','supplier_return')),
+  disposition_reason TEXT,
+  disposition_by TEXT,
+  disposition_at TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE (excursion_id, lot_id)
+);
+CREATE INDEX idx_temperature_excursion_lots_excursion ON temperature_excursion_lots(excursion_id);
+CREATE INDEX idx_temperature_excursion_lots_lot ON temperature_excursion_lots(store_id, lot_id);
+
+CREATE TABLE temperature_excursion_events (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  excursion_id TEXT NOT NULL REFERENCES temperature_excursions(id) ON DELETE CASCADE,
+  type TEXT NOT NULL,
+  disposition TEXT,
+  qty_base INTEGER NOT NULL DEFAULT 0,
+  lot_id TEXT,
+  reason TEXT,
+  actor_user_id TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_temperature_excursion_events_excursion ON temperature_excursion_events(excursion_id, created_at);
+
+-- A supplier-return document can consume the excursion's supplier_return disposition hold.
+-- excursion_hold_qty records how much of that return's qty came from the disposition hold:
+-- it reduces the excursion hold while the return is live (draft/dispatched/settled) and is
+-- ignored when the return is cancelled/rejected (the hold returns). Stock leaves quarantine as
+-- returned only on dispatch; the link then keeps the disposition hold cleared.
+ALTER TABLE supplier_returns ADD COLUMN excursion_hold_qty INTEGER NOT NULL DEFAULT 0 CHECK (excursion_hold_qty >= 0);
+
+CREATE TRIGGER temperature_excursion_events_no_update BEFORE UPDATE ON temperature_excursion_events
+BEGIN SELECT RAISE(ABORT, 'temperature_excursion_events is append-only'); END;
+CREATE TRIGGER temperature_excursion_events_no_delete BEFORE DELETE ON temperature_excursion_events
+BEGIN SELECT RAISE(ABORT, 'temperature_excursion_events is append-only'); END;
+
+-- temperature_logs: measured values, identity and provenance are immutable. A correction adds a
+-- new row (corrects_log_id) and supersedes the original via status/superseded_by_log_id.
+CREATE TRIGGER temperature_logs_no_delete BEFORE DELETE ON temperature_logs
+BEGIN SELECT RAISE(ABORT, 'temperature_logs is append-only: DELETE is not allowed'); END;
+CREATE TRIGGER temperature_logs_no_measured_update BEFORE UPDATE ON temperature_logs
+WHEN NEW.store_id IS NOT OLD.store_id
+  OR NEW.location_id IS NOT OLD.location_id
+  OR NEW.observed_at IS NOT OLD.observed_at
+  OR NEW.recorded_at IS NOT OLD.recorded_at
+  OR NEW.temp_milli_c IS NOT OLD.temp_milli_c
+  OR NEW.min_temp_milli_c IS NOT OLD.min_temp_milli_c
+  OR NEW.max_temp_milli_c IS NOT OLD.max_temp_milli_c
+  OR NEW.source IS NOT OLD.source
+  OR NEW.sensor_id IS NOT OLD.sensor_id
+  OR NEW.operator_user_id IS NOT OLD.operator_user_id
+  OR NEW.notes IS NOT OLD.notes
+  OR NEW.external_ref IS NOT OLD.external_ref
+  OR NEW.corrects_log_id IS NOT OLD.corrects_log_id
+  OR NEW.id IS NOT OLD.id
+BEGIN
+  SELECT RAISE(ABORT, 'temperature_logs measured/identity columns are immutable: record a correction instead');
+END;
+`
+
+const v10 = `
+-- v10: SYS-15 signed offline update state.
+-- update_jobs tracks one update attempt through its lifecycle:
+--   validated (preflight token issued) -> backup_created -> applying ->
+--   applied | failed | rolled_back. Rejected packages get a 'rejected' row.
+-- The signed package is only applied after preflight + a pre-update encrypted
+-- backup; a pending marker file survives a crash so startup can reconcile the
+-- job (the migration itself runs in one SQLite transaction, so a crash rolls
+-- the schema/data back automatically).
+CREATE TABLE update_jobs (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  token_hash TEXT,
+  package_id TEXT NOT NULL,
+  package_version TEXT NOT NULL,
+  package_kind TEXT NOT NULL CHECK (package_kind IN ('software','catalogue','configuration','combined','unknown')),
+  package_sha256 TEXT NOT NULL,
+  package_path TEXT,
+  key_id TEXT,
+  from_schema_version INTEGER NOT NULL,
+  to_schema_version INTEGER NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('validated','backup_created','applying','applied','failed','rolled_back','rejected')),
+  backup_run_id TEXT,
+  backup_path TEXT,
+  backup_sha256 TEXT,
+  error_code TEXT,
+  error_message TEXT,
+  summary_json TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  finished_at TEXT
+);
+CREATE INDEX idx_update_jobs_store_created ON update_jobs(store_id, created_at);
+CREATE INDEX idx_update_jobs_status ON update_jobs(status);
+CREATE UNIQUE INDEX uq_update_jobs_token_hash ON update_jobs(token_hash) WHERE token_hash IS NOT NULL;
+`
+
+const v11 = `
+-- v11: FIN-06 balanced accounting journals, expense-category mapping and accounting periods.
+-- Journals are append-only, double-entry and idempotently generated from committed operational
+-- documents: a journal entry has UNIQUE(store_id, source_type, source_id) so a retry/regeneration
+-- never duplicates it. Every entry asserts debit_total = credit_total and > 0; every line has
+-- exactly one of debit/credit > 0. Source documents (sales, purchases, returns, payments, expenses,
+-- shifts, corrections) remain the authoritative records and are never rewritten by journals.
+--
+-- FIN-06 B1/B3 accounting-date contract: every operational document that creates a journal or a cash
+-- movement carries the store business date on which it was accounted. This lets journals and the cash
+-- reconciliation use ONE accounting date per source (no UTC-vs-IST drift), clamps reversals so a void or
+-- backdated return can never be dated before the original sale, and lets cash movements sort with
+-- their GL entries. Existing rows are backfilled deterministically from the linked document date or
+-- the UTC created/closed/approved timestamp; services write the real business date from now on.
+ALTER TABLE sale_voids ADD COLUMN business_date TEXT;
+ALTER TABLE shifts ADD COLUMN business_date TEXT;
+ALTER TABLE shifts ADD COLUMN closed_business_date TEXT;
+ALTER TABLE expenses ADD COLUMN business_date TEXT;
+ALTER TABLE shift_corrections ADD COLUMN business_date TEXT;
+ALTER TABLE stock_counts ADD COLUMN approved_business_date TEXT;
+ALTER TABLE supplier_return_events ADD COLUMN business_date TEXT;
+ALTER TABLE cash_movements ADD COLUMN business_date TEXT;
+
+UPDATE sale_voids SET business_date = substr(created_at, 1, 10) WHERE business_date IS NULL;
+UPDATE shifts SET business_date = substr(opened_at, 1, 10) WHERE business_date IS NULL;
+UPDATE shifts SET closed_business_date = substr(closed_at, 1, 10) WHERE closed_at IS NOT NULL AND closed_business_date IS NULL;
+UPDATE expenses SET business_date = COALESCE((SELECT sh.business_date FROM shifts sh WHERE sh.id = expenses.shift_id), substr(created_at, 1, 10)) WHERE business_date IS NULL;
+UPDATE shift_corrections SET business_date = COALESCE((SELECT le.doc_date FROM ledger_entries le WHERE le.id = shift_corrections.ledger_entry_id), substr(created_at, 1, 10)) WHERE business_date IS NULL;
+UPDATE stock_counts SET approved_business_date = substr(approved_at, 1, 10) WHERE approved_at IS NOT NULL AND approved_business_date IS NULL;
+UPDATE supplier_return_events SET business_date = CASE WHEN type = 'credit_note' THEN COALESCE((SELECT le.doc_date FROM ledger_entries le WHERE le.doc_type = 'supplier_return' AND le.doc_id = supplier_return_events.return_id AND le.entry_type = 'credit_note' ORDER BY le.rowid LIMIT 1), substr(created_at, 1, 10)) ELSE substr(created_at, 1, 10) END WHERE business_date IS NULL;
+UPDATE cash_movements SET business_date = COALESCE(
+  CASE type
+    WHEN 'cash_sale' THEN (SELECT s.business_date FROM sales s WHERE s.id = cash_movements.reference_id)
+    WHEN 'sale_refund' THEN (SELECT r.business_date FROM sale_returns r WHERE r.id = cash_movements.reference_id)
+    WHEN 'sale_void_refund' THEN (SELECT CASE WHEN s.business_date >= v.business_date THEN s.business_date ELSE v.business_date END FROM sale_voids v JOIN sales s ON s.id = v.sale_id WHERE v.id = cash_movements.reference_id)
+    WHEN 'receipt' THEN (SELECT p.business_date FROM payments p WHERE p.id = cash_movements.reference_id)
+    WHEN 'supplier_payment' THEN (SELECT p.business_date FROM payments p WHERE p.id = cash_movements.reference_id OR p.reference = 'purchase:' || cash_movements.reference_id LIMIT 1)
+    WHEN 'expense' THEN (SELECT e.business_date FROM expenses e WHERE e.id = cash_movements.reference_id)
+    WHEN 'shift_correction' THEN (SELECT sc.business_date FROM shift_corrections sc WHERE sc.id = cash_movements.reference_id)
+    WHEN 'opening' THEN (SELECT sh.business_date FROM shifts sh WHERE sh.id = cash_movements.shift_id)
+  END,
+  substr(created_at, 1, 10)
+) WHERE business_date IS NULL;
+
+CREATE TABLE expense_category_mappings (
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  category_key TEXT NOT NULL,
+  category_label TEXT NOT NULL,
+  account_code TEXT NOT NULL,
+  updated_by TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (store_id, category_key)
+);
+
+CREATE TABLE journal_entries (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  entry_no TEXT NOT NULL,
+  entry_date TEXT NOT NULL,
+  period TEXT NOT NULL,
+  source_type TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  source_ref TEXT,
+  description TEXT NOT NULL,
+  reverses_entry_id TEXT REFERENCES journal_entries(id) ON DELETE RESTRICT,
+  debit_total_paise INTEGER NOT NULL CHECK (debit_total_paise > 0),
+  credit_total_paise INTEGER NOT NULL CHECK (credit_total_paise > 0),
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  CHECK (debit_total_paise = credit_total_paise),
+  UNIQUE (store_id, entry_no),
+  UNIQUE (store_id, source_type, source_id)
+);
+CREATE INDEX idx_journal_entries_date ON journal_entries(store_id, entry_date);
+CREATE INDEX idx_journal_entries_period ON journal_entries(store_id, period);
+CREATE INDEX idx_journal_entries_reversal ON journal_entries(store_id, reverses_entry_id);
+
+CREATE TABLE journal_lines (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  entry_id TEXT NOT NULL REFERENCES journal_entries(id) ON DELETE RESTRICT,
+  line_no INTEGER NOT NULL,
+  account_code TEXT NOT NULL,
+  account_name TEXT NOT NULL,
+  account_type TEXT NOT NULL CHECK (account_type IN ('asset','liability','equity','income','expense')),
+  debit_paise INTEGER NOT NULL DEFAULT 0 CHECK (debit_paise >= 0),
+  credit_paise INTEGER NOT NULL DEFAULT 0 CHECK (credit_paise >= 0),
+  party_type TEXT CHECK (party_type IS NULL OR party_type IN ('customer','supplier')),
+  party_id TEXT,
+  party_name TEXT,
+  description TEXT,
+  created_at TEXT NOT NULL,
+  CHECK ((debit_paise > 0 AND credit_paise = 0) OR (credit_paise > 0 AND debit_paise = 0)),
+  UNIQUE (entry_id, line_no)
+);
+CREATE INDEX idx_journal_lines_entry ON journal_lines(entry_id);
+CREATE INDEX idx_journal_lines_account ON journal_lines(store_id, account_code);
+
+CREATE TABLE accounting_periods (
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  period TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','closed')),
+  closed_by TEXT REFERENCES users(id) ON DELETE RESTRICT,
+  closed_at TEXT,
+  reopened_by TEXT REFERENCES users(id) ON DELETE RESTRICT,
+  reopened_at TEXT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (store_id, period)
+);
+
+CREATE TRIGGER journal_entries_no_update BEFORE UPDATE ON journal_entries
+BEGIN SELECT RAISE(ABORT, 'journal_entries is append-only'); END;
+CREATE TRIGGER journal_entries_no_delete BEFORE DELETE ON journal_entries
+BEGIN SELECT RAISE(ABORT, 'journal_entries is append-only'); END;
+CREATE TRIGGER journal_lines_no_update BEFORE UPDATE ON journal_lines
+BEGIN SELECT RAISE(ABORT, 'journal_lines is append-only'); END;
+CREATE TRIGGER journal_lines_no_delete BEFORE DELETE ON journal_lines
+BEGIN SELECT RAISE(ABORT, 'journal_lines is append-only'); END;
+`
+
+const v12 = `
+-- v12 (CRM-04): staff-entered phone/messaging orders with pickup/delivery
 -- lifecycle, catalogue lines, holds, deposits and linked invoices.
--- Branch-local placeholder: take the next free slot on merge if another
--- branch authors a v9 first (renumber the version + this comment only).
+-- Renumbered from the branch-local v9 placeholder onto the next free slot after
+-- v11 (cold storage v9, offline updates v10, accounting journals v11); v5-v11
+-- are unchanged and this migration only appends its own tables/indexes.
 --
 -- An order is staff-entered from a phone call or an approved messaging channel
 -- (WhatsApp/SMS); there is no online messaging integration or callback and no
@@ -1440,5 +1759,8 @@ export const MIGRATIONS: Migration[] = [
   { version: 6, name: 'backup_settings_and_run_diagnostics', sql: v6 },
   { version: 7, name: 'reservation_lifecycle_links', sql: v7 },
   { version: 8, name: 'shift_variance_acknowledgement_and_corrections', sql: v8 },
-  { version: 9, name: 'staff_orders_pickup_delivery', sql: v9 },
+  { version: 9, name: 'cold_storage_temperature_logs_and_excursions', sql: v9 },
+  { version: 10, name: 'offline_update_jobs', sql: v10 },
+  { version: 11, name: 'accounting_journals_and_trial_balance', sql: v11 },
+  { version: 12, name: 'staff_orders_pickup_delivery', sql: v12 },
 ]

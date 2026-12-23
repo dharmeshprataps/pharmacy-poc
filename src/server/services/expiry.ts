@@ -22,6 +22,7 @@ import type { Permission } from '../../shared/permissions'
 import { writeAudit } from '../audit'
 import { getLot, stockStateBalance, moveStockState, type StockState } from './inventory-core'
 import { allocateSequence, assertAnyPermission, csvRow } from './reorder'
+import { getQuarantineHoldSummary, holdDetails, lotHasPendingExcursion, pendingExcursionIds } from './quarantine-holds'
 
 export type ExpiryBucket = 'expired' | '<=30' | '<=60' | '<=90' | '>90'
 export const EXPIRY_BUCKET_KEYS: readonly ExpiryBucket[] = ['expired', '<=30', '<=60', '<=90', '>90']
@@ -352,6 +353,8 @@ export interface SupplierReturnRow {
   created_at: string
   dispatched_at: string | null
   dispatched_by: string | null
+  /** INV-08: qty of this return sourced from the excursion supplier_return disposition hold. */
+  excursion_hold_qty?: number
 }
 
 export interface SupplierReturnEventRow {
@@ -772,10 +775,20 @@ export function createSupplierReturn(ctx: ServiceContext, input: CreateSupplierR
     })
   }
 
+  // INV-08 pooled-quarantine holds: a supplier return may consume free quarantine plus the
+  // excursion's `supplier_return` disposition hold (the intended consumer), but never a
+  // pending-excursion hold and never stock held by another draft supplier return.
+  if (lotHasPendingExcursion(db, lot.id)) {
+    throw conflict('LOT_UNDER_EXCURSION_REVIEW', 'A supplier return cannot be created for a lot under an open cold-storage excursion; disposition the review first', {
+      lotId: lot.id,
+      excursionIds: pendingExcursionIds(db, lot.id),
+    })
+  }
+  const hold = getQuarantineHoldSummary(db, storeId, lot.id)
   const saleable = stockStateBalance(db, lot.id, 'saleable')
   const quarantined = stockStateBalance(db, lot.id, 'quarantined')
   const otherDraftHeld = draftHeldQty(db, lot.id)
-  const available = saleable + Math.max(0, quarantined - otherDraftHeld)
+  const available = saleable + hold.freeQtyBase + hold.supplierReturnHoldQtyBase
   if (input.qtyBase > available) {
     throw conflict('INSUFFICIENT_RETURNABLE_QTY', `Only ${Math.max(0, available)} base units of this lot are available to return`, {
       lotId: lot.id,
@@ -783,6 +796,7 @@ export function createSupplierReturn(ctx: ServiceContext, input: CreateSupplierR
       saleable,
       quarantined,
       heldByOtherDrafts: otherDraftHeld,
+      ...holdDetails(hold),
       requested: input.qtyBase,
     })
   }
@@ -795,8 +809,15 @@ export function createSupplierReturn(ctx: ServiceContext, input: CreateSupplierR
   const id = newId()
   const { no: returnNo } = allocateSequence(db, storeId, { settingKey: 'reorder.next_return_no', table: 'supplier_returns', column: 'return_no', prefix: 'SR', now: nowDate })
 
-  // Quarantine immediately: move as much as possible out of saleable; the rest is taken from stock already quarantined.
+  // Quarantine immediately: move as much as possible out of saleable; the rest is taken from
+  // free quarantine first and then from the excursion's supplier_return disposition hold.
   const fromSaleable = Math.min(saleable, input.qtyBase)
+  const restFromQuarantine = input.qtyBase - fromSaleable
+  const fromFreeQuarantine = Math.min(restFromQuarantine, hold.freeQtyBase)
+  const excursionHoldQty = restFromQuarantine - fromFreeQuarantine
+  if (excursionHoldQty > hold.supplierReturnHoldQtyBase) {
+    throw conflict('INSUFFICIENT_RETURNABLE_QTY', 'The supplier-return disposition hold is smaller than the requested return; re-check the lot hold state', { lotId: lot.id, ...holdDetails(hold), requested: input.qtyBase })
+  }
   if (fromSaleable > 0) {
     moveStockState(db, {
       storeId,
@@ -815,8 +836,8 @@ export function createSupplierReturn(ctx: ServiceContext, input: CreateSupplierR
     })
   }
   db.prepare(
-    `INSERT INTO supplier_returns(id, store_id, return_no, supplier_id, purchase_id, purchase_line_id, lot_id, product_id, qty_base, expected_value_paise, reason, status, notes, created_by, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?)`,
+    `INSERT INTO supplier_returns(id, store_id, return_no, supplier_id, purchase_id, purchase_line_id, lot_id, product_id, qty_base, expected_value_paise, reason, status, notes, created_by, created_at, excursion_hold_qty)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)`,
   ).run(
     id,
     storeId,
@@ -832,6 +853,7 @@ export function createSupplierReturn(ctx: ServiceContext, input: CreateSupplierR
     input.notes ?? null,
     ctx.actor.userId,
     now,
+    excursionHoldQty,
   )
   writeAudit(db, {
     storeId,
@@ -847,7 +869,10 @@ export function createSupplierReturn(ctx: ServiceContext, input: CreateSupplierR
       qtyBase: input.qtyBase,
       expectedValuePaise,
       fromSaleable,
-      fromQuarantined: input.qtyBase - fromSaleable,
+      fromQuarantined: restFromQuarantine,
+      fromFreeQuarantine,
+      excursionHoldQty,
+      holdsAtCreate: holdDetails(hold),
       status: 'draft',
       termUnknown: terms.termUnknown,
       deadlineOverride: Boolean(input.overrideDeadline && terms.deadline && bd > terms.deadline),
@@ -880,6 +905,18 @@ export function updateSupplierReturn(ctx: ServiceContext, id: string, input: Upd
   const oldQty = Number(row.qty_base)
   const newQty = input.qtyBase ?? oldQty
   if (!Number.isInteger(newQty) || newQty <= 0) throw badRequest('INVALID_QUANTITY', 'Return quantity must be a positive whole number of base units')
+  // INV-08: no edits while the lot is under an open excursion; a return linked to the
+  // supplier_return disposition hold cannot be reduced/increased (dispatch or cancel instead);
+  // and any other supplier-return disposition hold on this lot blocks edits conservatively.
+  if (lotHasPendingExcursion(db, lot.id)) {
+    throw conflict('LOT_UNDER_EXCURSION_REVIEW', 'A supplier return cannot be updated for a lot under an open cold-storage excursion; disposition the review first', { lotId: lot.id, excursionIds: pendingExcursionIds(db, lot.id) })
+  }
+  if (Number(row.excursion_hold_qty) > 0) {
+    throw conflict('QUARANTINE_HELD_BY_EXCURSION', 'This supplier return is linked to the cold-storage excursion supplier-return hold; dispatch it or cancel it instead of editing the quantity', { returnId: id, excursionHoldQty: Number(row.excursion_hold_qty) })
+  }
+  if (getQuarantineHoldSummary(db, storeId, lot.id).hasSupplierReturnDispositionHold) {
+    throw conflict('QUARANTINE_HELD_BY_EXCURSION', 'A cold-storage excursion supplier-return hold exists for this lot; release of that held quantity is not allowed', holdDetails(getQuarantineHoldSummary(db, storeId, lot.id)))
+  }
   if (newQty !== oldQty) {
     const saleable = stockStateBalance(db, lot.id, 'saleable')
     const quarantined = stockStateBalance(db, lot.id, 'quarantined')
@@ -979,6 +1016,10 @@ export function dispatchSupplierReturn(ctx: ServiceContext, id: string): Supplie
   const row = readSupplierReturnRow(db, storeId, id)
   if (row.status !== 'draft') throw conflict('RETURN_NOT_DRAFT', 'Only draft supplier returns can be dispatched', { status: row.status })
   const lot = getLot(db, storeId, row.lot_id)
+  if (lotHasPendingExcursion(db, lot.id)) {
+    throw conflict('LOT_UNDER_EXCURSION_REVIEW', 'A supplier return cannot be dispatched for a lot under an open cold-storage excursion; disposition the review first', { lotId: lot.id, excursionIds: pendingExcursionIds(db, lot.id) })
+  }
+  const holdBeforeDispatch = getQuarantineHoldSummary(db, storeId, lot.id)
   const quarantined = stockStateBalance(db, lot.id, 'quarantined')
   if (quarantined < Number(row.qty_base)) {
     throw conflict('INSUFFICIENT_QUARANTINE', 'The quarantined quantity for this lot is less than the return quantity; the return cannot be dispatched', {
@@ -1010,7 +1051,7 @@ export function dispatchSupplierReturn(ctx: ServiceContext, id: string): Supplie
     entityType: 'supplier_return',
     entityId: id,
     before: { status: 'draft', quarantined },
-    after: { status: 'dispatched', dispatchedAt: now, qtyBase: Number(row.qty_base), state: 'returned' },
+    after: { status: 'dispatched', dispatchedAt: now, qtyBase: Number(row.qty_base), state: 'returned', excursionHoldQty: Number(row.excursion_hold_qty ?? 0), holdsBeforeDispatch: holdDetails(holdBeforeDispatch) },
     now: nowDate,
   })
   return buildSupplierReturnView(ctx, readSupplierReturnRow(db, storeId, id))
@@ -1027,6 +1068,13 @@ export function cancelSupplierReturn(ctx: ServiceContext, id: string, input: { r
   const row = readSupplierReturnRow(db, storeId, id)
   if (row.status !== 'draft') throw conflict('RETURN_NOT_DRAFT', 'Only draft supplier returns can be cancelled; dispatched returns must be settled through claim events', { status: row.status })
   const lot = getLot(db, storeId, row.lot_id)
+  if (lotHasPendingExcursion(db, lot.id)) {
+    throw conflict('LOT_UNDER_EXCURSION_REVIEW', 'A supplier return cannot be cancelled for a lot under an open cold-storage excursion; disposition the review first', { lotId: lot.id, excursionIds: pendingExcursionIds(db, lot.id) })
+  }
+  const cancelHold = getQuarantineHoldSummary(db, storeId, lot.id)
+  if (cancelHold.hasSupplierReturnDispositionHold) {
+    throw conflict('QUARANTINE_HELD_BY_EXCURSION', 'A cold-storage excursion supplier-return hold exists for this lot; cancelling this return cannot release held stock to saleable', holdDetails(cancelHold))
+  }
   const release = heldFromSaleable(db, id)
   if (release > 0) {
     moveStockState(db, {
@@ -1054,7 +1102,7 @@ export function cancelSupplierReturn(ctx: ServiceContext, id: string, input: { r
     entityId: id,
     reason: input.reason ?? null,
     before: { status: 'draft', qtyBase: Number(row.qty_base) },
-    after: { status: 'cancelled', releasedToSaleable: release },
+    after: { status: 'cancelled', releasedToSaleable: release, excursionHoldQty: Number(row.excursion_hold_qty ?? 0), holdsBeforeCancel: holdDetails(cancelHold) },
     now: nowDate,
   })
   return buildSupplierReturnView(ctx, readSupplierReturnRow(db, storeId, id))
