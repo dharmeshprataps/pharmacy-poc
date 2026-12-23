@@ -139,13 +139,14 @@ Migration tests: `tests/unit/migrations.test.ts` (fresh/replay + v17→v19 upgra
 npm run typecheck                      # tsc --noEmit
 npm test                               # full vitest suite (see PR for counts)
 npx playwright test tests/e2e/ui-print-scan.spec.ts   # with PHARMACY_E2E_PORT set; builds from dist/
-node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-<N> --port 4607
+node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4607
 ```
 
 - **Integration** `tests/integration/print-scanner.test.ts`: 13 tests — template seeding/validation/RBAC/audit; physical-mm page CSS + copies + columns/options; invoice/challan/order/statement/receipt rendering from snapshots; prepared→attempted→confirmed; idempotency key; final-status immutability; reprint original after template edit keeps original snapshot; paper-out → reprint same invoice with exactly one sale/stock movement; statement original snapshot vs fresh print; RBAC/store-scoping/401/403/404/400; scanner exact barcode/ambiguity/unknown+recovery/suggestions/SKU+lot labels/broken label/history.
+- **Full suite (this branch, merged main d2000d7):** `npx vitest run` → 57/59 files, 540/542 tests passed on the shared loaded host; the 2 failures were supertest timeouts in unrelated INV-08/ON-03 tests (`socket hang up`, `ETIMEDOUT`) and both files passed when re-run individually (coldchain 16/16, erp-migration 14/14). `npm run typecheck` exit 0. **Windows CI** runs on the PR. `tests/e2e/ui-print-scan.spec.ts`: 2 passed (8.0s).
 - **Unit** `tests/unit/permissions.test.ts`: print.use across roles, print.manage owner-only, document gates.
 - **E2E** `tests/e2e/ui-print-scan.spec.ts`: 2 tests (1366×768 full journey; 1024×768 keyboard-only + no horizontal overflow) — template creation, live preview, print/confirm, reprint reason, paper-out/failed, reprint after fix, same invoice only, history filter + open-to-reprint, challan/order/statement, scanner barcode/unknown/manual search/SKU label, cashier read-only.
-- **Screenshots**: `docs/agent-ops/screens/pr-<N>/` (20 captures at 1366×768 and 1024×768; see manifest). Capture script starts its own seeded server on a temp `.data-sys12-capture` dir and uses synthetic demo data only.
+- **Screenshots**: `docs/agent-ops/screens/pr-142/` (20 captures at 1366×768 and 1024×768; see manifest). Capture script starts its own seeded server on a temp `.data-sys12-capture` dir and uses synthetic demo data only.
 - **Real window/browser:** Playwright Chromium at 1366×768 and 1024×768 (not the 4 GB Windows PC, not Edge/Chrome on the pilot machine).
 
 ## Honest gaps / not verified
