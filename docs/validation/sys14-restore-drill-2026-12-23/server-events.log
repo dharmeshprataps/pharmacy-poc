@@ -1,0 +1,27 @@
+[source] Pharmacy POC listening at http://127.0.0.1:56531
+[source] Data directory: <scratch>/source-install
+[fresh-before-apply] Pharmacy POC listening at http://127.0.0.1:56544
+[fresh-before-apply] Data directory: <scratch>/fresh-install
+[fresh-after-apply] [restore] Applied staged restore <id> (<synthetic-store>); reconciliation passed (11 lots, 2 invoices, 6 users, 1 attachments). Rollback copy: <scratch>/fresh-install/restore-rollback/<id>
+[fresh-after-apply] Pharmacy POC listening at http://127.0.0.1:56551
+[fresh-after-apply] Data directory: <scratch>/fresh-install
+[fresh-after-apply] [backup] LAST_BACKUP_FAILED: The last backup attempt failed: The backup destination is not available: <scratch>/blocked-destination-parent/not-a-directory/pharmacy-backups — Connect the backup drive (or choose a writable folder under Settings → Backup & restore) and run the backup again.
+[existing-before-later-sale] Pharmacy POC listening at http://127.0.0.1:56558
+[existing-before-later-sale] Data directory: <scratch>/fresh-install
+[existing-before-later-sale] [backup] LAST_BACKUP_FAILED: The last backup attempt failed: The backup destination is not available: <scratch>/blocked-destination-parent/not-a-directory/pharmacy-backups — Connect the backup drive (or choose a writable folder under Settings → Backup & restore) and run the backup again.
+[existing-before-apply] Pharmacy POC listening at http://127.0.0.1:56564
+[existing-before-apply] Data directory: <scratch>/fresh-install
+[existing-before-apply] [backup] LAST_BACKUP_FAILED: The last backup attempt failed: The backup destination is not available: <scratch>/blocked-destination-parent/not-a-directory/pharmacy-backups — Connect the backup drive (or choose a writable folder under Settings → Backup & restore) and run the backup again.
+[existing-after-apply] [restore] Applied staged restore <id> (<synthetic-store>); reconciliation passed (11 lots, 2 invoices, 6 users, 1 attachments). Rollback copy: <scratch>/fresh-install/restore-rollback/<id>
+[existing-after-apply] Pharmacy POC listening at http://127.0.0.1:56571
+[existing-after-apply] Data directory: <scratch>/fresh-install
+[existing-after-apply] [backup] LAST_BACKUP_FAILED: The last backup attempt failed: The backup destination is not available: <scratch>/blocked-destination-parent/not-a-directory/pharmacy-backups — Connect the backup drive (or choose a writable folder under Settings → Backup & restore) and run the backup again.
+[rollback-before-later-sale] Pharmacy POC listening at http://127.0.0.1:56578
+[rollback-before-later-sale] Data directory: <scratch>/fresh-install
+[rollback-before-later-sale] [backup] LAST_BACKUP_FAILED: The last backup attempt failed: The backup destination is not available: <scratch>/blocked-destination-parent/not-a-directory/pharmacy-backups — Connect the backup drive (or choose a writable folder under Settings → Backup & restore) and run the backup again.
+[rollback-before-restart] Pharmacy POC listening at http://127.0.0.1:56584
+[rollback-before-restart] Data directory: <scratch>/fresh-install
+[rollback-before-restart] [backup] LAST_BACKUP_FAILED: The last backup attempt failed: The backup destination is not available: <scratch>/blocked-destination-parent/not-a-directory/pharmacy-backups — Connect the backup drive (or choose a writable folder under Settings → Backup & restore) and run the backup again.
+[rollback-after-restart] [restore] Staged restore <id> failed (RESTORE_RECONCILIATION_FAILED) and was rolled back. The previous database is active. See restore-log.json.
+[rollback-after-restart] Pharmacy POC listening at http://127.0.0.1:56591
+[rollback-after-restart] Data directory: <scratch>/fresh-install

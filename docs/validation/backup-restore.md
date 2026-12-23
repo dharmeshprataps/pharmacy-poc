@@ -5,6 +5,8 @@ Status: implemented on branch `feat/backup-restore` (synced with main `2ef6cd6`)
 runs are accepted by the owner. This file records exactly what was run locally and what
 was not.
 
+> **23 Dec 2026 acceptance-drill addendum:** a repeatable synthetic-only drill now exercises the built server end-to-end: encrypted manual backup → fresh-install guided restore on a restart → full DB/invoice/stock/ledger/users/roles/Rx/settings reconciliation → wrong passphrase/tampered/truncated/missing/unavailable negatives → existing-install encrypted pre-restore safety backup + cancel + apply → automatic rollback after a tampered staged attachment. Evidence: [`sys14-restore-drill-2026-12-23/`](sys14-restore-drill-2026-12-23/drill.md); analysis/limits: [`sys14-fresh-restore-drill.md`](sys14-fresh-restore-drill.md); runbook §11. Target-hardware acceptance (real Windows/NTFS/USB/4 GB/HDD/power cut/scheduler) remains **PENDING**; #84 stays In Progress.
+
 Operator guide: [docs/operations/BACKUP-RESTORE.md](../operations/BACKUP-RESTORE.md).
 
 ## Environment
