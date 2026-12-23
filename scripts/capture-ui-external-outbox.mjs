@@ -106,7 +106,7 @@ try {
     'Settings → External services — default deployment: every capability unavailable (provider not configured), manual fallbacks, empty outbox',
     '/settings',
     '1366x768',
-    'Fresh synthetic demo store, owner. Default gateway is `unconfigured`, so all four capabilities are honestly Unavailable with reason provider_not_configured and each shows its manual fallback; the retry/timeout policy strip and the six state definitions are visible. No outbox operation exists yet: the empty table explains that a pending UPI/card tender or a placed purchase order creates one. No provider is called and nothing is claimed as sent.',
+    'Fresh synthetic demo store, owner. Default gateway is `unconfigured`, so all four capabilities are honestly Unavailable with reason provider_not_configured and each shows its manual fallback (plain operator language, no API jargon). The retry/timeout policy strip (3 attempts/run, backoff cap, 2 s provider timeout, single-flight lease 7 s, batch 25) is visible; the six state definitions sit in the contract-reference section below the fold. No outbox operation exists yet: the empty table explains that a pending UPI/card tender or a placed purchase order creates one. No provider is called and nothing is claimed as sent.',
   )
 
   // ---- Create real state through the local API (same session/cookies/CSRF as the browser). ----
@@ -172,7 +172,7 @@ try {
     'Settings → External services (owner) — unavailable capability cards with manual fallbacks, retry/timeout policy and the live backlog counts',
     '/settings',
     '1366x768',
-    'Owner after real API activity on the seeded store: one pending-UPI verification, one failed card verification, one phone-confirmed supplier order and one outbound message. All four capabilities remain Unavailable (provider_not_configured) with their manual fallback text; the policy strip shows 3 attempts/run, 30 s → 60 s backoff (cap 15 min), 2 s provider timeout and batch 25. Counts update from the live outbox: confirmation and failure are shown separately; nothing claims a provider acknowledgement.',
+    'Owner after real API activity on the seeded store: one pending-UPI verification, one failed card verification, one phone-confirmed supplier order and one outbound message. All four capabilities remain Unavailable (provider_not_configured) with their manual fallback text; the policy strip shows 3 attempts/run, 30 s → 60 s backoff (cap 15 min), 2 s provider timeout, single-flight lease 7 s (2 s timeout + 5 s grace) and batch 25. Capability cards show live Unavailable/Failed/Confirmed backlog counts (digital: Unavailable 1, Failed 1; supplier: Confirmed 1; message: Unavailable 1) and plain-language manual fallbacks. Counts update from the live outbox: confirmation and failure are shown separately; nothing claims a provider acknowledgement.',
   )
 
   const allItems = await apiCall('/outbox')
@@ -186,7 +186,7 @@ try {
     'Settings → External services (owner) — durable outbox rows: unavailable pending-UPI verification, failed card verification, confirmed supplier order and unavailable outbound message',
     '/settings',
     '1366x768',
-    'The outbox table shows the real rows created by the flows: Digital payment verification for UPI-SCREEN-1 (Unavailable after dispatch; 0/3 attempts; CAPABILITY_UNAVAILABLE), supplier order for the placed PO (Confirmed, phone reference PHONE-ORDER-77, provider manual), card verification for CARD-SCREEN-1 (Failed, TENDER_FAILED after the tender was failed at the counter) and the outbound message (Unavailable). Each row carries its idempotency key, attempt counter/next attempt where relevant, acknowledgement/source and manual workflow actions. No duplicate sale, tender, purchase order or message record exists; expected cash is unchanged by digital tenders.',
+    'The outbox table shows the real rows created by the flows: Digital payment verification for UPI-SCREEN-1 (Unavailable after dispatch; 0/3 attempts; CAPABILITY_UNAVAILABLE), supplier order for the placed PO (Confirmed, phone reference PHONE-ORDER-77, provider manual), card verification for CARD-SCREEN-1 (Failed, TENDER_FAILED after the tender was failed at the counter) and the outbound message (Unavailable). Each row carries its idempotency key, attempt counter/next attempt where relevant, the acknowledgement/source and action columns with Retry now / Confirm… / Cancel… and the plain-language manual fallback under “What to do if it stays open”. No duplicate sale, tender, purchase order or message record exists; expected cash is unchanged by digital tenders.',
   )
 
   // Open the inline manual-confirm form on the pending-UPI verification row (no submit): shows the fallback action.
@@ -200,7 +200,7 @@ try {
     'Settings → External services (owner) — manual fallback form: record an out-of-band UPI/bank reference for the unavailable verification',
     '/settings',
     '1366x768',
-    'The owner opened Confirm… on the unavailable pending-UPI verification. The inline form asks for an external reference the operator verified in the bank/UPI app (optional free text) and explains that recording it confirms the pending tender through the normal tender workflow. Nothing was submitted in this capture, so the row is still Unavailable. This is the local manual workflow: it never calls a provider and never creates a second payment or cash movement.',
+    'The owner opened Confirm… on the unavailable pending-UPI verification. The inline form asks for an external reference the operator verified in the bank/UPI app (optional free text; hint: record only a reference you verified in the bank/UPI app, distributor confirmation or call log) and explains that recording it confirms the pending tender through the normal tender workflow. Nothing was submitted in this capture, so the row is still Unavailable. This is the local manual workflow: it never calls a provider and never creates a second payment or cash movement.',
   )
   await page.locator('.integrations-action-form').getByRole('button', { name: 'Close' }).click()
 
@@ -214,7 +214,7 @@ try {
     'Settings → External services at 1024×768 — the outbox table and manual workflow actions remain usable without horizontal page overflow',
     '/settings',
     '1024x768',
-    'Same owner session and outbox state at 1024×768 (the supported minimum display). The capability cards stack to one column and the outbox table keeps its actions inside the available width; no page-level horizontal scroll is introduced by the new panel.',
+    'Same owner session and outbox state at 1024×768 (the supported minimum display). The capability cards stack to one column and the outbox table keeps its actions inside the available width at 1024 (shorter Status / attempts, Ack / source and Action headers; long idempotency keys wrap inside their cell); no page-level horizontal scroll is introduced by the new panel.',
   )
 
   // ---- Cashier view: payment.manage can act on digital-payment verification only. ----
@@ -229,7 +229,7 @@ try {
     'Settings → External services (cashier) — payment.manage can retry/confirm digital-payment verification; supplier/message rows stay owner-only',
     '/settings',
     '1366x768',
-    'Cashier (payment.manage, report.dashboard; no outbox.manage): the External services tab is visible for reconciliation. The pending-UPI verification row offers Retry/Confirm/Cancel because digital-payment verification is counter/finance work. The supplier-order and outbound-message rows show “Owner / payment role only” with no action buttons. Attempt due now is available and only processes the actor’s permitted kinds (the API enforces this). The page shows the honest provider-not-configured state; no fake acknowledgement or cash movement exists.',
+    'Cashier (payment.manage, report.dashboard; no outbox.manage): the External services tab is visible for reconciliation. The pending-UPI verification row offers Retry/Confirm/Cancel because digital-payment verification is counter/finance work. The supplier-order and outbound-message rows show “Owner only” with no action buttons. Attempt due now is available and only processes the actor’s permitted kinds (the API enforces this). The page shows the honest provider-not-configured state; no fake acknowledgement or cash movement exists.',
   )
 
   // ---- Pharmacist read-only view. ----

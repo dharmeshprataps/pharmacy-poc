@@ -26,10 +26,10 @@ interface Capabilities {
   provider: string
   localFirst: boolean
   criticalPathBlocked: boolean
-  policy: { maxAttempts: number; baseDelayMs: number; maxDelayMs: number; timeoutMs: number; maxDispatchBatch: number }
+  policy: { maxAttempts: number; baseDelayMs: number; maxDelayMs: number; timeoutMs: number; leaseGraceMs: number; maxDispatchBatch: number }
   stateDefinitions: Record<OutboxStatus, string>
   services: CapabilityService[]
-  summary: { available: number; degraded: number; unavailable: number; openOperations: number; failedOperations: number }
+  summary: { available: number; degraded: number; unavailable: number; openOperations: number; failedOperations: number; legacyOperations: number }
 }
 
 interface OutboxItem {
@@ -281,6 +281,12 @@ export default function SettingsIntegrationsPanel({ user }: { user: User }) {
             stock, purchases, returns and reports remain fully local. A pending UPI/card tender is still shown in Billing and Closing, where it can be confirmed or failed manually.
           </Alert>
         )}
+        {(capabilities.summary.legacyOperations ?? 0) > 0 && (
+          <Alert tone="warning" title="Legacy external operations need manual review">
+            {capabilities.summary.legacyOperations} operation(s) carried over from an older version use an unrecognised kind. They are preserved exactly as recorded and are never
+            sent automatically or hidden; the owner may cancel them after review.
+          </Alert>
+        )}
         {capabilities.provider !== 'unconfigured' && hasOpen && (
           <Alert tone="warning" title="Some external work is still waiting for an acknowledgement">
             {capabilities.summary.openOperations} operation(s) are queued, pending verification or unavailable and {capabilities.summary.failedOperations} failed. Use{' '}
@@ -291,7 +297,7 @@ export default function SettingsIntegrationsPanel({ user }: { user: User }) {
         <div className="integrations-policy" aria-label="Retry and timeout policy">
           <span><Icon name="clock" size={15} /> Up to <strong>{policy.maxAttempts} attempts</strong> per run</span>
           <span>Backoff <strong>{seconds(policy.baseDelayMs)} → {seconds(policy.baseDelayMs * 2)} → …</strong> capped at {seconds(policy.maxDelayMs)}</span>
-          <span>Provider timeout <strong>{seconds(policy.timeoutMs)}</strong></span>
+          <span>Provider timeout <strong>{seconds(policy.timeoutMs)}</strong> · single-flight lease {seconds(policy.timeoutMs + (policy.leaseGraceMs ?? 0))}</span>
           <span>Batch limit <strong>{policy.maxDispatchBatch}</strong></span>
           <span>Local transactions never await the provider</span>
         </div>
@@ -351,9 +357,9 @@ export default function SettingsIntegrationsPanel({ user }: { user: User }) {
               <thead>
                 <tr>
                   <th scope="col">Operation</th>
-                  <th scope="col">Status &amp; attempts</th>
-                  <th scope="col">Acknowledgement / source</th>
-                  <th scope="col">Manual workflow</th>
+                  <th scope="col">Status / attempts</th>
+                  <th scope="col">Ack / source</th>
+                  <th scope="col">Action</th>
                 </tr>
               </thead>
               <tbody>
@@ -425,7 +431,7 @@ export default function SettingsIntegrationsPanel({ user }: { user: User }) {
                         </div>
                       ) : (
                         <span className="fin-muted">
-                          {item.status === 'confirmed' ? 'Acknowledged' : item.status === 'cancelled' ? 'Cancelled' : 'Owner / payment role only'}
+                          {item.status === 'confirmed' ? 'Acknowledged' : item.status === 'cancelled' ? 'Cancelled' : 'Owner only'}
                         </span>
                       )}
                       {item.status !== 'confirmed' && item.status !== 'cancelled' && (

@@ -1038,8 +1038,10 @@ describe('SYS-16 a provider acknowledgement that arrives after a manual confirma
 
     const dispatch = await post(h, s.owner, '/api/outbox/dispatch', {})
     expect(dispatch.status).toBe(200)
-    expect(dispatch.body.summary).toMatchObject({ considered: 1, attempted: 1, confirmed: 1 })
-    expect(dispatch.body.results[0]).toMatchObject({ id: item.id, outcome: 'confirmed', status: 'confirmed', attempt: 1 })
+    // First terminal resolution wins: the manual confirmation already settled the row. The late
+    // provider ack is history only (result `late`), not a second `confirmed` transition.
+    expect(dispatch.body.summary).toMatchObject({ considered: 1, attempted: 1, confirmed: 0, late: 1 })
+    expect(dispatch.body.results[0]).toMatchObject({ id: item.id, outcome: 'late', status: 'confirmed', attempt: 1 })
     expect(fake.calls).toHaveLength(1)
 
     const after = await get(h, s.owner, `/api/outbox/${item.id}`)
@@ -1065,6 +1067,10 @@ describe('SYS-16 a provider acknowledgement that arrives after a manual confirma
     expect(count(h.db, "SELECT COUNT(*) FROM tender_events WHERE tender_id = ?", tenderId)).toBe(2)
     expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE action = 'tender.confirmed' AND entity_id = ?", tenderId)).toBe(1)
     expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE action = 'outbox.confirmed' AND entity_id = ?", item.id)).toBe(1)
+    expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE action = 'outbox.failed' AND entity_id = ?", item.id)).toBe(0)
+    const lateAudit = h.db.prepare("SELECT metadata_json FROM audit_events WHERE action = 'outbox.late_outcome' AND entity_id = ?").get(item.id) as { metadata_json: string } | undefined
+    expect(lateAudit).toBeTruthy()
+    expect(JSON.parse(lateAudit!.metadata_json)).toMatchObject({ late: true, attemptNo: 1, outcome: 'acknowledged', externalRef: 'CARD-RACE-LATE-ACK', requiresManualFollowUp: false })
     expect(count(h.db, 'SELECT COUNT(*) FROM outbox')).toBe(1)
     expect(count(h.db, 'SELECT COUNT(*) FROM outbox_attempts')).toBe(1)
     expect(count(h.db, 'SELECT COUNT(*) FROM sales')).toBe(1)
@@ -1079,5 +1085,561 @@ describe('SYS-16 a provider acknowledgement that arrives after a manual confirma
     const dash = await get(h, s.owner, '/api/reports/dashboard?date=2026-12-22')
     expect(dash.body.pendingDigital).toMatchObject({ count: 0, amountPaise: 0 })
     expect(dash.body.collections).toMatchObject({ confirmedTenderCollectionsPaise: 3600 })
+  })
+})
+
+// ───────────────────────── race / single-flight / duplicate-reference / legacy ─────────────────────────
+
+function deferredOutcome() {
+  let resolve!: (o: ExternalGatewayOutcome) => void
+  let reject!: (e: Error) => void
+  const promise = new Promise<ExternalGatewayOutcome>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+async function waitForCondition(predicate: () => boolean, timeoutMs = 3000): Promise<void> {
+  const started = Date.now()
+  while (!predicate()) {
+    if (Date.now() - started > timeoutMs) throw new Error('waitForCondition timed out')
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+}
+
+async function upiSale(h: TestHarness, cashier: Session, key: string, reference: string, sku = 'DEMO-VITC-500') {
+  const sale = await post(h, cashier, '/api/sales', {
+    idempotencyKey: key,
+    items: [{ productId: productId(h, sku), unitCode: 'pack', qtyUnits: 2 }],
+    tenders: [
+      { mode: 'cash', amountPaise: 3400, tenderedPaise: 3400 },
+      { mode: 'upi', amountPaise: 5000, reference },
+    ],
+  })
+  expect(sale.status).toBe(200)
+  const tender = sale.body.tenders.find((t: { mode: string }) => t.mode === 'upi')
+  return { saleId: sale.body.sale.id as string, tenderId: tender.id as string }
+}
+
+describe('SYS-16 terminal-state races: the first terminal resolution wins; late provider outcomes are history only', () => {
+  it('keeps a manual confirmation when the in-flight attempt later times out, errors or is rejected', async () => {
+    const fake = fakeGateway()
+    const h = harness({ externalGateway: fake.gateway, outboxPolicy: { ...OUTBOX_POLICY, timeoutMs: 60, leaseGraceMs: 5000 } })
+    const s = await loginRoles(h, ['owner', 'cashier'])
+    let pending: ReturnType<typeof deferredOutcome> | null = null
+    fake.setScript(() => {
+      pending = deferredOutcome()
+      return pending.promise
+    })
+
+    for (const scenario of ['timeout', 'error', 'rejected'] as const) {
+      pending = null
+      const label = scenario.toUpperCase()
+      const sale = await post(h, s.cashier, '/api/sales', {
+        idempotencyKey: `sys16-race-manual-${scenario}`,
+        items: [{ productId: productId(h, 'DEMO-PARA-650'), unitCode: 'pack', qtyUnits: 1 }],
+        tenders: [{ mode: 'card', amountPaise: 3600, reference: `RACE-MANUAL-${label}-1` }],
+      })
+      expect(sale.status).toBe(200)
+      const tenderId = sale.body.tenders[0].id as string
+      const item = (await get(h, s.owner, '/api/outbox?limit=200')).body.items.find((row: { sourceId: string }) => row.sourceId === tenderId)
+      expect(item).toMatchObject({ status: 'queued', attempts: 0 })
+      const callsBefore = fake.calls.length
+
+      const dispatchPromise = post(h, s.owner, '/api/outbox/dispatch', {}).then((r) => r)
+      await waitForCondition(() => pending !== null)
+      expect(fake.calls).toHaveLength(callsBefore + 1)
+
+      // Operator confirms the card tender manually while the provider call is still awaiting.
+      const manual = await post(h, s.cashier, `/api/tenders/${tenderId}/confirm`, { reference: `MANUAL-${label}-1`, note: 'Manual confirmation while the provider call was in flight' })
+      expect(manual.status).toBe(200)
+
+      if (scenario === 'error') pending!.reject(new Error('ECONNRESET synthetic'))
+      else if (scenario === 'rejected') pending!.resolve({ outcome: 'rejected', code: 'UPI_DECLINED', message: 'Issuer declined', retryable: true })
+      // 'timeout' leaves the provider promise unresolved: the 60 ms policy timeout fires.
+
+      const dispatch = await dispatchPromise
+      expect(dispatch.status).toBe(200)
+      expect(dispatch.body.results.find((r: { id: string }) => r.id === item.id)).toMatchObject({ outcome: 'late', status: 'confirmed', attempt: 1 })
+      expect(fake.calls).toHaveLength(callsBefore + 1)
+
+      const after = (await get(h, s.owner, `/api/outbox/${item.id}`)).body
+      expect(after.item).toMatchObject({ status: 'confirmed', attempts: 1, provider: 'manual', providerStatus: 'manual_confirmed', externalRef: `MANUAL-${label}-1`, lastErrorCode: null, nextAttemptAt: null })
+      expect(after.attempts).toHaveLength(1)
+      expect(after.attempts[0]).toMatchObject({ attemptNo: 1, outcome: scenario === 'timeout' ? 'timeout' : scenario === 'error' ? 'error' : 'rejected', providerRef: null })
+
+      // One manual confirmation only: one tender event pair, one tender.confirmed + outbox.confirmed;
+      // no outbox.failed and no second confirmation from the late outcome.
+      expect(count(h.db, "SELECT COUNT(*) FROM tender_events WHERE tender_id = ? AND action = 'confirmed'", tenderId)).toBe(1)
+      expect(count(h.db, "SELECT COUNT(*) FROM tender_events WHERE tender_id = ?", tenderId)).toBe(2)
+      expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE action = 'tender.confirmed' AND entity_id = ?", tenderId)).toBe(1)
+      expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE action = 'outbox.confirmed' AND entity_id = ?", item.id)).toBe(1)
+      expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE action = 'outbox.failed' AND entity_id = ?", item.id)).toBe(0)
+      const late = h.db.prepare("SELECT metadata_json FROM audit_events WHERE action = 'outbox.late_outcome' AND entity_id = ?").get(item.id) as { metadata_json: string } | undefined
+      expect(late).toBeTruthy()
+      expect(JSON.parse(late!.metadata_json)).toMatchObject({ late: true, attemptNo: 1, outcome: scenario === 'timeout' ? 'timeout' : scenario === 'error' ? 'error' : 'rejected', requiresManualFollowUp: false })
+
+      // Confirmed stays terminal: no further provider call on dispatch/retry.
+      expect((await post(h, s.owner, '/api/outbox/dispatch', {})).body.summary.attempted).toBe(0)
+      expect((await post(h, s.owner, `/api/outbox/${item.id}/retry`, {})).status).toBe(409)
+      expect(fake.calls).toHaveLength(callsBefore + 1)
+    }
+
+    expect(count(h.db, 'SELECT COUNT(*) FROM outbox')).toBe(3)
+    expect(count(h.db, 'SELECT COUNT(*) FROM outbox_attempts')).toBe(3)
+    expect(count(h.db, 'SELECT COUNT(*) FROM cash_movements')).toBe(0)
+    expect(count(h.db, 'SELECT COUNT(*) FROM payments')).toBe(0)
+    expect(count(h.db, 'SELECT COUNT(*) FROM ledger_entries')).toBe(0)
+  })
+
+  it('keeps an operator cancellation when a late acknowledgement or timeout arrives for the in-flight attempt', async () => {
+    const fake = fakeGateway()
+    const h = harness({ externalGateway: fake.gateway, outboxPolicy: { ...OUTBOX_POLICY, timeoutMs: 70, leaseGraceMs: 5000 } })
+    const s = await loginRoles(h, ['owner', 'cashier'])
+    let pending: ReturnType<typeof deferredOutcome> | null = null
+    fake.setScript(() => {
+      pending = deferredOutcome()
+      return pending.promise
+    })
+
+    for (const scenario of ['ack', 'timeout'] as const) {
+      pending = null
+      const label = scenario.toUpperCase()
+      const sale = await post(h, s.cashier, '/api/sales', {
+        idempotencyKey: `sys16-cancel-race-${scenario}`,
+        items: [{ productId: productId(h, 'DEMO-PARA-650'), unitCode: 'pack', qtyUnits: 1 }],
+        tenders: [{ mode: 'card', amountPaise: 3600, reference: `CANCEL-RACE-${label}-1` }],
+      })
+      expect(sale.status).toBe(200)
+      const tenderId = sale.body.tenders[0].id as string
+      const item = (await get(h, s.owner, '/api/outbox?limit=200')).body.items.find((row: { sourceId: string }) => row.sourceId === tenderId)
+      const dispatchPromise = post(h, s.owner, '/api/outbox/dispatch', {}).then((r) => r)
+      await waitForCondition(() => pending !== null)
+
+      // The operator cancels the queued verification while the provider call is in flight.
+      const cancelled = await post(h, s.owner, `/api/outbox/${item.id}/cancel`, { reason: 'Customer left before verification; cancel this request' })
+      expect(cancelled.status).toBe(200)
+      expect(cancelled.body.item).toMatchObject({ status: 'cancelled', lastErrorCode: 'CANCELLED_BY_OPERATOR', nextAttemptAt: null })
+
+      if (scenario === 'ack') {
+        const call = fake.calls.at(-1)!
+        pending!.resolve({ outcome: 'acknowledged', externalRef: 'LATE-ACK-AFTER-CANCEL-1', providerStatus: 'success', amountPaise: 3600, idempotencyKey: call.idempotencyKey })
+      }
+
+      const dispatch = await dispatchPromise
+      expect(dispatch.status).toBe(200)
+      expect(dispatch.body.results.find((r: { id: string }) => r.id === item.id)).toMatchObject({ outcome: 'late', status: 'cancelled', attempt: 1 })
+
+      const after = (await get(h, s.owner, `/api/outbox/${item.id}`)).body
+      // Cancelled is terminal: no confirmation, no provider/ack fields and no failed transition.
+      expect(after.item).toMatchObject({ status: 'cancelled', attempts: 1, externalRef: null, provider: null, providerStatus: null, providerAcknowledgedAt: null, lastErrorCode: 'CANCELLED_BY_OPERATOR', nextAttemptAt: null })
+      expect(after.attempts).toHaveLength(1)
+      if (scenario === 'ack') {
+        expect(after.attempts[0]).toMatchObject({ attemptNo: 1, outcome: 'acknowledged', providerRef: 'LATE-ACK-AFTER-CANCEL-1', errorCode: null })
+      } else {
+        expect(after.attempts[0]).toMatchObject({ attemptNo: 1, outcome: 'timeout', errorCode: 'PROVIDER_TIMEOUT' })
+      }
+      // Tender is still pending (never confirmed) and the only tender event is the original 'recorded'.
+      expect(h.db.prepare('SELECT status, confirmed_at FROM tenders WHERE id = ?').get(tenderId)).toMatchObject({ status: 'pending', confirmed_at: null })
+      expect(count(h.db, "SELECT COUNT(*) FROM tender_events WHERE tender_id = ?", tenderId)).toBe(1)
+      expect(count(h.db, "SELECT COUNT(*) FROM tender_events WHERE tender_id = ? AND action = 'confirmed'", tenderId)).toBe(0)
+      expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE action = 'tender.confirmed' AND entity_id = ?", tenderId)).toBe(0)
+      expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE action = 'outbox.confirmed' AND entity_id = ?", item.id)).toBe(0)
+      expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE action = 'outbox.failed' AND entity_id = ?", item.id)).toBe(0)
+      const late = h.db.prepare("SELECT metadata_json FROM audit_events WHERE action = 'outbox.late_outcome' AND entity_id = ?").get(item.id) as { metadata_json: string } | undefined
+      expect(late).toBeTruthy()
+      expect(JSON.parse(late!.metadata_json)).toMatchObject({ late: true, attemptNo: 1, requiresManualFollowUp: true, outcome: scenario === 'ack' ? 'acknowledged' : 'timeout' })
+
+      // Cancelled items cannot be retried/confirmed; further dispatch does not call the provider.
+      expect((await post(h, s.owner, `/api/outbox/${item.id}/retry`, {})).body.error.code).toBe('OUTBOX_CANCELLED')
+      expect((await post(h, s.owner, `/api/outbox/${item.id}/confirm`, { externalRef: 'NOPE' })).status).toBe(409)
+      expect((await post(h, s.owner, '/api/outbox/dispatch', {})).body.summary.attempted).toBe(0)
+      expect(fake.calls).toHaveLength(scenario === 'ack' ? 1 : 2)
+    }
+
+    expect(count(h.db, 'SELECT COUNT(*) FROM outbox')).toBe(2)
+    expect(count(h.db, 'SELECT COUNT(*) FROM outbox_attempts')).toBe(2)
+    expect(count(h.db, 'SELECT COUNT(*) FROM sales')).toBe(2)
+    expect(count(h.db, 'SELECT COUNT(*) FROM cash_movements')).toBe(0)
+    expect(count(h.db, 'SELECT COUNT(*) FROM payments')).toBe(0)
+    expect(count(h.db, 'SELECT COUNT(*) FROM ledger_entries')).toBe(0)
+  })
+
+  it('never confirms a failed tender or voided sale when a late provider ack arrives; keeps the failure and flags manual follow-up', async () => {
+    const fake = fakeGateway()
+    const h = harness({ externalGateway: fake.gateway, outboxPolicy: { ...OUTBOX_POLICY, timeoutMs: 500, leaseGraceMs: 5000 } })
+    const s = await loginRoles(h, ['owner', 'cashier'])
+    let pending: ReturnType<typeof deferredOutcome> | null = null
+    fake.setScript(() => {
+      pending = deferredOutcome()
+      return pending.promise
+    })
+
+    // ---- Scenario 1: the card tender is marked failed at the counter while the provider call is in flight. ----
+    const cardSale = await post(h, s.cashier, '/api/sales', {
+      idempotencyKey: 'sys16-late-ack-failed-tender',
+      items: [{ productId: productId(h, 'DEMO-PARA-650'), unitCode: 'pack', qtyUnits: 1 }],
+      tenders: [{ mode: 'card', amountPaise: 3600, reference: 'LATE-FAIL-CARD-1' }],
+    })
+    expect(cardSale.status).toBe(200)
+    const cardTenderId = cardSale.body.tenders[0].id as string
+    const cardItem = (await get(h, s.owner, '/api/outbox?limit=200')).body.items.find((row: { sourceId: string }) => row.sourceId === cardTenderId)
+    const cardDispatch = post(h, s.owner, '/api/outbox/dispatch', {}).then((r) => r)
+    await waitForCondition(() => pending !== null)
+    const failedTender = await post(h, s.cashier, `/api/tenders/${cardTenderId}/fail`, { note: 'Customer cancelled the card payment' })
+    expect(failedTender.status).toBe(200)
+    pending!.resolve({ outcome: 'acknowledged', externalRef: 'LATE-ACK-AFTER-FAIL-1', providerStatus: 'success', amountPaise: 3600, idempotencyKey: fake.calls.at(-1)!.idempotencyKey })
+    const cardResult = await cardDispatch
+    expect(cardResult.status).toBe(200)
+    expect(cardResult.body.results.find((r: { id: string }) => r.id === cardItem.id)).toMatchObject({ outcome: 'late', status: 'failed', attempt: 1 })
+
+    const cardAfter = (await get(h, s.owner, `/api/outbox/${cardItem.id}`)).body
+    expect(cardAfter.item).toMatchObject({ status: 'failed', attempts: 1, lastErrorCode: 'TENDER_FAILED', externalRef: null, provider: null, providerAcknowledgedAt: null, nextAttemptAt: null })
+    expect(cardAfter.attempts[0]).toMatchObject({ attemptNo: 1, outcome: 'acknowledged', providerRef: 'LATE-ACK-AFTER-FAIL-1', errorCode: null })
+    expect(h.db.prepare('SELECT status, provider_status FROM tenders WHERE id = ?').get(cardTenderId)).toMatchObject({ status: 'failed', provider_status: 'manual_failed' })
+    expect(count(h.db, "SELECT COUNT(*) FROM tender_events WHERE tender_id = ? AND action = 'confirmed'", cardTenderId)).toBe(0)
+    expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE action = 'tender.confirmed' AND entity_id = ?", cardTenderId)).toBe(0)
+    expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE action = 'outbox.confirmed' AND entity_id = ?", cardItem.id)).toBe(0)
+    const cardLate = h.db.prepare("SELECT metadata_json FROM audit_events WHERE action = 'outbox.late_outcome' AND entity_id = ?").get(cardItem.id) as { metadata_json: string } | undefined
+    expect(cardLate).toBeTruthy()
+    expect(JSON.parse(cardLate!.metadata_json)).toMatchObject({ late: true, attemptNo: 1, outcome: 'acknowledged', externalRef: 'LATE-ACK-AFTER-FAIL-1', requiresManualFollowUp: true })
+
+    // ---- Scenario 2: the sale is voided while a pending-UPI verification is in flight. ----
+    pending = null
+    const { saleId: voidSaleId, tenderId: voidTenderId } = await upiSale(h, s.cashier, 'sys16-late-ack-void-sale', 'LATE-VOID-UPI-1')
+    const voidItem = (await get(h, s.owner, '/api/outbox?limit=200')).body.items.find((row: { sourceId: string }) => row.sourceId === voidTenderId)
+    const voidDispatch = post(h, s.owner, '/api/outbox/dispatch', {}).then((r) => r)
+    await waitForCondition(() => pending !== null)
+    const voided = await post(h, s.owner, `/api/sales/${voidSaleId}/void`, { idempotencyKey: 'sys16-late-ack-void', reason: 'Customer changed their mind' })
+    expect(voided.status).toBe(200)
+    expect(voided.body.sale.status).toBe('voided')
+    pending!.resolve({ outcome: 'acknowledged', externalRef: 'LATE-ACK-AFTER-VOID-1', providerStatus: 'success', amountPaise: 5000, idempotencyKey: fake.calls.at(-1)!.idempotencyKey })
+    const voidResult = await voidDispatch
+    expect(voidResult.status).toBe(200)
+    expect(voidResult.body.results.find((r: { id: string }) => r.id === voidItem.id)).toMatchObject({ outcome: 'late', status: 'failed', attempt: 1 })
+
+    const voidAfter = (await get(h, s.owner, `/api/outbox/${voidItem.id}`)).body
+    expect(voidAfter.item).toMatchObject({ status: 'failed', attempts: 1, lastErrorCode: 'TENDER_FAILED', externalRef: null, provider: null, providerAcknowledgedAt: null })
+    expect(voidAfter.item.lastError).toMatch(/Sale .* voided: Customer changed their mind/)
+    expect(voidAfter.attempts[0]).toMatchObject({ attemptNo: 1, outcome: 'acknowledged', providerRef: 'LATE-ACK-AFTER-VOID-1' })
+    expect(h.db.prepare('SELECT status, provider_status FROM tenders WHERE id = ?').get(voidTenderId)).toMatchObject({ status: 'failed', provider_status: 'sale_voided' })
+    expect(count(h.db, "SELECT COUNT(*) FROM tender_events WHERE tender_id = ? AND action = 'confirmed'", voidTenderId)).toBe(0)
+    expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE action = 'outbox.confirmed' AND entity_id = ?", voidItem.id)).toBe(0)
+    const voidLate = h.db.prepare("SELECT metadata_json FROM audit_events WHERE action = 'outbox.late_outcome' AND entity_id = ?").get(voidItem.id) as { metadata_json: string } | undefined
+    expect(voidLate).toBeTruthy()
+    expect(JSON.parse(voidLate!.metadata_json)).toMatchObject({ late: true, attemptNo: 1, outcome: 'acknowledged', externalRef: 'LATE-ACK-AFTER-VOID-1', requiresManualFollowUp: true, tenderStatus: 'failed', saleStatus: 'voided' })
+
+    // Neither conflict can be re-sent or turned into a confirmation by dispatch/retry.
+    expect((await post(h, s.owner, '/api/outbox/dispatch', {})).body.summary.attempted).toBe(0)
+    expect(fake.calls).toHaveLength(2)
+    // The late ack after a failed tender is terminal for dispatch; retrying reviews the tender and
+    // refuses to call the provider again (no money-moving attempt on a non-pending tender).
+    const retryCard = await post(h, s.owner, `/api/outbox/${cardItem.id}/retry`, {})
+    expect(retryCard.status).toBe(200)
+    expect(retryCard.body.item).toMatchObject({ status: 'failed', attempts: 1, lastErrorCode: 'TENDER_ALREADY_FAILED', externalRef: null })
+    expect(fake.calls).toHaveLength(2)
+  })
+})
+
+describe('SYS-16 manual tender confirmation is authoritative and reconciles a failed/cancelled verification exactly once', () => {
+  it('reconciles a failed verification (invalid ack) and a cancelled verification to confirmed through the tender workflow', async () => {
+    const fake = fakeGateway({
+      script: (req): ExternalGatewayOutcome => ({ outcome: 'acknowledged', externalRef: '', providerStatus: 'success', idempotencyKey: req.idempotencyKey }),
+    })
+    const h = harness({ externalGateway: fake.gateway, outboxPolicy: OUTBOX_POLICY })
+    const s = await loginRoles(h, ['owner', 'cashier'])
+
+    // ---- A: invalid provider answer failed the outbox row; the tender stays pending and is then confirmed manually. ----
+    const a = await post(h, s.cashier, '/api/sales', {
+      idempotencyKey: 'sys16-reconcile-failed-a',
+      items: [{ productId: productId(h, 'DEMO-PARA-650'), unitCode: 'pack', qtyUnits: 1 }],
+      tenders: [{ mode: 'card', amountPaise: 3600, reference: 'RECONCILE-A-1' }],
+    })
+    const aTender = a.body.tenders[0].id as string
+    const aItem = (await get(h, s.owner, '/api/outbox?limit=200')).body.items.find((row: { sourceId: string }) => row.sourceId === aTender)
+    const dispatched = await post(h, s.owner, '/api/outbox/dispatch', {})
+    expect(dispatched.body.summary).toMatchObject({ considered: 1, attempted: 1, confirmed: 0, failed: 1 })
+    expect((await get(h, s.owner, `/api/outbox/${aItem.id}`)).body.item).toMatchObject({ status: 'failed', lastErrorCode: 'INVALID_PROVIDER_RESPONSE', attempts: 1 })
+    expect(h.db.prepare('SELECT status FROM tenders WHERE id = ?').get(aTender)).toMatchObject({ status: 'pending' })
+    expect(fake.calls).toHaveLength(1)
+
+    const aConfirm = await post(h, s.cashier, `/api/tenders/${aTender}/confirm`, { reference: 'MANUAL-AFTER-FAILED-1', note: 'Verified in the bank app after the provider error' })
+    expect(aConfirm.status).toBe(200)
+    expect(aConfirm.body.tender).toMatchObject({ status: 'confirmed', provider_status: 'manual_confirmed', reference: 'MANUAL-AFTER-FAILED-1' })
+    const aAfter = (await get(h, s.owner, `/api/outbox/${aItem.id}`)).body
+    expect(aAfter.item).toMatchObject({ status: 'confirmed', attempts: 1, provider: 'manual', providerStatus: 'manual_confirmed', externalRef: 'MANUAL-AFTER-FAILED-1', lastErrorCode: null })
+    expect(aAfter.attempts.map((attempt: { outcome: string }) => attempt.outcome)).toEqual(['invalid'])
+    expect(count(h.db, "SELECT COUNT(*) FROM tender_events WHERE tender_id = ? AND action = 'confirmed'", aTender)).toBe(1)
+    expect(count(h.db, "SELECT COUNT(*) FROM tender_events WHERE tender_id = ?", aTender)).toBe(2)
+    expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE action = 'outbox.confirmed' AND entity_id = ?", aItem.id)).toBe(1)
+    expect(fake.calls).toHaveLength(1) // no provider call from the manual reconciliation
+
+    // ---- B: a cancelled verification is reconciled by an authoritative manual tender confirmation. ----
+    const b = await post(h, s.cashier, '/api/sales', {
+      idempotencyKey: 'sys16-reconcile-cancelled-b',
+      items: [{ productId: productId(h, 'DEMO-PARA-650'), unitCode: 'pack', qtyUnits: 1 }],
+      tenders: [{ mode: 'card', amountPaise: 3600, reference: 'RECONCILE-B-1' }],
+    })
+    const bTender = b.body.tenders[0].id as string
+    const bItem = (await get(h, s.owner, '/api/outbox?limit=200')).body.items.find((row: { sourceId: string }) => row.sourceId === bTender)
+    expect((await post(h, s.owner, `/api/outbox/${bItem.id}/cancel`, { reason: 'Verification cancelled at the counter' })).status).toBe(200)
+    expect((await get(h, s.owner, `/api/outbox/${bItem.id}`)).body.item.status).toBe('cancelled')
+    const bConfirm = await post(h, s.cashier, `/api/tenders/${bTender}/confirm`, { reference: 'MANUAL-AFTER-CANCEL-1', note: 'Customer paid at the counter; verified manually' })
+    expect(bConfirm.status).toBe(200)
+    const bAfter = (await get(h, s.owner, `/api/outbox/${bItem.id}`)).body
+    expect(bAfter.item).toMatchObject({ status: 'confirmed', attempts: 0, provider: 'manual', providerStatus: 'manual_confirmed', externalRef: 'MANUAL-AFTER-CANCEL-1' })
+    expect(bAfter.attempts).toHaveLength(0)
+    expect(count(h.db, "SELECT COUNT(*) FROM tender_events WHERE tender_id = ? AND action = 'confirmed'", bTender)).toBe(1)
+    expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE action = 'outbox.confirmed' AND entity_id = ?", bItem.id)).toBe(1)
+    expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE action = 'outbox.cancelled' AND entity_id = ?", bItem.id)).toBe(1)
+
+    // Exactly one confirmation per tender; the reconciled items are terminal for dispatch/retry.
+    expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE action = 'tender.confirmed'")).toBe(2)
+    expect((await post(h, s.owner, '/api/outbox/dispatch', {})).body.summary.considered).toBe(0)
+    expect((await post(h, s.owner, `/api/outbox/${aItem.id}/retry`, {})).status).toBe(409)
+    expect((await post(h, s.owner, `/api/outbox/${bItem.id}/retry`, {})).status).toBe(409)
+    expect(fake.calls).toHaveLength(1)
+    expect(count(h.db, 'SELECT COUNT(*) FROM cash_movements')).toBe(0)
+    expect(count(h.db, 'SELECT COUNT(*) FROM payments')).toBe(0)
+    expect(count(h.db, 'SELECT COUNT(*) FROM ledger_entries')).toBe(0)
+  })
+})
+
+describe('SYS-16 duplicate provider references cannot confirm a second payment', () => {
+  it('rejects a provider reference already used for another payment for provider acks and manual outbox/tender confirmation', async () => {
+    const fake = fakeGateway({
+      script: (req): ExternalGatewayOutcome => ({ outcome: 'acknowledged', externalRef: 'DUP-PROVIDER-REF-1', providerStatus: 'success', amountPaise: 5000, idempotencyKey: req.idempotencyKey }),
+    })
+    const h = harness({ externalGateway: fake.gateway, outboxPolicy: OUTBOX_POLICY })
+    const s = await loginRoles(h, ['owner', 'cashier'])
+
+    const a = await upiSale(h, s.cashier, 'sys16-dup-pay-a', 'UPI-DUP-A')
+    const b = await upiSale(h, s.cashier, 'sys16-dup-pay-b', 'UPI-DUP-B')
+    const items = (await get(h, s.owner, '/api/outbox?limit=200')).body.items as Array<Record<string, any>>
+    const aItem = items.find((row) => row.sourceId === a.tenderId)!
+    const bItem = items.find((row) => row.sourceId === b.tenderId)!
+
+    // Both providers answer acknowledged with the same external reference. Only the first tender may be confirmed.
+    const dispatch = await post(h, s.owner, '/api/outbox/dispatch', {})
+    expect(dispatch.status).toBe(200)
+    expect(dispatch.body.summary).toMatchObject({ considered: 2, attempted: 2, confirmed: 1, failed: 1 })
+    expect(fake.calls).toHaveLength(2)
+
+    const aAfter = (await get(h, s.owner, `/api/outbox/${aItem.id}`)).body
+    expect(aAfter.item).toMatchObject({ status: 'confirmed', attempts: 1, externalRef: 'DUP-PROVIDER-REF-1' })
+    const bAfter = (await get(h, s.owner, `/api/outbox/${bItem.id}`)).body
+    expect(bAfter.item).toMatchObject({ status: 'failed', attempts: 1, lastErrorCode: 'DUPLICATE_PROVIDER_REFERENCE', externalRef: null, provider: null })
+    expect(bAfter.attempts[0]).toMatchObject({ attemptNo: 1, outcome: 'invalid', errorCode: 'DUPLICATE_PROVIDER_REFERENCE', providerRef: 'DUP-PROVIDER-REF-1' })
+
+    // Only tender A is confirmed; tender B stays pending with no confirmation event/audit.
+    expect(h.db.prepare('SELECT status FROM tenders WHERE id = ?').get(a.tenderId)).toMatchObject({ status: 'confirmed' })
+    expect(h.db.prepare('SELECT status, confirmed_at FROM tenders WHERE id = ?').get(b.tenderId)).toMatchObject({ status: 'pending', confirmed_at: null })
+    expect(count(h.db, "SELECT COUNT(*) FROM tender_events WHERE tender_id = ? AND action = 'confirmed'", a.tenderId)).toBe(1)
+    expect(count(h.db, "SELECT COUNT(*) FROM tender_events WHERE tender_id = ? AND action = 'confirmed'", b.tenderId)).toBe(0)
+    expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE action = 'tender.confirmed'")).toBe(1)
+    expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE action = 'outbox.confirmed'")).toBe(1)
+    expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE action = 'outbox.failed' AND entity_id = ?", bItem.id)).toBe(1)
+    expect((await post(h, s.owner, '/api/outbox/dispatch', {})).body.summary.considered).toBe(0)
+    expect(fake.calls).toHaveLength(2)
+
+    // Manual outbox confirmation with the duplicate reference is refused and changes nothing.
+    const dupOutbox = await post(h, s.owner, `/api/outbox/${bItem.id}/confirm`, { externalRef: 'DUP-PROVIDER-REF-1', note: 'Attempt with a duplicate reference' })
+    expect(dupOutbox.status).toBe(409)
+    expect(dupOutbox.body.error.code).toBe('DUPLICATE_PROVIDER_REFERENCE')
+    expect((await get(h, s.owner, `/api/outbox/${bItem.id}`)).body.item).toMatchObject({ status: 'failed', externalRef: null })
+    expect(h.db.prepare('SELECT status FROM tenders WHERE id = ?').get(b.tenderId)).toMatchObject({ status: 'pending' })
+    expect(count(h.db, "SELECT COUNT(*) FROM tender_events WHERE tender_id = ? AND action = 'confirmed'", b.tenderId)).toBe(0)
+
+    // Manual tender confirmation with the duplicate reference is refused too (ref already recorded on outbox A).
+    const dupTender = await post(h, s.cashier, `/api/tenders/${b.tenderId}/confirm`, { reference: 'DUP-PROVIDER-REF-1', note: 'Attempt with a duplicate reference' })
+    expect(dupTender.status).toBe(409)
+    expect(dupTender.body.error.code).toBe('DUPLICATE_TENDER_REFERENCE')
+    expect(h.db.prepare('SELECT status FROM tenders WHERE id = ?').get(b.tenderId)).toMatchObject({ status: 'pending' })
+    expect(count(h.db, "SELECT COUNT(*) FROM tender_events WHERE tender_id = ? AND action = 'confirmed'", b.tenderId)).toBe(0)
+
+    // A fresh reference still confirms tender B exactly once and reconciles its failed outbox row.
+    const manualB = await post(h, s.cashier, `/api/tenders/${b.tenderId}/confirm`, { reference: 'MANUAL-B-UNIQUE-1', note: 'Verified in the bank app with the unique manual reference' })
+    expect(manualB.status).toBe(200)
+    const bFinal = (await get(h, s.owner, `/api/outbox/${bItem.id}`)).body
+    expect(bFinal.item).toMatchObject({ status: 'confirmed', attempts: 1, provider: 'manual', providerStatus: 'manual_confirmed', externalRef: 'MANUAL-B-UNIQUE-1', lastErrorCode: null })
+    expect(count(h.db, "SELECT COUNT(*) FROM tender_events WHERE tender_id = ? AND action = 'confirmed'", b.tenderId)).toBe(1)
+    expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE action = 'tender.confirmed'")).toBe(2)
+
+    // A fresh pending payment (C): the manual outbox-confirm override is duplicate-checked before any tender change.
+    const c = await upiSale(h, s.cashier, 'sys16-dup-pay-c', 'UPI-DUP-C')
+    const cItem = (await get(h, s.owner, '/api/outbox?limit=200')).body.items.find((row: { sourceId: string }) => row.sourceId === c.tenderId)
+    const dupManual = await post(h, s.owner, `/api/outbox/${cItem.id}/confirm`, { externalRef: 'DUP-PROVIDER-REF-1', note: 'Duplicate manual reference' })
+    expect(dupManual.status).toBe(409)
+    expect(dupManual.body.error.code).toBe('DUPLICATE_PROVIDER_REFERENCE')
+    expect((await get(h, s.owner, `/api/outbox/${cItem.id}`)).body.item).toMatchObject({ status: 'queued', attempts: 0, externalRef: null })
+    expect(h.db.prepare('SELECT status FROM tenders WHERE id = ?').get(c.tenderId)).toMatchObject({ status: 'pending' })
+    expect(count(h.db, "SELECT COUNT(*) FROM tender_events WHERE tender_id = ? AND action = 'confirmed'", c.tenderId)).toBe(0)
+    const manualC = await post(h, s.owner, `/api/outbox/${cItem.id}/confirm`, { externalRef: 'MANUAL-C-UNIQUE-1', note: 'Verified in the bank app' })
+    expect(manualC.status).toBe(200)
+    expect(manualC.body.item).toMatchObject({ status: 'confirmed', provider: 'manual', externalRef: 'MANUAL-C-UNIQUE-1' })
+    expect(h.db.prepare('SELECT status, reference, provider_status FROM tenders WHERE id = ?').get(c.tenderId)).toMatchObject({ status: 'confirmed', reference: 'MANUAL-C-UNIQUE-1', provider_status: 'manual_confirmed' })
+
+    // D: the tender-confirm API also refuses an outbox-recorded provider reference; a unique reference then works.
+    const d = await upiSale(h, s.cashier, 'sys16-dup-pay-d', 'UPI-DUP-D')
+    const dupTenderD = await post(h, s.cashier, `/api/tenders/${d.tenderId}/confirm`, { reference: 'DUP-PROVIDER-REF-1', note: 'Duplicate reference via tender API' })
+    expect(dupTenderD.status).toBe(409)
+    expect(dupTenderD.body.error.code).toBe('DUPLICATE_TENDER_REFERENCE')
+    expect(h.db.prepare('SELECT status FROM tenders WHERE id = ?').get(d.tenderId)).toMatchObject({ status: 'pending' })
+    const manualD = await post(h, s.cashier, `/api/tenders/${d.tenderId}/confirm`, { reference: 'MANUAL-D-UNIQUE-1', note: 'Verified in the bank app' })
+    expect(manualD.status).toBe(200)
+    const dItem = (await get(h, s.owner, '/api/outbox?limit=200')).body.items.find((row: { sourceId: string }) => row.sourceId === d.tenderId)
+    expect((await get(h, s.owner, `/api/outbox/${dItem.id}`)).body.item).toMatchObject({ status: 'confirmed', provider: 'manual', externalRef: 'MANUAL-D-UNIQUE-1' })
+
+    // Four payments, four confirmations, no duplicate tender events or money rows; only the original provider calls happened.
+    expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE action = 'tender.confirmed'")).toBe(4)
+    expect(count(h.db, "SELECT COUNT(*) FROM tender_events WHERE action = 'confirmed'")).toBe(4)
+    expect(count(h.db, 'SELECT COUNT(*) FROM outbox')).toBe(4)
+    expect(count(h.db, 'SELECT COUNT(*) FROM outbox_attempts')).toBe(2)
+    expect(count(h.db, 'SELECT COUNT(*) FROM sales')).toBe(4)
+    expect(count(h.db, 'SELECT COUNT(*) FROM cash_movements')).toBe(4)
+    expect(count(h.db, 'SELECT COUNT(*) FROM payments')).toBe(0)
+    expect(count(h.db, 'SELECT COUNT(*) FROM ledger_entries')).toBe(0)
+    expect(fake.calls).toHaveLength(2)
+    const shift = await get(h, s.owner, '/api/shifts/current')
+    expect(shift.body.expectedCashPaise).toBe(200000 + 4 * 3400)
+  })
+})
+
+describe('SYS-16 unknown legacy outbox kinds are preserved for manual review, never auto-dispatched', () => {
+  it('reports the legacy row, skips it on dispatch, refuses retry/confirm and lets only the owner cancel it', async () => {
+    const fake = fakeGateway()
+    const h = harness({ externalGateway: fake.gateway, outboxPolicy: OUTBOX_POLICY })
+    const s = await loginRoles(h, ['owner', 'cashier'])
+    const storeId = firstStoreId(h.db)
+    h.db
+      .prepare(
+        `INSERT INTO outbox (id, store_id, kind, idempotency_key, payload_json, status, attempts, max_attempts, provider, source_created_at, created_at, updated_at)
+         VALUES ('legacy-unknown-1', ?, 'legacy_sync_export', 'legacy-key-1', '{"export":"old"}', 'queued', 0, 3, 'legacy', '2026-12-22T08:00:00.000Z', '2026-12-22T08:00:00.000Z', '2026-12-22T08:00:00.000Z')`,
+      )
+      .run(storeId)
+
+    const caps = await get(h, s.owner, '/api/outbox/capabilities')
+    expect(caps.body.summary).toMatchObject({ legacyOperations: 1, openOperations: 0 })
+    const list = await get(h, s.owner, '/api/outbox')
+    expect(list.body.total).toBe(1)
+    const legacy = list.body.items[0]
+    expect(legacy).toMatchObject({ id: 'legacy-unknown-1', kind: 'legacy_sync_export', status: 'queued', attempts: 0 })
+    expect(legacy.manualFallback).toMatch(/legacy/i)
+    // The known-kind filter does not accept arbitrary legacy strings.
+    expect((await get(h, s.owner, '/api/outbox?kind=legacy_sync_export')).status).toBe(400)
+
+    // Dispatch selects only the four known kinds: the legacy row is never sent to a provider.
+    const dispatch = await post(h, s.owner, '/api/outbox/dispatch', {})
+    expect(dispatch.status).toBe(200)
+    expect(dispatch.body.summary).toMatchObject({ considered: 0, attempted: 0 })
+    expect(fake.calls).toHaveLength(0)
+
+    // Retry/confirm give a clear conflict (not a permission error); only outbox.manage may cancel it.
+    expect((await post(h, s.owner, '/api/outbox/legacy-unknown-1/retry', {})).body.error.code).toBe('OUTBOX_LEGACY_KIND')
+    expect((await post(h, s.owner, '/api/outbox/legacy-unknown-1/confirm', { externalRef: 'X' })).body.error.code).toBe('OUTBOX_LEGACY_KIND')
+    expect((await post(h, s.cashier, '/api/outbox/legacy-unknown-1/cancel', { reason: 'x' })).status).toBe(403)
+    const cancelled = await post(h, s.owner, '/api/outbox/legacy-unknown-1/cancel', { reason: 'Legacy export reviewed and cleared manually' })
+    expect(cancelled.status).toBe(200)
+    expect(cancelled.body.item).toMatchObject({ status: 'cancelled', lastErrorCode: 'CANCELLED_BY_OPERATOR' })
+    expect((await get(h, s.owner, '/api/outbox/capabilities')).body.summary.legacyOperations).toBe(0)
+    expect(count(h.db, 'SELECT COUNT(*) FROM outbox_attempts')).toBe(0)
+    expect((await post(h, s.owner, '/api/outbox/dispatch', {})).body.summary.considered).toBe(0)
+    expect(fake.calls).toHaveLength(0)
+  })
+})
+
+describe('SYS-16 single-flight attempts: one live lease per outbox row and stale-lease recovery', () => {
+  it('lets concurrent dispatch/retry make at most one provider call and recovers a stale in-flight attempt after its lease expires', async () => {
+    const fake = fakeGateway()
+    const h = harness({ externalGateway: fake.gateway, outboxPolicy: { baseDelayMs: 1000, maxDelayMs: 4000, timeoutMs: 500, leaseGraceMs: 5000, maxDispatchBatch: 10 } })
+    const s = await loginRoles(h, ['owner', 'cashier'])
+    let release: ((o: ExternalGatewayOutcome) => void) | null = null
+    fake.setScript(() => new Promise<ExternalGatewayOutcome>((resolve) => { release = resolve }))
+
+    // ---- Part 1: concurrent dispatch + retry while the first call is awaiting. ----
+    const first = await upiSale(h, s.cashier, 'sys16-single-flight-1', 'UPI-SINGLE-1')
+    const item = (await get(h, s.owner, '/api/outbox?limit=200')).body.items.find((row: { sourceId: string }) => row.sourceId === first.tenderId)
+    expect(item).toMatchObject({ status: 'queued', attempts: 0 })
+
+    const firstDispatch = post(h, s.owner, '/api/outbox/dispatch', {}).then((r) => r)
+    await waitForCondition(() => release !== null)
+    expect(fake.calls).toHaveLength(1)
+
+    // A second dispatch while the provider call is in flight selects nothing (the row is leased).
+    const secondDispatch = await post(h, s.owner, '/api/outbox/dispatch', {})
+    expect(secondDispatch.status).toBe(200)
+    expect(secondDispatch.body.summary).toMatchObject({ considered: 0, attempted: 0 })
+    expect(fake.calls).toHaveLength(1)
+
+    // Manual retry while in flight is refused with OUTBOX_IN_FLIGHT: no reset to queued, no second call.
+    const retryInFlight = await post(h, s.owner, `/api/outbox/${item.id}/retry`, {})
+    expect(retryInFlight.status).toBe(409)
+    expect(retryInFlight.body.error.code).toBe('OUTBOX_IN_FLIGHT')
+    const during = (await get(h, s.owner, `/api/outbox/${item.id}`)).body
+    expect(during.item).toMatchObject({ status: 'pending', attempts: 1, nextAttemptAt: '2026-12-22T09:00:05.500Z' }) // claim + timeout 500 + grace 5000
+    expect(during.attempts).toEqual([expect.objectContaining({ attemptNo: 1, outcome: 'in_flight', providerRef: null, finishedAt: null })])
+    expect(fake.calls).toHaveLength(1)
+
+    // Release the slow provider: exactly one attempt row and one provider call, then confirmed once.
+    release!({ outcome: 'acknowledged', externalRef: 'SINGLE-FLIGHT-ACK-1', providerStatus: 'success', amountPaise: 5000, idempotencyKey: fake.calls[0].idempotencyKey })
+    const firstResult = await firstDispatch
+    expect(firstResult.status).toBe(200)
+    expect(firstResult.body.summary).toMatchObject({ considered: 1, attempted: 1, confirmed: 1, failed: 0, late: 0 })
+    expect(fake.calls).toHaveLength(1)
+    const afterFirst = (await get(h, s.owner, `/api/outbox/${item.id}`)).body
+    expect(afterFirst.item).toMatchObject({ status: 'confirmed', attempts: 1, externalRef: 'SINGLE-FLIGHT-ACK-1', nextAttemptAt: null })
+    expect(afterFirst.attempts).toEqual([expect.objectContaining({ attemptNo: 1, outcome: 'acknowledged', providerRef: 'SINGLE-FLIGHT-ACK-1' })])
+    expect(h.db.prepare('SELECT status FROM tenders WHERE id = ?').get(first.tenderId)).toMatchObject({ status: 'confirmed' })
+    expect(count(h.db, "SELECT COUNT(*) FROM tender_events WHERE tender_id = ? AND action = 'confirmed'", first.tenderId)).toBe(1)
+    expect(count(h.db, 'SELECT COUNT(*) FROM outbox_attempts')).toBe(1)
+    expect((await post(h, s.owner, '/api/outbox/dispatch', {})).body.summary.attempted).toBe(0)
+    expect(fake.calls).toHaveLength(1)
+
+    // ---- Part 2: a crash after claim leaves an in-flight attempt whose lease later expires. ----
+    release = null
+    const second = await upiSale(h, s.cashier, 'sys16-stale-lease-2', 'UPI-STALE-1')
+    const staleItem = (await get(h, s.owner, '/api/outbox?limit=200')).body.items.find((row: { sourceId: string }) => row.sourceId === second.tenderId)
+    const crashAt = '2026-12-22T09:00:00.000Z'
+    const leaseUntil = '2026-12-22T09:00:05.500Z'
+    // Simulate a process crash right after the claim: pending row, attempts=1, lease set, an in_flight
+    // attempt row with no final outcome (no provider call was recorded by this simulated attempt).
+    h.db.prepare("UPDATE outbox SET status = 'pending', attempts = 1, last_attempt_at = ?, next_attempt_at = ?, updated_at = ? WHERE id = ?").run(crashAt, leaseUntil, crashAt, staleItem.id)
+    h.db.prepare("INSERT INTO outbox_attempts (id, store_id, outbox_id, attempt_no, outcome, started_at, created_at) VALUES ('stale-attempt-1', ?, ?, 1, 'in_flight', ?, ?)").run(firstStoreId(h.db), staleItem.id, crashAt, crashAt)
+
+    // Before the lease expires the row is not due: dispatch skips it and retry is refused, no provider call.
+    const beforeDue = await post(h, s.owner, '/api/outbox/dispatch', {})
+    expect(beforeDue.body.summary).toMatchObject({ considered: 0, attempted: 0 })
+    expect((await post(h, s.owner, `/api/outbox/${staleItem.id}/retry`, {})).body.error.code).toBe('OUTBOX_IN_FLIGHT')
+    expect(fake.calls).toHaveLength(1)
+
+    // After the lease (timeout 500 + grace 5000) expires, dispatch recovers: the stale attempt is closed
+    // as LEASE_EXPIRED, a fresh attempt number 2 is claimed and acknowledged once.
+    h.setNow(new Date('2026-12-22T09:00:06.000Z'))
+    fake.setScript((req): ExternalGatewayOutcome => ({ outcome: 'acknowledged', externalRef: 'STALE-LEASE-RECOVERED-1', providerStatus: 'success', amountPaise: 5000, idempotencyKey: req.idempotencyKey }))
+    const recovered = await post(h, s.owner, '/api/outbox/dispatch', {})
+    expect(recovered.status).toBe(200)
+    expect(recovered.body.summary).toMatchObject({ considered: 1, attempted: 1, confirmed: 1, failed: 0, late: 0 })
+    expect(fake.calls).toHaveLength(2)
+    expect(fake.calls[1]).toMatchObject({ attempt: 2, idempotencyKey: 'payment-verify:' + second.tenderId })
+    const recoveredItem = (await get(h, s.owner, `/api/outbox/${staleItem.id}`)).body
+    expect(recoveredItem.item).toMatchObject({ status: 'confirmed', attempts: 2, externalRef: 'STALE-LEASE-RECOVERED-1', nextAttemptAt: null })
+    expect(recoveredItem.attempts.map((attempt: { attemptNo: number; outcome: string; errorCode?: string | null }) => [attempt.attemptNo, attempt.outcome, attempt.errorCode ?? null])).toEqual([
+      [1, 'error', 'LEASE_EXPIRED'],
+      [2, 'acknowledged', null],
+    ])
+    expect(h.db.prepare('SELECT status FROM tenders WHERE id = ?').get(second.tenderId)).toMatchObject({ status: 'confirmed' })
+    expect(count(h.db, "SELECT COUNT(*) FROM tender_events WHERE tender_id = ? AND action = 'confirmed'", second.tenderId)).toBe(1)
+    expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE action = 'tender.confirmed'")).toBe(2)
+
+    // Attempt numbers were never reused, no further call happens, and the budget still matches two claims.
+    expect(count(h.db, 'SELECT COUNT(*) FROM outbox_attempts')).toBe(3)
+    expect((await post(h, s.owner, '/api/outbox/dispatch', {})).body.summary.attempted).toBe(0)
+    expect((await post(h, s.owner, `/api/outbox/${staleItem.id}/retry`, {})).status).toBe(409)
+    expect(fake.calls).toHaveLength(2)
+    expect(count(h.db, 'SELECT COUNT(*) FROM outbox')).toBe(2)
+    expect(count(h.db, 'SELECT COUNT(*) FROM sales')).toBe(2)
+    expect(count(h.db, 'SELECT COUNT(*) FROM payments')).toBe(0)
+    expect(count(h.db, 'SELECT COUNT(*) FROM ledger_entries')).toBe(0)
   })
 })

@@ -40,6 +40,8 @@ import {
   OUTBOX_MAX_ATTEMPTS,
   stableStringify,
   enqueueOutboxOperation,
+  findPaymentReferenceConflict,
+  isExternalKind,
   type ExternalKind,
   type OutboxStatus,
 } from './outbox-enqueue'
@@ -103,13 +105,13 @@ export interface ExternalGateway {
 
 export const EXTERNAL_MANUAL_FALLBACK: Record<ExternalKind, string> = {
   digital_payment_verification:
-    'Check the UPI/card receipt in the bank or PSP app, then confirm the pending tender manually (POST /api/tenders/:id/confirm) or mark it failed (POST /api/tenders/:id/fail). The sale and stock are already committed locally.',
+    'Check the UPI/card receipt in the bank or PSP app, then confirm the pending tender manually in Billing or Closing (or use Confirm… here) — or mark it failed there. The sale and stock are already committed locally.',
   supplier_order:
-    'Send the purchase order to the distributor by print/export or phone, then mark this outbox item confirmed with the distributor reference (POST /api/outbox/:id/confirm) or cancel it. The purchase order is already placed locally.',
+    'Send the purchase order to the distributor by print/export or phone, then record the distributor reference with Confirm… or cancel this transmission. The purchase order is already placed locally.',
   outbound_message:
-    'Contact the recipient manually and mark this outbox item confirmed with a reference (POST /api/outbox/:id/confirm) or cancel it. No message is claimed as sent until confirmed.',
+    'Contact the recipient manually (phone/SMS) and record the outcome with Confirm… and a reference, or cancel it. No message is claimed as sent until confirmed.',
   network_integration:
-    'Continue with the local workflow and retry the integration when the connection is available, or mark this outbox item confirmed/cancelled with a note.',
+    'Continue with the local workflow and retry when the connection is available, or record a manual confirmation/cancellation with a note.',
 }
 
 /** Default gateway: no provider is configured. It cannot acknowledge anything. */
@@ -130,6 +132,8 @@ export interface OutboxPolicy {
   maxDelayMs: number
   /** Provider attempt timeout. */
   timeoutMs: number
+  /** Grace added to the provider timeout to form the single-flight lease while an attempt is in flight. */
+  leaseGraceMs: number
   /** Maximum rows one dispatch call will attempt. */
   maxDispatchBatch: number
 }
@@ -139,15 +143,31 @@ export const DEFAULT_OUTBOX_POLICY: OutboxPolicy = {
   baseDelayMs: 30_000,
   maxDelayMs: 15 * 60_000,
   timeoutMs: 2_000,
+  leaseGraceMs: 5_000,
   maxDispatchBatch: 25,
 }
 
 export function resolveOutboxPolicy(partial: Partial<OutboxPolicy> | undefined): OutboxPolicy {
   const merged = { ...DEFAULT_OUTBOX_POLICY, ...(partial ?? {}) }
-  for (const key of ['maxAttempts', 'baseDelayMs', 'maxDelayMs', 'timeoutMs', 'maxDispatchBatch'] as const) {
+  for (const key of ['maxAttempts', 'baseDelayMs', 'maxDelayMs', 'timeoutMs', 'leaseGraceMs', 'maxDispatchBatch'] as const) {
     if (!Number.isInteger(merged[key]) || merged[key] <= 0) throw new Error(`Invalid outbox policy: ${key} must be a positive integer`)
   }
   return merged
+}
+
+/**
+ * Single-flight lease: while a provider attempt is in flight the row's
+ * `next_attempt_at` is set to claim time + timeout + grace, so due selection
+ * and concurrent claim attempts skip it. After a crash the same row becomes
+ * eligible again once the lease has expired, and the stale `in_flight` attempt
+ * is closed as `LEASE_EXPIRED` before a fresh attempt number is claimed.
+ */
+export function outboxLeaseMs(policy: Pick<OutboxPolicy, 'timeoutMs' | 'leaseGraceMs'>): number {
+  return policy.timeoutMs + policy.leaseGraceMs
+}
+
+function leaseUntil(now: Date, policy: Pick<OutboxPolicy, 'timeoutMs' | 'leaseGraceMs'>): string {
+  return new Date(now.getTime() + outboxLeaseMs(policy)).toISOString()
 }
 
 /** Deterministic exponential backoff: base, 2×base, 4×base … capped at maxDelayMs. */
@@ -256,7 +276,9 @@ function mapOutbox(row: OutboxRow): OutboxItemView {
     createdBy: row.created_by,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-    manualFallback: EXTERNAL_MANUAL_FALLBACK[row.kind],
+    manualFallback: isExternalKind(row.kind)
+      ? EXTERNAL_MANUAL_FALLBACK[row.kind]
+      : 'Unrecognised legacy outbox kind from an older version. It is preserved for manual review and is never dispatched automatically; cancel it if no longer needed.',
   }
 }
 
@@ -344,7 +366,7 @@ function capabilityFor(gateway: ExternalGateway, kind: ExternalKind, now: Date):
 export const OUTBOX_STATE_DEFINITIONS: Record<OutboxStatus, string> = {
   unavailable: 'External capability is down or not configured; no provider call was made. The local sale/order/message is committed and the manual fallback applies.',
   queued: 'Accepted locally with an idempotency key, waiting for its first provider attempt.',
-  pending: 'A provider attempt has been made and the outcome is not confirmed yet (timeout or retryable rejection); a bounded backoff schedules the next attempt.',
+  pending: 'A provider attempt is in flight or its outcome is not confirmed yet (timeout or retryable rejection); one attempt at a time, with a bounded backoff or lease scheduling the next attempt.',
   confirmed: 'Provider acknowledgement recorded (external reference + provider acknowledgement time) or an operator confirmed the manual fallback.',
   failed: 'Terminal for this run: non-retryable rejection, invalid acknowledgement, or the bounded retry budget was exhausted. An operator may retry or confirm manually.',
   cancelled: 'Cancelled by an operator or because the local source (e.g. purchase order) was cancelled before acknowledgement.',
@@ -394,6 +416,10 @@ export function getExternalCapabilities(ctx: ServiceContext, deps: OutboxDeps): 
       lastError: error.message,
     }
   })
+  const knownKinds = EXTERNAL_KINDS.map(() => '?').join(',')
+  const legacyOperations = Number(
+    (db.prepare(`SELECT COUNT(*) AS c FROM outbox WHERE store_id = ? AND kind NOT IN (${knownKinds}) AND status <> 'cancelled'`).get(storeId, ...EXTERNAL_KINDS) as { c: number }).c,
+  )
   return {
     checkedAt: now.toISOString(),
     provider: deps.gateway.name,
@@ -408,6 +434,9 @@ export function getExternalCapabilities(ctx: ServiceContext, deps: OutboxDeps): 
       unavailable: services.filter((service) => service.state === 'unavailable').length,
       openOperations: services.reduce((sum, service) => sum + service.counts.queued + service.counts.pending + service.counts.unavailable, 0),
       failedOperations: services.reduce((sum, service) => sum + service.counts.failed, 0),
+      // Rows carried over from a pre-v13 outbox whose kind is not one of the four known kinds.
+      // They are visible/read-only and never auto-dispatched; an owner may cancel them.
+      legacyOperations,
     },
   }
 }
@@ -542,6 +571,9 @@ export function confirmOutboxManually(ctx: ServiceContext, id: string, input: Co
   const storeId = ctx.actor.storeId
   return withImmediate(db, () => {
     const row = readRow(db, storeId, id)
+    if (!isExternalKind(row.kind)) {
+      throw conflict('OUTBOX_LEGACY_KIND', 'An unrecognised legacy outbox kind cannot be confirmed; review or cancel it manually instead', { outboxId: id, kind: row.kind })
+    }
     assertKindAction(ctx, row.kind)
     if (row.status === 'confirmed') return { item: mapOutbox(row), attempts: readAttempts(db, id) }
     if (row.status === 'cancelled') throw conflict('OUTBOX_CANCELLED', 'A cancelled outbox operation cannot be confirmed; enqueue a new operation instead', { outboxId: id })
@@ -554,9 +586,25 @@ export function confirmOutboxManually(ctx: ServiceContext, id: string, input: Co
     if (row.kind === 'digital_payment_verification') {
       const tenderId = typeof payload.tenderId === 'string' ? payload.tenderId : row.source_id
       if (!tenderId) throw badRequest('OUTBOX_PAYLOAD_INVALID', 'This verification outbox row has no linked tender')
-      // Existing tender workflow: duplicate-reference checks, tender event, audit and
-      // reconciliation of this outbox row. Joins this transaction.
-      confirmTender(ctx, tenderId, { reference: input.reference ?? undefined, note })
+      // SYS-16: a manual external-reference override is duplicate-checked exactly like a
+      // provider ack: one reference may confirm at most one payment (another open/confirmed
+      // tender's reference, or another confirmed verification's provider reference).
+      const manualRef = externalRef ?? (input.reference?.trim() || null)
+      if (manualRef) {
+        const dup = findPaymentReferenceConflict(db, { storeId, reference: manualRef, tenderId, outboxId: id })
+        if (dup) {
+          throw conflict('DUPLICATE_PROVIDER_REFERENCE', 'This payment reference has already been used to confirm another payment', {
+            reference: manualRef,
+            ...(dup.invoiceNo ? { invoiceNo: dup.invoiceNo } : {}),
+            ...(dup.tenderId ? { tenderId: dup.tenderId } : {}),
+            ...(dup.outboxId ? { outboxId: dup.outboxId } : {}),
+          })
+        }
+      }
+      // Existing tender workflow: tender-level duplicate-reference checks, tender event,
+      // audit and reconciliation of this outbox row. Joins this transaction. The manual
+      // reference override becomes the tender reference (checked above and inside confirmTender).
+      confirmTender(ctx, tenderId, { reference: manualRef ?? undefined, note })
       if (externalRef) {
         db.prepare('UPDATE outbox SET external_ref = ?, provider_acknowledged_at = COALESCE(provider_acknowledged_at, ?), updated_at = ? WHERE id = ?').run(externalRef, nowIso, nowIso, id)
       } else {
@@ -590,7 +638,13 @@ export function cancelOutbox(ctx: ServiceContext, id: string, input: { reason?: 
   const storeId = ctx.actor.storeId
   return withImmediate(db, () => {
     const row = readRow(db, storeId, id)
-    assertKindAction(ctx, row.kind)
+    if (isExternalKind(row.kind)) {
+      assertKindAction(ctx, row.kind)
+    } else if (!ctx.actor.permissions.has('outbox.manage')) {
+      // Legacy unknown-kind rows are read-only for everyone except the owner/outbox manager,
+      // who may clear them with a reason; they are never dispatched automatically.
+      throw forbidden('Cancelling an unrecognised legacy outbox kind requires outbox.manage', { kind: row.kind })
+    }
     if (row.status === 'cancelled') return { item: mapOutbox(row), attempts: readAttempts(db, id) }
     if (row.status === 'confirmed') throw conflict('OUTBOX_ALREADY_CONFIRMED', 'A confirmed outbox operation cannot be cancelled', { outboxId: id })
     const reason = input.reason?.trim() || 'Cancelled by operator'
@@ -617,7 +671,7 @@ export function cancelOutbox(ctx: ServiceContext, id: string, input: { reason?: 
 interface AttemptResult {
   id: string
   kind: ExternalKind
-  outcome: 'confirmed' | 'pending' | 'failed' | 'unavailable' | 'skipped' | 'reconciled'
+  outcome: 'confirmed' | 'pending' | 'failed' | 'unavailable' | 'skipped' | 'reconciled' | 'late'
   status: OutboxStatus
   attempt: number | null
   errorCode?: string | null
@@ -671,6 +725,7 @@ export function validateAcknowledgement(
   }
   const externalRef = typeof outcome.externalRef === 'string' ? outcome.externalRef.trim() : ''
   if (!externalRef) return { ok: false, code: 'INVALID_PROVIDER_RESPONSE', message: 'Provider acknowledgement is missing its external reference' }
+  if (externalRef.length > 200) return { ok: false, code: 'INVALID_PROVIDER_RESPONSE', message: 'Provider acknowledgement external reference is too long (max 200 characters)' }
   if (outcome.idempotencyKey !== undefined && outcome.idempotencyKey !== null && outcome.idempotencyKey !== request.idempotencyKey) {
     return { ok: false, code: 'PROVIDER_IDEMPOTENCY_MISMATCH', message: 'Provider acknowledgement idempotency key does not match this request' }
   }
@@ -683,15 +738,144 @@ export function validateAcknowledgement(
   if (outcome.acknowledgedAt !== undefined && outcome.acknowledgedAt !== null && !isValidIsoTimestamp(outcome.acknowledgedAt)) {
     return { ok: false, code: 'INVALID_PROVIDER_RESPONSE', message: 'Provider acknowledgement timestamp is not a valid ISO time' }
   }
+  const rawProviderStatus = typeof outcome.providerStatus === 'string' ? outcome.providerStatus.trim() : ''
+  if (rawProviderStatus.length > 80) return { ok: false, code: 'INVALID_PROVIDER_RESPONSE', message: 'Provider acknowledgement status is too long (max 80 characters)' }
   return {
     ok: true,
     externalRef,
-    providerStatus: typeof outcome.providerStatus === 'string' && outcome.providerStatus.trim() ? outcome.providerStatus.trim() : 'acknowledged',
+    providerStatus: rawProviderStatus || 'acknowledged',
     acknowledgedAt: outcome.acknowledgedAt ? new Date(outcome.acknowledgedAt).toISOString() : null,
-    message: typeof outcome.message === 'string' && outcome.message.trim() ? outcome.message.trim() : null,
+    message: typeof outcome.message === 'string' && outcome.message.trim() ? outcome.message.trim().slice(0, 1000) : null,
   }
 }
 
+function boundText(value: string | null | undefined, max: number): string | null {
+  if (value === null || value === undefined) return null
+  return String(value).slice(0, max)
+}
+
+function readAttemptRow(db: Db, outboxId: string, attemptNo: number): OutboxAttemptRow | undefined {
+  return db.prepare('SELECT * FROM outbox_attempts WHERE outbox_id = ? AND attempt_no = ?').get(outboxId, attemptNo) as OutboxAttemptRow | undefined
+}
+
+/**
+ * A live single-flight lease: an `in_flight` attempt whose lease
+ * (started_at + timeout + grace) has not expired yet. While this exists no
+ * other dispatch/retry may claim the row. Once the lease has expired the
+ * attempt is stale (crash/restart) and a fresh attempt may recover it.
+ */
+function liveInFlightAttempt(db: Db, outboxId: string, now: Date, policy: Pick<OutboxPolicy, 'timeoutMs' | 'leaseGraceMs'>): OutboxAttemptRow | undefined {
+  const attempt = db
+    .prepare("SELECT * FROM outbox_attempts WHERE outbox_id = ? AND outcome = 'in_flight' ORDER BY attempt_no DESC LIMIT 1")
+    .get(outboxId) as OutboxAttemptRow | undefined
+  if (!attempt) return undefined
+  const started = new Date(attempt.started_at).getTime()
+  if (Number.isNaN(started) || started + outboxLeaseMs(policy) > now.getTime()) return attempt
+  return undefined
+}
+
+function finishAttemptRow(
+  db: Db,
+  outboxId: string,
+  attemptNo: number,
+  outcome: string,
+  fields: { errorCode?: string | null; message?: string | null; providerRef?: string | null; nowIso: string },
+): void {
+  db.prepare(
+    "UPDATE outbox_attempts SET outcome = ?, error_code = ?, message = ?, provider_ref = ?, finished_at = ? WHERE outbox_id = ? AND attempt_no = ? AND outcome = 'in_flight'",
+  ).run(outcome, boundText(fields.errorCode, 120), boundText(fields.message, 1000), boundText(fields.providerRef, 200), fields.nowIso, outboxId, attemptNo)
+}
+
+function lateResult(row: OutboxRow, attemptNo: number, message: string, extra: { externalRef?: string | null; errorCode?: string | null } = {}): AttemptResult {
+  return {
+    id: row.id,
+    kind: row.kind,
+    outcome: 'late',
+    status: row.status,
+    attempt: attemptNo,
+    errorCode: extra.errorCode ?? null,
+    message,
+    externalRef: extra.externalRef ?? null,
+  }
+}
+
+
+/** Current tender/sale state for a digital-payment verification row (used only for late-outcome metadata). */
+function digitalTenderContext(db: Db, storeId: string, row: OutboxRow): { tenderId: string | null; tenderStatus: string | null; saleStatus: string | null } {
+  if (row.kind !== 'digital_payment_verification') return { tenderId: null, tenderStatus: null, saleStatus: null }
+  const payload = fromJson<Record<string, unknown>>(row.payload_json, {})
+  const tenderId = typeof payload.tenderId === 'string' ? payload.tenderId : row.source_id
+  if (!tenderId) return { tenderId: null, tenderStatus: null, saleStatus: null }
+  const tender = db
+    .prepare('SELECT t.status AS tender_status, s.status AS sale_status FROM tenders t JOIN sales s ON s.id = t.sale_id WHERE t.id = ? AND s.store_id = ?')
+    .get(tenderId, storeId) as { tender_status: string; sale_status: string } | undefined
+  return { tenderId, tenderStatus: tender?.tender_status ?? null, saleStatus: tender?.sale_status ?? null }
+}
+
+/**
+ * A provider outcome arrived after the first terminal resolution (manual
+ * confirmation, cancellation, tender/source failure, or another attempt
+ * recovering a stale lease). It is recorded on the attempt/history and as an
+ * explicit `outbox.late_outcome` audit for manual reconciliation only: the
+ * outbox state, tender and state-change audits are left untouched.
+ */
+function writeLateOutcomeAudit(
+  ctx: ServiceContext,
+  current: OutboxRow,
+  attemptNo: number,
+  details: {
+    outcome: string
+    provider: string
+    externalRef?: string | null
+    errorCode?: string | null
+    message?: string | null
+    tenderId?: string | null
+    tenderStatus?: string | null
+    saleStatus?: string | null
+    requiresManualFollowUp?: boolean
+  },
+  now: Date,
+): void {
+  writeAudit(ctx.db, {
+    storeId: ctx.actor.storeId,
+    actorUserId: ctx.actor.userId,
+    action: 'outbox.late_outcome',
+    entityType: 'outbox',
+    entityId: current.id,
+    before: { status: current.status, attemptNo, attemptOutcome: 'in_flight' },
+    after: {
+      status: current.status,
+      attemptOutcome: details.outcome,
+      provider: details.provider,
+      externalRef: details.externalRef ?? null,
+      errorCode: details.errorCode ?? null,
+      providerAcknowledged: details.outcome === 'acknowledged',
+      requiresManualFollowUp: details.requiresManualFollowUp === true,
+    },
+    metadata: {
+      late: true,
+      attemptNo,
+      outcome: details.outcome,
+      provider: details.provider,
+      externalRef: details.externalRef ?? null,
+      errorCode: details.errorCode ?? null,
+      message: boundText(details.message, 1000),
+      tenderId: details.tenderId ?? null,
+      tenderStatus: details.tenderStatus ?? null,
+      saleStatus: details.saleStatus ?? null,
+      requiresManualFollowUp: details.requiresManualFollowUp === true,
+    },
+    now,
+  })
+}
+
+/**
+ * Fail a claimed attempt (timeout / transport error / rejected / invalid ack).
+ * First terminal resolution wins: if the outbox row or this attempt is no longer
+ * in flight (manual confirmation won, operator cancelled, tender/source resolved,
+ * or a stale lease was recovered) the late failure is history only — the outbox
+ * state, tender and state-change audits are not touched.
+ */
 function failAttempt(
   ctx: ServiceContext,
   claimed: ClaimedAttempt,
@@ -702,16 +886,26 @@ function failAttempt(
   const now = ctx.now()
   const nowIso = now.toISOString()
   const { row, attemptNo } = claimed
-  const terminal = !result.retryable || attemptNo >= Math.max(1, row.max_attempts || deps.policy.maxAttempts)
-  const nextAttemptAt = terminal ? null : new Date(now.getTime() + retryDelayMs(attemptNo, deps.policy)).toISOString()
+  const code = boundText(result.code, 120) ?? 'PROVIDER_ERROR'
+  const message = boundText(result.message || 'Provider attempt failed', 1000) ?? 'Provider attempt failed'
   const attemptOutcome = result.outcome === 'error' ? 'error' : result.outcome
-  withImmediate(db, () => {
+  return withImmediate(db, () => {
+    const current = readRow(db, ctx.actor.storeId, row.id)
+    const attempt = readAttemptRow(db, row.id, attemptNo)
+    const stillInFlight = current.status === 'pending' && attempt?.outcome === 'in_flight'
+    if (!stillInFlight) {
+      if (attempt && attempt.outcome === 'in_flight') {
+        finishAttemptRow(db, row.id, attemptNo, attemptOutcome, { errorCode: code, message, providerRef: result.providerRef ?? null, nowIso })
+      }
+      writeLateOutcomeAudit(ctx, current, attemptNo, { outcome: attemptOutcome, provider: deps.gateway.name, errorCode: code, message, ...digitalTenderContext(db, ctx.actor.storeId, current), requiresManualFollowUp: current.status !== 'confirmed' }, now)
+      return lateResult(current, attemptNo, `Provider ${result.outcome} arrived after the operation was already ${current.status}; recorded in attempt history only`, { errorCode: code })
+    }
+    const terminal = !result.retryable || attemptNo >= Math.max(1, row.max_attempts || deps.policy.maxAttempts)
+    const nextAttemptAt = terminal ? null : new Date(now.getTime() + retryDelayMs(attemptNo, deps.policy)).toISOString()
     db.prepare(
-      `UPDATE outbox SET status = ?, next_attempt_at = ?, last_error_code = ?, last_error = ?, updated_at = ? WHERE id = ?`,
-    ).run(terminal ? 'failed' : 'pending', nextAttemptAt, result.code, result.message, nowIso, row.id)
-    db.prepare(
-      `UPDATE outbox_attempts SET outcome = ?, error_code = ?, message = ?, provider_ref = ?, finished_at = ? WHERE outbox_id = ? AND attempt_no = ?`,
-    ).run(attemptOutcome, result.code, result.message.slice(0, 1000), result.providerRef ?? null, nowIso, row.id, attemptNo)
+      `UPDATE outbox SET status = ?, next_attempt_at = ?, last_error_code = ?, last_error = ?, updated_at = ? WHERE id = ? AND status = 'pending'`,
+    ).run(terminal ? 'failed' : 'pending', nextAttemptAt, code, message, nowIso, row.id)
+    finishAttemptRow(db, row.id, attemptNo, attemptOutcome, { errorCode: code, message, providerRef: result.providerRef ?? null, nowIso })
     if (terminal) {
       writeAudit(db, {
         storeId: ctx.actor.storeId,
@@ -720,23 +914,36 @@ function failAttempt(
         entityType: 'outbox',
         entityId: row.id,
         before: { status: 'pending', attempts: attemptNo },
-        after: { status: 'failed', lastErrorCode: result.code, attempts: attemptNo },
-        metadata: { message: result.message, retryable: result.retryable },
+        after: { status: 'failed', lastErrorCode: code, attempts: attemptNo },
+        metadata: { message, retryable: result.retryable },
         now,
       })
     }
+    return {
+      id: row.id,
+      kind: row.kind,
+      outcome: terminal ? 'failed' : 'pending',
+      status: terminal ? 'failed' : 'pending',
+      attempt: attemptNo,
+      errorCode: code,
+      message,
+    }
   })
-  return {
-    id: row.id,
-    kind: row.kind,
-    outcome: terminal ? 'failed' : 'pending',
-    status: terminal ? 'failed' : 'pending',
-    attempt: attemptNo,
-    errorCode: result.code,
-    message: result.message,
-  }
 }
 
+/**
+ * Apply a validated provider acknowledgement. Rules:
+ *  - only a row that is still `pending` with this attempt still `in_flight` may
+ *    transition; any terminal resolution (manual confirm/cancel/tender failure or
+ *    a recovered stale lease) wins and the late ack is history + `outbox.late_outcome`.
+ *  - for digital payment verification, `confirmed` in the outbox implies the
+ *    tender is confirmed: a still-pending posted tender is confirmed here once
+ *    (no cash/ledger/payment/invoice), an already-confirmed tender is reconciled
+ *    without a second event, and a failed/refunded/voided/missing tender is never
+ *    confirmed (outbox → failed, flagged for manual follow-up).
+ *  - a provider reference already used to confirm another payment is rejected as
+ *    `DUPLICATE_PROVIDER_REFERENCE` (outbox → failed, tender stays pending).
+ */
 function confirmAttempt(
   ctx: ServiceContext,
   claimed: ClaimedAttempt,
@@ -747,68 +954,147 @@ function confirmAttempt(
   const now = ctx.now()
   const nowIso = now.toISOString()
   const { row, attemptNo } = claimed
+  const providerStatus = boundText(ack.providerStatus ?? 'acknowledged', 80) ?? 'acknowledged'
+  const ackMessage = boundText(ack.message, 1000)
   return withImmediate(db, () => {
     const current = readRow(db, ctx.actor.storeId, row.id)
-    if (current.status === 'confirmed') {
-      // A manual confirmation won the race while the provider call was in flight:
-      // keep that record, do not emit a second confirmation event.
-      db.prepare(
-        `UPDATE outbox SET provider = COALESCE(provider, ?), external_ref = COALESCE(external_ref, ?), provider_acknowledged_at = COALESCE(provider_acknowledged_at, ?), updated_at = ? WHERE id = ?`,
-      ).run(providerName, ack.externalRef, ack.acknowledgedAt ?? nowIso, nowIso, row.id)
-      db.prepare(
-        `UPDATE outbox_attempts SET outcome = 'acknowledged', message = ?, provider_ref = ?, finished_at = ? WHERE outbox_id = ? AND attempt_no = ?`,
-      ).run(ack.message ?? 'Provider acknowledged after a manual confirmation', ack.externalRef, nowIso, row.id, attemptNo)
-      return { id: row.id, kind: row.kind, outcome: 'confirmed', status: 'confirmed', attempt: attemptNo, externalRef: ack.externalRef }
+    const attempt = readAttemptRow(db, row.id, attemptNo)
+    const stillInFlight = current.status === 'pending' && attempt?.outcome === 'in_flight'
+    if (!stillInFlight) {
+      // First terminal resolution wins. The provider may have moved money, so keep the
+      // acknowledgement on the attempt/audit for manual follow-up but never change state.
+      if (attempt && attempt.outcome === 'in_flight') {
+        finishAttemptRow(db, row.id, attemptNo, 'acknowledged', { message: ackMessage ?? `Provider acknowledged after the operation was ${current.status}`, providerRef: ack.externalRef, nowIso })
+      }
+      writeLateOutcomeAudit(ctx, current, attemptNo, { outcome: 'acknowledged', provider: providerName, externalRef: ack.externalRef, message: ackMessage, ...digitalTenderContext(db, ctx.actor.storeId, current), requiresManualFollowUp: current.status !== 'confirmed' }, now)
+      return lateResult(current, attemptNo, `Provider acknowledgement arrived after the operation was already ${current.status}; recorded in attempt history only`, { externalRef: ack.externalRef })
     }
-    const payload = fromJson<Record<string, unknown>>(row.payload_json, {})
+
     let reconciledTenderId: string | null = null
     if (row.kind === 'digital_payment_verification') {
+      const payload = fromJson<Record<string, unknown>>(row.payload_json, {})
       const tenderId = typeof payload.tenderId === 'string' ? payload.tenderId : row.source_id
-      if (tenderId) {
-        const tender = db
-          .prepare('SELECT t.*, s.status AS sale_status, s.invoice_no AS invoice_no FROM tenders t JOIN sales s ON s.id = t.sale_id WHERE t.id = ?')
-          .get(tenderId) as Record<string, any> | undefined
-        if (tender && tender.status === 'pending' && tender.sale_status === 'posted') {
-          // Reconcile the existing pending tender; never create a second payment,
-          // cash movement or invoice for an acknowledgement.
-          db.prepare("UPDATE tenders SET status = 'confirmed', provider_status = 'provider_confirmed', confirmed_at = ? WHERE id = ? AND status = 'pending'").run(nowIso, tenderId)
-          db.prepare("INSERT INTO tender_events(id, tender_id, action, actor_user_id, note, created_at) VALUES (?, ?, 'confirmed', ?, ?, ?)").run(
-            newId(),
-            tenderId,
-            ctx.actor.userId,
-            `Provider ${providerName} acknowledged ${ack.externalRef}${ack.message ? ` — ${ack.message}` : ''}`,
-            nowIso,
-          )
+      const tender = tenderId
+        ? (db
+            .prepare('SELECT t.*, s.status AS sale_status, s.invoice_no AS invoice_no FROM tenders t JOIN sales s ON s.id = t.sale_id WHERE t.id = ? AND s.store_id = ?')
+            .get(tenderId, ctx.actor.storeId) as Record<string, any> | undefined)
+        : undefined
+
+      // Provider said acknowledged but the outbox must NOT become confirmed: terminal for
+      // this run, attempt records what the provider said, and a late-outcome audit flags
+      // the possible money movement for manual reconciliation.
+      const failProviderAck = (
+        code: string,
+        message: string,
+        attemptOutcome: 'acknowledged' | 'invalid',
+        extra?: { tenderId?: string | null; tenderStatus?: string | null; saleStatus?: string | null },
+      ): AttemptResult => {
+        db.prepare("UPDATE outbox SET status = 'failed', last_error_code = ?, last_error = ?, next_attempt_at = NULL, updated_at = ? WHERE id = ? AND status = 'pending'").run(code, message, nowIso, row.id)
+        finishAttemptRow(db, row.id, attemptNo, attemptOutcome, { errorCode: attemptOutcome === 'invalid' ? code : null, message, providerRef: ack.externalRef, nowIso })
+        if (attemptOutcome === 'invalid') {
           writeAudit(db, {
             storeId: ctx.actor.storeId,
             actorUserId: ctx.actor.userId,
-            action: 'tender.confirmed',
-            entityType: 'tender',
-            entityId: tenderId,
-            before: { status: 'pending', reference: tender.reference },
-            after: { status: 'confirmed', provider: providerName, externalRef: ack.externalRef, saleId: tender.sale_id, invoiceNo: tender.invoice_no, amountPaise: Number(tender.amount_paise) },
-            metadata: { source: 'external_provider_ack', outboxId: row.id },
+            action: 'outbox.failed',
+            entityType: 'outbox',
+            entityId: row.id,
+            before: { status: 'pending', attempts: attemptNo },
+            after: { status: 'failed', lastErrorCode: code, attempts: attemptNo, providerRef: ack.externalRef },
+            metadata: { source: 'external_provider_ack', duplicateProviderReference: code === 'DUPLICATE_PROVIDER_REFERENCE', message },
             now,
           })
-          reconciledTenderId = tenderId
+        } else {
+          writeLateOutcomeAudit(
+            ctx,
+            current,
+            attemptNo,
+            { outcome: 'acknowledged', provider: providerName, externalRef: ack.externalRef, message, errorCode: code, tenderId: extra?.tenderId ?? tenderId ?? null, tenderStatus: extra?.tenderStatus ?? null, saleStatus: extra?.saleStatus ?? null, requiresManualFollowUp: true },
+            now,
+          )
         }
+        return { id: row.id, kind: row.kind, outcome: 'failed', status: 'failed', attempt: attemptNo, errorCode: code, message, externalRef: ack.externalRef }
       }
+
+      if (!tender) {
+        return failProviderAck('PROVIDER_ACK_TENDER_MISSING', 'Provider acknowledged this verification but the linked pending tender no longer exists. No payment was confirmed; review manually before re-sending or refunding.', 'acknowledged', { tenderId })
+      }
+      if (tender.sale_status === 'voided') {
+        return failProviderAck('PROVIDER_ACK_SALE_VOIDED', 'Provider acknowledged this verification after the sale was voided. The tender stays non-confirmed; review the payment manually (money may have moved).', 'acknowledged', { tenderId, tenderStatus: tender.status, saleStatus: tender.sale_status })
+      }
+      if (tender.status === 'failed' || tender.status === 'refunded') {
+        return failProviderAck(
+          tender.status === 'refunded' ? 'PROVIDER_ACK_TENDER_REFUNDED' : 'PROVIDER_ACK_TENDER_FAILED',
+          `Provider acknowledged this verification but the tender is already ${tender.status}. The outbox is not confirmed; review the payment manually (money may have moved).`,
+          'acknowledged',
+          { tenderId, tenderStatus: tender.status, saleStatus: tender.sale_status },
+        )
+      }
+      if (tender.status === 'confirmed') {
+        // Manual/other confirmation already won: reconcile the outbox without a second tender event.
+        db.prepare(
+          `UPDATE outbox SET status = 'confirmed', provider = ?, provider_status = ?, external_ref = ?, provider_acknowledged_at = ?, confirmed_at = COALESCE(confirmed_at, ?),
+             last_error_code = NULL, last_error = NULL, next_attempt_at = NULL, updated_at = ? WHERE id = ? AND status = 'pending'`,
+        ).run(providerName, providerStatus, ack.externalRef, ack.acknowledgedAt ?? nowIso, nowIso, nowIso, row.id)
+        finishAttemptRow(db, row.id, attemptNo, 'acknowledged', { message: ackMessage ?? 'Provider acknowledged an already-confirmed tender', providerRef: ack.externalRef, nowIso })
+        writeAudit(db, {
+          storeId: ctx.actor.storeId,
+          actorUserId: ctx.actor.userId,
+          action: 'outbox.confirmed',
+          entityType: 'outbox',
+          entityId: row.id,
+          before: { status: 'pending', attempts: attemptNo },
+          after: { status: 'confirmed', provider: providerName, externalRef: ack.externalRef, providerStatus, reconciledTenderId: tenderId, existingTenderConfirmed: true },
+          metadata: { source: 'external_provider_ack', acknowledgedAt: ack.acknowledgedAt ?? nowIso },
+          now,
+        })
+        return { id: row.id, kind: row.kind, outcome: 'confirmed', status: 'confirmed', attempt: attemptNo, externalRef: ack.externalRef }
+      }
+      if (tender.status !== 'pending') {
+        return failProviderAck('PROVIDER_ACK_TENDER_NOT_PENDING', `Provider acknowledged this verification but the tender is ${tender.status}, not pending. The outbox is not confirmed; review manually.`, 'acknowledged', { tenderId, tenderStatus: tender.status, saleStatus: tender.sale_status })
+      }
+      // A provider reference may confirm at most one payment in the store.
+      const dup = findPaymentReferenceConflict(db, { storeId: ctx.actor.storeId, reference: ack.externalRef, tenderId: tenderId ?? undefined, outboxId: row.id })
+      if (dup) {
+        return failProviderAck('DUPLICATE_PROVIDER_REFERENCE', 'Provider reference is already attached to another open or confirmed payment; this tender was not confirmed', 'invalid', { tenderId, tenderStatus: tender.status, saleStatus: tender.sale_status })
+      }
+      // Confirm the EXISTING pending tender; the tender is the source of truth. No cash,
+      // ledger, payment or invoice row is created here, and there is exactly one event.
+      db.prepare("UPDATE tenders SET status = 'confirmed', provider_status = 'provider_confirmed', confirmed_at = ? WHERE id = ? AND status = 'pending'").run(nowIso, tenderId)
+      db.prepare("INSERT INTO tender_events(id, tender_id, action, actor_user_id, note, created_at) VALUES (?, ?, 'confirmed', ?, ?, ?)").run(
+        newId(),
+        tenderId,
+        ctx.actor.userId,
+        boundText(`Provider ${providerName} acknowledged ${ack.externalRef}${ackMessage ? ` — ${ackMessage}` : ''}`, 1000) ?? `Provider ${providerName} acknowledged ${ack.externalRef}`,
+        nowIso,
+      )
+      writeAudit(db, {
+        storeId: ctx.actor.storeId,
+        actorUserId: ctx.actor.userId,
+        action: 'tender.confirmed',
+        entityType: 'tender',
+        entityId: tenderId,
+        before: { status: 'pending', reference: tender.reference },
+        after: { status: 'confirmed', provider: providerName, externalRef: ack.externalRef, saleId: tender.sale_id, invoiceNo: tender.invoice_no, amountPaise: Number(tender.amount_paise) },
+        metadata: { source: 'external_provider_ack', outboxId: row.id },
+        now,
+      })
+      reconciledTenderId = tenderId
     }
+
+    // Non-payment kinds, or a digital payment whose existing tender is now confirmed.
     db.prepare(
       `UPDATE outbox SET status = 'confirmed', provider = ?, provider_status = ?, external_ref = ?, provider_acknowledged_at = ?, confirmed_at = ?,
-         last_error_code = NULL, last_error = NULL, next_attempt_at = NULL, updated_at = ? WHERE id = ?`,
-    ).run(providerName, ack.providerStatus ?? 'acknowledged', ack.externalRef, ack.acknowledgedAt ?? nowIso, nowIso, nowIso, row.id)
-    db.prepare(
-      `UPDATE outbox_attempts SET outcome = 'acknowledged', message = ?, provider_ref = ?, finished_at = ? WHERE outbox_id = ? AND attempt_no = ?`,
-    ).run(ack.message ?? 'Provider acknowledged', ack.externalRef, nowIso, row.id, attemptNo)
+         last_error_code = NULL, last_error = NULL, next_attempt_at = NULL, updated_at = ? WHERE id = ? AND status = 'pending'`,
+    ).run(providerName, providerStatus, ack.externalRef, ack.acknowledgedAt ?? nowIso, nowIso, nowIso, row.id)
+    finishAttemptRow(db, row.id, attemptNo, 'acknowledged', { message: ackMessage ?? 'Provider acknowledged', providerRef: ack.externalRef, nowIso })
     writeAudit(db, {
       storeId: ctx.actor.storeId,
       actorUserId: ctx.actor.userId,
       action: 'outbox.confirmed',
       entityType: 'outbox',
       entityId: row.id,
-      before: { status: row.status, attempts: attemptNo },
-      after: { status: 'confirmed', provider: providerName, externalRef: ack.externalRef, providerStatus: ack.providerStatus, reconciledTenderId },
+      before: { status: 'pending', attempts: attemptNo },
+      after: { status: 'confirmed', provider: providerName, externalRef: ack.externalRef, providerStatus, reconciledTenderId },
       metadata: { source: 'external_provider_ack', acknowledgedAt: ack.acknowledgedAt ?? nowIso },
       now,
     })
@@ -833,11 +1119,35 @@ export async function attemptOutboxItem(ctx: ServiceContext, id: string, deps: O
   //    tender reconciliation, then claim the attempt.
   const claim = withImmediate(db, (): { result: AttemptResult } | { claimed: ClaimedAttempt } => {
     const row = readRow(db, storeId, id)
+    if (!isExternalKind(row.kind)) {
+      return { result: { id: row.id, kind: row.kind, outcome: 'skipped', status: row.status, attempt: null, errorCode: 'OUTBOX_LEGACY_KIND', message: 'Unrecognised legacy outbox kinds are preserved for manual review and are never dispatched automatically' } }
+    }
     if (!allowedOutboxKinds(ctx).includes(row.kind)) {
       throw forbidden('You do not have permission to act on this outbox kind', { kind: row.kind, allowedKinds: allowedOutboxKinds(ctx) })
     }
     if (row.status === 'confirmed' || row.status === 'cancelled' || row.status === 'failed') {
       return { result: { id: row.id, kind: row.kind, outcome: 'skipped', status: row.status, attempt: null, message: `Outbox item is already ${row.status}` } }
+    }
+    // Single-flight lease: a live in-flight attempt (or a future next_attempt_at) can
+    // never be claimed by a concurrent dispatch/retry — no second provider call and no
+    // attempt-number increment. Once the lease has expired the row is due again and the
+    // stale in_flight attempt is closed before a fresh attempt number is claimed.
+    const live = liveInFlightAttempt(db, row.id, now, deps.policy)
+    if (live) {
+      return {
+        result: {
+          id: row.id,
+          kind: row.kind,
+          outcome: 'skipped',
+          status: row.status,
+          attempt: null,
+          errorCode: 'OUTBOX_IN_FLIGHT',
+          message: `Attempt ${Number(live.attempt_no)} is still in flight; no second provider call was made`,
+        },
+      }
+    }
+    if (row.next_attempt_at && row.next_attempt_at > nowIso) {
+      return { result: { id: row.id, kind: row.kind, outcome: 'skipped', status: row.status, attempt: null, errorCode: 'OUTBOX_NOT_DUE', message: `The next attempt is not due until ${row.next_attempt_at}` } }
     }
     const capability = capabilityFor(deps.gateway, row.kind, now)
     if (capability.state === 'unavailable') {
@@ -893,7 +1203,15 @@ export async function attemptOutboxItem(ctx: ServiceContext, id: string, deps: O
       db.prepare("UPDATE outbox SET status = 'failed', last_error_code = COALESCE(last_error_code, 'RETRY_BUDGET_EXHAUSTED'), next_attempt_at = NULL, updated_at = ? WHERE id = ?").run(nowIso, row.id)
       return { result: { id: row.id, kind: row.kind, outcome: 'failed', status: 'failed', attempt: null, errorCode: 'RETRY_BUDGET_EXHAUSTED', message: 'The bounded retry budget is exhausted' } }
     }
-    db.prepare("UPDATE outbox SET status = 'pending', attempts = ?, last_attempt_at = ?, next_attempt_at = NULL, updated_at = ? WHERE id = ?").run(attemptNo, nowIso, nowIso, row.id)
+    // Recover a stale in_flight attempt left by a crash/restart (live ones were excluded
+    // above): close it as LEASE_EXPIRED so history explains the gap, then claim the next
+    // attempt number. attempt_no is never reused.
+    db.prepare("UPDATE outbox_attempts SET outcome = 'error', error_code = 'LEASE_EXPIRED', message = ?, finished_at = ? WHERE outbox_id = ? AND outcome = 'in_flight'").run(
+      'The previous attempt lease expired without a recorded outcome (crash/restart recovery)',
+      nowIso,
+      row.id,
+    )
+    db.prepare("UPDATE outbox SET status = 'pending', attempts = ?, last_attempt_at = ?, next_attempt_at = ?, updated_at = ? WHERE id = ?").run(attemptNo, nowIso, leaseUntil(now, deps.policy), nowIso, row.id)
     db.prepare(
       "INSERT INTO outbox_attempts(id, store_id, outbox_id, attempt_no, outcome, started_at, created_at) VALUES (?, ?, ?, ?, 'in_flight', ?, ?)",
     ).run(newId(), storeId, row.id, attemptNo, nowIso, nowIso)
@@ -952,7 +1270,7 @@ export interface DispatchOutboxResult {
   processedAt: string
   provider: string
   policy: OutboxPolicy
-  summary: { considered: number; attempted: number; confirmed: number; pending: number; failed: number; unavailable: number; reconciled: number; skipped: number }
+  summary: { considered: number; attempted: number; confirmed: number; pending: number; failed: number; unavailable: number; reconciled: number; skipped: number; late: number }
   results: AttemptResult[]
 }
 
@@ -1007,6 +1325,7 @@ export async function dispatchOutbox(ctx: ServiceContext, input: DispatchOutboxI
       unavailable: count('unavailable'),
       reconciled: count('reconciled'),
       skipped: count('skipped'),
+      late: count('late'),
     },
     results,
   }
@@ -1024,9 +1343,21 @@ export async function retryOutbox(ctx: ServiceContext, id: string, input: { note
   const nowIso = now.toISOString()
   const prepared = withImmediate(db, () => {
     const row = readRow(db, storeId, id)
+    if (!isExternalKind(row.kind)) {
+      throw conflict('OUTBOX_LEGACY_KIND', 'An unrecognised legacy outbox kind cannot be retried; review or cancel it manually instead', { outboxId: id, kind: row.kind })
+    }
     assertKindAction(ctx, row.kind)
     if (row.status === 'confirmed') throw conflict('OUTBOX_ALREADY_CONFIRMED', 'A confirmed outbox operation does not need a retry', { outboxId: id })
     if (row.status === 'cancelled') throw conflict('OUTBOX_CANCELLED', 'A cancelled outbox operation cannot be retried; enqueue a new operation instead', { outboxId: id })
+    // Single-flight: never reset/re-claim a row while a provider attempt is still in flight.
+    const live = liveInFlightAttempt(db, id, now, deps.policy)
+    if (live) {
+      throw conflict('OUTBOX_IN_FLIGHT', 'An attempt for this outbox operation is still in flight; wait for it to finish or for its lease to expire', {
+        outboxId: id,
+        attemptNo: Number(live.attempt_no),
+        leaseUntil: new Date(new Date(live.started_at).getTime() + outboxLeaseMs(deps.policy)).toISOString(),
+      })
+    }
     // A manual retry of a failed item grants one fresh bounded run: the attempt
     // counter and append-only attempt history keep their original numbers (so a
     // retry can never collide with or overwrite an earlier attempt) and the

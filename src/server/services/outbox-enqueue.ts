@@ -38,10 +38,55 @@ export interface EnqueueOutboxInput {
   now: Date
 }
 
+export function isExternalKind(kind: unknown): kind is ExternalKind {
+  return (EXTERNAL_KINDS as readonly string[]).includes(String(kind))
+}
+
 function assertKind(kind: unknown): asserts kind is ExternalKind {
-  if (!(EXTERNAL_KINDS as readonly string[]).includes(String(kind))) {
+  if (!isExternalKind(kind)) {
     throw badRequest('INVALID_OUTBOX_KIND', `kind must be one of: ${EXTERNAL_KINDS.join(', ')}`, { kind })
   }
+}
+
+export interface PaymentReferenceConflict {
+  source: 'tender' | 'outbox'
+  tenderId?: string
+  invoiceNo?: string | null
+  outboxId?: string
+}
+
+/**
+ * SYS-16 duplicate payment reference guard. A provider/manual reference may
+ * confirm at most one payment in a store: either an existing open/confirmed
+ * tender on a posted sale already carries it, or an already-confirmed digital
+ * payment verification outbox row recorded it as its provider reference.
+ * `tenderId`/`outboxId` identify the payment being confirmed so it does not
+ * conflict with itself.
+ */
+export function findPaymentReferenceConflict(
+  db: Db,
+  input: { storeId: string; reference: string; tenderId?: string | null; outboxId?: string | null },
+): PaymentReferenceConflict | null {
+  const reference = input.reference.trim()
+  if (!reference) return null
+  const tender = db
+    .prepare(
+      `SELECT t.id AS tender_id, s.invoice_no AS invoice_no
+       FROM tenders t JOIN sales s ON s.id = t.sale_id
+       WHERE s.store_id = ? AND t.reference = ? AND t.id <> ? AND t.status IN ('pending','confirmed') AND s.status = 'posted'
+       LIMIT 1`,
+    )
+    .get(input.storeId, reference, input.tenderId ?? '') as { tender_id: string; invoice_no: string | null } | undefined
+  if (tender) return { source: 'tender', tenderId: tender.tender_id, invoiceNo: tender.invoice_no }
+  const outbox = db
+    .prepare(
+      `SELECT id FROM outbox
+       WHERE store_id = ? AND kind = 'digital_payment_verification' AND status = 'confirmed' AND external_ref = ? AND id <> ?
+       LIMIT 1`,
+    )
+    .get(input.storeId, reference, input.outboxId ?? '') as { id: string } | undefined
+  if (outbox) return { source: 'outbox', outboxId: outbox.id }
+  return null
 }
 
 /** Stable key-order JSON used only to compare an idempotent replay payload. */

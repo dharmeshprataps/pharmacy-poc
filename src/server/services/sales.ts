@@ -74,7 +74,7 @@ import { newId, toJson, fromJson, withImmediate, withIdempotentOperation, pagina
 import type { ServiceContext } from '../context'
 import { assertPermission, businessDate } from '../context'
 import { writeAudit } from '../audit'
-import { enqueueOutboxOperation, syncDigitalPaymentOutboxOnTenderResolution } from './outbox-enqueue'
+import { enqueueOutboxOperation, findPaymentReferenceConflict, syncDigitalPaymentOutboxOnTenderResolution } from './outbox-enqueue'
 import { AppError, badRequest, conflict, forbidden, notFound } from '../../shared/errors'
 import { isIsoDate } from '../../shared/dates'
 import {
@@ -1949,16 +1949,15 @@ export function confirmTender(ctx: ServiceContext, tenderId: string, input: Tend
     if (input.reference !== undefined) {
       reference = input.reference?.trim() || null
       if (reference) {
-        const dup = db
-          .prepare(
-            `SELECT t.id AS tender_id, s.invoice_no FROM tenders t JOIN sales s ON s.id = t.sale_id
-             WHERE s.store_id = ? AND t.reference = ? AND t.id <> ? AND t.status IN ('pending','confirmed') AND s.status = 'posted' LIMIT 1`,
-          )
-          .get(storeId, reference, tenderId) as { tender_id: string; invoice_no: string } | undefined
+        // SYS-16: also refuse a reference already recorded as another payment's confirmed
+        // provider acknowledgement (outbox external_ref), not only another tender's reference.
+        const dup = findPaymentReferenceConflict(db, { storeId, reference, tenderId })
         if (dup) {
           throw conflict('DUPLICATE_TENDER_REFERENCE', 'This payment reference is already attached to another posted sale', {
             reference,
-            invoiceNo: dup.invoice_no,
+            invoiceNo: dup.invoiceNo ?? null,
+            ...(dup.outboxId ? { outboxId: dup.outboxId } : {}),
+            ...(dup.tenderId ? { tenderId: dup.tenderId } : {}),
           })
         }
       }
