@@ -23,7 +23,11 @@
     "test:watch": "vitest",
     "test:e2e": "npm run build && playwright test",
     "test:all": "npm run typecheck && npm test && npm run test:e2e",
-    "templates:opening": "tsx scripts/generate-opening-import-templates.ts"
+    "templates:opening": "tsx scripts/generate-opening-import-templates.ts",
+    "benchmark:fixture": "tsx scripts/benchmark-fixture.ts",
+    "benchmark:smoke": "tsx scripts/benchmark-runner.ts --profile smoke --seed 20261222 --out-dir benchmark-artifacts/smoke",
+    "benchmark:ci": "tsx scripts/benchmark-runner.ts --profile ci --seed 20261222 --out-dir benchmark-artifacts --enforce-regression",
+    "benchmark:full": "tsx scripts/benchmark-runner.ts --profile full --seed 20261222 --data-dir benchmark-data/full --out-dir docs/validation/sys10-benchmark"
   },
   "dependencies": {
     "express": "5.1.0",
