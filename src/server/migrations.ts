@@ -2600,6 +2600,277 @@ BEGIN
 END;
 `
 
+
+const v23 = `
+-- v23 (STK-02): B2B customer sale orders, delivery challans and partial invoicing.
+-- Additive only after SYS-12 v22; v1–v22 untouched. One order → many challans (optional) → many
+-- partial invoices, all linked to the original order lines; invoices are ordinary STK-01 wholesale
+-- sales (createSale) so stock, COGS, tax, tender/credit/ledger, receipt, returns and void all stay
+-- on the one existing posting path. No second stock/ledger writer.
+--
+-- DOMAIN DECISION (synthetic, owner/accountant decision remains open): a delivery challan is a
+-- delivery document only — issuing it records chosen/eligible lots and dispatched quantity, it does
+-- NOT move stock, create a receivable/taxable supply or write a ledger entry. Stock leaves saleable
+-- and tax/payable/receivable arise exactly once at the linked invoice (or the invoice is posted
+-- directly from the order). Intentional reservations use the shared reservations lifecycle with
+-- source_type='sale_order', source_id=order id; they are released on cancel/expiry/release or
+-- consumed by the invoice. A challan is clearly labelled NOT A TAX INVOICE.
+
+CREATE TABLE sale_orders (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  order_no TEXT NOT NULL,
+  customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE RESTRICT,
+  customer_snapshot_json TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','on_hold','confirmed','partially_fulfilled','completed','cancelled','expired')),
+  source TEXT NOT NULL DEFAULT 'counter' CHECK (source IN ('counter','phone','whatsapp','sms','other')),
+  source_reference TEXT,
+  requested_date TEXT NOT NULL,
+  expires_on TEXT,
+  reference TEXT,
+  delivery_type TEXT NOT NULL DEFAULT 'delivery' CHECK (delivery_type IN ('delivery','pickup')),
+  delivery_note TEXT,
+  notes TEXT,
+  sale_mode TEXT NOT NULL DEFAULT 'wholesale' CHECK (sale_mode = 'wholesale'),
+  wholesale_policy TEXT,
+  wholesale_policy_reference TEXT,
+  pricing_snapshot_json TEXT NOT NULL DEFAULT '{}',
+  gross_paise INTEGER NOT NULL DEFAULT 0,
+  discount_paise INTEGER NOT NULL DEFAULT 0,
+  taxable_paise INTEGER NOT NULL DEFAULT 0,
+  cgst_paise INTEGER NOT NULL DEFAULT 0,
+  sgst_paise INTEGER NOT NULL DEFAULT 0,
+  igst_paise INTEGER NOT NULL DEFAULT 0,
+  roundoff_paise INTEGER NOT NULL DEFAULT 0,
+  total_paise INTEGER NOT NULL DEFAULT 0,
+  quoted_at TEXT NOT NULL,
+  confirmed_at TEXT,
+  confirmed_by TEXT,
+  cancelled_at TEXT,
+  cancelled_by TEXT,
+  cancel_reason TEXT,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_by TEXT,
+  updated_at TEXT NOT NULL,
+  UNIQUE (store_id, order_no)
+);
+CREATE INDEX idx_sale_orders_queue ON sale_orders(store_id, status, requested_date, created_at);
+CREATE INDEX idx_sale_orders_customer ON sale_orders(store_id, customer_id, created_at);
+CREATE INDEX idx_sale_orders_requested ON sale_orders(store_id, requested_date);
+
+CREATE TABLE sale_order_lines (
+  id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL REFERENCES sale_orders(id) ON DELETE RESTRICT,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  line_no INTEGER NOT NULL,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  product_snapshot_json TEXT NOT NULL,
+  unit_code TEXT NOT NULL,
+  unit_factor INTEGER NOT NULL,
+  qty_units INTEGER NOT NULL CHECK (qty_units > 0),
+  free_qty_units INTEGER NOT NULL DEFAULT 0 CHECK (free_qty_units >= 0),
+  paid_qty_base INTEGER NOT NULL,
+  free_qty_base INTEGER NOT NULL DEFAULT 0,
+  qty_base INTEGER NOT NULL,
+  unit_price_paise INTEGER NOT NULL,
+  unit_mrp_paise INTEGER NOT NULL,
+  price_basis TEXT,
+  price_rule_id TEXT,
+  price_rule_code TEXT,
+  price_rule_name TEXT,
+  price_rule_rate_paise INTEGER,
+  price_rule_rate_unit TEXT,
+  price_rule_discount_bp INTEGER,
+  trade_scheme_id TEXT,
+  trade_scheme_code TEXT,
+  trade_scheme_name TEXT,
+  scheme_gst_policy TEXT,
+  override_reason TEXT,
+  gross_paise INTEGER NOT NULL,
+  discount_paise INTEGER NOT NULL DEFAULT 0,
+  taxable_paise INTEGER NOT NULL,
+  tax_rate_bp INTEGER NOT NULL,
+  tax_inclusive INTEGER NOT NULL DEFAULT 1,
+  cgst_paise INTEGER NOT NULL DEFAULT 0,
+  sgst_paise INTEGER NOT NULL DEFAULT 0,
+  igst_paise INTEGER NOT NULL DEFAULT 0,
+  line_total_paise INTEGER NOT NULL,
+  notes TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (order_id, line_no)
+);
+CREATE INDEX idx_sale_order_lines_order ON sale_order_lines(order_id, line_no);
+CREATE INDEX idx_sale_order_lines_product ON sale_order_lines(store_id, product_id);
+
+-- Append-only links from posted invoice lines to the original order line and (optional) delivery challan.
+CREATE TABLE sale_order_sales (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  order_id TEXT NOT NULL REFERENCES sale_orders(id) ON DELETE RESTRICT,
+  sale_id TEXT NOT NULL UNIQUE REFERENCES sales(id) ON DELETE RESTRICT,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE (order_id, sale_id)
+);
+CREATE INDEX idx_sale_order_sales_order ON sale_order_sales(order_id, created_at);
+
+CREATE TABLE sale_order_sale_lines (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  order_id TEXT NOT NULL REFERENCES sale_orders(id) ON DELETE RESTRICT,
+  order_line_id TEXT NOT NULL REFERENCES sale_order_lines(id) ON DELETE RESTRICT,
+  sale_id TEXT NOT NULL REFERENCES sales(id) ON DELETE RESTRICT,
+  sale_line_id TEXT NOT NULL UNIQUE REFERENCES sale_lines(id) ON DELETE RESTRICT,
+  challan_id TEXT,
+  qty_units INTEGER NOT NULL,
+  free_qty_units INTEGER NOT NULL DEFAULT 0,
+  paid_qty_base INTEGER NOT NULL,
+  free_qty_base INTEGER NOT NULL DEFAULT 0,
+  qty_base INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_sale_order_sale_lines_order_line ON sale_order_sale_lines(order_line_id);
+CREATE INDEX idx_sale_order_sale_lines_sale ON sale_order_sale_lines(sale_id);
+CREATE INDEX idx_sale_order_sale_lines_challan ON sale_order_sale_lines(challan_id);
+
+CREATE TABLE delivery_challans (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  challan_no TEXT NOT NULL,
+  order_id TEXT NOT NULL REFERENCES sale_orders(id) ON DELETE RESTRICT,
+  customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE RESTRICT,
+  customer_snapshot_json TEXT NOT NULL,
+  business_date TEXT NOT NULL,
+  delivery_type TEXT NOT NULL DEFAULT 'delivery' CHECK (delivery_type IN ('delivery','pickup')),
+  delivery_note TEXT,
+  received_by TEXT,
+  vehicle_ref TEXT,
+  notes TEXT,
+  status TEXT NOT NULL DEFAULT 'issued' CHECK (status IN ('issued','cancelled')),
+  lines_locked INTEGER NOT NULL DEFAULT 0 CHECK (lines_locked IN (0,1)),
+  issued_by TEXT NOT NULL,
+  issued_at TEXT NOT NULL,
+  cancelled_by TEXT,
+  cancelled_at TEXT,
+  cancel_reason TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (store_id, challan_no)
+);
+CREATE INDEX idx_delivery_challans_order ON delivery_challans(order_id, issued_at);
+CREATE INDEX idx_delivery_challans_queue ON delivery_challans(store_id, status, business_date, issued_at);
+
+CREATE TABLE delivery_challan_lines (
+  id TEXT PRIMARY KEY,
+  challan_id TEXT NOT NULL REFERENCES delivery_challans(id) ON DELETE RESTRICT,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  line_no INTEGER NOT NULL,
+  order_line_id TEXT NOT NULL REFERENCES sale_order_lines(id) ON DELETE RESTRICT,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  product_snapshot_json TEXT NOT NULL,
+  unit_code TEXT NOT NULL,
+  unit_factor INTEGER NOT NULL,
+  qty_units INTEGER NOT NULL DEFAULT 0,
+  free_qty_units INTEGER NOT NULL DEFAULT 0,
+  paid_qty_base INTEGER NOT NULL DEFAULT 0,
+  free_qty_base INTEGER NOT NULL DEFAULT 0,
+  qty_base INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE (challan_id, line_no)
+);
+CREATE INDEX idx_delivery_challan_lines_challan ON delivery_challan_lines(challan_id, line_no);
+CREATE INDEX idx_delivery_challan_lines_order_line ON delivery_challan_lines(order_line_id);
+
+CREATE TABLE delivery_challan_line_lots (
+  id TEXT PRIMARY KEY,
+  challan_id TEXT NOT NULL REFERENCES delivery_challans(id) ON DELETE RESTRICT,
+  challan_line_id TEXT NOT NULL REFERENCES delivery_challan_lines(id) ON DELETE RESTRICT,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  lot_id TEXT NOT NULL REFERENCES lots(id) ON DELETE RESTRICT,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  batch_no TEXT NOT NULL,
+  expiry_date TEXT NOT NULL,
+  qty_base INTEGER NOT NULL CHECK (qty_base > 0),
+  reservation_id TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_delivery_challan_line_lots_line ON delivery_challan_line_lots(challan_line_id);
+
+-- ── Retention / immutability guards
+CREATE TRIGGER sale_orders_no_delete BEFORE DELETE ON sale_orders
+BEGIN SELECT RAISE(ABORT, 'sale orders are retained; cancel instead of deleting'); END;
+CREATE TRIGGER sale_order_lines_no_delete BEFORE DELETE ON sale_order_lines
+WHEN (SELECT status FROM sale_orders WHERE id = OLD.order_id) NOT IN ('draft','on_hold')
+BEGIN SELECT RAISE(ABORT, 'sale order lines can only be changed while draft/on hold'); END;
+CREATE TRIGGER sale_order_lines_insert_guard BEFORE INSERT ON sale_order_lines
+WHEN (SELECT status FROM sale_orders WHERE id = NEW.order_id) NOT IN ('draft','on_hold')
+BEGIN SELECT RAISE(ABORT, 'sale order lines can only be added while draft/on hold'); END;
+CREATE TRIGGER sale_order_lines_update_guard BEFORE UPDATE ON sale_order_lines
+WHEN (SELECT status FROM sale_orders WHERE id = OLD.order_id) NOT IN ('draft','on_hold') AND (
+  OLD.order_id IS NOT NEW.order_id OR OLD.line_no IS NOT NEW.line_no OR OLD.product_id IS NOT NEW.product_id OR
+  OLD.product_snapshot_json IS NOT NEW.product_snapshot_json OR
+  OLD.unit_code IS NOT NEW.unit_code OR OLD.unit_factor IS NOT NEW.unit_factor OR
+  OLD.qty_units IS NOT NEW.qty_units OR OLD.free_qty_units IS NOT NEW.free_qty_units OR
+  OLD.paid_qty_base IS NOT NEW.paid_qty_base OR OLD.free_qty_base IS NOT NEW.free_qty_base OR OLD.qty_base IS NOT NEW.qty_base OR
+  OLD.created_at IS NOT NEW.created_at
+)
+BEGIN SELECT RAISE(ABORT, 'sale order line quantities/identity are immutable after confirmation; only a recorded reprice may update pricing snapshots'); END;
+CREATE TRIGGER sale_orders_identity_guard BEFORE UPDATE ON sale_orders
+WHEN OLD.status NOT IN ('draft','on_hold') AND (
+  OLD.order_no IS NOT NEW.order_no OR OLD.store_id IS NOT NEW.store_id OR
+  OLD.customer_id IS NOT NEW.customer_id OR OLD.customer_snapshot_json IS NOT NEW.customer_snapshot_json OR
+  OLD.sale_mode IS NOT NEW.sale_mode OR OLD.requested_date IS NOT NEW.requested_date OR
+  OLD.expires_on IS NOT NEW.expires_on OR OLD.source IS NOT NEW.source OR OLD.source_reference IS NOT NEW.source_reference OR
+  OLD.reference IS NOT NEW.reference OR OLD.delivery_type IS NOT NEW.delivery_type OR OLD.delivery_note IS NOT NEW.delivery_note OR
+  OLD.notes IS NOT NEW.notes OR OLD.wholesale_policy IS NOT NEW.wholesale_policy OR
+  OLD.wholesale_policy_reference IS NOT NEW.wholesale_policy_reference OR
+  OLD.created_by IS NOT NEW.created_by OR OLD.created_at IS NOT NEW.created_at
+)
+BEGIN SELECT RAISE(ABORT, 'sale order identity/customer/terms/policy are immutable after confirmation'); END;
+CREATE TRIGGER sale_order_sales_no_update BEFORE UPDATE ON sale_order_sales
+BEGIN SELECT RAISE(ABORT, 'sale order invoice links are append-only'); END;
+CREATE TRIGGER sale_order_sales_no_delete BEFORE DELETE ON sale_order_sales
+BEGIN SELECT RAISE(ABORT, 'sale order invoice links are retained'); END;
+CREATE TRIGGER sale_order_sale_lines_no_update BEFORE UPDATE ON sale_order_sale_lines
+BEGIN SELECT RAISE(ABORT, 'sale order invoice line links are append-only'); END;
+CREATE TRIGGER sale_order_sale_lines_no_delete BEFORE DELETE ON sale_order_sale_lines
+BEGIN SELECT RAISE(ABORT, 'sale order invoice line links are retained'); END;
+CREATE TRIGGER delivery_challans_no_delete BEFORE DELETE ON delivery_challans
+BEGIN SELECT RAISE(ABORT, 'delivery challans are retained; cancel an uninvoiced challan instead'); END;
+CREATE TRIGGER delivery_challan_lines_no_update BEFORE UPDATE ON delivery_challan_lines
+BEGIN SELECT RAISE(ABORT, 'delivery challan lines are immutable'); END;
+CREATE TRIGGER delivery_challan_lines_no_delete BEFORE DELETE ON delivery_challan_lines
+BEGIN SELECT RAISE(ABORT, 'delivery challan lines are retained'); END;
+CREATE TRIGGER delivery_challan_line_lots_no_update BEFORE UPDATE ON delivery_challan_line_lots
+BEGIN SELECT RAISE(ABORT, 'delivery challan lot snapshots are immutable'); END;
+CREATE TRIGGER delivery_challan_line_lots_no_delete BEFORE DELETE ON delivery_challan_line_lots
+BEGIN SELECT RAISE(ABORT, 'delivery challan lot snapshots are retained'); END;
+CREATE TRIGGER delivery_challans_identity_immutable BEFORE UPDATE ON delivery_challans
+WHEN OLD.challan_no IS NOT NEW.challan_no OR OLD.store_id IS NOT NEW.store_id OR OLD.order_id IS NOT NEW.order_id OR
+  OLD.customer_id IS NOT NEW.customer_id OR OLD.customer_snapshot_json IS NOT NEW.customer_snapshot_json OR
+  OLD.business_date IS NOT NEW.business_date OR OLD.delivery_type IS NOT NEW.delivery_type OR
+  OLD.delivery_note IS NOT NEW.delivery_note OR OLD.received_by IS NOT NEW.received_by OR
+  OLD.vehicle_ref IS NOT NEW.vehicle_ref OR OLD.notes IS NOT NEW.notes OR OLD.issued_by IS NOT NEW.issued_by OR
+  OLD.issued_at IS NOT NEW.issued_at OR OLD.created_at IS NOT NEW.created_at
+BEGIN SELECT RAISE(ABORT, 'delivery challan identity and issued snapshot are immutable'); END;
+CREATE TRIGGER delivery_challans_status_guard BEFORE UPDATE ON delivery_challans
+WHEN OLD.status = 'cancelled' OR (NEW.status <> 'cancelled' AND NEW.status <> OLD.status)
+BEGIN SELECT RAISE(ABORT, 'delivery challan status can only move issued -> cancelled once'); END;
+-- Only an issued, still-unsealed challan may receive lines/lots; once the lines have been written
+-- (lines_locked=1 at the end of the issue transaction) or the challan is cancelled, additions abort.
+CREATE TRIGGER delivery_challan_lines_insert_guard BEFORE INSERT ON delivery_challan_lines
+WHEN (SELECT status FROM delivery_challans WHERE id = NEW.challan_id) <> 'issued' OR (SELECT lines_locked FROM delivery_challans WHERE id = NEW.challan_id) <> 0
+BEGIN SELECT RAISE(ABORT, 'delivery challan lines can only be added while issuing an issued challan (never after issue or after cancel)'); END;
+CREATE TRIGGER delivery_challan_line_lots_insert_guard BEFORE INSERT ON delivery_challan_line_lots
+WHEN (SELECT status FROM delivery_challans WHERE id = NEW.challan_id) <> 'issued' OR (SELECT lines_locked FROM delivery_challans WHERE id = NEW.challan_id) <> 0
+BEGIN SELECT RAISE(ABORT, 'delivery challan lot snapshots can only be added while issuing an issued challan'); END;
+CREATE TRIGGER delivery_challans_lines_lock_guard BEFORE UPDATE ON delivery_challans
+WHEN OLD.lines_locked = 1 AND NEW.lines_locked <> 1
+BEGIN SELECT RAISE(ABORT, 'delivery challan line lock cannot be cleared'); END;
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'initial_schema', sql: v1 },
   { version: 2, name: 'ledger_non_negative_and_single_open_shift', sql: v2 },
@@ -2624,4 +2895,6 @@ export const MIGRATIONS: Migration[] = [
   { version: 21, name: 'stk01_wholesale_pricing_and_trade_schemes', sql: v21 },
   // SYS-12 (#82) final slot v22 after #134 v19, #133 v20 and STK-01 v21.
   { version: 22, name: 'print_templates_and_attempts', sql: v22 },
+  // STK-02 (#138) branch-local v23 after SYS-12 v22; final slot coordinated with lead at wave merge.
+  { version: 23, name: 'stk02_sale_orders_and_delivery_challans', sql: v23 },
 ]

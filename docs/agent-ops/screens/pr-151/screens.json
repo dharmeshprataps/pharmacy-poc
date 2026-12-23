@@ -1,0 +1,204 @@
+{
+  "screens": [
+    {
+      "id": "sale-orders-empty-1366",
+      "title": "Sale orders & challans — honest empty queue on a fresh store (no orders yet; retail counter unchanged)",
+      "route": "/sale-orders",
+      "viewport": "1366x768",
+      "image": "sale-orders-empty-1366.png",
+      "capturedAt": "2026-12-23T13:22:42.825Z",
+      "evidence": "node scripts/capture-ui-stk02-sale-orders.mjs --base-url http://127.0.0.1:4324 --out docs/agent-ops/screens/pr-151 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Owner on a fresh store opens Sale orders & challans: the STK-02 queue/empty state explains the outbound workflow (take a B2B order → reserve picked stock → optional delivery challan → partial/full invoice) and that walk-in retail billing on /billing is unchanged. Tabs: Sale orders 0 / Delivery challans 0. “New sale order” is available to sale_order.manage roles (owner, pharmacist, cashier)."
+    },
+    {
+      "id": "sale-order-new-1366",
+      "title": "New sale order — party, phone reference, paid+free lines (VITC 11 paid + 1 free pack via 10+1; SYRUP 1 paid + 1 free box via 1+1), live PTR/rule/scheme basis and quoted total",
+      "route": "/sale-orders",
+      "viewport": "1366x768",
+      "image": "sale-order-new-1366.png",
+      "capturedAt": "2026-12-23T13:22:45.948Z",
+      "evidence": "node scripts/capture-ui-stk02-sale-orders.mjs --base-url http://127.0.0.1:4324 --out docs/agent-ops/screens/pr-151 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Cashier/owner on the STK-02 order editor: party Synthetic STK02 Stockist, source Phone with message reference WA-2026-1222-07 (reference only; no consent/payment inferred), customer PO PO-STK02-001, requested 22 Dec 2026, expires 31 Dec 2026, delivery gate note. Grid: Demo Vitamin C 11 paid packs → scheme STK02-PACK10+1 gives 1 free pack (120 base total), PTR ₹33.00/pack rule STK02-VITC; Demo Cough Syrup 1 paid box → scheme STK02-BOX1+1 gives 1 free box (24 base), PTR ₹37.00/box rule STK02-SYRUP. Live quote total ₹400.00 (11×₹33 + ₹37 tax-inclusive; taxable ₹357.15, GST ₹42.85), free qty 2, with Save draft / Save & confirm order. Product search is Enter-to-add; scheme options come from STK-01 eligibility."
+    },
+    {
+      "id": "sale-order-confirmed-1366",
+      "title": "Confirmed sale order B2B-0001 — ordered paid+free lines, quoted basis/rule/scheme snapshots, status Confirmed, zero reserved/delivered/invoiced",
+      "route": "/sale-orders",
+      "viewport": "1366x768",
+      "image": "sale-order-confirmed-1366.png",
+      "capturedAt": "2026-12-23T13:22:47.066Z",
+      "evidence": "node scripts/capture-ui-stk02-sale-orders.mjs --base-url http://127.0.0.1:4324 --out docs/agent-ops/screens/pr-151 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "After Save & confirm: B2B-0001 is Confirmed with the STK-01 quote snapshot (VITC 11 paid + 1 free pack @ PTR ₹33 · 10+1 scheme; SYRUP 1 paid + 1 free box @ PTR ₹37 · 1+1; policy zero_value_free_supply ref SYNTH-ACCT-2026-12-23). Summary cards show ordered 144 base, reserved 0, delivered 0, invoiced 0, remaining 144 base (2 free units), quoted ₹400.00. No stock has moved yet; actions Reserve available/full, Create delivery challan, Create invoice, Cancel order, Print order are available. Confirmed order lines are locked (edits only in draft)."
+    },
+    {
+      "id": "sale-order-reserved-1366",
+      "title": "Order reserved — shared FEFO reservations: VC-A 120 base + SY-A 24 base held (ordered 144 base, no shortage), lots/batch/expiry chips",
+      "route": "/sale-orders",
+      "viewport": "1366x768",
+      "image": "sale-order-reserved-1366.png",
+      "capturedAt": "2026-12-23T13:22:48.291Z",
+      "evidence": "node scripts/capture-ui-stk02-sale-orders.mjs --base-url http://127.0.0.1:4324 --out docs/agent-ops/screens/pr-151 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "After Reserve available: 144 base reserved through the shared reservations lifecycle with source_type=sale_order, source_id=B2B-0001: Demo Vitamin C 120 base from VC-A (exp 31 Oct 2027) and Demo Cough Syrup 24 base from SY-A (exp 31 Aug 2027); saleable stock fell and reserved rose accordingly through the shared inventory ledger (no sale or invoice yet). The line grid shows ordered 11+1 / 1+1, reserved 120/24, delivered 0, invoiced 0, remaining 120+24 base. Reservation chips show the lot, batch, expiry and order-level expiry (31 Dec 2026)."
+    },
+    {
+      "id": "sale-order-challan-form-1366",
+      "title": "Delivery challan form — partial delivery: VITC 10 paid + 1 free pack & SYRUP 1 paid + 1 free box (134 of 144 base), receiver/vehicle, NOT A TAX INVOICE banner",
+      "route": "/sale-orders",
+      "viewport": "1366x768",
+      "image": "sale-order-challan-form-1366.png",
+      "capturedAt": "2026-12-23T13:22:49.309Z",
+      "evidence": "node scripts/capture-ui-stk02-sale-orders.mjs --base-url http://127.0.0.1:4324 --out docs/agent-ops/screens/pr-151 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "The optional delivery-challan form on B2B-0001 for a PARTIAL dispatch: VITC paid qty edited 11→10 (1 free pack stays) = 110 base and SYRUP 1 paid + 1 free box = 24 base → 134 of the 144 ordered base; 1 paid VITC pack (10 base) is deliberately left undelivered. Received-by Synthetic Receiver, vehicle MH-12-AB-0000, delivery note. Copy states the challan is NOT A TAX INVOICE: lots are the order’s FEFO holds converted into protected delivery pins, the snapshot is immutable, and it does not move stock, tax or ledger."
+    },
+    {
+      "id": "delivery-challan-detail-1366",
+      "title": "Delivery challan DC-0001 — immutable local reference, NOT A TAX INVOICE, order link, delivered lots (VC-A 110, SY-A 24), protected delivery-only dispatch",
+      "route": "/sale-orders",
+      "viewport": "1366x768",
+      "image": "delivery-challan-detail-1366.png",
+      "capturedAt": "2026-12-23T13:22:50.875Z",
+      "evidence": "node scripts/capture-ui-stk02-sale-orders.mjs --base-url http://127.0.0.1:4324 --out docs/agent-ops/screens/pr-151 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Delivery challan DC-0001 (issued, partial): own local DC-#### reference, order B2B-0001, party Synthetic STK02 Stockist, 22 Dec 2026, explicit “DELIVERY CHALLAN — NOT A TAX INVOICE” banner stating delivery-document-only semantics (no stock/COGS/tax/payable/receivable until the linked invoice). Delivered 134 base = 112 paid + 22 free; lines show VITC 10 paid +1 free pack = 110 base from VC-A exp 31 Oct 2027, SYRUP 1 paid +1 free box = 24 base from SY-A exp 31 Aug 2027; received by Synthetic Receiver, vehicle MH-12-AB-0000; invoiced against challan 0 base so far. While delivered-open, the order’s holds are protected (no release/re-pick) and only 10 base (1 paid VITC pack) remains undelivered. Cancelling is owner-only (sale.void) and blocked once net-invoiced."
+    },
+    {
+      "id": "delivery-challan-print-preview-1366",
+      "title": "SYS-12 print preview — delivery challan DC-0001 with original reference, order B2B-0001, lots and NOT A TAX INVOICE note",
+      "route": "/sale-orders#print-preview",
+      "viewport": "1366x768",
+      "image": "delivery-challan-print-preview-1366.png",
+      "capturedAt": "2026-12-23T13:22:52.050Z",
+      "evidence": "node scripts/capture-ui-stk02-sale-orders.mjs --base-url http://127.0.0.1:4324 --out docs/agent-ops/screens/pr-151 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "SYS-12 print preview of delivery challan DC-0001 using the default stockist challan template (A4/10×12/10×6 family): document no DC-0001, date 22 Dec 2026, order B2B-0001/reference PO-STK02-001, party, lots/batch/expiry (VC-A 110, SY-A 24), paid+free quantities, received-by/vehicle, and prominent “NOT A TAX INVOICE” + delivery-document-only note. “Record print job” stores the template+document snapshot for a later reprint with the same original reference (SYS-12 print_attempts); STK-02 DC attempts stay out of the legacy print_events sale joins."
+    },
+    {
+      "id": "sale-order-invoice-form-1366",
+      "title": "Invoice from challan DC-0001 — its delivered-not-yet-invoiced qty: VITC 10+1 and SYRUP 1+1, preview total ₹367.00, revalidation pass, credit mode",
+      "route": "/sale-orders",
+      "viewport": "1366x768",
+      "image": "sale-order-invoice-form-1366.png",
+      "capturedAt": "2026-12-23T13:22:53.376Z",
+      "evidence": "node scripts/capture-ui-stk02-sale-orders.mjs --base-url http://127.0.0.1:4324 --out docs/agent-ops/screens/pr-151 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Invoice from delivery challan DC-0001 defaulting to the challan’s delivered-not-invoiced quantity (net basis): VITC 10 paid+1 free packs (110 base) and SYRUP 1 paid+1 free box (24 base) = 134 base. The preview revalidates the order’s STK-01 snapshot (no ORDER_PRICE_CHANGED), shows invoice total ₹367.00 (10×₹33 + ₹37 tax-inclusive; taxable ₹327.68, GST ₹39.32), challan DC-0001 and payment mode Credit to party account (credit limit ₹50,000). Posting consumes exactly the challan’s protected lot pins (sale_line_lots == delivery_challan_line_lots) inside one transaction; the 1 paid VITC pack (10 base) remains undelivered for DC-0002."
+    },
+    {
+      "id": "sale-order-partial-1366",
+      "title": "Order partially fulfilled — invoice 1 posted (credit), delivered 134 / invoiced 134 base (VITC 110, SYRUP 24), remaining VITC 1 paid pack (10 base) undelivered; DC-0001 fully invoiced",
+      "route": "/sale-orders",
+      "viewport": "1366x768",
+      "image": "sale-order-partial-1366.png",
+      "capturedAt": "2026-12-23T13:22:54.578Z",
+      "evidence": "node scripts/capture-ui-stk02-sale-orders.mjs --base-url http://127.0.0.1:4324 --out docs/agent-ops/screens/pr-151 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "After posting invoice 1 from challan DC-0001: order status Partially fulfilled; delivered 134 base (all on DC-0001) = invoiced 134 base (VITC 110 = 100 paid + 10 free; SYRUP 24); remaining 10 base = 1 paid VITC pack, undelivered, 0 delivered-open. Active holds 0 (DC-0001 pins consumed by the invoice). Invoice total ₹367.00 posted to credit ledger through the normal STK-01 sale path (one stock/COGS/tax/ledger effect), linked to order lines and DC-0001; “Open invoice” links to Invoices & returns. A direct invoice can only cover this 10-base undelivered balance; DC-0001 stays locked with its posted invoice."
+    },
+    {
+      "id": "sale-order-challan2-form-1366",
+      "title": "Second delivery challan form for the balance — 1 paid VITC pack (10 base) undelivered; SYRUP already fully invoiced/delivered; NOT A TAX INVOICE",
+      "route": "/sale-orders",
+      "viewport": "1366x768",
+      "image": "sale-order-challan2-form-1366.png",
+      "capturedAt": "2026-12-23T13:22:55.595Z",
+      "evidence": "node scripts/capture-ui-stk02-sale-orders.mjs --base-url http://127.0.0.1:4324 --out docs/agent-ops/screens/pr-151 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "The challan form after invoice 1: defaults now show only the undelivered balance — VITC 1 paid pack, 0 free (10 base); SYRUP 0/0 (fully delivered and invoiced), because deliverable = ordered − net invoiced − delivered-open. Issuing DC-0002 pins the remaining 10-base hold from VC-A and records the second dispatch; it still does not move stock/tax/ledger."
+    },
+    {
+      "id": "sale-order-completed-1366",
+      "title": "Order completed — invoice 2 from DC-0002 (balance 1 paid VITC pack, credit ₹33.00); remaining 0, 2 linked invoices, 2 issued challans, all 144 base invoiced",
+      "route": "/sale-orders",
+      "viewport": "1366x768",
+      "image": "sale-order-completed-1366.png",
+      "capturedAt": "2026-12-23T13:22:57.775Z",
+      "evidence": "node scripts/capture-ui-stk02-sale-orders.mjs --base-url http://127.0.0.1:4324 --out docs/agent-ops/screens/pr-151 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "After issuing DC-0002 for the remaining 1 paid VITC pack (10 base) and invoicing it from that challan: order Completed; ordered 144 base = invoiced 144 base (VITC 120 = 100+10 from DC-0001 plus 10 from DC-0002 = 120; SYRUP 24 from DC-0001), remaining 0, shortage 0, reserved 0, delivered-open 0. Two linked invoices (DEMO0001 ₹367.00 credit from DC-0001; DEMO0002 ₹33.00 credit from DC-0002) and two issued challans (both fully invoiced). All reservations consumed; audit includes sale_order.invoiced ×2, challan_issued ×2 and sale_order.completed. Linked invoices open Invoices & returns; order lines remain immutable."
+    },
+    {
+      "id": "sale-order-print-preview-1366",
+      "title": "SYS-12 print preview — sale order B2B-0001 (quotation for supply, NOT A TAX INVOICE) with ordered/invoiced/remaining and linked invoice/challan references",
+      "route": "/sale-orders#print-preview",
+      "viewport": "1366x768",
+      "image": "sale-order-print-preview-1366.png",
+      "capturedAt": "2026-12-23T13:22:58.932Z",
+      "evidence": "node scripts/capture-ui-stk02-sale-orders.mjs --base-url http://127.0.0.1:4324 --out docs/agent-ops/screens/pr-151 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "SYS-12 print preview of sale order B2B-0001 (default order template): header B2B-0001, requested 22 Dec 2026, Confirmed/Completed status, party, reference PO-STK02-001, source phone ref WA-2026-1222-07, delivery note, quoted basis/rule/scheme per line, ordered vs invoiced/reserved/remaining base, linked invoices and delivery challans, quoted totals and a clear “NOT A TAX INVOICE — quotation for supply” note. Record print job stores a snapshot for reprint with the original reference."
+    },
+    {
+      "id": "sale-orders-queue-1366",
+      "title": "Sale orders queue — searchable by order/party/reference/status/date; B2B-0001 Completed with quoted total and outstanding/backorder column",
+      "route": "/sale-orders",
+      "viewport": "1366x768",
+      "image": "sale-orders-queue-1366.png",
+      "capturedAt": "2026-12-23T13:22:59.441Z",
+      "evidence": "node scripts/capture-ui-stk02-sale-orders.mjs --base-url http://127.0.0.1:4324 --out docs/agent-ops/screens/pr-151 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "The Sale orders queue after the journey: search, status filter (draft/on hold/confirmed/partially fulfilled/completed/cancelled/expired) and requested-date range, showing B2B-0001 · Synthetic STK02 Stockist · 22 Dec 2026 · Completed · ₹400.00 quoted · no outstanding · PO-STK02-001, source phone ref WA-2026-1222-07. Open loads the detail; New sale order starts a new order. Walk-in retail billing remains on Counter billing."
+    },
+    {
+      "id": "delivery-challans-queue-1366",
+      "title": "Delivery challans queue — searchable DC-#### documents with order link, party, date, issued status, delivered/invoiced base and NOT A TAX INVOICE sub-label",
+      "route": "/sale-orders",
+      "viewport": "1366x768",
+      "image": "delivery-challans-queue-1366.png",
+      "capturedAt": "2026-12-23T13:22:59.895Z",
+      "evidence": "node scripts/capture-ui-stk02-sale-orders.mjs --base-url http://127.0.0.1:4324 --out docs/agent-ops/screens/pr-151 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Delivery challans queue: DC-0001 · order B2B-0001 · Synthetic STK02 Stockist · 22 Dec 2026 · Issued · delivered 134 base (112 paid + 22 free), invoiced 134 base net; DC-0002 · delivered 10 base, invoiced 10 base; Print opens SYS-12 preview; Open shows the immutable challan detail. Cancelled challans remain visible with their status."
+    },
+    {
+      "id": "delivery-challan-detail-1024",
+      "title": "Delivery challan detail at 1024×768 — NOT A TAX INVOICE banner, summary cards, delivered lots, linked invoice; no horizontal page overflow",
+      "route": "/sale-orders",
+      "viewport": "1024x768",
+      "image": "delivery-challan-detail-1024.png",
+      "capturedAt": "2026-12-23T13:23:00.966Z",
+      "evidence": "node scripts/capture-ui-stk02-sale-orders.mjs --base-url http://127.0.0.1:4324 --out docs/agent-ops/screens/pr-151 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "The delivery challan detail at 1024×768 after the journey: DC-0001, order B2B-0001, Issued, delivered 134 base (112 paid + 22 free), invoiced 134 base net, linked invoice, lots table (VC-A 110, SY-A 24) and print/cancel actions reflow to a single column; the capture asserts no page horizontal overflow."
+    },
+    {
+      "id": "sale-order-detail-1024",
+      "title": "Completed sale order detail at 1024×768 — summary cards, linked invoices/challans and ordered/invoiced/remaining grid reflow; no horizontal page overflow",
+      "route": "/sale-orders",
+      "viewport": "1024x768",
+      "image": "sale-order-detail-1024.png",
+      "capturedAt": "2026-12-23T13:23:02.119Z",
+      "evidence": "node scripts/capture-ui-stk02-sale-orders.mjs --base-url http://127.0.0.1:4324 --out docs/agent-ops/screens/pr-151 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "The completed B2B-0001 detail at 1024×768: six summary cards collapse to 3 columns; lines table scrolls within its card (ordered/reserved/delivered/invoiced/remaining, basis/rule/scheme, rate, quoted line); linked invoices (₹367.00 credit, ₹33.00 credit) and challan DC-0001 remain readable; the capture asserts no page horizontal overflow."
+    },
+    {
+      "id": "sale-orders-queue-1024",
+      "title": "Sale orders queue at 1024×768 — filters wrap, B2B-0001 row with status, quoted total, reference and Open; no page overflow",
+      "route": "/sale-orders",
+      "viewport": "1024x768",
+      "image": "sale-orders-queue-1024.png",
+      "capturedAt": "2026-12-23T13:23:02.593Z",
+      "evidence": "node scripts/capture-ui-stk02-sale-orders.mjs --base-url http://127.0.0.1:4324 --out docs/agent-ops/screens/pr-151 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "The orders queue at 1024×768 after the journey: search/status/date filters wrap into two rows, the B2B-0001 Completed row keeps order/party/date/status/quoted/ref/Open readable; capture asserts no page horizontal overflow."
+    },
+    {
+      "id": "sale-order-shortage-1366",
+      "title": "Shortage / backorder — B2B-0002 ordered 50 base, only 30 eligible saleable reserved; 20 base shows as shortage/backorder, order remains Confirmed",
+      "route": "/sale-orders",
+      "viewport": "1366x768",
+      "image": "sale-order-shortage-1366.png",
+      "capturedAt": "2026-12-23T13:23:03.924Z",
+      "evidence": "node scripts/capture-ui-stk02-sale-orders.mjs --base-url http://127.0.0.1:4324 --out docs/agent-ops/screens/pr-151 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "After a second order B2B-0002 for 5 paid VITC packs (50 base) was confirmed and “Reserve available (FEFO)” run with only 30 base saleable left: order stays Confirmed (not complete); reserved 30 base (VC-A, exp 31 Oct 2027), remaining 50 base, shortage 20 base shown in the summary and per-line grid, and as a backorder. No sale/invoice is created; the operator can receive stock and reserve again, or cancel/release the held stock. Shows the proactive shortage display required by the pilot."
+    },
+    {
+      "id": "sale-order-cancelled-1366",
+      "title": "Cancelled remaining / backorder released — B2B-0002 cancelled with reason; its 30-base hold released, no invoice; issued docs (none) would remain as history",
+      "route": "/sale-orders",
+      "viewport": "1366x768",
+      "image": "sale-order-cancelled-1366.png",
+      "capturedAt": "2026-12-23T13:23:05.137Z",
+      "evidence": "node scripts/capture-ui-stk02-sale-orders.mjs --base-url http://127.0.0.1:4324 --out docs/agent-ops/screens/pr-151 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "B2B-0002 cancelled with a recorded reason after the shortage: remaining 50 base closed, active reservation released back to saleable stock (30 base VC-A), no invoice posted. The order detail keeps the audit trail (sale_order.reserved, sale_order.cancelled); cancellation is only allowed while not completed and preserves any issued challans/invoices as history."
+    },
+    {
+      "id": "sale-orders-readonly-accountant-1366",
+      "title": "Accountant read-only — sees sale orders/challans queue and detail but no New order / reserve / challan / invoice / cancel actions",
+      "route": "/sale-orders",
+      "viewport": "1366x768",
+      "image": "sale-orders-readonly-accountant-1366.png",
+      "capturedAt": "2026-12-23T13:23:06.228Z",
+      "evidence": "node scripts/capture-ui-stk02-sale-orders.mjs --base-url http://127.0.0.1:4324 --out docs/agent-ops/screens/pr-151 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Accountant (read via catalog.read) sees the Sale orders & challans queue with B2B-0001 Completed and B2B-0002 Cancelled but no “New sale order” button; opening B2B-0001 shows the full read-only detail (lines, linked invoices/challans, print preview) without reserve/challan/invoice/cancel controls. Write actions need sale_order.manage (owner/pharmacist/cashier); invoicing also sale.create; challan cancellation is owner-only (sale.void)."
+    }
+  ]
+}
