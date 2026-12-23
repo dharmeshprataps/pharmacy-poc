@@ -114,6 +114,24 @@ const CHEMIST_SUITE_PRESET: MigrationPreset = {
 
 export const MIGRATION_PRESETS: MigrationPreset[] = [ERP_EXPORT_PRESET, CHEMIST_SUITE_PRESET]
 
+/**
+ * ON-04 (#145): PKS Stockist backup preflight preset. Not listed in the CSV/XLSX preset
+ * dropdown (the PKS preflight panel drives it); `findPreset` resolves it for the normal ON-03
+ * migration run created from a reconciled PKS dry run.
+ */
+export const PKS_MIGRATION_PRESET_ID = 'pks-stockist-v26.03-v1'
+export const PKS_MIGRATION_PRESET_NAME = 'PKS Stockist v26.03 backup (read-only preflight)'
+const PKS_BACKUP_PRESET: MigrationPreset = {
+  id: PKS_MIGRATION_PRESET_ID,
+  name: PKS_MIGRATION_PRESET_NAME,
+  description: 'Read-only PKS Stockist v26.03 DBF backup preflight — versioned mapping pks-stockist-v26.03-v1. The backup is read locally; nothing is uploaded.',
+  notes: [
+    'Read-only local backup preflight for authorised PKS backups; no vendor credentials, network call or source write.',
+    'PKS has no drug-schedule field: imported product masters are staged as unverified / prescription-required pending pharmacist classification review; nothing posts on a dry run.',
+  ],
+  columnMaps: {},
+}
+
 export interface MigrationFieldMeta {
   key: string
   label: string
@@ -487,6 +505,7 @@ function decodeSourceBase64(value: unknown): Buffer {
 function findPreset(presetId: string | null | undefined): MigrationPreset | null {
   const id = cleanText(presetId)
   if (!id || id === 'custom') return null
+  if (id === PKS_MIGRATION_PRESET_ID) return PKS_BACKUP_PRESET
   const preset = MIGRATION_PRESETS.find((item) => item.id === id)
   if (!preset) throw badRequest('UNKNOWN_MIGRATION_PRESET', `Unknown migration preset "${id}"`, { presetId: id, allowed: ['custom', ...MIGRATION_PRESETS.map((p) => p.id)] })
   return preset
