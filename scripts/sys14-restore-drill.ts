@@ -407,7 +407,7 @@ async function main(): Promise<void> {
       status: backup.json.status,
       filename: backup.json.filename,
       archiveSha256: archiveSha,
-      filenamePatternOk: /^backup-pharmacy-manual-\d{8}-\d{6}-[a-z0-9]+\.phb$/i.test(String(backup.json.filename)),
+      filenamePatternOk: /^backup-pharmacy-manual-\d{8}T\d{6}Z-[a-f0-9]{6}\.phb$/.test(String(backup.json.filename)),
     }
 
     // Stop source server, snapshot pre-backup/archive state.
