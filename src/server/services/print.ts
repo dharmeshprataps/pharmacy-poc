@@ -44,6 +44,7 @@ import type {
 } from '../../shared/print'
 import { buildReceiptModel, type ReceiptModel } from './receipts'
 import { getStaffOrder } from './staff-orders'
+import { getSaleOrder, getChallanForPrint } from './sale-orders'
 import { getCustomerDetail } from './customers'
 import {
   renderPrintDocumentHtml,
@@ -539,7 +540,29 @@ export function listPrintDocuments(
   const q = cleanText(input.q ?? null, 80, 'Search text')
   const like = q ? `%${q.replace(/[%_]/g, (m) => `\\${m}`)}%` : null
   const limit = cleanLimit(input.limit, 25)
-  if (documentType === 'receipt' || documentType === 'invoice' || documentType === 'challan') {
+  if (documentType === 'challan') {
+    // Legacy challans-against-invoice (posted sales) + STK-02 delivery challans (DC-####).
+    const legacy = (
+      like
+        ? db.prepare("SELECT id, invoice_no AS no, business_date AS date, status, customer_snapshot_json, total_paise FROM sales WHERE store_id = ? AND status = 'posted' AND (invoice_no LIKE ? ESCAPE '\\' OR customer_snapshot_json LIKE ? ESCAPE '\\') ORDER BY sold_at DESC, rowid DESC LIMIT ?").all(storeId, like, like, limit)
+        : db.prepare("SELECT id, invoice_no AS no, business_date AS date, status, customer_snapshot_json, total_paise FROM sales WHERE store_id = ? AND status = 'posted' ORDER BY sold_at DESC, rowid DESC LIMIT ?").all(storeId, limit)
+    ) as Array<{ id: string; no: string; date: string; status: string; customer_snapshot_json: string; total_paise: number }>
+    const delivery = (
+      like
+        ? db.prepare("SELECT dc.id, dc.challan_no AS no, dc.business_date AS date, dc.status, dc.customer_snapshot_json, so.order_no FROM delivery_challans dc JOIN sale_orders so ON so.id = dc.order_id WHERE dc.store_id = ? AND (dc.challan_no LIKE ? ESCAPE '\\' OR dc.customer_snapshot_json LIKE ? ESCAPE '\\' OR so.order_no LIKE ? ESCAPE '\\') ORDER BY dc.issued_at DESC, dc.rowid DESC LIMIT ?").all(storeId, like, like, like, limit)
+        : db.prepare("SELECT dc.id, dc.challan_no AS no, dc.business_date AS date, dc.status, dc.customer_snapshot_json, so.order_no FROM delivery_challans dc JOIN sale_orders so ON so.id = dc.order_id WHERE dc.store_id = ? ORDER BY dc.issued_at DESC, dc.rowid DESC LIMIT ?").all(storeId, limit)
+    ) as Array<{ id: string; no: string; date: string; status: string; customer_snapshot_json: string; order_no: string }>
+    const saleItems: PrintDocumentOption[] = legacy.map((r) => {
+      const customer = fromJson<Record<string, unknown>>(r.customer_snapshot_json, {})
+      return { id: r.id, no: r.no, date: r.date, party: String(customer.name ?? 'Walk-in customer'), amountPaise: Number(r.total_paise), status: r.status, detail: 'Delivery challan (against invoice)' }
+    })
+    const deliveryItems: PrintDocumentOption[] = delivery.map((r) => {
+      const customer = fromJson<Record<string, unknown>>(r.customer_snapshot_json, {})
+      return { id: r.id, no: r.no, date: r.date, party: String(customer.name ?? 'Walk-in customer'), amountPaise: null, status: r.status, detail: `Delivery challan — NOT A TAX INVOICE · order ${r.order_no}` }
+    })
+    return { documentType, items: [...deliveryItems, ...saleItems].slice(0, limit) }
+  }
+  if (documentType === 'receipt' || documentType === 'invoice') {
     const rows = (
       like
         ? db.prepare("SELECT id, invoice_no, business_date, total_paise, status, customer_snapshot_json FROM sales WHERE store_id = ? AND status = 'posted' AND (invoice_no LIKE ? ESCAPE '\\' OR customer_snapshot_json LIKE ? ESCAPE '\\') ORDER BY sold_at DESC, rowid DESC LIMIT ?").all(storeId, like, like, limit)
@@ -567,18 +590,19 @@ export function listPrintDocuments(
         ? db.prepare("SELECT id, order_no, order_date, customer_name, status, customer_phone FROM staff_orders WHERE store_id = ? AND (order_no LIKE ? ESCAPE '\\' OR customer_name LIKE ? ESCAPE '\\' OR customer_phone LIKE ? ESCAPE '\\') ORDER BY order_date DESC, created_at DESC LIMIT ?").all(storeId, like, like, like, limit)
         : db.prepare('SELECT id, order_no, order_date, customer_name, status, customer_phone FROM staff_orders WHERE store_id = ? ORDER BY order_date DESC, created_at DESC LIMIT ?').all(storeId, limit)
     ) as Array<{ id: string; order_no: string; order_date: string; customer_name: string; status: string; customer_phone: string }>
-    return {
-      documentType,
-      items: rows.map((r) => ({
-        id: r.id,
-        no: r.order_no,
-        date: r.order_date,
-        party: r.customer_name,
-        amountPaise: null,
-        status: r.status,
-        detail: `Customer order · ${r.customer_phone}`,
-      })),
-    }
+    const saleOrders = (
+      like
+        ? db.prepare("SELECT id, order_no, requested_date, customer_snapshot_json, status, reference FROM sale_orders WHERE store_id = ? AND (order_no LIKE ? ESCAPE '\\' OR customer_snapshot_json LIKE ? ESCAPE '\\' OR reference LIKE ? ESCAPE '\\') ORDER BY created_at DESC, rowid DESC LIMIT ?").all(storeId, like, like, like, limit)
+        : db.prepare('SELECT id, order_no, requested_date, customer_snapshot_json, status, reference FROM sale_orders WHERE store_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?').all(storeId, limit)
+    ) as Array<{ id: string; order_no: string; requested_date: string; customer_snapshot_json: string; status: string; reference: string | null }>
+    const staffItems: PrintDocumentOption[] = rows.map((r) => ({
+      id: r.id, no: r.order_no, date: r.order_date, party: r.customer_name, amountPaise: null, status: r.status, detail: `Customer order · ${r.customer_phone}`,
+    }))
+    const saleItems: PrintDocumentOption[] = saleOrders.map((r) => {
+      const customer = fromJson<Record<string, unknown>>(r.customer_snapshot_json, {})
+      return { id: r.id, no: r.order_no, date: r.requested_date, party: String(customer.name ?? 'Customer'), amountPaise: null, status: r.status, detail: `STK-02 customer sale order${r.reference ? ` · ref ${r.reference}` : ''} — quotation, not a tax invoice` }
+    })
+    return { documentType, items: [...saleItems, ...staffItems].slice(0, limit) }
   }
   // collection_statement
   const rows = (
@@ -785,7 +809,153 @@ function saleDocFor(
   return { saleId: base.saleId, document: doc }
 }
 
+/** STK-02 sale order print document: an order/quotation for supply, NOT a tax invoice. */
+function loadStk02SaleOrderDocument(ctx: ServiceContext, orderId: string): LoadedPrintDocument {
+  const view = getSaleOrder(ctx, orderId) as Record<string, any>
+  const order = view.order
+  const customer = (order.customer ?? {}) as Record<string, unknown>
+  const items: PrintItem[] = (view.lines as Array<Record<string, any>>).map((l) => ({
+    lineNo: l.lineNo,
+    name: String(l.product?.name ?? ''),
+    strength: l.product?.strength ?? null,
+    packLabel: l.product?.packLabel ?? null,
+    hsn: l.product?.hsn ?? null,
+    batchNo: null,
+    expiry: null,
+    qty: Number(l.orderedPaidUnits),
+    unitLabel: String(l.unitCode ?? ''),
+    freeQty: Number(l.orderedFreeUnits),
+    ratePaise: Number(l.unitPricePaise),
+    mrpPaise: Number(l.unitMrpPaise),
+    discountPaise: Number(l.discountPaise),
+    taxRateBp: Number(l.taxRateBp),
+    taxPaise: Number(l.cgstPaise) + Number(l.sgstPaise) + Number(l.igstPaise),
+    amountPaise: Number(l.lineTotalPaise),
+  }))
+  const totals: PrintTotals = {
+    grossPaise: Number(order.grossPaise), discountPaise: Number(order.discountPaise), taxablePaise: Number(order.taxablePaise),
+    cgstPaise: Number(order.cgstPaise), sgstPaise: Number(order.sgstPaise), igstPaise: Number(order.igstPaise),
+    taxPaise: Number(order.cgstPaise) + Number(order.sgstPaise) + Number(order.igstPaise),
+    roundoffPaise: Number(order.roundoffPaise), totalPaise: Number(order.totalPaise),
+    paidPaise: 0, creditPaise: 0, pendingPaise: 0, balancePaise: Number(order.totalPaise),
+  }
+  const infoLines: string[] = []
+  infoLines.push(`Order status: ${String(order.status).replace(/_/g, ' ')} · Requested ${order.requestedDate}${order.expiresOn ? ` · expires ${order.expiresOn}` : ''}`)
+  infoLines.push('Quotation for supply — NOT A TAX INVOICE. Stock, tax and payable/receivable arise only at the linked invoice; quoted wholesale pricing is revalidated at invoice.')
+  for (const l of view.lines as Array<Record<string, any>>) {
+    infoLines.push(`${l.product?.name ?? 'Item'}: basis ${l.priceBasis ?? '—'}${l.priceRuleCode ? ` · rule ${l.priceRuleCode}` : ''}${l.tradeSchemeCode ? ` · scheme ${l.tradeSchemeCode}` : ''}${l.overrideReason ? ` · override: ${l.overrideReason}` : ''} · ordered ${l.orderedPaidUnits}${l.orderedFreeUnits ? ` + ${l.orderedFreeUnits} free` : ''} ${l.unitCode} (${l.orderedTotalBase} base) · invoiced ${l.invoicedTotalBase} base · reserved ${l.reservedBase} base · remaining ${l.remainingTotalBase} base`)
+  }
+  if (view.invoices?.length) infoLines.push(`Linked invoices: ${(view.invoices as Array<Record<string, any>>).map((i) => `${i.invoiceNo} (${i.status}, ${moneyText(Number(i.totalPaise))})`).join(' · ')}`)
+  if (view.challans?.length) infoLines.push(`Linked delivery challans: ${(view.challans as Array<Record<string, any>>).map((c) => `${c.challanNo} (${c.status})`).join(' · ')}`)
+  if (order.reference) infoLines.push(`Customer reference: ${order.reference}${order.sourceReference ? ` · source ref ${order.sourceReference}` : ''}`)
+  if (order.deliveryType === 'delivery') infoLines.push(`Delivery: ${order.deliveryNote ?? 'delivery note not recorded'}`)
+  else infoLines.push('Fulfilment: pickup at the shop')
+  if (order.source && order.source !== 'counter') infoLines.push(`Order received via ${order.source} — source reference only; no consent, payment or promise is inferred from the message.`)
+  if (order.notes) infoLines.push(`Order note: ${order.notes}`)
+  const doc: PrintDocument = {
+    documentType: 'order',
+    documentId: order.id,
+    documentNo: order.orderNo,
+    documentDate: order.requestedDate,
+    partyName: String(customer.name ?? 'Customer'),
+    status: order.status,
+    amountPaise: Number(order.totalPaise),
+    seller: sellerFromSnapshot(ctx.db, ctx.actor.storeId, {}),
+    party: partyFromSnapshot(customer),
+    items,
+    totals,
+    tenders: [],
+    meta: [
+      { label: 'Order no.', value: order.orderNo },
+      { label: 'Requested date', value: order.requestedDate },
+      { label: 'Status', value: String(order.status).replace(/_/g, ' ') },
+      { label: 'Source', value: order.source },
+      { label: 'Reference', value: order.reference ?? '—' },
+      { label: 'Fulfilment', value: order.deliveryType === 'delivery' ? 'Delivery' : 'Pickup' },
+      { label: 'Quote policy', value: order.wholesalePolicy ? `${order.wholesalePolicy}${order.wholesalePolicyReference ? ` · ref ${order.wholesalePolicyReference}` : ''}` : '—' },
+    ],
+    notes: 'Customer sale order / quotation — NOT A TAX INVOICE. Synthetic scheme-GST assumption only; not tax advice.',
+    infoLines,
+  }
+  return { saleId: null, document: doc }
+}
+
+/** STK-02 delivery challan print document: delivery only, clearly NOT A TAX INVOICE. */
+function loadStk02ChallanDocument(ctx: ServiceContext, challanId: string): LoadedPrintDocument {
+  const view = getChallanForPrint(ctx, challanId) as Record<string, any>
+  const c = view.challan
+  const customer = (c.customer ?? {}) as Record<string, unknown>
+  const items: PrintItem[] = (c.lines as Array<Record<string, any>>).map((l) => ({
+    lineNo: l.lineNo,
+    name: String(l.product?.name ?? ''),
+    strength: l.product?.strength ?? null,
+    packLabel: l.product?.packLabel ?? null,
+    hsn: l.product?.hsn ?? null,
+    batchNo: [...new Set((l.lots as Array<Record<string, any>>).map((lot) => lot.batchNo))].join(', ') || null,
+    expiry: [...new Set((l.lots as Array<Record<string, any>>).map((lot) => lot.expiryDate))].join(', ') || null,
+    qty: Number(l.qtyUnits),
+    unitLabel: String(l.unitCode ?? ''),
+    freeQty: Number(l.freeQtyUnits),
+    ratePaise: 0,
+    mrpPaise: 0,
+    discountPaise: 0,
+    taxRateBp: 0,
+    taxPaise: 0,
+    amountPaise: 0,
+  }))
+  const infoLines: string[] = []
+  infoLines.push('DELIVERY CHALLAN — NOT A TAX INVOICE. Delivery document only: no stock movement, taxable supply, payable or receivable arises on this challan; those arise once at the linked invoice.')
+  infoLines.push(`Order: ${c.orderNo ?? '—'}${c.orderReference ? ` · customer reference ${c.orderReference}` : ''} · Status: ${c.status}`)
+  infoLines.push(`Dispatched quantity: ${c.summary.totalQtyBase} base (${c.summary.paidQtyBase} paid + ${c.summary.freeQtyBase} free) · Invoiced against this challan: ${c.summary.invoicedQtyBase} base`)
+  for (const l of c.lines as Array<Record<string, any>>) {
+    infoLines.push(`${l.product?.name ?? 'Item'}: ${l.qtyUnits}${l.freeQtyUnits ? ` + ${l.freeQtyUnits} free` : ''} ${l.unitCode} (${l.qtyBase} base) — lots ${(l.lots as Array<Record<string, any>>).map((lot) => `${lot.batchNo} exp ${lot.expiryDate} (${lot.qtyBase} base)`).join(', ')}`)
+  }
+  if (c.receivedBy) infoLines.push(`Received by: ${c.receivedBy}${c.vehicleRef ? ` · vehicle ${c.vehicleRef}` : ''}`)
+  if (c.invoices?.length) infoLines.push(`Linked invoices: ${(c.invoices as Array<Record<string, any>>).map((i) => `${i.invoiceNo} (${i.status})`).join(' · ')}`)
+  if (c.deliveryNote) infoLines.push(`Delivery note: ${c.deliveryNote}`)
+  if (c.notes) infoLines.push(`Challan note: ${c.notes}`)
+  if (c.status === 'cancelled') infoLines.push(`CANCELLED: ${c.cancelReason ?? 'cancelled'}${c.cancelledAt ? ` at ${c.cancelledAt}` : ''}`)
+  const doc: PrintDocument = {
+    documentType: 'challan',
+    documentId: c.id,
+    documentNo: c.challanNo,
+    documentDate: c.businessDate,
+    partyName: String(customer.name ?? 'Customer'),
+    status: c.status,
+    amountPaise: null,
+    seller: sellerFromSnapshot(ctx.db, ctx.actor.storeId, {}),
+    party: partyFromSnapshot(customer),
+    items,
+    totals: null,
+    tenders: [],
+    meta: [
+      { label: 'Challan no.', value: c.challanNo },
+      { label: 'Date', value: c.businessDate },
+      { label: 'Order no.', value: c.orderNo ?? '—' },
+      { label: 'Reference', value: c.orderReference ?? '—' },
+      { label: 'Fulfilment', value: c.deliveryType === 'delivery' ? 'Delivery' : 'Pickup' },
+      { label: 'Received by', value: c.receivedBy ?? '—' },
+      { label: 'Vehicle', value: c.vehicleRef ?? '—' },
+      { label: 'Status', value: c.status },
+    ],
+    notes: 'Delivery challan — NOT A TAX INVOICE. Tax invoice to follow on the linked invoice. Synthetic pilot document; no tax/payable is created by this challan.',
+    infoLines,
+  }
+  return { saleId: null, document: doc }
+}
+
 function loadOrderDocument(ctx: ServiceContext, orderId: string): LoadedPrintDocument {
+  // SYS-12 'order' documents cover CRM-04 staff orders and STK-02 customer sale orders.
+  // Try the staff-order view first; a non-staff id falls through to the STK-02 sale-order loader.
+  try {
+    return loadStaffOrderDocument(ctx, orderId)
+  } catch (error) {
+    if (error instanceof AppError && error.status === 404) return loadStk02SaleOrderDocument(ctx, orderId)
+    throw error
+  }
+}
+
+function loadStaffOrderDocument(ctx: ServiceContext, orderId: string): LoadedPrintDocument {
   const order = getStaffOrder(ctx, orderId)
   const items: PrintItem[] = order.lines.map((line) => ({
     lineNo: line.lineNo,
@@ -925,7 +1095,14 @@ function moneyText(paise: number): string {
 function loadDocument(ctx: ServiceContext, documentType: PrintDocumentType, documentId: string): LoadedPrintDocument {
   assertDocumentAccess(ctx, documentType)
   if (documentType === 'receipt') return loadSaleDocument(ctx, documentId)
-  if (documentType === 'invoice' || documentType === 'challan') return saleDocFor(ctx, documentType, loadSaleDocument(ctx, documentId))
+  if (documentType === 'invoice') return saleDocFor(ctx, 'invoice', loadSaleDocument(ctx, documentId))
+  if (documentType === 'challan') {
+    // SYS-12 challan printing covers the legacy challan-against-invoice (posted sale) and the
+    // STK-02 delivery challan (its own DC-numbered, not-yet-invoiced document).
+    const saleRow = ctx.db.prepare('SELECT id FROM sales WHERE id = ? AND store_id = ?').get(documentId, ctx.actor.storeId)
+    if (saleRow) return saleDocFor(ctx, 'challan', loadSaleDocument(ctx, documentId))
+    return loadStk02ChallanDocument(ctx, documentId)
+  }
   if (documentType === 'order') return loadOrderDocument(ctx, documentId)
   return loadStatementDocument(ctx, documentId)
 }
