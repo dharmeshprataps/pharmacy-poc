@@ -327,7 +327,7 @@ describe('MD-05 reviewer workflow, approved classification correction, prior sal
     expect(priorSnapshot.schedule).toBe('otc')
 
     // Reviewer records the verified source: the correction becomes effective today, audited and versioned.
-    const verifiedAt = '2026-12-22T10:00:00.000Z'
+    const verifiedAt = '2026-12-22T09:00:00.000Z'
     const approved = await post(h, s.pharmacist, `/api/catalogue/provenance/reviews/${restrictionReview.id}/approve`, {
       note: 'Verified against the synthetic Gazette correction; schedule H with prescription only',
       classificationVerified: true,
@@ -600,18 +600,18 @@ describe('MD-05 signed/versioned offline catalogue package (SYS-15 envelope)', (
       note: 'Vendor SmPC and synthetic regulator list both checked',
       classificationVerified: true,
       source: 'Synthetic vendor SmPC verified by pharmacist',
-      verifiedAt: '2026-12-22T11:00:00.000Z',
+      verifiedAt: '2026-12-22T09:00:00.000Z',
     })
     expect(verifiedReview.status, JSON.stringify(verifiedReview.body)).toBe(200)
     expect(verifiedReview.body).toMatchObject({ productCreated: true, ruleApplied: true, heldClassification: false })
     const heldVariant = productBySku(h, 'PKG-UNVERIFIED-1')!
     expect(heldVariant).toBeTruthy()
     expect(h.db.prepare('SELECT schedule, prescription_required, classification_verified, source, verified_at FROM product_rules WHERE product_id = ?').get(heldVariant.id)).toMatchObject({
-      schedule: 'otc', prescription_required: 0, classification_verified: 1, source: 'Synthetic vendor SmPC verified by pharmacist', verified_at: '2026-12-22T11:00:00.000Z',
+      schedule: 'otc', prescription_required: 0, classification_verified: 1, source: 'Synthetic vendor SmPC verified by pharmacist', verified_at: '2026-12-22T09:00:00.000Z',
     })
     const heldProv = (await get(h, s.cashier, `/api/products/${heldVariant.id}/provenance`)).body
-    expect(heldProv.fields.find((f: { field: string }) => f.field === 'classificationVerified')).toMatchObject({ value: true, verified: true, verifiedAt: '2026-12-22T11:00:00.000Z' })
-    expect(heldProv.lastVerifiedAt).toBe('2026-12-22T11:00:00.000Z')
+    expect(heldProv.fields.find((f: { field: string }) => f.field === 'classificationVerified')).toMatchObject({ value: true, verified: true, verifiedAt: '2026-12-22T09:00:00.000Z' })
+    expect(heldProv.lastVerifiedAt).toBe('2026-12-22T09:00:00.000Z')
     const firstBatchAfter = (await get(h, s.cashier, `/api/catalogue/provenance/batches/${batch.id}`)).body.batch
     expect(firstBatchAfter).toMatchObject({ status: 'applied', rowsApplied: 3, rowsHeld: 0, rowsRejected: 0 })
 
@@ -619,9 +619,342 @@ describe('MD-05 signed/versioned offline catalogue package (SYS-15 envelope)', (
     const overview = (await get(h, s.cashier, '/api/catalogue/provenance')).body
     expect(overview.pendingReviewCount).toBe(0)
     expect(overview.totalBatches).toBe(2)
-    expect(overview.lastVerifiedAt).toBe('2026-12-22T11:00:00.000Z')
+    expect(overview.lastVerifiedAt).toBe('2026-12-22T09:00:00.000Z')
     expect(overview.batches.map((b: { packageVersion: string }) => b.packageVersion).sort()).toEqual(['1.0.0', '1.1.0'])
     expect(overview.batches.every((b: { rejectedRows: unknown[] }) => Array.isArray(b.rejectedRows))).toBe(true)
     expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE action = 'catalogue.import.received'")).toBe(2)
+  })
+})
+
+// ─────────────────── architect follow-up: critical extras ───────────────────
+
+describe('MD-05 critical extras: composition, units, aliases and allowSharedBarcode', () => {
+  it('holds composition-only and units/aliases/allowSharedBarcode differences as conflicts (never unchanged), records their provenance, snapshots/diffs them and rolls them back', async () => {
+    const h = harness()
+    const s = await roles(h, ['owner', 'pharmacist', 'cashier'])
+    const source = (version: string) => ({ label: 'Synthetic extras feed', ref: 'SYN-EXTRAS', version, verified: true })
+    const unitDefs = [
+      { code: 'tablet', label: 'Tablet', factorToBase: 1, canSell: true, canPurchase: true },
+      { code: 'pack', label: 'Strip of 10 tablets', factorToBase: 10, canSell: true, canPurchase: true, isDefaultSale: true, isDefaultPurchase: true },
+    ]
+    const rule = { hsn: '30049099', gstRateBp: 1200, schedule: 'otc', prescriptionRequired: false, classificationVerified: true, source: 'Synthetic regulator extras list', storageClass: 'room' }
+    const baseProduct = {
+      ...(newVariantRow('EXTRAS-1').product as Record<string, unknown>),
+      composition: [{ ingredient: 'Paracetamol', strength: '500 mg' }],
+      units: unitDefs,
+      aliases: [{ alias: 'Extras 500', kind: 'name' }],
+    }
+
+    // v1: verified new variant with composition + units + aliases.
+    const imported = await post(h, s.owner, '/api/catalogue/provenance/import', { source: source('1.0.0'), rows: [{ skuCode: 'EXTRAS-1', product: baseProduct, rule }] })
+    expect(imported.status, JSON.stringify(imported.body)).toBe(200)
+    expect(imported.body.batch).toMatchObject({ rowsApplied: 1, rowsHeld: 0, rowsRejected: 0 })
+    const id = productId(h, 'EXTRAS-1')
+    let prov = (await get(h, s.cashier, `/api/products/${id}/provenance`)).body
+    expect(prov.currentVersion).toBe(1)
+    for (const field of ['composition', 'units', 'aliases', 'allowSharedBarcode']) {
+      const row = prov.fields.find((f: { field: string }) => f.field === field)
+      expect(row, field).toMatchObject({ field, verified: true, sourceKind: 'import', sourceLabel: 'Synthetic extras feed', sourceVersion: '1.0.0' })
+    }
+    expect(prov.fields.find((f: { field: string }) => f.field === 'composition').value).toEqual([{ ingredient: 'Paracetamol', strength: '500 mg' }])
+
+    // v2: a COMPOSITION-ONLY difference must be a conflict, not "unchanged"; nothing is applied yet.
+    const compRow = await post(h, s.owner, '/api/catalogue/provenance/import', {
+      source: source('2.0.0'),
+      rows: [{ skuCode: 'EXTRAS-1', product: { composition: [{ ingredient: 'Paracetamol', strength: '650 mg' }] }, rule }],
+    })
+    expect(compRow.status, JSON.stringify(compRow.body)).toBe(200)
+    expect(compRow.body.batch).toMatchObject({ rowsApplied: 0, rowsHeld: 1, rowsRejected: 0 })
+    const compReview = compRow.body.reviews[0]
+    expect(compReview).toMatchObject({ skuCode: 'EXTRAS-1', reviewKind: 'conflict', status: 'pending' })
+    expect(compReview.conflicts.map((c: { field: string }) => c.field)).toEqual(['composition'])
+    expect(JSON.parse((h.db.prepare('SELECT composition_json FROM products WHERE id = ?').get(id) as { composition_json: string }).composition_json)).toEqual([{ ingredient: 'Paracetamol', strength: '500 mg' }])
+    prov = (await get(h, s.cashier, `/api/products/${id}/provenance`)).body
+    expect(prov.currentVersion).toBe(1)
+
+    // Approve the composition correction; provenance, version snapshot + diff record it.
+    const compApproved = await post(h, s.pharmacist, `/api/catalogue/provenance/reviews/${compReview.id}/approve`, { note: 'Approved composition correction against the synthetic reference' })
+    expect(compApproved.status, JSON.stringify(compApproved.body)).toBe(200)
+    expect(compApproved.body).toMatchObject({ appliedProductId: id, ruleApplied: false, productVersion: 2 })
+    expect(JSON.parse((h.db.prepare('SELECT composition_json FROM products WHERE id = ?').get(id) as { composition_json: string }).composition_json)).toEqual([{ ingredient: 'Paracetamol', strength: '650 mg' }])
+    prov = (await get(h, s.cashier, `/api/products/${id}/provenance`)).body
+    expect(prov.currentVersion).toBe(2)
+    expect(prov.fields.find((f: { field: string }) => f.field === 'composition')).toMatchObject({ value: [{ ingredient: 'Paracetamol', strength: '650 mg' }], sourceKind: 'correction', sourceVersion: '2.0.0', verified: true })
+    const compVersion = (await get(h, s.cashier, `/api/products/${id}/versions/2`)).body.version
+    expect(compVersion.changeType).toBe('updated')
+    expect(compVersion.changedFields).toContain('product.composition')
+    expect(compVersion.diff).toEqual(expect.arrayContaining([expect.objectContaining({ path: 'product.composition' })]))
+    expect(compVersion.snapshot.product.composition).toEqual([{ ingredient: 'Paracetamol', strength: '650 mg' }])
+
+    // v3: units + aliases + allowSharedBarcode differences are conflicts too, and the conflict lists each extra.
+    const unitsV3 = [...unitDefs, { code: 'box', label: 'Box of 10 strips', factorToBase: 100, canSell: true, canPurchase: true }]
+    const aliasesV3 = ['Extras 650', 'EXTRAS-SUP']
+    const extrasRow = await post(h, s.owner, '/api/catalogue/provenance/import', {
+      source: source('3.0.0'),
+      rows: [{ skuCode: 'EXTRAS-1', product: { units: unitsV3, aliases: aliasesV3, allowSharedBarcode: true }, rule }],
+    })
+    expect(extrasRow.status, JSON.stringify(extrasRow.body)).toBe(200)
+    expect(extrasRow.body.batch).toMatchObject({ rowsApplied: 0, rowsHeld: 1, rowsRejected: 0 })
+    const extrasReview = extrasRow.body.reviews[0]
+    expect(extrasReview).toMatchObject({ skuCode: 'EXTRAS-1', reviewKind: 'conflict', status: 'pending' })
+    expect(extrasReview.conflicts.map((c: { field: string }) => c.field).sort()).toEqual(['aliases', 'allowSharedBarcode', 'units'])
+    // Still unchanged in the live record until approved.
+    expect((h.db.prepare('SELECT COUNT(*) AS c FROM product_aliases WHERE product_id = ?').get(id) as { c: number }).c).toBe(1)
+    expect((h.db.prepare('SELECT COUNT(*) AS c FROM product_units WHERE product_id = ?').get(id) as { c: number }).c).toBe(2)
+
+    const extrasApproved = await post(h, s.pharmacist, `/api/catalogue/provenance/reviews/${extrasReview.id}/approve`, { note: 'Approved units, aliases and shared-barcode flag against the synthetic source' })
+    expect(extrasApproved.status, JSON.stringify(extrasApproved.body)).toBe(200)
+    expect(extrasApproved.body).toMatchObject({ appliedProductId: id, ruleApplied: false, productVersion: 3 })
+    const dbUnits = h.db.prepare('SELECT code, factor_to_base FROM product_units WHERE product_id = ? ORDER BY code').all(id) as Array<{ code: string; factor_to_base: number }>
+    expect(dbUnits).toEqual([{ code: 'box', factor_to_base: 100 }, { code: 'pack', factor_to_base: 10 }, { code: 'tablet', factor_to_base: 1 }])
+    const dbAliases = h.db.prepare('SELECT alias, kind FROM product_aliases WHERE product_id = ? ORDER BY alias').all(id) as Array<{ alias: string; kind: string }>
+    expect(dbAliases.map((a) => a.alias)).toEqual(['EXTRAS-SUP', 'Extras 650'])
+    prov = (await get(h, s.cashier, `/api/products/${id}/provenance`)).body
+    expect(prov.fields.find((f: { field: string }) => f.field === 'units')).toMatchObject({ sourceKind: 'correction', sourceVersion: '3.0.0', verified: true })
+    expect((prov.fields.find((f: { field: string }) => f.field === 'units').value as Array<{ code: string }>).map((u) => u.code)).toEqual(['box', 'pack', 'tablet'])
+    expect(prov.fields.find((f: { field: string }) => f.field === 'aliases').value).toEqual(expect.arrayContaining([{ alias: 'Extras 650', kind: 'name' }, { alias: 'EXTRAS-SUP', kind: 'name' }]))
+    expect(prov.fields.find((f: { field: string }) => f.field === 'allowSharedBarcode')).toMatchObject({ value: true, sourceKind: 'correction', sourceVersion: '3.0.0', verified: true })
+    const extrasVersion = (await get(h, s.cashier, `/api/products/${id}/versions/3`)).body.version
+    expect(extrasVersion.changedFields).toEqual(expect.arrayContaining(['units', 'aliases', 'product.allowSharedBarcode']))
+    expect(extrasVersion.snapshot.units.map((u: { code: string }) => u.code)).toEqual(['tablet', 'pack', 'box'])
+    expect(extrasVersion.snapshot.product.allowSharedBarcode).toBe(true)
+
+    // Rollback to v1 restores composition, units, aliases and allowSharedBarcode as a NEW version; v2/v3 stay.
+    const rolled = await post(h, s.owner, `/api/products/${id}/versions/1/rollback`, { reason: 'Synthetic extras correction withdrawn; restore the verified original composition/pack/aliases' })
+    expect(rolled.status, JSON.stringify(rolled.body)).toBe(200)
+    expect(rolled.body).toMatchObject({ previousVersion: 3, newVersion: 4, restoredFromVersion: 1 })
+    expect(rolled.body.diff).toEqual(expect.arrayContaining([expect.objectContaining({ path: 'product.composition' }), expect.objectContaining({ path: 'units' }), expect.objectContaining({ path: 'aliases' }), expect.objectContaining({ path: 'product.allowSharedBarcode' })]))
+    expect(JSON.parse((h.db.prepare('SELECT composition_json FROM products WHERE id = ?').get(id) as { composition_json: string }).composition_json)).toEqual([{ ingredient: 'Paracetamol', strength: '500 mg' }])
+    expect((h.db.prepare('SELECT COUNT(*) AS c FROM product_units WHERE product_id = ?').get(id) as { c: number }).c).toBe(2)
+    expect((h.db.prepare('SELECT alias FROM product_aliases WHERE product_id = ?').all(id) as Array<{ alias: string }>).map((a) => a.alias)).toEqual(['Extras 500'])
+    const rolledProv = (await get(h, s.cashier, `/api/products/${id}/provenance`)).body
+    expect(rolledProv.versions.map((v: { version: number; changeType: string }) => [v.version, v.changeType])).toEqual([[4, 'rollback'], [3, 'updated'], [2, 'updated'], [1, 'created']])
+    expect(rolledProv.fields.find((f: { field: string }) => f.field === 'composition')).toMatchObject({ value: [{ ingredient: 'Paracetamol', strength: '500 mg' }], sourceKind: 'rollback', sourceLabel: 'Rollback to version 1' })
+    expect(rolledProv.fields.find((f: { field: string }) => f.field === 'units').value).toHaveLength(2)
+    expect(rolledProv.fields.find((f: { field: string }) => f.field === 'aliases').value).toEqual([{ alias: 'Extras 500', kind: 'name' }])
+    expect(rolledProv.fields.find((f: { field: string }) => f.field === 'allowSharedBarcode').value).toBe(false)
+    expect((await get(h, s.cashier, `/api/products/${id}/versions/2`)).body.version.snapshot.product.composition).toEqual([{ ingredient: 'Paracetamol', strength: '650 mg' }])
+    expect((await get(h, s.cashier, `/api/products/${id}/versions/3`)).body.version.snapshot.product.allowSharedBarcode).toBe(true)
+  })
+})
+
+// ─────────────────── architect follow-up: verification chronology ───────────────────
+
+describe('MD-05 verification chronology', () => {
+  it('refuses future verification timestamps at batch/row/review boundaries, accepts past ones and defaults/clamps to the decision time so verified_at <= decided_at', async () => {
+    const h = harness()
+    const s = await roles(h, ['owner', 'pharmacist', 'cashier'])
+    const future = '2026-12-23T00:00:00.000Z'
+    const baseSource = { label: 'Synthetic chronology feed', ref: 'SYN-CHRONO', verified: true }
+
+    // 1) Feed source verifiedAt in the future → whole import refused (400), no batch created.
+    const futureSource = await post(h, s.owner, '/api/catalogue/provenance/import', { source: { ...baseSource, version: '1.0.0', verifiedAt: future }, rows: [newVariantRow('CHRONO-SRC-FUTURE-1')] })
+    expect(futureSource.status).toBe(400)
+    expect(futureSource.body.error.code).toBe('VERIFICATION_TIME_IN_FUTURE')
+    expect(count(h.db, 'SELECT COUNT(*) FROM catalogue_import_batches')).toBe(0)
+
+    // Invalid source timestamp is a 400 validation error, not silently trusted.
+    const badSource = await post(h, s.owner, '/api/catalogue/provenance/import', { source: { ...baseSource, version: '1.0.1', verifiedAt: 'not-a-date' }, rows: [newVariantRow('CHRONO-SRC-BAD-1')] })
+    expect(badSource.status).toBe(400)
+
+    // 2) Row-level rule/source/fieldSources future timestamps → the row is rejected as malformed and never applied.
+    const badRows = await post(h, s.owner, '/api/catalogue/provenance/import', {
+      source: { ...baseSource, version: '2.0.0' },
+      rows: [
+        newVariantRow('CHRONO-BAD-RULE-1', { rule: { ...(newVariantRow('X').rule as Record<string, unknown>), verifiedAt: future } }),
+        newVariantRow('CHRONO-BAD-SRC-1', { source: { verifiedAt: future } }),
+        newVariantRow('CHRONO-BAD-FS-1', { fieldSources: { name: { source: 'Synthetic list', verifiedAt: future } } }),
+      ],
+    })
+    expect(badRows.status, JSON.stringify(badRows.body)).toBe(200)
+    expect(badRows.body.batch).toMatchObject({ status: 'rejected', rowsApplied: 0, rowsHeld: 0, rowsRejected: 3 })
+    const rejectedBySku = new Map((badRows.body.batch.rejectedRows as Array<{ skuCode: string; code: string; errors: string[] }>).map((r) => [r.skuCode, r]))
+    expect(rejectedBySku.get('CHRONO-BAD-RULE-1')).toMatchObject({ code: 'MALFORMED_SOURCE_RECORD' })
+    expect(rejectedBySku.get('CHRONO-BAD-RULE-1')!.errors.join(' ')).toMatch(/rule\.verifiedAt cannot be in the future/)
+    expect(rejectedBySku.get('CHRONO-BAD-SRC-1')!.errors.join(' ')).toMatch(/source\.verifiedAt cannot be in the future/)
+    expect(rejectedBySku.get('CHRONO-BAD-FS-1')!.errors.join(' ')).toMatch(/fieldSources\.name\.verifiedAt cannot be in the future/)
+    for (const sku of ['CHRONO-BAD-RULE-1', 'CHRONO-BAD-SRC-1', 'CHRONO-BAD-FS-1']) expect(productBySku(h, sku)).toBeUndefined()
+
+    // 3) Valid past verification dates are accepted and recorded on provenance; a within-skew future is clamped to now.
+    const valid = await post(h, s.owner, '/api/catalogue/provenance/import', {
+      source: { ...baseSource, version: '3.0.0', verifiedAt: '2026-12-21T12:00:00.000Z' },
+      rows: [
+        newVariantRow('CHRONO-1', { rule: { ...(newVariantRow('X').rule as Record<string, unknown>), verifiedAt: '2026-12-21T11:00:00.000Z' }, source: { verifiedAt: '2026-12-21T12:00:00.000Z' } }),
+        newVariantRow('CHRONO-CLAMP-1', { source: { verifiedAt: '2026-12-22T09:00:30.000Z' } }),
+      ],
+    })
+    expect(valid.status, JSON.stringify(valid.body)).toBe(200)
+    expect(valid.body.batch).toMatchObject({ rowsApplied: 2, rowsHeld: 0, rowsRejected: 0 })
+    const chronoProv = (await get(h, s.cashier, `/api/products/${productId(h, 'CHRONO-1')}/provenance`)).body
+    expect(chronoProv.fields.find((f: { field: string }) => f.field === 'name').verifiedAt).toBe('2026-12-21T12:00:00.000Z')
+    expect(chronoProv.fields.find((f: { field: string }) => f.field === 'schedule').verifiedAt).toBe('2026-12-21T11:00:00.000Z')
+    expect(chronoProv.lastVerifiedAt).toBe('2026-12-21T12:00:00.000Z')
+    const clampProv = (await get(h, s.cashier, `/api/products/${productId(h, 'CHRONO-CLAMP-1')}/provenance`)).body
+    expect(clampProv.fields.find((f: { field: string }) => f.field === 'name').verifiedAt).toBe('2026-12-22T09:00:00.000Z')
+
+    // 4) Reviewer attestation: future verifiedAt refused (review stays pending); valid past accepted and verified_at <= decided_at;
+    //    omitting verifiedAt defaults to the decision time (also <= decided_at).
+    const held = await post(h, s.owner, '/api/catalogue/provenance/import', {
+      source: { ...baseSource, version: '4.0.0' },
+      rows: [
+        { skuCode: 'DEMO-PARA-500', rule: { effectiveFrom: '2026-12-22', hsn: '30049099', gstRateBp: 1800, schedule: 'h', prescriptionRequired: true, classificationVerified: false, source: null } },
+        { skuCode: 'CHRONO-DEFAULT-1', product: newVariantRow('CHRONO-DEFAULT-1').product, rule: { hsn: '30049099', gstRateBp: 1200, schedule: 'otc', prescriptionRequired: false, classificationVerified: false, source: null } },
+      ],
+    })
+    expect(held.status, JSON.stringify(held.body)).toBe(200)
+    expect(held.body.batch).toMatchObject({ rowsHeld: 2, rowsApplied: 0 })
+    const review500 = held.body.reviews.find((r: { skuCode: string }) => r.skuCode === 'DEMO-PARA-500')
+    const reviewDefault = held.body.reviews.find((r: { skuCode: string }) => r.skuCode === 'CHRONO-DEFAULT-1')
+
+    const futureApprove = await post(h, s.pharmacist, `/api/catalogue/provenance/reviews/${review500.id}/approve`, { classificationVerified: true, source: 'Synthetic chronology gazette', verifiedAt: future, note: 'Attempted future verification' })
+    expect(futureApprove.status).toBe(400)
+    expect(futureApprove.body.error.code).toBe('VERIFICATION_TIME_IN_FUTURE')
+    expect((h.db.prepare('SELECT status FROM catalogue_review_items WHERE id = ?').get(review500.id) as { status: string }).status).toBe('pending')
+
+    const pastApprove = await post(h, s.pharmacist, `/api/catalogue/provenance/reviews/${review500.id}/approve`, { classificationVerified: true, source: 'Synthetic chronology gazette', verifiedAt: '2026-12-22T08:30:00.000Z', note: 'Verified with a past timestamp' })
+    expect(pastApprove.status, JSON.stringify(pastApprove.body)).toBe(200)
+    const para500 = productId(h, 'DEMO-PARA-500')
+    const rule500 = h.db.prepare("SELECT verified_at, source FROM product_rules WHERE product_id = ? AND schedule = 'h'").get(para500) as { verified_at: string; source: string }
+    const decided500 = h.db.prepare('SELECT decided_at, decision_note FROM catalogue_review_items WHERE id = ?').get(review500.id) as { decided_at: string; decision_note: string }
+    expect(rule500).toMatchObject({ verified_at: '2026-12-22T08:30:00.000Z', source: 'Synthetic chronology gazette' })
+    expect(Date.parse(rule500.verified_at)).toBeLessThanOrEqual(Date.parse(decided500.decided_at))
+    expect((await get(h, s.cashier, `/api/products/${para500}/provenance`)).body.fields.find((f: { field: string }) => f.field === 'schedule').verifiedAt).toBe('2026-12-22T08:30:00.000Z')
+
+    const defaultApprove = await post(h, s.pharmacist, `/api/catalogue/provenance/reviews/${reviewDefault.id}/approve`, { classificationVerified: true, source: 'Synthetic verified new-variant list', note: 'Verified without an explicit timestamp' })
+    expect(defaultApprove.status, JSON.stringify(defaultApprove.body)).toBe(200)
+    const defaultProduct = productId(h, 'CHRONO-DEFAULT-1')
+    const defaultRule = h.db.prepare('SELECT verified_at, classification_verified FROM product_rules WHERE product_id = ?').get(defaultProduct) as { verified_at: string; classification_verified: number }
+    const defaultDecided = h.db.prepare('SELECT decided_at FROM catalogue_review_items WHERE id = ?').get(reviewDefault.id) as { decided_at: string }
+    expect(defaultRule).toMatchObject({ verified_at: '2026-12-22T09:00:00.000Z', classification_verified: 1 })
+    expect(Date.parse(defaultRule.verified_at)).toBeLessThanOrEqual(Date.parse(defaultDecided.decided_at))
+    expect((await get(h, s.cashier, `/api/products/${defaultProduct}/provenance`)).body.fields.find((f: { field: string }) => f.field === 'schedule').verifiedAt).toBe('2026-12-22T09:00:00.000Z')
+  })
+})
+
+// ─────────────────── architect follow-up: backdated corrections ───────────────────
+
+describe('MD-05 backdated classification corrections', () => {
+  it('allows a backdated correction only with an explicit reason, changes as-of classification and new sales while prior sale snapshots/docs stay immutable, and never time-travels transactions', async () => {
+    const h = harness()
+    const s = await roles(h, ['owner', 'pharmacist', 'cashier'])
+    const para650 = productId(h, 'DEMO-PARA-650')
+    const para500 = productId(h, 'DEMO-PARA-500')
+
+    // Prior OTC sales before any correction; these snapshots must survive untouched.
+    const prior650 = await cashSale(h, s.cashier, 'DEMO-PARA-650', 'md05-backdate-prior-650')
+    expect(prior650.sale.status, JSON.stringify(prior650.sale.body)).toBe(200)
+    const prior650Id = prior650.sale.body.sale.id as string
+    const prior500 = await cashSale(h, s.cashier, 'DEMO-PARA-500', 'md05-backdate-prior-500')
+    expect(prior500.sale.status, JSON.stringify(prior500.sale.body)).toBe(200)
+    const prior500Id = prior500.sale.body.sale.id as string
+
+    const rule = { effectiveFrom: '2026-12-20', hsn: '30049099', gstRateBp: 1800, schedule: 'h', prescriptionRequired: true, classificationVerified: true, source: 'Synthetic backdated gazette correction', verifiedAt: '2026-12-21T10:00:00.000Z', storageClass: 'room' }
+
+    // 1) Backdated automatic correction with NO reason/note → row rejected CORRECTION_REASON_REQUIRED; live rule unchanged.
+    const noReason = await post(h, s.owner, '/api/catalogue/provenance/import', {
+      source: { label: 'Synthetic backdated feed', ref: 'SYN-BACKDATE', version: '1.0.0', verified: true },
+      rows: [{ skuCode: 'DEMO-PARA-650', rule }],
+    })
+    expect(noReason.status, JSON.stringify(noReason.body)).toBe(200)
+    expect(noReason.body.batch).toMatchObject({ status: 'rejected', rowsApplied: 0, rowsRejected: 1 })
+    expect(noReason.body.batch.rejectedRows[0]).toMatchObject({ rowNo: 1, skuCode: 'DEMO-PARA-650', code: 'CORRECTION_REASON_REQUIRED' })
+    expect((await get(h, s.cashier, `/api/products/${para650}/rules?asOf=2026-12-22`)).body.current).toMatchObject({ schedule: 'otc', gstRateBp: 1200 })
+    expect((await get(h, s.cashier, `/api/products/${para650}/provenance`)).body.currentVersion).toBe(1)
+    expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE action = 'catalog.rule.corrected' AND entity_id = ?", para650)).toBe(0)
+
+    // 2) Same backdated correction WITH an explicit source note → applied; old rule closes the day before, new rule starts 2026-12-20.
+    const backdated = await post(h, s.owner, '/api/catalogue/provenance/import', {
+      source: { label: 'Synthetic backdated feed', ref: 'SYN-BACKDATE', version: '1.1.0', verified: true },
+      rows: [{ skuCode: 'DEMO-PARA-650', rule, note: 'Backdated correction after synthetic gazette clarification dated 2026-12-20' }],
+    })
+    expect(backdated.status, JSON.stringify(backdated.body)).toBe(200)
+    expect(backdated.body.batch).toMatchObject({ status: 'applied', rowsApplied: 1, rowsHeld: 0, rowsRejected: 0 })
+    expect((await get(h, s.cashier, `/api/products/${para650}/rules?asOf=2026-12-19`)).body.current).toMatchObject({ schedule: 'otc', gstRateBp: 1200 })
+    expect((await get(h, s.cashier, `/api/products/${para650}/rules?asOf=2026-12-20`)).body.current).toMatchObject({ schedule: 'h', gstRateBp: 1800, prescriptionRequired: true })
+    expect((await get(h, s.cashier, `/api/products/${para650}/rules?asOf=2026-12-22`)).body.current).toMatchObject({ schedule: 'h', classificationVerified: true, source: 'Synthetic backdated gazette correction' })
+    const closed = h.db.prepare("SELECT effective_from, effective_to, schedule FROM product_rules WHERE product_id = ? AND schedule = 'otc'").get(para650) as { effective_from: string; effective_to: string; schedule: string }
+    expect(closed).toMatchObject({ effective_from: '2020-01-01', effective_to: '2026-12-19' })
+
+    const audit = h.db.prepare("SELECT * FROM audit_events WHERE action = 'catalog.rule.corrected' AND entity_id = ? ORDER BY created_at DESC LIMIT 1").get(para650) as Record<string, any>
+    expect(JSON.parse(audit.before_json)).toMatchObject({ closedPreviousRule: { schedule: 'otc', effectiveTo: '2026-12-19' } })
+    expect(JSON.parse(audit.after_json)).toMatchObject({ backdated: true, rule: { schedule: 'h', classificationVerified: true, source: 'Synthetic backdated gazette correction', verifiedAt: '2026-12-21T10:00:00.000Z' } })
+    expect(audit.reason).toContain('Backdated correction after synthetic gazette clarification')
+    expect(audit.actor_user_id).toBe(s.owner.body.user.id)
+    expect(JSON.parse(audit.metadata_json)).toMatchObject({ backdated: true })
+
+    const prov650 = (await get(h, s.cashier, `/api/products/${para650}/provenance`)).body
+    expect(prov650.versions.map((v: { version: number; changeType: string }) => [v.version, v.changeType])).toEqual([[2, 'classification_corrected'], [1, 'baseline']])
+    expect(prov650.versions[0].changedFields).toEqual(expect.arrayContaining(['rules[2020-01-01].effectiveTo', 'rules[2026-12-20]']))
+    expect(prov650.versions[0].sourceKind).toBe('import')
+    expect(prov650.fields.find((f: { field: string }) => f.field === 'schedule')).toMatchObject({ value: 'h', sourceKind: 'import', sourceLabel: 'Synthetic backdated gazette correction', sourceVersion: '1.1.0', verified: true })
+    const v2 = (await get(h, s.cashier, `/api/products/${para650}/versions/2`)).body.version
+    expect(v2.changeType).toBe('classification_corrected')
+    expect(v2.diff).toEqual(expect.arrayContaining([expect.objectContaining({ path: 'rules[2020-01-01].effectiveTo', before: null, after: '2026-12-19' }), expect.objectContaining({ path: 'rules[2026-12-20]' })]))
+
+    // Historical sale snapshot is untouched; the new effective classification applies to later lookups/quotes/sales.
+    expect(h.db.prepare('SELECT schedule FROM sale_lines WHERE sale_id = ?').get(prior650Id)).toMatchObject({ schedule: 'otc' })
+    const prior650Detail = await get(h, s.cashier, `/api/sales/${prior650Id}`)
+    expect(JSON.parse((h.db.prepare('SELECT product_snapshot_json FROM sale_lines WHERE sale_id = ?').get(prior650Id) as { product_snapshot_json: string }).product_snapshot_json).schedule).toBe('otc')
+    expect(prior650Detail.body.sale.status).toBe('posted')
+    const blocked650 = await cashSale(h, s.cashier, 'DEMO-PARA-650', 'md05-backdate-blocked-650')
+    expect(blocked650.sale.status).toBe(409)
+    expect(blocked650.sale.body.error.code).toBe('RX_REQUIRED')
+    // A quote as of the old date would still see OTC; the today quote (sales/quote) applies the corrected rule to the new sale above.
+
+    // 3) Owner rollback restores the OTC baseline as a new version (same "new version, history untouched, no transaction time-travel" semantics).
+    const rolled = await post(h, s.owner, `/api/products/${para650}/versions/1/rollback`, { reason: 'Backdated synthetic correction withdrawn; restore verified OTC baseline' })
+    expect(rolled.status, JSON.stringify(rolled.body)).toBe(200)
+    expect(rolled.body).toMatchObject({ previousVersion: 2, newVersion: 3, restoredFromVersion: 1 })
+    expect((await get(h, s.cashier, `/api/products/${para650}/rules?asOf=2026-12-22`)).body.current).toMatchObject({ schedule: 'otc', gstRateBp: 1200 })
+    expect((await get(h, s.cashier, `/api/products/${para650}/rules?asOf=2026-12-20`)).body.current).toMatchObject({ schedule: 'otc' })
+    expect(h.db.prepare('SELECT schedule FROM sale_lines WHERE sale_id = ?').get(prior650Id)).toMatchObject({ schedule: 'otc' })
+    expect((await get(h, s.cashier, `/api/products/${para650}/provenance`)).body.versions.map((v: { version: number; changeType: string }) => [v.version, v.changeType])).toEqual([[3, 'rollback'], [2, 'classification_corrected'], [1, 'baseline']])
+    expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE action = 'catalogue.version.rolled_back' AND entity_id = ?", para650)).toBe(1)
+    // The earlier sale remains OTC and a fresh sale succeeds again after rollback.
+    const restored = await cashSale(h, s.cashier, 'DEMO-PARA-650', 'md05-backdate-restored-650')
+    expect(restored.sale.status, JSON.stringify(restored.sale.body)).toBe(200)
+    expect(h.db.prepare('SELECT schedule FROM sale_lines WHERE sale_id = ?').get(prior650Id)).toMatchObject({ schedule: 'otc' })
+    expect((await get(h, s.cashier, `/api/sales/${prior650Id}`)).body.sale.status).toBe('posted')
+
+    // 4) Reviewer path: a held backdated restriction change cannot be approved without a reviewer note (400), then applies with note+source.
+    const held = await post(h, s.owner, '/api/catalogue/provenance/import', {
+      source: { label: 'Synthetic backdated feed', ref: 'SYN-BACKDATE', version: '2.0.0', verified: true },
+      rows: [{ skuCode: 'DEMO-PARA-500', rule: { effectiveFrom: '2026-12-20', hsn: '30049099', gstRateBp: 1800, schedule: 'h', prescriptionRequired: true, classificationVerified: false, source: null, storageClass: 'room' } }],
+    })
+    expect(held.status, JSON.stringify(held.body)).toBe(200)
+    expect(held.body.batch).toMatchObject({ rowsHeld: 1, rowsApplied: 0 })
+    const review = held.body.reviews[0]
+    expect(review).toMatchObject({ skuCode: 'DEMO-PARA-500', reviewKind: 'changed_restriction', status: 'pending' })
+    expect((await get(h, s.cashier, `/api/products/${para500}/rules?asOf=2026-12-22`)).body.current).toMatchObject({ schedule: 'otc' })
+
+    const noNote = await post(h, s.pharmacist, `/api/catalogue/provenance/reviews/${review.id}/approve`, { classificationVerified: true, source: 'Synthetic backdated review source', verifiedAt: '2026-12-21T11:00:00.000Z' })
+    expect(noNote.status).toBe(400)
+    expect(noNote.body.error.code).toBe('CORRECTION_REASON_REQUIRED')
+    expect((h.db.prepare('SELECT status FROM catalogue_review_items WHERE id = ?').get(review.id) as { status: string }).status).toBe('pending')
+    expect((await get(h, s.cashier, `/api/products/${para500}/rules?asOf=2026-12-22`)).body.current).toMatchObject({ schedule: 'otc' })
+
+    const withNote = await post(h, s.pharmacist, `/api/catalogue/provenance/reviews/${review.id}/approve`, {
+      classificationVerified: true,
+      source: 'Synthetic backdated review source',
+      verifiedAt: '2026-12-21T11:00:00.000Z',
+      note: 'Backdated correction verified against the synthetic gazette clarification',
+    })
+    expect(withNote.status, JSON.stringify(withNote.body)).toBe(200)
+    expect(withNote.body).toMatchObject({ ruleApplied: true, appliedProductId: para500 })
+    expect((await get(h, s.cashier, `/api/products/${para500}/rules?asOf=2026-12-19`)).body.current).toMatchObject({ schedule: 'otc' })
+    expect((await get(h, s.cashier, `/api/products/${para500}/rules?asOf=2026-12-20`)).body.current).toMatchObject({ schedule: 'h', classificationVerified: true, source: 'Synthetic backdated review source', verifiedAt: '2026-12-21T11:00:00.000Z' })
+    // Prior sale line for 500 keeps its OTC snapshot; new sale after the effective date is refused.
+    expect(h.db.prepare('SELECT schedule FROM sale_lines WHERE sale_id = ?').get(prior500Id)).toMatchObject({ schedule: 'otc' })
+    expect(JSON.parse((h.db.prepare('SELECT product_snapshot_json FROM sale_lines WHERE sale_id = ?').get(prior500Id) as { product_snapshot_json: string }).product_snapshot_json).schedule).toBe('otc')
+    const blocked500 = await cashSale(h, s.cashier, 'DEMO-PARA-500', 'md05-backdate-blocked-500')
+    expect(blocked500.sale.status).toBe(409)
+    expect(blocked500.sale.body.error.code).toBe('RX_REQUIRED')
+
+    const reviewAudit = h.db.prepare("SELECT * FROM audit_events WHERE action = 'catalog.rule.corrected' AND entity_id = ? ORDER BY created_at DESC LIMIT 1").get(para500) as Record<string, any>
+    expect(JSON.parse(reviewAudit.before_json)).toMatchObject({ closedPreviousRule: { schedule: 'otc', effectiveTo: '2026-12-19' } })
+    expect(JSON.parse(reviewAudit.after_json)).toMatchObject({ backdated: true, rule: { schedule: 'h', source: 'Synthetic backdated review source', verifiedAt: '2026-12-21T11:00:00.000Z' } })
+    expect(reviewAudit.reason).toContain('Backdated correction verified against the synthetic gazette clarification')
+    expect(reviewAudit.actor_user_id).toBe(s.pharmacist.body.user.id)
+    expect((await get(h, s.cashier, `/api/products/${para500}/provenance`)).body.versions[0]).toMatchObject({ version: 2, changeType: 'classification_corrected', sourceKind: 'correction', changedFields: expect.arrayContaining(['rules[2020-01-01].effectiveTo', 'rules[2026-12-20]']) })
   })
 })

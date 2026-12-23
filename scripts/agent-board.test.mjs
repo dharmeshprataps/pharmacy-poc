@@ -18,6 +18,15 @@ import { readJson, REPO_ROOT, parseArgs, loadIssueIndexMarkdown } from './agent-
 const INDEX = loadIssueIndexMarkdown(REPO_ROOT);
 const parsed = parseIssueIndex(INDEX);
 const rows = parsed.rows;
+// Expected index totals are derived from the raw ISSUE_INDEX.md rows so that
+// adding requirements (e.g. STK-01..03 → 91 issues) does not break these
+// tests. Mirrors the parser's expected table shape with an independent regex.
+const RAW_INDEX_ROWS = [...INDEX.matchAll(/^\|\s*(\d+)\s*\|\s*\[#(\d+)\s+([A-Z]{2,4}-\d{2})[^\]]*\]\([^)]*\)\s*\|\s*(P[012])\s*\|/gm)];
+const EXPECTED_ISSUE_COUNT = RAW_INDEX_ROWS.length;
+const EXPECTED_PRIORITY_COUNTS = RAW_INDEX_ROWS.reduce((counts, match) => {
+  counts[match[4]] = (counts[match[4]] ?? 0) + 1;
+  return counts;
+}, { P0: 0, P1: 0, P2: 0 });
 const T0 = '2026-12-22T10:00:00.000Z';
 const T1 = '2026-12-22T11:00:00.000Z';
 const T2 = '2026-12-22T12:00:00.000Z';
@@ -35,12 +44,12 @@ function miniIndex(rowsLines) {
 // ISSUE_INDEX.md parsing
 // ---------------------------------------------------------------------------
 
-test('parse: real ISSUE_INDEX.md yields 88 unique issues, requirement IDs and dependency order', () => {
+test(`parse: real ISSUE_INDEX.md yields ${EXPECTED_ISSUE_COUNT} unique issues, requirement IDs and dependency order`, () => {
   assert.deepEqual(parsed.errors, []);
-  assert.equal(rows.length, 88);
-  assert.equal(new Set(rows.map((r) => r.issue)).size, 88);
-  assert.equal(new Set(rows.map((r) => r.requirementId)).size, 88);
-  assert.deepEqual(rows.map((r) => r.order), Array.from({ length: 88 }, (_, index) => index + 1));
+  assert.equal(rows.length, EXPECTED_ISSUE_COUNT);
+  assert.equal(new Set(rows.map((r) => r.issue)).size, EXPECTED_ISSUE_COUNT);
+  assert.equal(new Set(rows.map((r) => r.requirementId)).size, EXPECTED_ISSUE_COUNT);
+  assert.deepEqual(rows.map((r) => r.order), Array.from({ length: EXPECTED_ISSUE_COUNT }, (_, index) => index + 1));
   for (const r of rows) {
     assert.ok(r.title.length > 0, `title for #${r.issue}`);
     assert.match(r.requirementId, /^[A-Z]{2,4}-\d{2}$/);
@@ -62,7 +71,7 @@ test('parse: spot-check dependencies and priority counts', () => {
   assert.deepEqual(byIssue.get(24).prerequisiteIds, ['INV-01', 'INV-02', 'POS-03', 'POS-04', 'POS-06', 'RX-02', 'SYS-06', 'SYS-12']);
   const counts = { P0: 0, P1: 0, P2: 0 };
   for (const r of rows) counts[r.priority] += 1;
-  assert.deepEqual(counts, { P0: 69, P1: 16, P2: 3 });
+  assert.deepEqual(counts, EXPECTED_PRIORITY_COUNTS);
 });
 
 test('parse: synthetic two-row index with "Foundation" note and a linked prerequisite', () => {
@@ -109,9 +118,9 @@ test('parse: prerequisite ID must match the linked issue requirement', () => {
 // Board generation / validation
 // ---------------------------------------------------------------------------
 
-test('board: fresh board has all 88 issues open, next eligible [71, 76, 79] and the resolved BLOCK-001 seed', () => {
+test(`board: fresh board has all ${EXPECTED_ISSUE_COUNT} issues open, next eligible [71, 76, 79] and the resolved BLOCK-001 seed`, () => {
   const board = freshBoard();
-  assert.equal(board.issues.length, 88);
+  assert.equal(board.issues.length, EXPECTED_ISSUE_COUNT);
   assert.ok(board.issues.every((issue) => issue.status === 'open' && issue.owner === null));
   assert.deepEqual(board.next, [71, 76, 79]);
   assert.deepEqual(board.blockers.map((blocker) => blocker.id), ['BLOCK-001']);
@@ -146,14 +155,14 @@ test('board: real docs/agent-ops/board.json is in sync with ISSUE_INDEX.md and r
   const board = readJson(path.join(REPO_ROOT, 'docs', 'agent-ops', 'board.json'));
   const validation = validateBoard(board, rows);
   assert.equal(validation.ok, true, validation.errors.join('; '));
-  assert.equal(board.issues.length, 88);
+  assert.equal(board.issues.length, EXPECTED_ISSUE_COUNT);
   const done = board.issues.filter((issue) => issue.status === 'done').map((issue) => issue.issue);
   assert.deepEqual(done, [2, 76, 30, 32, 35, 37, 40, 14], 'final post-wave audit accepted ON-02 (#2) + prior PUR-02/SYS-06/PUR-04/PUR-07/RX-02/RX-04/INV-05');
   assert.equal(issueOf(board, 14).pr, 91);
   assert.equal(issueOf(board, 2).pr, 116);
   assert.equal(issueOf(board, 35).pr, 111);
   for (const [issue, pr] of [[76, 96], [30, 96], [32, 96], [37, 95], [40, 95]]) assert.equal(issueOf(board, issue).pr, pr);
-  assert.equal(board.issues.filter((issue) => issue.status === 'open').length, 80);
+  assert.equal(board.issues.filter((issue) => issue.status === 'open').length, EXPECTED_ISSUE_COUNT - done.length);
   assert.deepEqual(board.next, [71, 79]);
   assert.equal(board.blockers[0].id, 'BLOCK-001');
   assert.equal(board.blockers[0].status, 'resolved');
@@ -161,17 +170,27 @@ test('board: real docs/agent-ops/board.json is in sync with ISSUE_INDEX.md and r
   assert.equal(board.projectSync.status, 'active');
   assert.equal(board.projectSync.updated, true);
   assert.ok(board.blockers[0].evidence.some((line) => /read:project/.test(line)));
-  assert.deepEqual(board.mergeState.merged, ['#90', '#97', '#89', '#91', '#92', '#93', '#94', '#95', '#96', '#98', '#99', '#100', '#101', '#102', '#103', '#104', '#105', '#106', '#107', '#108', '#109', '#110', '#111', '#112', '#113', '#114', '#115', '#116', '#117', '#118', '#119', '#120', '#122', '#121', '#125', '#126', '#124', '#127', '#128']);
-  assert.equal(board.mergeState.mainCommit, '2a75dccf4138c0acd82dfa9995d0ea431153e8bc');
-  assert.equal(board.mergeState.auditSnapshot.mainCommit, '2a75dccf4138c0acd82dfa9995d0ea431153e8bc');
-  assert.equal(board.mergeState.previousAudit.mainCommit, '23a052f00230f516eaebceb0a50caf02e01b963a');
-  assert.deepEqual(board.mergeState.inReview, []);
-  assert.deepEqual(board.mergeState.notCoveredByAudit, []);
-  assert.match(board.mergeState.note, /Full-wave audit at main 2a75dcc/);
+  assert.deepEqual(board.mergeState.merged, ['#90', '#97', '#89', '#91', '#92', '#93', '#94', '#95', '#96', '#98', '#99', '#100', '#101', '#102', '#103', '#104', '#105', '#106', '#107', '#108', '#109', '#110', '#111', '#112', '#113', '#114', '#115', '#116', '#117', '#118', '#119', '#120', '#122', '#121', '#125', '#126', '#124', '#127', '#128', '#129', '#130', '#140']);
+  assert.equal(board.mergeState.mainCommit, '36f28bc188530c77b98c7da86691095c38f5c666');
+  assert.equal(board.mergeState.auditSnapshot.mainCommit, '36f28bc188530c77b98c7da86691095c38f5c666');
+  assert.equal(board.mergeState.previousAudit.mainCommit, '2a75dccf4138c0acd82dfa9995d0ea431153e8bc');
+  assert.deepEqual(board.mergeState.inReview, ['#131', '#132', '#133', '#134', '#135', '#136']);
+  assert.deepEqual(board.mergeState.notCoveredByAudit, ['#130', '#131', '#132', '#133', '#134', '#135', '#136']);
+  assert.match(board.mergeState.note, /Post-CI board sync at main 36f28bc/);
   assert.match(board.blockers[0].title, /RESOLVED/);
   assert.deepEqual(board.projectSync.lastAudit.done, [2, 14, 30, 32, 35, 37, 40, 76]);
-  assert.deepEqual(board.projectSync.lastAudit.statusCounts, { done: 8, 'in-progress': 66, todo: 14 });
+  assert.deepEqual(board.projectSync.lastAudit.statusCounts, { done: 8, 'in-progress': 72, todo: 11 });
+  assert.equal(board.projectSync.lastAudit.inProgress.length, 72);
+  assert.deepEqual(board.projectSync.lastAudit.todo, [33, 42, 50, 58, 66, 78, 82, 88, 137, 138, 139]);
   assert.equal(board.projectSync.lastAudit.report, 'docs/agent-ops/audits/2026-12-23-full-wave-audit.md');
+  assert.equal(board.pilotStockist.mustCount, 34);
+  assert.equal(board.pilotStockist.must.length, 34);
+  assert.equal(board.pilotStockist.nextCount, 9);
+  assert.equal(board.pilotStockist.next.length, 9);
+  assert.deepEqual(board.pilotStockist.must.slice(-2), [137, 138]);
+  assert.ok(board.pilotStockist.next.includes(139));
+  assert.match(board.pilotStockist.nextPriority, /#79 SYS-09 installer/);
+  assert.match(board.pilotStockist.nextPriority, /#80 SYS-10, #82 SYS-12, #72 SYS-02/);
   assert.deepEqual(board.fullWaveAudit.newlyDone, []);
   assert.deepEqual(board.fullWaveAudit.movedTodoToInProgress, [17, 85, 65, 59, 86, 41, 3]);
   assert.deepEqual(board.fullWaveAudit.counts, { done: 8, 'in-progress': 66, todo: 14 });
@@ -210,7 +229,7 @@ test('board: validation detects stale next, dependency drift, bad status/blocker
 
   const missing = structuredClone(board);
   missing.issues.pop();
-  assert.ok(validateBoard(missing, rows).errors.some((error) => /board has 87 issues/.test(error)));
+  assert.ok(validateBoard(missing, rows).errors.some((error) => new RegExp(`board has ${EXPECTED_ISSUE_COUNT - 1} issues`).test(error)));
 });
 
 test('board: refresh preserves workflow state while updating index fields and blockers', () => {
@@ -380,7 +399,7 @@ test('CLI: next --json and sync --check work read-only against the real board', 
   assert.equal(next.boardNextStale, false);
 
   const check = runBoard(['sync', '--check']);
-  assert.match(check, /Board OK: 88 issues/);
+  assert.match(check, new RegExp(`Board OK: ${EXPECTED_ISSUE_COUNT} issues`));
 });
 
 test('CLI: claim → review → complete → block → unblock on a temp board with --no-github', (t) => {

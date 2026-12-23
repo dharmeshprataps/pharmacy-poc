@@ -15,6 +15,7 @@
  */
 import { newId, toJson, fromJson, withImmediate, stableStringify, sha256Hex, type Db } from '../db'
 import { notFound } from '../../shared/errors'
+import { parseCompositionIngredients, canonicalStrength, normalizeCompositionText } from './composition-reference'
 
 export const CATALOGUE_PRODUCT_FIELDS = [
   { field: 'name', column: 'name', label: 'Medicine name' },
@@ -47,10 +48,127 @@ export const CATALOGUE_RULE_FIELDS = [
 
 export const PRODUCT_FIELD_KEYS = CATALOGUE_PRODUCT_FIELDS.map((item) => item.field) as string[]
 export const CLASSIFICATION_FIELD_KEYS = CATALOGUE_RULE_FIELDS.map((item) => item.field) as string[]
-export const CRITICAL_CATALOGUE_FIELDS = [...PRODUCT_FIELD_KEYS, ...CLASSIFICATION_FIELD_KEYS]
+
+/**
+ * Identity/clinical extras that are as critical as the scalar columns and must never bypass
+ * conflict review, per-field provenance, version snapshots or rollback:
+ *  - composition — the clinical ingredient/strength facts (MD-06 substitution depends on it)
+ *  - units — pack hierarchy / conversion factors (stock quantities)
+ *  - aliases — supplied names / barcodes / supplier codes used for lookup
+ *  - allowSharedBarcode — the explicit shared-manufacturer-barcode identity flag
+ * `notes` stays non-critical free text.
+ */
+export const CATALOGUE_EXTRA_FIELDS = [
+  { field: 'composition', label: 'Composition' },
+  { field: 'units', label: 'Pack units' },
+  { field: 'aliases', label: 'Aliases' },
+  { field: 'allowSharedBarcode', label: 'Shared barcode allowed' },
+] as const
+export const EXTRA_FIELD_KEYS = CATALOGUE_EXTRA_FIELDS.map((item) => item.field) as string[]
+export const CRITICAL_CATALOGUE_FIELDS = [...PRODUCT_FIELD_KEYS, ...EXTRA_FIELD_KEYS, ...CLASSIFICATION_FIELD_KEYS]
 export const CATALOGUE_FIELD_LABELS: Record<string, string> = Object.fromEntries(
-  [...CATALOGUE_PRODUCT_FIELDS, ...CATALOGUE_RULE_FIELDS].map((item) => [item.field, item.label]),
+  [...CATALOGUE_PRODUCT_FIELDS, ...CATALOGUE_RULE_FIELDS, ...CATALOGUE_EXTRA_FIELDS].map((item) => [item.field, item.label]),
 )
+
+const EXTRA_FIELD_SET = new Set(EXTRA_FIELD_KEYS)
+export function isCatalogueExtraField(field: string): boolean {
+  return EXTRA_FIELD_SET.has(field)
+}
+
+/** Normalized units in canonical comparison/snapshot shape (deterministic order). */
+export function catalogueUnitsFor(db: Db, productId: string): Array<{ code: string; label: string; factorToBase: number; canSell: boolean; canPurchase: boolean; isDefaultSale: boolean; isDefaultPurchase: boolean }> {
+  const rows = db.prepare('SELECT code, label, factor_to_base, can_sell, can_purchase, is_default_sale, is_default_purchase FROM product_units WHERE product_id = ? ORDER BY code ASC').all(productId) as Array<Record<string, any>>
+  return rows.map((u) => ({ code: u.code, label: u.label, factorToBase: Number(u.factor_to_base), canSell: Boolean(u.can_sell), canPurchase: Boolean(u.can_purchase), isDefaultSale: Boolean(u.is_default_sale), isDefaultPurchase: Boolean(u.is_default_purchase) }))
+}
+
+/** Normalized aliases in canonical comparison/snapshot shape (deterministic order). */
+export function catalogueAliasesFor(db: Db, productId: string): Array<{ alias: string; kind: string }> {
+  const rows = db.prepare('SELECT alias, kind FROM product_aliases WHERE product_id = ? ORDER BY kind ASC, alias ASC').all(productId) as Array<Record<string, any>>
+  return rows.map((a) => ({ alias: a.alias, kind: a.kind }))
+}
+
+/** Normalize an incoming units/aliases value for conflict comparison without touching the DB. */
+export function normalizeUnitsValue(value: unknown): Array<{ code: string; label: string; factorToBase: number; canSell: boolean; canPurchase: boolean; isDefaultSale: boolean; isDefaultPurchase: boolean }> {
+  if (!Array.isArray(value)) return []
+  return value
+    .filter((item): item is Record<string, any> => Boolean(item) && typeof item === 'object')
+    .map((u) => ({
+      code: String(u.code ?? '').trim(),
+      label: String(u.label ?? '').trim(),
+      factorToBase: Number(u.factorToBase ?? 0),
+      canSell: u.canSell !== false,
+      canPurchase: u.canPurchase !== false,
+      isDefaultSale: Boolean(u.isDefaultSale),
+      isDefaultPurchase: Boolean(u.isDefaultPurchase),
+    }))
+    .sort((a, b) => a.code.localeCompare(b.code))
+}
+
+export function normalizeAliasesValue(value: unknown): Array<{ alias: string; kind: string }> {
+  if (!Array.isArray(value)) return []
+  const out: Array<{ alias: string; kind: string }> = []
+  for (const item of value) {
+    if (typeof item === 'string') out.push({ alias: item.trim(), kind: 'name' })
+    else if (item && typeof item === 'object') {
+      const obj = item as Record<string, any>
+      if (typeof obj.alias === 'string' && obj.alias.trim()) out.push({ alias: obj.alias.trim(), kind: typeof obj.kind === 'string' && obj.kind.trim() ? obj.kind.trim() : 'name' })
+    }
+  }
+  return out.sort((a, b) => a.kind.localeCompare(b.kind) || a.alias.localeCompare(b.alias))
+}
+
+/** Semantic composition signature: ingredient/strength pairs normalized + sorted, independent of JSON formatting/order. */
+export function normalizeCompositionValue(value: unknown): Array<{ ingredient: string; strength: string }> {
+  const parsed = parseCompositionIngredients(value)
+  return parsed
+    .map((item) => ({ ingredient: normalizeCompositionText(item.ingredient), strength: canonicalStrength(item.strength ?? '') }))
+    .sort((a, b) => a.ingredient.localeCompare(b.ingredient) || a.strength.localeCompare(b.strength))
+}
+
+/** True when the composition semantically differs (falls back to raw JSON when nothing parseable exists). */
+export function compositionChanged(before: unknown, after: unknown): boolean {
+  const a = parseCompositionIngredients(before)
+  const b = parseCompositionIngredients(after)
+  if (a.length === 0 && b.length === 0) return stableStringify(before ?? []) !== stableStringify(after ?? [])
+  return stableStringify(normalizeCompositionValue(before)) !== stableStringify(normalizeCompositionValue(after))
+}
+
+function hasSharedBarcode(db: Db, storeId: string, product: Record<string, any>): boolean {
+  if (!product.barcode) return false
+  const other = db.prepare('SELECT 1 FROM products WHERE store_id = ? AND barcode = ? AND id <> ? LIMIT 1').get(storeId, product.barcode, product.id)
+  return Boolean(other)
+}
+
+function storedAllowSharedBarcode(db: Db, productId: string): boolean | undefined {
+  const row = db.prepare("SELECT value_json FROM catalogue_field_provenance WHERE product_id = ? AND field = 'allowSharedBarcode'").get(productId) as { value_json: string } | undefined
+  if (!row) return undefined
+  return Boolean(fromJson<unknown>(row.value_json, false))
+}
+
+/** Current shared-barcode identity state: recorded provenance if present, else whether another product shares the barcode. */
+export function currentAllowSharedBarcode(db: Db, storeId: string, product: Record<string, any>): boolean {
+  return storedAllowSharedBarcode(db, product.id) ?? hasSharedBarcode(db, storeId, product)
+}
+
+/** Value of any critical catalogue attribute from the current product/rule state (extras included). */
+export function catalogueFieldValue(
+  db: Db,
+  storeId: string,
+  product: Record<string, any>,
+  rule: Record<string, any> | null,
+  field: string,
+  allowSharedBarcodeOverride?: unknown,
+): unknown {
+  if (field === 'composition') return fromJson<unknown[]>(product.composition_json, [])
+  if (field === 'units') return catalogueUnitsFor(db, product.id)
+  if (field === 'aliases') return catalogueAliasesFor(db, product.id)
+  if (field === 'allowSharedBarcode') return allowSharedBarcodeOverride !== undefined ? Boolean(allowSharedBarcodeOverride) : currentAllowSharedBarcode(db, storeId, product)
+  if (CLASSIFICATION_FIELD_KEYS.includes(field)) return ruleFieldValue(rule, field)
+  return productFieldValue(product, field)
+}
+
+/** Verification times may be at most this far ahead of the server clock; anything later is refused. */
+export const VERIFICATION_CLOCK_SKEW_MS = 60_000
 
 export type CatalogueChangeType = 'baseline' | 'created' | 'updated' | 'classification_added' | 'classification_corrected' | 'archived' | 'rollback'
 export type CatalogueSourceKind = 'manual' | 'existing_record' | 'import' | 'signed_package' | 'correction' | 'rollback'
@@ -74,6 +192,10 @@ export interface CatalogueChangeOrigin {
   reason?: string | null
   changeType?: CatalogueChangeType
   sourceVerified?: boolean
+  /** Verification time for the source's non-classification fields (clamped/validated to <= now). */
+  sourceVerifiedAt?: string | null
+  /** Explicit values for non-column critical extras (currently allowSharedBarcode). */
+  extraValues?: Record<string, unknown>
   fieldSources?: Record<string, CatalogueFieldSource>
 }
 
@@ -84,6 +206,8 @@ export interface ResolvedOrigin extends Required<Pick<CatalogueChangeOrigin, 'so
   reason: string | null
   changeType: CatalogueChangeType | null
   sourceVerified: boolean
+  sourceVerifiedAt: string | null
+  extraValues: Record<string, unknown>
   fieldSources: Record<string, CatalogueFieldSource>
 }
 
@@ -99,6 +223,8 @@ export function resolveOrigin(origin: CatalogueChangeOrigin | undefined, fallbac
     reason: origin?.reason ?? null,
     changeType: origin?.changeType ?? null,
     sourceVerified: origin?.sourceVerified !== false,
+    sourceVerifiedAt: origin?.sourceVerifiedAt ?? null,
+    extraValues: origin?.extraValues ?? {},
     fieldSources: origin?.fieldSources ?? {},
   }
 }
@@ -156,6 +282,7 @@ export interface CatalogueSnapshot {
     category: string | null
     defaultRack: string | null
     splittable: boolean
+    allowSharedBarcode: boolean
     status: string
     notes: string | null
     provenanceMeta: Record<string, unknown>
@@ -226,6 +353,8 @@ export function buildCatalogueSnapshot(db: Db, storeId: string, productId: strin
   const aliases = db.prepare('SELECT alias, kind FROM product_aliases WHERE product_id = ? ORDER BY kind ASC, alias ASC').all(productId) as Array<Record<string, any>>
   const rules = db.prepare('SELECT * FROM product_rules WHERE store_id = ? AND product_id = ? ORDER BY effective_from ASC, created_at ASC, id ASC').all(storeId, productId) as Array<Record<string, any>>
   const provenanceRows = db.prepare('SELECT * FROM catalogue_field_provenance WHERE product_id = ? ORDER BY field ASC').all(productId) as Array<Record<string, any>>
+  const allowSharedRow = provenanceRows.find((row) => row.field === 'allowSharedBarcode')
+  const allowSharedBarcode = allowSharedRow ? Boolean(fromJson<unknown>(allowSharedRow.value_json, false)) : currentAllowSharedBarcode(db, storeId, p)
   return {
     product: {
       id: p.id,
@@ -247,6 +376,7 @@ export function buildCatalogueSnapshot(db: Db, storeId: string, productId: strin
       category: p.category,
       defaultRack: p.default_rack,
       splittable: Boolean(p.splittable),
+      allowSharedBarcode,
       status: p.status,
       notes: p.notes,
       provenanceMeta: fromJson<Record<string, unknown>>(p.provenance_json, {}),
@@ -413,10 +543,10 @@ export function recordProductProvenance(
         origin.actorUserId, nowIso, origin.batchId, nowIso,
       )
     } else {
-      const value = productFieldValue(product, field)
+      const value = catalogueFieldValue(db, input.storeId, product, rule, field, origin.extraValues[field])
       const meta = provenanceFieldSource(origin, field, input.now, {
         verified: origin.sourceKind === 'manual' || origin.sourceKind === 'existing_record' || origin.sourceKind === 'rollback' || origin.sourceKind === 'correction' ? true : origin.sourceVerified,
-        verifiedAt: nowIso,
+        verifiedAt: origin.sourceVerifiedAt ?? nowIso,
         sourceLabel: origin.sourceLabel,
         sourceKind: input.sourceKindOverride ?? origin.sourceKind,
       })
@@ -523,7 +653,7 @@ export function ensureProductHistory(db: Db, storeId: string, productId: string,
           const verifiedAt = typeof perField?.verifiedAt === 'string' ? perField.verifiedAt : null
           writeProvenanceSnapshot(db, {
             storeId, productId, field,
-            value: productFieldValue(product, field),
+            value: catalogueFieldValue(db, storeId, product, rule, field),
             sourceKind: 'existing_record',
             sourceLabel: (typeof perField?.source === 'string' && perField.source.trim() ? perField.source.trim() : baseSource) ?? baseSource,
             sourceVersion: typeof perField?.version === 'string' ? perField.version : null,

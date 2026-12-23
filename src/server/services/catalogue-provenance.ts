@@ -35,10 +35,18 @@ import {
   CATALOGUE_PRODUCT_FIELDS,
   CLASSIFICATION_FIELD_KEYS,
   CRITICAL_CATALOGUE_FIELDS,
+  EXTRA_FIELD_KEYS,
   PRODUCT_FIELD_KEYS,
+  VERIFICATION_CLOCK_SKEW_MS,
   buildCatalogueSnapshot,
+  catalogueAliasesFor,
   catalogueContentHash,
+  catalogueUnitsFor,
+  compositionChanged,
+  currentAllowSharedBarcode,
   currentRuleForDate,
+  normalizeAliasesValue,
+  normalizeUnitsValue,
   diffCatalogueSnapshots,
   ensureProductHistory,
   readCatalogueProductRow,
@@ -162,7 +170,24 @@ function normalizeFeedSource(input: CatalogueSourceInput, batchVersion: string):
 }
 
 /** Per-row structural validation. Returns normalized row or a list of malformed-field errors (row rejected, never applied). */
-function validateRawRow(raw: unknown, rowNo: number, batchSource: NormalizedSource): { ok: true; row: NormalizedRow } | { ok: false; rejection: CatalogueRowRejection } {
+/** Non-future verification time guard: returns an error text (row rejection) or null when acceptable. */
+function verificationTimeError(value: unknown, now: Date, fieldName: string): string | null {
+  if (value === undefined || value === null || value === '') return null
+  if (typeof value !== 'string' || Number.isNaN(Date.parse(value))) return `${fieldName} must be an ISO timestamp when provided`
+  if (Date.parse(value) > now.getTime() + VERIFICATION_CLOCK_SKEW_MS) return `${fieldName} cannot be in the future`
+  return null
+}
+
+/** Parse and validate a source-level verification time; throws 400 for malformed/future values, clamps skew to now. */
+function checkVerificationTime(value: unknown, now: Date, fieldName = 'verifiedAt'): string | null {
+  if (value === undefined || value === null || value === '') return null
+  if (typeof value !== 'string' || Number.isNaN(Date.parse(value))) throw badRequest('VALIDATION_ERROR', `${fieldName} must be an ISO timestamp`)
+  const ms = Date.parse(value)
+  if (ms > now.getTime() + VERIFICATION_CLOCK_SKEW_MS) throw badRequest('VERIFICATION_TIME_IN_FUTURE', `${fieldName} cannot be in the future`, { verifiedAt: value, now: now.toISOString() })
+  return new Date(Math.min(ms, now.getTime())).toISOString()
+}
+
+function validateRawRow(raw: unknown, rowNo: number, batchSource: NormalizedSource, now: Date): { ok: true; row: NormalizedRow } | { ok: false; rejection: CatalogueRowRejection } {
   const errors: string[] = []
   const reject = (code = 'MALFORMED_SOURCE_RECORD', message = 'Malformed catalogue source record'): { ok: false; rejection: CatalogueRowRejection } => ({
     ok: false,
@@ -198,6 +223,33 @@ function validateRawRow(raw: unknown, rowNo: number, batchSource: NormalizedSour
       if (product.splittable !== undefined && typeof product.splittable !== 'boolean') errors.push('product.splittable must be boolean')
       if (product.units !== undefined && !Array.isArray(product.units)) errors.push('product.units must be an array')
       if (product.aliases !== undefined && !Array.isArray(product.aliases)) errors.push('product.aliases must be an array')
+      // MD-05 critical extras: composition / units / aliases / allowSharedBarcode are conflict-checked & versioned.
+      if (product.composition !== undefined && !Array.isArray(product.composition)) errors.push('product.composition must be an array')
+      if (product.allowSharedBarcode !== undefined && typeof product.allowSharedBarcode !== 'boolean') errors.push('product.allowSharedBarcode must be boolean')
+      if (Array.isArray(product.aliases)) {
+        for (const [index, alias] of product.aliases.entries()) {
+          if (typeof alias === 'string') {
+            if (!alias.trim() || alias.length > 120) errors.push(`product.aliases[${index}] must be 1–120 characters`)
+          } else if (isObject(alias)) {
+            if (typeof alias.alias !== 'string' || !alias.alias.trim()) errors.push(`product.aliases[${index}].alias is required`)
+            if (alias.kind !== undefined && !['name', 'barcode', 'supplier_code'].includes(alias.kind)) errors.push(`product.aliases[${index}].kind is invalid`)
+          } else errors.push(`product.aliases[${index}] must be a string or {alias, kind}`)
+        }
+      }
+      if (Array.isArray(product.units)) {
+        for (const [index, unit] of product.units.entries()) {
+          if (!isObject(unit)) {
+            errors.push(`product.units[${index}] must be an object`)
+            continue
+          }
+          if (typeof unit.code !== 'string' || !unit.code.trim()) errors.push(`product.units[${index}].code is required`)
+          if (typeof unit.label !== 'string' || !unit.label.trim()) errors.push(`product.units[${index}].label is required`)
+          if (!Number.isInteger(unit.factorToBase) || Number(unit.factorToBase) < 1) errors.push(`product.units[${index}].factorToBase must be a positive integer`)
+          for (const flag of ['canSell', 'canPurchase', 'isDefaultSale', 'isDefaultPurchase'] as const) {
+            if (unit[flag] !== undefined && typeof unit[flag] !== 'boolean') errors.push(`product.units[${index}].${flag} must be boolean`)
+          }
+        }
+      }
     }
   }
 
@@ -221,7 +273,8 @@ function validateRawRow(raw: unknown, rowNo: number, batchSource: NormalizedSour
       for (const flag of ['taxInclusive', 'prescriptionRequired', 'classificationVerified', 'correction'] as const) {
         if (rule[flag] !== undefined && typeof rule[flag] !== 'boolean') errors.push(`rule.${flag} must be boolean`)
       }
-      if (rule.verifiedAt !== undefined && rule.verifiedAt !== null && (typeof rule.verifiedAt !== 'string' || Number.isNaN(Date.parse(rule.verifiedAt as string)))) errors.push('rule.verifiedAt must be an ISO timestamp when provided')
+      const ruleVerifiedError = verificationTimeError(rule.verifiedAt, now, 'rule.verifiedAt')
+      if (ruleVerifiedError) errors.push(ruleVerifiedError)
     }
   }
   if (product === null && rule === null) errors.push('a row must carry product fields and/or a classification rule')
@@ -242,6 +295,8 @@ function validateRawRow(raw: unknown, rowNo: number, batchSource: NormalizedSour
         for (const key of Object.keys(value)) if (!['source', 'ref', 'version', 'verified', 'verifiedAt'].includes(key)) errors.push(`fieldSources.${field}.${key} is not supported`)
         if (value.source !== undefined && (typeof value.source !== 'string' || !value.source.trim())) errors.push(`fieldSources.${field}.source must be a non-empty string`)
         if (value.verified !== undefined && typeof value.verified !== 'boolean') errors.push(`fieldSources.${field}.verified must be boolean`)
+        const fsVerifiedError = verificationTimeError(value.verifiedAt, now, `fieldSources.${field}.verifiedAt`)
+        if (fsVerifiedError) errors.push(fsVerifiedError)
         fieldSources[field] = {
           source: typeof value.source === 'string' ? value.source.trim() : undefined,
           ref: typeof value.ref === 'string' ? value.ref.trim() : value.ref === null ? null : undefined,
@@ -258,6 +313,8 @@ function validateRawRow(raw: unknown, rowNo: number, batchSource: NormalizedSour
     if (!isObject(raw.source)) errors.push('source must be an object')
     else {
       for (const key of Object.keys(raw.source)) if (!SOURCE_KEYS.has(key)) errors.push(`source.${key} is not supported`)
+      const srcVerifiedError = verificationTimeError(raw.source.verifiedAt, now, 'source.verifiedAt')
+      if (srcVerifiedError) errors.push(srcVerifiedError)
       source = {
         ...(reqString(raw.source.label) ? { label: reqString(raw.source.label)! } : {}),
         ...(raw.source.ref !== undefined ? { ref: reqString(raw.source.ref) } : {}),
@@ -311,11 +368,19 @@ function productProposalFrom(row: NormalizedRow): Record<string, unknown> {
   return out
 }
 
-function rowSourceFor(row: NormalizedRow, batchSource: NormalizedSource): NormalizedSource {
-  return { ...batchSource, ...row.source, label: row.source.label ?? batchSource.label, ref: row.source.ref !== undefined ? row.source.ref : batchSource.ref, version: row.source.version ?? batchSource.version, verified: row.source.verified ?? batchSource.verified }
+function clampSourceVerifiedAt(value: string | null | undefined, now: Date): string | null {
+  if (!value) return null
+  const ms = Date.parse(value)
+  if (Number.isNaN(ms)) return null
+  return new Date(Math.min(ms, now.getTime())).toISOString()
 }
 
-function rowOrigin(row: NormalizedRow, batch: BatchRow, source: NormalizedSource, actorUserId: string, changeType?: CatalogueChangeOrigin['changeType']): CatalogueChangeOrigin {
+function rowSourceFor(row: NormalizedRow, batchSource: NormalizedSource, now: Date): NormalizedSource {
+  const merged = { ...batchSource, ...row.source, label: row.source.label ?? batchSource.label, ref: row.source.ref !== undefined ? row.source.ref : batchSource.ref, version: row.source.version ?? batchSource.version, verified: row.source.verified ?? batchSource.verified }
+  return { ...merged, verifiedAt: clampSourceVerifiedAt(merged.verifiedAt, now) }
+}
+
+function rowOrigin(row: NormalizedRow, batch: BatchRow, source: NormalizedSource, actorUserId: string, now: Date, changeType?: CatalogueChangeOrigin['changeType']): CatalogueChangeOrigin {
   return {
     sourceKind: batch.source_kind === 'signed_package' ? 'signed_package' : 'import',
     sourceLabel: source.label,
@@ -324,6 +389,9 @@ function rowOrigin(row: NormalizedRow, batch: BatchRow, source: NormalizedSource
     batchId: batch.id,
     actorUserId,
     sourceVerified: source.verified === true,
+    sourceVerifiedAt: source.verifiedAt ?? null,
+    reason: row.note ?? null,
+    extraValues: row.product && row.product.allowSharedBarcode !== undefined ? { allowSharedBarcode: Boolean(row.product.allowSharedBarcode) } : undefined,
     fieldSources: row.fieldSources,
     ...(changeType ? { changeType } : {}),
   }
@@ -454,14 +522,31 @@ interface ProcessedRows {
   heldCount: number
 }
 
-function classifyRowDiff(productRow: Record<string, any>, proposalProduct: Record<string, unknown>): Array<{ field: string; label: string; current: unknown; proposed: unknown }> {
+function classifyRowDiff(db: Db, storeId: string, productRow: Record<string, any>, proposalProduct: Record<string, unknown>): Array<{ field: string; label: string; current: unknown; proposed: unknown }> {
   const current = buildCatalogueSnapshotFromRow(productRow)
+  // Snapshot-based current values for the critical extras (composition / units / aliases / allowSharedBarcode).
+  const currentSnapshot = buildCatalogueSnapshot(db, storeId, productRow.id)
   const diffs: Array<{ field: string; label: string; current: unknown; proposed: unknown }> = []
   for (const field of PRODUCT_FIELD_KEYS) {
     if (proposalProduct[field] === undefined) continue
     const before = current[field] ?? null
     const after = proposalProduct[field] ?? null
     if (JSON.stringify(before) !== JSON.stringify(after)) diffs.push({ field, label: CATALOGUE_FIELD_LABELS[field] ?? field, current: before, proposed: after })
+  }
+  // MD-05: composition is a clinical identity fact — a composition-only difference must be a conflict,
+  // never "unchanged". Comparison is semantic (normalized ingredient/strength pairs), not raw JSON/order.
+  if (proposalProduct.composition !== undefined && compositionChanged(currentSnapshot.product.composition, proposalProduct.composition)) {
+    diffs.push({ field: 'composition', label: CATALOGUE_FIELD_LABELS.composition, current: currentSnapshot.product.composition, proposed: proposalProduct.composition })
+  }
+  // Units (pack hierarchy / factors) and aliases (names/barcodes/supplier codes) are identity-relevant too.
+  if (proposalProduct.units !== undefined && stableStringify(normalizeUnitsValue(currentSnapshot.units)) !== stableStringify(normalizeUnitsValue(proposalProduct.units))) {
+    diffs.push({ field: 'units', label: CATALOGUE_FIELD_LABELS.units, current: currentSnapshot.units, proposed: proposalProduct.units })
+  }
+  if (proposalProduct.aliases !== undefined && stableStringify(normalizeAliasesValue(currentSnapshot.aliases)) !== stableStringify(normalizeAliasesValue(proposalProduct.aliases))) {
+    diffs.push({ field: 'aliases', label: CATALOGUE_FIELD_LABELS.aliases, current: currentSnapshot.aliases, proposed: proposalProduct.aliases })
+  }
+  if (proposalProduct.allowSharedBarcode !== undefined && Boolean(proposalProduct.allowSharedBarcode) !== Boolean(currentSnapshot.product.allowSharedBarcode)) {
+    diffs.push({ field: 'allowSharedBarcode', label: CATALOGUE_FIELD_LABELS.allowSharedBarcode, current: Boolean(currentSnapshot.product.allowSharedBarcode), proposed: Boolean(proposalProduct.allowSharedBarcode) })
   }
   return diffs
 }
@@ -540,7 +625,7 @@ function processRow(input: ProcessRowContext, row: NormalizedRow): { kind: 'appl
   const { ctx, batch, now } = input
   const db = ctx.db
   const storeId = ctx.actor.storeId
-  const source = rowSourceFor(row, input.batchSource)
+  const source = rowSourceFor(row, input.batchSource, now)
   const skuCode = row.skuCode
   const existing = db.prepare('SELECT * FROM products WHERE store_id = ? AND sku_code = ?').get(storeId, skuCode) as Record<string, any> | undefined
   const productProposal = productProposalFrom(row)
@@ -576,7 +661,7 @@ function processRow(input: ProcessRowContext, row: NormalizedRow): { kind: 'appl
     }
     db.exec('SAVEPOINT catalogue_row')
     try {
-      const origin = rowOrigin(row, batch, source, ctx.actor.userId, 'created')
+      const origin = rowOrigin(row, batch, source, ctx.actor.userId, now, 'created')
       const inputProduct = {
         skuCode,
         ...(productProposal as Record<string, any>),
@@ -594,14 +679,14 @@ function processRow(input: ProcessRowContext, row: NormalizedRow): { kind: 'appl
   }
 
   // ── existing product ──────────────────────────────────────────────────────
-  const productConflicts = classifyRowDiff(existing, productProposal)
+  const productConflicts = classifyRowDiff(db, storeId, existing, productProposal)
   const effectiveFrom = rule ? String(rule.effectiveFrom ?? businessDate(ctx)) : null
   const currentForRule = rule && effectiveFrom ? currentRuleForDate(db, storeId, existing.id, effectiveFrom) : null
   const ruleDiffs = rule ? diffRuleProposal(currentForRule, rule) : []
   const ruleChanged = Boolean(rule) && (ruleDiffs.length > 0 || !currentForRule)
   if (productConflicts.length > 0) {
     const conflicts = [
-      ...productConflicts.map((c) => ({ ...c, reason: 'Imported identity/pack value differs from the stored record' })),
+      ...productConflicts.map((c) => ({ ...c, reason: c.field === 'composition' || c.field === 'units' || c.field === 'aliases' || c.field === 'allowSharedBarcode' ? 'Imported identity/clinical value differs from the stored record' : 'Imported identity/pack value differs from the stored record' })),
       ...(ruleChanged ? ruleDiffs.map((c) => ({ ...c, reason: 'Classification contribution of this disputed row' })) : []),
       ...(ruleChanged && !(rowVerified && ruleVerified) ? [{ field: 'classificationVerified', label: 'Classification verified', current: currentForRule ? Boolean(currentForRule.classification_verified) : null, proposed: rule?.classificationVerified ?? false, reason: 'Unverified classification cannot be applied' }] : []),
     ]
@@ -637,7 +722,7 @@ function processRow(input: ProcessRowContext, row: NormalizedRow): { kind: 'appl
 
   db.exec('SAVEPOINT catalogue_row')
   try {
-    const origin = rowOrigin(row, batch, source, ctx.actor.userId)
+    const origin = rowOrigin(row, batch, source, ctx.actor.userId, now)
     const applied = applyCatalogueRuleUpdate(ctx, existing.id, ruleForInput(rule!), origin)
     db.exec('RELEASE catalogue_row')
     const label = applied.changeType === 'classification_corrected' ? 'classification_corrected' : 'classification_added'
@@ -657,6 +742,7 @@ function receiveBatch(
     sourceRef: string | null
     sourceVersion: string
     sourceVerified?: boolean
+    sourceVerifiedAt?: string | null
     packageId?: string | null
     packageVersion?: string | null
     packageSha256?: string | null
@@ -671,7 +757,7 @@ function receiveBatch(
   const nowIso = now.toISOString()
   const batchId = newId()
   const batchNo = nextBatchNo(db, storeId)
-  const batchSource: NormalizedSource = { label: input.sourceLabel, ref: input.sourceRef, version: input.sourceVersion, verified: input.sourceVerified === true, verifiedAt: null }
+  const batchSource: NormalizedSource = { label: input.sourceLabel, ref: input.sourceRef, version: input.sourceVersion, verified: input.sourceVerified === true, verifiedAt: input.sourceVerifiedAt ?? null }
 
   db.prepare(
     `INSERT INTO catalogue_import_batches (id, store_id, batch_no, source_kind, source_label, source_ref, source_version, package_id, package_version, package_sha256, content_hash, received_by, received_at, status, rows_total, rows_applied, rows_rejected, rows_held, rejected_rows_json, summary_json)
@@ -684,7 +770,7 @@ function receiveBatch(
 
   input.rows.forEach((raw, index) => {
     const rowNo = index + 1
-    const validated = validateRawRow(raw, rowNo, batchSource)
+    const validated = validateRawRow(raw, rowNo, batchSource, now)
     if (!validated.ok) {
       processed.rejectedRows.push(validated.rejection)
       return
@@ -701,7 +787,7 @@ function receiveBatch(
     else processed.rejectedRows.push(result.rejection)
   })
 
-  const summary = { appliedRows: processed.appliedRows, unchangedRows: processed.unchangedRows, heldCount: processed.heldCount, source: { label: input.sourceLabel, ref: input.sourceRef, version: input.sourceVersion, kind: input.sourceKind, verifiedAt: null } }
+  const summary = { appliedRows: processed.appliedRows, unchangedRows: processed.unchangedRows, heldCount: processed.heldCount, source: { label: input.sourceLabel, ref: input.sourceRef, version: input.sourceVersion, kind: input.sourceKind, verifiedAt: input.sourceVerifiedAt ?? null } }
   db.prepare('UPDATE catalogue_import_batches SET rejected_rows_json = ?, summary_json = ? WHERE id = ?').run(toJson(processed.rejectedRows), toJson(summary), batchId)
   batch = refreshBatch(db, batchId, now)
   writeAudit(db, {
@@ -761,6 +847,9 @@ export function importCatalogueFeed(ctx: ServiceContext, input: ImportCatalogueF
   if (!rows || rows.length === 0) throw badRequest('CATALOGUE_ROWS_REQUIRED', 'A catalogue import needs at least one row', {})
   if (rows.length > 500) throw badRequest('CATALOGUE_ROWS_TOO_MANY', 'A catalogue import is limited to 500 rows; split it into versioned batches', { rows: rows.length })
   const source: NormalizedSource = normalizeFeedSource({ ...rawSource, version, label, ref }, version)
+  const now = ctx.now()
+  // MD-05 chronology: a source-declared verification time cannot be in the future (skew is clamped to now).
+  source.verifiedAt = checkVerificationTime(source.verifiedAt, now, 'source.verifiedAt')
   const contentHash = catalogueContentHash({ source: { label, ref, version }, rows })
 
   return withImmediate(ctx.db, () => {
@@ -772,9 +861,10 @@ export function importCatalogueFeed(ctx: ServiceContext, input: ImportCatalogueF
       sourceRef: ref,
       sourceVersion: version,
       sourceVerified: source.verified === true,
+      sourceVerifiedAt: source.verifiedAt,
       contentHash,
       rows,
-      now: ctx.now(),
+      now,
     })
     void source
     return getCatalogueBatch(ctx, batch.id)
@@ -844,7 +934,7 @@ export function importSignedCataloguePackage(
   }
 
   // Map signed package rows onto the same verified source-row pipeline as a manual feed.
-  const packageProvenance = (provenance: Record<string, unknown> | undefined): { verified: boolean; source?: string; ref?: string; version?: string; fieldSources?: Record<string, any> } => {
+  const packageProvenance = (provenance: Record<string, unknown> | undefined): { verified: boolean; source?: string; ref?: string; version?: string; verifiedAt?: string; fieldSources?: Record<string, any> } => {
     const p = provenance ?? {}
     const fs = isObject(p.fieldSources) ? (p.fieldSources as Record<string, any>) : {}
     return {
@@ -854,6 +944,7 @@ export function importSignedCataloguePackage(
       source: typeof p.source === 'string' ? p.source : (typeof payload.vendor === 'string' ? payload.vendor : undefined),
       ref: typeof p.sourceRef === 'string' ? p.sourceRef : parsed!.payload.packageId,
       version: typeof p.version === 'string' ? p.version : parsed!.payload.version,
+      verifiedAt: typeof p.verifiedAt === 'string' ? p.verifiedAt : undefined,
       fieldSources: fs,
     }
   }
@@ -866,7 +957,7 @@ export function importSignedCataloguePackage(
       product: productFields,
       rule,
       fieldSources: prov.fieldSources,
-      source: { label: prov.source ?? payload.vendor, ref: prov.ref ?? payload.packageId, version: prov.version ?? payload.version, verified: prov.verified },
+      source: { label: prov.source ?? payload.vendor, ref: prov.ref ?? payload.packageId, version: prov.version ?? payload.version, verified: prov.verified, ...(prov.verifiedAt ? { verifiedAt: prov.verifiedAt } : {}) },
     })
   }
   for (const item of rules) {
@@ -962,11 +1053,23 @@ export function approveCatalogueReview(ctx: ServiceContext, reviewId: string, in
     } else if (input.classificationVerified === false) {
       throw badRequest('VALIDATION_ERROR', 'classificationVerified=false cannot be used to approve a classification change; reject the item instead', { reviewId })
     }
-    if (input.verifiedAt !== undefined && input.verifiedAt !== null && (typeof input.verifiedAt !== 'string' || Number.isNaN(Date.parse(input.verifiedAt)))) {
-      throw badRequest('VALIDATION_ERROR', 'verifiedAt must be an ISO timestamp', {})
-    }
-    const verificationOverride = overrideVerified ? { source: verifySource!, verifiedAt: typeof input.verifiedAt === 'string' ? new Date(input.verifiedAt).toISOString() : nowIso } : undefined
+    // MD-05 chronology: verifiedAt may not be in the future (small clock skew is clamped to now), so
+    // the recorded verification time can never be later than this review's decided_at.
+    const checkedVerifiedAt = checkVerificationTime(input.verifiedAt, now)
+    const verificationOverride = overrideVerified ? { source: verifySource!, verifiedAt: checkedVerifiedAt ?? nowIso } : undefined
     const source = { ...(proposal.source ?? {}) } as NormalizedSource
+    const bd = businessDate(ctx)
+    const proposedRule = isObject(proposal.rule) ? proposal.rule : null
+    // MD-05 backdated correction: an effective date before today changes the effective-dated classification
+    // as of that date for later lookups/quotes/sales and as-of reports that re-derive classification. It is
+    // allowed, but requires an explicit reviewer note/reason so the audit trail explains the change. No
+    // historical sale-line snapshot, posted document or audit row is mutated and there is no closed-period guard.
+    if (review.review_kind !== 'new_variant' && proposedRule && proposal.ruleChanged !== false) {
+      const proposedEffectiveFrom = typeof proposedRule.effectiveFrom === 'string' && proposedRule.effectiveFrom ? proposedRule.effectiveFrom : bd
+      if (proposedEffectiveFrom < bd && !note) {
+        throw badRequest('CORRECTION_REASON_REQUIRED', 'A backdated classification correction requires a non-empty reviewer note', { reviewId, effectiveFrom: proposedEffectiveFrom, businessDate: bd })
+      }
+    }
     const origin: CatalogueChangeOrigin = {
       sourceKind: batch.source_kind === 'signed_package' ? 'signed_package' : 'correction',
       sourceLabel: source.label ?? batch.source_label,
@@ -976,6 +1079,8 @@ export function approveCatalogueReview(ctx: ServiceContext, reviewId: string, in
       actorUserId: ctx.actor.userId,
       reason: note ?? `Approved catalogue review (${review.review_kind})`,
       sourceVerified: true,
+      sourceVerifiedAt: verificationOverride?.verifiedAt ?? clampSourceVerifiedAt(source.verifiedAt, now),
+      extraValues: isObject(proposal.product) && proposal.product.allowSharedBarcode !== undefined ? { allowSharedBarcode: Boolean(proposal.product.allowSharedBarcode) } : undefined,
       fieldSources: isObject(proposal.fieldSources) ? proposal.fieldSources : {},
       changeType: review.review_kind === 'new_variant' ? 'created' : undefined,
     }
@@ -1009,7 +1114,13 @@ export function approveCatalogueReview(ctx: ServiceContext, reviewId: string, in
         if (Object.keys(patch).length > 0) {
           const before = getProduct(db, storeId, existingId)
           const beforeFields = buildCatalogueSnapshotFromRow(before as unknown as Record<string, any>)
-          const anyDiff = PRODUCT_FIELD_KEYS.some((field) => patch[field] !== undefined && JSON.stringify(beforeFields[field] ?? null) !== JSON.stringify(patch[field] ?? null))
+          const beforeSnapshot = buildCatalogueSnapshot(db, storeId, existingId)
+          let anyDiff = PRODUCT_FIELD_KEYS.some((field) => patch[field] !== undefined && JSON.stringify(beforeFields[field] ?? null) !== JSON.stringify(patch[field] ?? null))
+          // Critical extras: composition, units, aliases and the shared-barcode flag are conflict-checked and applied too.
+          if (!anyDiff && patch.composition !== undefined) anyDiff = compositionChanged(beforeSnapshot.product.composition, patch.composition)
+          if (!anyDiff && patch.units !== undefined) anyDiff = stableStringify(normalizeUnitsValue(beforeSnapshot.units)) !== stableStringify(normalizeUnitsValue(patch.units))
+          if (!anyDiff && patch.aliases !== undefined) anyDiff = stableStringify(normalizeAliasesValue(beforeSnapshot.aliases)) !== stableStringify(normalizeAliasesValue(patch.aliases))
+          if (!anyDiff && patch.allowSharedBarcode !== undefined) anyDiff = Boolean(patch.allowSharedBarcode) !== Boolean(beforeSnapshot.product.allowSharedBarcode)
           if (anyDiff) {
             updateProduct(authority, existingId, patch, origin)
             productChanged = true
@@ -1051,7 +1162,7 @@ export function approveCatalogueReview(ctx: ServiceContext, reviewId: string, in
       entityType: 'catalogue_review',
       entityId: reviewId,
       before: { status: 'pending', reviewKind: review.review_kind, skuCode: review.sku_code },
-      after: { status: 'approved', appliedProductId, ruleApplied, productCreated, heldClassification, productVersion, verificationSource: verificationOverride?.source ?? null },
+      after: { status: 'approved', appliedProductId, ruleApplied, productCreated, heldClassification, productVersion, verificationSource: verificationOverride?.source ?? null, verificationVerifiedAt: verificationOverride?.verifiedAt ?? null, backdatedRule: Boolean(review.review_kind !== 'new_variant' && proposedRule && proposedRule.effectiveFrom && String(proposedRule.effectiveFrom) < bd) },
       reason: note ?? null,
       metadata: { batchId: batch.id, rowNo: review.row_no, conflictFields: fromJson<unknown[]>(review.conflicts_json, []).map((c) => (isObject(c) ? c.field : c)) },
       now,

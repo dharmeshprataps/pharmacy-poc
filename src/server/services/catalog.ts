@@ -13,7 +13,7 @@
  *    table (never from a stored quantity).
  */
 import type { Db } from '../db'
-import { fromJson, newId, pagination, toJson, withImmediate } from '../db'
+import { fromJson, newId, pagination, stableStringify, toJson, withImmediate } from '../db'
 import type { ServiceContext } from '../context'
 import { assertPermission, businessDate } from '../context'
 import { badRequest, conflict, notFound } from '../../shared/errors'
@@ -36,7 +36,13 @@ import {
 import {
   CATALOGUE_PRODUCT_FIELDS,
   CLASSIFICATION_FIELD_KEYS,
+  CRITICAL_CATALOGUE_FIELDS,
   PRODUCT_FIELD_KEYS,
+  VERIFICATION_CLOCK_SKEW_MS,
+  catalogueAliasesFor,
+  catalogueUnitsFor,
+  compositionChanged,
+  currentAllowSharedBarcode,
   ensureProductHistory,
   recordCatalogueVersion,
   recordProductProvenance,
@@ -407,6 +413,7 @@ export interface ProductPatchInput {
   notes?: string | null
   provenance?: Record<string, unknown>
   units?: UnitDef[]
+  aliases?: Array<string | { alias: string; kind?: AliasKind }>
   allowSharedBarcode?: boolean
 }
 
@@ -735,7 +742,12 @@ function validateRuleInput(input: RuleInput, now: Date): {
       const rawVerifiedAt = String(input.verifiedAt).trim()
       const parsedVerifiedAt = /^\d{4}-\d{2}-\d{2}$/.test(rawVerifiedAt) ? new Date(`${rawVerifiedAt}T00:00:00.000Z`) : new Date(rawVerifiedAt)
       if (Number.isNaN(parsedVerifiedAt.getTime())) throw badRequest('VALIDATION_ERROR', 'verifiedAt must be a real ISO date or timestamp')
-      verifiedAt = parsedVerifiedAt.toISOString()
+      // MD-05 chronology: a verification time may not be in the future. Times inside the small clock-skew
+      // window are clamped to `now` so the audit trail never claims a later verification than the decision.
+      if (parsedVerifiedAt.getTime() > now.getTime() + VERIFICATION_CLOCK_SKEW_MS) {
+        throw badRequest('VERIFICATION_TIME_IN_FUTURE', 'verifiedAt cannot be in the future', { verifiedAt: rawVerifiedAt, now: now.toISOString() })
+      }
+      verifiedAt = new Date(Math.min(parsedVerifiedAt.getTime(), now.getTime())).toISOString()
     } else {
       verifiedAt = now.toISOString()
     }
@@ -1263,13 +1275,16 @@ export function createProduct(ctx: ServiceContext, input: ProductInput, origin?:
       after: { skuCode, name, packSizeBase, units, initialRule: ruleFields },
       now,
     })
-    // MD-05: per-critical-field provenance + immutable version 1 snapshot.
-    const resolvedOrigin = manualOriginFor(ctx.actor.userId, provenance, origin)
+    // MD-05: per-critical-field provenance + immutable version 1 snapshot (extras incl. composition/units/aliases).
+    const resolvedOrigin: CatalogueChangeOrigin = {
+      ...manualOriginFor(ctx.actor.userId, provenance, origin),
+      extraValues: { ...(origin?.extraValues ?? {}), ...(input.allowSharedBarcode !== undefined ? { allowSharedBarcode: Boolean(input.allowSharedBarcode) } : {}) },
+    }
     recordProductProvenance(ctx.db, {
       storeId: ctx.actor.storeId,
       productId: id,
       origin: resolvedOrigin,
-      fields: [...PRODUCT_FIELD_KEYS, ...CLASSIFICATION_FIELD_KEYS],
+      fields: [...CRITICAL_CATALOGUE_FIELDS],
       now,
     })
     recordCatalogueVersion(ctx.db, {
@@ -1291,6 +1306,9 @@ export function updateProduct(ctx: ServiceContext, productId: string, patch: Pro
     const iso = now.toISOString()
     // MD-05: make sure a baseline snapshot/provenance exists before changing the record.
     ensureProductHistory(ctx.db, ctx.actor.storeId, productId, now)
+    const beforeUnits = catalogueUnitsFor(ctx.db, productId)
+    const beforeAliases = catalogueAliasesFor(ctx.db, productId)
+    const beforeAllowSharedBarcode = currentAllowSharedBarcode(ctx.db, ctx.actor.storeId, before as unknown as Record<string, any>)
     const nextSku = patch.skuCode === undefined ? before.sku_code : String(patch.skuCode).trim().toUpperCase()
     const nextPackSize = patch.packSizeBase === undefined ? before.pack_size_base : patch.packSizeBase
     const nextSplittable = patch.splittable === undefined ? Boolean(before.splittable) : patch.splittable
@@ -1343,6 +1361,24 @@ export function updateProduct(ctx: ServiceContext, productId: string, patch: Pro
     }
     const nextComposition = patch.composition === undefined ? fromJson<unknown[]>(before.composition_json, []) : patch.composition
     const nextProvenance = patch.provenance === undefined ? fromJson<Record<string, unknown>>(before.provenance_json, {}) : { ...fromJson<Record<string, unknown>>(before.provenance_json, {}), ...patch.provenance }
+    // MD-05: aliases are critical identity/lookup data. A provided aliases list replaces the stored list
+    // (validated/deduped exactly like product creation); omitted aliases leave the stored list untouched.
+    if (patch.aliases !== undefined) {
+      const accepted: Array<{ alias: string; kind: AliasKind }> = []
+      const seenAliasKeys = new Set<string>()
+      for (const rawAlias of patch.aliases) {
+        const candidate = typeof rawAlias === 'string' ? { alias: rawAlias, kind: 'name' as AliasKind } : { alias: rawAlias.alias, kind: rawAlias.kind ?? ('name' as AliasKind) }
+        const alias = validateAlias(candidate.alias, candidate.kind)
+        const key = `${alias.kind}:${alias.alias.toLowerCase()}`
+        if (seenAliasKeys.has(key)) continue
+        seenAliasKeys.add(key)
+        accepted.push(alias)
+      }
+      ctx.db.prepare('DELETE FROM product_aliases WHERE product_id = ?').run(productId)
+      for (const alias of accepted) {
+        ctx.db.prepare('INSERT INTO product_aliases(id, store_id, product_id, alias, kind, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(newId(), ctx.actor.storeId, productId, alias.alias, alias.kind, iso)
+      }
+    }
     const nextBrand = patch.brand === undefined ? before.brand : cleanOptional(patch.brand)
     const nextGeneric = patch.genericName === undefined ? before.generic_name : cleanOptional(patch.genericName)
     const nextStrength = patch.strength === undefined ? before.strength : cleanOptional(patch.strength)
@@ -1398,12 +1434,28 @@ export function updateProduct(ctx: ServiceContext, productId: string, patch: Pro
       now,
     })
     // MD-05: record which critical fields changed against the stored record, with the
-    // origin of this edit, then append the new version snapshot + diff.
+    // origin of this edit, then append the new version snapshot + diff. Critical extras
+    // (composition/units/aliases/allowSharedBarcode) are compared too, so an extras-only
+    // change still updates provenance and is visible in the version diff.
     const afterRow = getProduct(ctx.db, ctx.actor.storeId, productId)
     const beforeFields = productFieldSnapshot(before)
     const afterFields = productFieldSnapshot(afterRow)
-    const changedProductFields = PRODUCT_FIELD_KEYS.filter((field) => JSON.stringify(beforeFields[field] ?? null) !== JSON.stringify(afterFields[field] ?? null))
-    const resolvedOrigin = manualOriginFor(ctx.actor.userId, nextProvenance, origin)
+    const afterUnits = catalogueUnitsFor(ctx.db, productId)
+    const afterAliases = catalogueAliasesFor(ctx.db, productId)
+    const afterAllowSharedBarcode = patch.allowSharedBarcode !== undefined ? Boolean(patch.allowSharedBarcode) : beforeAllowSharedBarcode
+    const changedProductFields = [
+      ...PRODUCT_FIELD_KEYS.filter((field) => JSON.stringify(beforeFields[field] ?? null) !== JSON.stringify(afterFields[field] ?? null)),
+      ...(compositionChanged(fromJson(before.composition_json, []), nextComposition) ? ['composition'] : []),
+      ...(stableStringify(beforeUnits) !== stableStringify(afterUnits) ? ['units'] : []),
+      ...(stableStringify(beforeAliases) !== stableStringify(afterAliases) ? ['aliases'] : []),
+      ...(afterAllowSharedBarcode !== beforeAllowSharedBarcode ? ['allowSharedBarcode'] : []),
+    ]
+    const resolvedOrigin: CatalogueChangeOrigin = {
+      ...manualOriginFor(ctx.actor.userId, nextProvenance, origin),
+      ...(patch.allowSharedBarcode !== undefined || changedProductFields.includes('allowSharedBarcode')
+        ? { extraValues: { ...(origin?.extraValues ?? {}), allowSharedBarcode: afterAllowSharedBarcode } }
+        : {}),
+    }
     if (changedProductFields.length > 0) {
       recordProductProvenance(ctx.db, { storeId: ctx.actor.storeId, productId, origin: resolvedOrigin, fields: changedProductFields, now })
     }
@@ -1609,6 +1661,18 @@ export function correctProductRule(
     const now = ctx.now()
     const bd = businessDate(ctx)
     const fields = validateRuleInput({ ...input, effectiveFrom: input.effectiveFrom ?? bd }, now)
+    const backdated = fields.effectiveFrom < bd
+    // MD-05: a correction whose effective date is earlier than today changes the effective-dated
+    // classification as of that date (future lookups/quotes/sales and as-of reports that re-derive
+    // classification). Require an explicit reviewer/source reason; historical sale-line snapshots,
+    // posted documents and audit rows are never mutated and there is no closed-period guard.
+    if (backdated && !(origin?.reason && origin.reason.trim())) {
+      throw badRequest('CORRECTION_REASON_REQUIRED', 'A backdated classification correction requires a non-empty reviewer note or source reason', {
+        productId,
+        effectiveFrom: fields.effectiveFrom,
+        businessDate: bd,
+      })
+    }
     ensureProductHistory(ctx.db, ctx.actor.storeId, productId, now)
     const existing = getRuleRows(ctx.db, productId)
     const overlaps = existing.filter((r) => windowsOverlap(fields.effectiveFrom, fields.effectiveTo, r.effective_from, r.effective_to))
@@ -1672,9 +1736,9 @@ export function correctProductRule(
       entityType: 'product',
       entityId: productId,
       before: { ...(replacedRule ? { replacedRule } : {}), ...(closedPreviousRule ? { closedPreviousRule } : {}) },
-      after: { rule: mapRuleRow(row), effectiveFrom: fields.effectiveFrom, version: recorded.version },
+      after: { rule: mapRuleRow(row), effectiveFrom: fields.effectiveFrom, version: recorded.version, backdated },
       reason: origin?.reason ?? (changeType === 'classification_corrected' ? 'Approved catalogue classification correction' : undefined),
-      metadata: { source: fields.source, sourceKind: resolvedOrigin.sourceKind, batchId: resolvedOrigin.batchId, version: recorded.version, changeType },
+      metadata: { source: fields.source, sourceKind: resolvedOrigin.sourceKind, batchId: resolvedOrigin.batchId, version: recorded.version, changeType, backdated },
       now,
     })
     const current = getRuleForDate(ctx.db, ctx.actor.storeId, productId, bd)

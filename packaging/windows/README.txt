@@ -1,6 +1,7 @@
 Pharmacy POC - Windows portable package (64-bit, offline)
 ==========================================================
 Version: see manifest.json (app version, Node version, build time and SHA-256s).
+For a supervised trial alongside an existing ERP, read PILOT-START.txt first.
 
 This folder contains everything needed to run the Pharmacy POC locally on
 Windows 10/11 x64. No internet connection, no admin rights and no separate
@@ -19,7 +20,8 @@ QUICK START (portable, no install)
 
 INSTALL FOR THIS USER (no admin)
 --------------------------------
-Open PowerShell in this extracted folder and run:
+Double-click install-pharmacy.cmd in the extracted folder.
+Alternatively, open PowerShell in this extracted folder and run:
 
     powershell -ExecutionPolicy Bypass -File .\install.ps1
 

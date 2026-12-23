@@ -255,6 +255,23 @@ export const MODULES: ModuleDefinition[] = [
     ],
   },
   {
+    path: '/composition-reference',
+    navLabel: 'Composition lookup',
+    title: 'Composition reference & Rx substitution',
+    kicker: 'MD-06 · P1 · RX-02',
+    icon: 'shield',
+    permissions: ['rx.verify'],
+    implemented: true,
+    summary: 'Pharmacist-only composition reference lookup with exact/near match reasons, stock and price comparison, and a documented prescriber-approved + pharmacist-verified Rx substitution workflow.',
+    requirements: ['MD-06'],
+    capabilities: [
+      'Exact reference search requires equivalent active ingredients and per-ingredient strengths, overall strength, route, dosage form and release characteristics',
+      'Different strength, route, form or release formulation is a near miss with the mismatch reason — never an exact match or permitted replacement',
+      'Availability and price comparison without automatically swapping the prescription product; lookup writes nothing',
+      'Documented prescriber approval plus separate pharmacist verification before a replacement can be billed, with original request + chosen product retained on the prescription and invoice',
+    ],
+  },
+  {
     path: '/suppliers',
     navLabel: 'Suppliers & payables',
     title: 'Suppliers & payables',
@@ -360,7 +377,7 @@ export function visibleNav(permissions: string[]): NavSection[] {
   const sections: Array<{ label: string; paths: string[] }> = [
     { label: 'Workspace', paths: ['/', '/billing', '/invoices'] },
     { label: 'Stock', paths: ['/catalogue', '/catalogue-provenance', '/inventory', '/cold-chain', '/labels', '/receiving', '/imports', '/migrations', '/scanner'] },
-    { label: 'Operations', paths: ['/reorder', '/expiry', '/customers', '/orders', '/prescriptions', '/suppliers'] },
+    { label: 'Operations', paths: ['/reorder', '/expiry', '/customers', '/orders', '/prescriptions', '/composition-reference', '/suppliers'] },
     { label: 'Finance', paths: ['/closing', '/reports'] },
     { label: 'Administration', paths: ['/settings'] },
   ]

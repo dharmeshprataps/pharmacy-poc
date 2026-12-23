@@ -17,6 +17,21 @@ import {
   type SaleReturnView,
 } from '../pos'
 
+
+const RX_APPROVAL_METHOD_LABELS: Record<string, string> = {
+  phone: 'phone call',
+  whatsapp: 'WhatsApp message',
+  sms: 'SMS',
+  email: 'email',
+  in_person: 'in person',
+  written: 'written note',
+  other: 'other documented method',
+}
+
+function rxApprovalMethodLabel(value: string): string {
+  return RX_APPROVAL_METHOD_LABELS[value] ?? value
+}
+
 interface InvoicesPageProps {
   user: User
   store: StoreSummary
@@ -652,6 +667,19 @@ export default function InvoicesPage({ user, store, navigate }: InvoicesPageProp
                         <div className="pos-muted">
                           {line.schedule ? `Schedule ${String(line.schedule).toUpperCase()} · ` : ''}HSN {line.hsn ?? '—'}
                         </div>
+                        {line.substitution && (
+                          <div className="comp-invoice-ref" data-testid={`invoice-substitution-${line.id}`}>
+                            <div>
+                              <StatusPill tone="info">Rx substitution</StatusPill> Originally <strong>{line.substitution.originalProductName}{line.substitution.originalProductStrength ? ` · ${line.substitution.originalProductStrength}` : ''}</strong>
+                            </div>
+                            <div className="pos-muted">
+                              Prescriber approval: {rxApprovalMethodLabel(line.substitution.prescriberApproval.method)} · ref {line.substitution.prescriberApproval.reference} · approved {formatDateTime(line.substitution.prescriberApproval.approvedAt)}
+                            </div>
+                            <div className="pos-muted">
+                              Pharmacist verified {line.substitution.verifiedAt ? formatDateTime(line.substitution.verifiedAt) : '—'}{line.substitution.verifiedByName ? ` by ${line.substitution.verifiedByName}` : ''} · substitution ref {shortId(line.substitution.id)}
+                            </div>
+                          </div>
+                        )}
                       </td>
                       <td>
                         {line.qty_units} × {line.product?.unitLabel ?? line.unit_code}
