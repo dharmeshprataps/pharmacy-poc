@@ -1,0 +1,261 @@
+{
+  "schemaVersion": 1,
+  "generator": "scripts/benchmark-fixture.ts",
+  "profile": "full",
+  "description": "SYS-10 target workload: ~25k SKUs / 50k lots / 100k historical invoices, 10k dense 12-line B2B credit bills.",
+  "seed": 20261222,
+  "generatedAt": "2026-12-23T14:32:52.393Z",
+  "dataDir": "benchmark-data/full",
+  "dbPath": "benchmark-data/full/pharmacy.db",
+  "dbSizeBytes": 531169280,
+  "businessDate": "2026-12-22",
+  "dateRange": {
+    "from": "2026-09-23",
+    "to": "2026-12-22",
+    "days": 91
+  },
+  "counts": {
+    "skus": 25000,
+    "lots": 50000,
+    "invoices": 100000,
+    "denseBills": 10000,
+    "denseBillLines": 120000,
+    "otherInvoices": 90000,
+    "saleLines": 326074,
+    "saleLineLots": 326074,
+    "tenders": 100000,
+    "customersAdded": 240,
+    "b2bCustomers": 192,
+    "creditInvoices": 22635,
+    "ledgerDueEntries": 22635,
+    "productsTotal": 25010,
+    "lotsTotal": 50011,
+    "salesTotal": 100000,
+    "saleLinesTotal": 326074,
+    "ledgerEntriesTotal": 22635
+  },
+  "contentHash": "82a4d6c47c75fb8e09d142d40e48b4bdb4028c43fbe86f8717f60acd9bedfaf9",
+  "storeId": "efacb4fc-d99d-44a6-909c-120e5936f56c",
+  "ownerUserId": "3f579bc6-9a6c-4fb6-ad7e-80724aaa466c",
+  "hotProducts": [
+    {
+      "id": "bench-product-00001",
+      "skuCode": "SYN-00001",
+      "name": "Synthetic Labs Paracetamol 500 mg",
+      "packSizeBase": 10,
+      "mrpPaise": 2041,
+      "lotId": "bench-lot-00001"
+    },
+    {
+      "id": "bench-product-00002",
+      "skuCode": "SYN-00002",
+      "name": "Vertex Labs Amoxicillin 500 mg",
+      "packSizeBase": 10,
+      "mrpPaise": 2178,
+      "lotId": "bench-lot-00002"
+    },
+    {
+      "id": "bench-product-00003",
+      "skuCode": "SYN-00003",
+      "name": "Delta Remedies Azithromycin 250 mg",
+      "packSizeBase": 10,
+      "mrpPaise": 2315,
+      "lotId": "bench-lot-00003"
+    },
+    {
+      "id": "bench-product-00004",
+      "skuCode": "SYN-00004",
+      "name": "Nova Life Omeprazole 40 mg",
+      "packSizeBase": 10,
+      "mrpPaise": 2452,
+      "lotId": "bench-lot-00004"
+    },
+    {
+      "id": "bench-product-00005",
+      "skuCode": "SYN-00005",
+      "name": "BlueLeaf Labs Cetirizine 5 mg",
+      "packSizeBase": 10,
+      "mrpPaise": 2589,
+      "lotId": "bench-lot-00005"
+    },
+    {
+      "id": "bench-product-00006",
+      "skuCode": "SYN-00006",
+      "name": "Pilot Health Metformin 850 mg",
+      "packSizeBase": 15,
+      "mrpPaise": 2726,
+      "lotId": "bench-lot-00006"
+    },
+    {
+      "id": "bench-product-00007",
+      "skuCode": "SYN-00007",
+      "name": "Zenith Pharma Amlodipine 2.5 mg",
+      "packSizeBase": 15,
+      "mrpPaise": 2863,
+      "lotId": "bench-lot-00007"
+    },
+    {
+      "id": "bench-product-00008",
+      "skuCode": "SYN-00008",
+      "name": "Benchmark Pharma Atorvastatin 20 mg",
+      "packSizeBase": 15,
+      "mrpPaise": 3000,
+      "lotId": "bench-lot-00008"
+    },
+    {
+      "id": "bench-product-00009",
+      "skuCode": "SYN-00009",
+      "name": "Orbit Remedies Ibuprofen 200 mg",
+      "packSizeBase": 15,
+      "mrpPaise": 3137,
+      "lotId": "bench-lot-00009"
+    },
+    {
+      "id": "bench-product-00010",
+      "skuCode": "SYN-00010",
+      "name": "Maple Health Diclofenac 100 mg",
+      "packSizeBase": 15,
+      "mrpPaise": 3274,
+      "lotId": "bench-lot-00010"
+    },
+    {
+      "id": "bench-product-00011",
+      "skuCode": "SYN-00011",
+      "name": "Coral Pharma Cefixime 100 mg",
+      "packSizeBase": 20,
+      "mrpPaise": 3411,
+      "lotId": "bench-lot-00011"
+    },
+    {
+      "id": "bench-product-00012",
+      "skuCode": "SYN-00012",
+      "name": "Crest Pharma Ciprofloxacin 500 mg",
+      "packSizeBase": 20,
+      "mrpPaise": 3548,
+      "lotId": "bench-lot-00012"
+    },
+    {
+      "id": "bench-product-00013",
+      "skuCode": "SYN-00013",
+      "name": "Apex Synthetic Doxycycline 100 mg",
+      "packSizeBase": 20,
+      "mrpPaise": 3685,
+      "lotId": "bench-lot-00013"
+    },
+    {
+      "id": "bench-product-00014",
+      "skuCode": "SYN-00014",
+      "name": "Terra Life Metronidazole 400 mg",
+      "packSizeBase": 20,
+      "mrpPaise": 3822,
+      "lotId": "bench-lot-00014"
+    },
+    {
+      "id": "bench-product-00015",
+      "skuCode": "SYN-00015",
+      "name": "Demo Remedies Ondansetron 4 mg",
+      "packSizeBase": 20,
+      "mrpPaise": 3959,
+      "lotId": "bench-lot-00015"
+    },
+    {
+      "id": "bench-product-00016",
+      "skuCode": "SYN-00016",
+      "name": "Meridian Health Domperidone 10 mg",
+      "packSizeBase": 6,
+      "mrpPaise": 4096,
+      "lotId": "bench-lot-00016"
+    },
+    {
+      "id": "bench-product-00017",
+      "skuCode": "SYN-00017",
+      "name": "Synthetic Labs Levocetirizine 5 mg",
+      "packSizeBase": 6,
+      "mrpPaise": 4233,
+      "lotId": "bench-lot-00017"
+    },
+    {
+      "id": "bench-product-00018",
+      "skuCode": "SYN-00018",
+      "name": "Vertex Labs Montelukast 10 mg",
+      "packSizeBase": 6,
+      "mrpPaise": 4370,
+      "lotId": "bench-lot-00018"
+    },
+    {
+      "id": "bench-product-00019",
+      "skuCode": "SYN-00019",
+      "name": "Delta Remedies Telmisartan 20 mg",
+      "packSizeBase": 6,
+      "mrpPaise": 4507,
+      "lotId": "bench-lot-00019"
+    },
+    {
+      "id": "bench-product-00020",
+      "skuCode": "SYN-00020",
+      "name": "Nova Life Losartan 50 mg",
+      "packSizeBase": 6,
+      "mrpPaise": 4644,
+      "lotId": "bench-lot-00020"
+    },
+    {
+      "id": "bench-product-00021",
+      "skuCode": "SYN-00021",
+      "name": "BlueLeaf Labs Glimepiride 1 mg",
+      "packSizeBase": 5,
+      "mrpPaise": 4781,
+      "lotId": "bench-lot-00021"
+    },
+    {
+      "id": "bench-product-00022",
+      "skuCode": "SYN-00022",
+      "name": "Pilot Health Thyroxine 50 mcg",
+      "packSizeBase": 5,
+      "mrpPaise": 4918,
+      "lotId": "bench-lot-00022"
+    },
+    {
+      "id": "bench-product-00023",
+      "skuCode": "SYN-00023",
+      "name": "Zenith Pharma Prednisolone 5 mg",
+      "packSizeBase": 5,
+      "mrpPaise": 5055,
+      "lotId": "bench-lot-00023"
+    },
+    {
+      "id": "bench-product-00024",
+      "skuCode": "SYN-00024",
+      "name": "Benchmark Pharma Salbutamol 4 mg",
+      "packSizeBase": 5,
+      "mrpPaise": 5192,
+      "lotId": "bench-lot-00024"
+    }
+  ],
+  "searchTerms": [
+    "Paracetamol",
+    "Amoxicillin",
+    "Azithromycin",
+    "Omeprazole",
+    "Cetirizine",
+    "Metformin",
+    "Synthetic",
+    "SYN-00001",
+    "8909000000001",
+    "SYN-00012",
+    "8909000001234",
+    "SYN-00500"
+  ],
+  "keyboardQueries": [
+    "Synthetic",
+    "Paracetamol",
+    "Amoxicillin",
+    "SYN-00012",
+    "SYN-00025"
+  ],
+  "notes": [
+    "Synthetic performance fixture generated by scripts/benchmark-fixture.ts; no real patient, party or product data.",
+    "Historical sales rows are an internally consistent read model (header = sum of lines; tax split within rounding) but do not consume current lot quantities; use API write scenarios for real stock/ledger mutation.",
+    "Dense B2B bills = 12-line credit sales to synthetic stockist customers with customer ledger dues; remaining invoices mix cash/UPI/credit with 1–6 lines.",
+    "Same seed + profile produces the same logical rows/contentHash; store/user UUIDs from seedDemo are random and excluded from the content hash."
+  ]
+}
