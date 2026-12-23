@@ -441,6 +441,10 @@ describe('database migration list', () => {
     expect(MIGRATIONS.find((migration) => migration.version === 19)?.sql).toContain('CREATE TABLE print_templates')
     expect(MIGRATIONS.find((migration) => migration.version === 19)?.sql).toContain('CREATE TABLE print_attempts')
     expect(MIGRATIONS.find((migration) => migration.version === 19)?.sql).toContain('CREATE UNIQUE INDEX idx_print_templates_default')
+    expect(MIGRATIONS.find((migration) => migration.version === 19)?.sql).toContain('request_fingerprint TEXT NOT NULL')
+    for (const trigger of ['print_attempts_no_delete', 'print_attempts_final_no_update', 'print_attempts_identity_no_update']) {
+      expect(MIGRATIONS.find((migration) => migration.version === 19)?.sql).toContain(`CREATE TRIGGER ${trigger}`)
+    }
     expect(MIGRATIONS).toHaveLength(19)
   })
 
@@ -865,6 +869,11 @@ describe('database migration list', () => {
     for (const index of ['idx_print_templates_default', 'idx_print_templates_store', 'idx_print_attempts_doc', 'idx_print_attempts_recent']) {
       expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?").get(index), index).toBeTruthy()
     }
+    for (const trigger of ['print_attempts_no_delete', 'print_attempts_final_no_update', 'print_attempts_identity_no_update']) {
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(trigger), trigger).toBeTruthy()
+    }
+    const attemptCols = (db.prepare('PRAGMA table_info(print_attempts)').all() as Array<{ name: string }>).map((c) => c.name)
+    expect(attemptCols).toEqual(expect.arrayContaining(['request_fingerprint', 'template_snapshot_json', 'document_snapshot_json', 'document_snapshot_sha256', 'reprint_of', 'idempotency_key']))
     expect(db.prepare("SELECT name, customer_category FROM customers WHERE id = 'upg-v18-cust'").get()).toMatchObject({ name: 'V18 Customer', customer_category: 'retailer' })
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'discount_offers'").get()).toBeTruthy()
     expect(db.prepare('SELECT COUNT(*) AS c FROM print_templates').get()).toMatchObject({ c: 0 })

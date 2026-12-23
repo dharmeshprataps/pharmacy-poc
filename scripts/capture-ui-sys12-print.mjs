@@ -106,6 +106,8 @@ async function signOut() {
 }
 async function switchTab(name) {
   await page.getByRole('tab', { name }).click()
+  // Each tab starts at the top: never inherit the previous tab's scroll position.
+  await page.evaluate(() => window.scrollTo(0, 0))
   await page.waitForTimeout(350)
 }
 
@@ -423,11 +425,14 @@ try {
   )
 
   /* 10. Cashier RBAC: templates read-only, collection statement not offered. */
+  // Always reset the viewport back to 1366×768 before the remaining 1366 screens (never capture a 1366 id at 1024).
   await page.setViewportSize({ width: 1366, height: 768 })
+  await page.waitForTimeout(250)
   await signOut()
   await signIn('cashier', 'Cashier#2026')
   await page.goto(`${base}/print`)
   await page.getByRole('heading', { name: 'Printing & scanner', level: 1 }).waitFor()
+  await page.evaluate(() => window.scrollTo(0, 0))
   await switchTab(/Templates & paper/)
   await page.getByTestId('print-template-table').waitFor()
   await page.evaluate(() => window.scrollTo(0, 90))

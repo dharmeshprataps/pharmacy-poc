@@ -58,6 +58,10 @@ export interface ScanResolveResult {
   items?: ScanProductHit[]
   suggestions?: ScanSuggestion[]
   label?: Record<string, unknown>
+  /** Total active variants sharing the scanned barcode (may exceed the displayed items). */
+  totalMatches?: number
+  /** True when a shared barcode has more variants than are displayed (capped at 20). */
+  truncated?: boolean
   recovery?: {
     kind: 'unknown'
     actions: Array<'scan_again' | 'search_by_name'>
@@ -164,9 +168,19 @@ export function resolveScanCode(ctx: ServiceContext, input: { code?: unknown }):
   }
 
   // 2. Manufacturer barcode: exact match only; fuzzy hits become suggestions.
-  const search = searchProducts(ctx, { q: code, status: 'active', limit: 20, offset: 0 })
+  // Fetch up to 50 candidates, but count the exact shared variants in SQL so a
+  // barcode shared by more than 20 variants is reported truthfully (and capped
+  // at 20 choices) rather than silently truncated to the search page size.
+  const search = searchProducts(ctx, { q: code, status: 'active', limit: 50, offset: 0 })
   const exact = exactBarcodeItems(search.items, code)
-  if (exact.length === 1) {
+  const lowerCode = code.toLowerCase()
+  const exactTotalRow = ctx.db
+    .prepare(
+      `SELECT COUNT(DISTINCT p.id) AS c FROM products p WHERE p.store_id = ? AND p.status = 'active' AND (lower(p.barcode) = ? OR EXISTS (SELECT 1 FROM product_aliases a WHERE a.product_id = p.id AND a.kind = 'barcode' AND lower(a.alias) = ?))`,
+    )
+    .get(ctx.actor.storeId, lowerCode, lowerCode) as { c: number }
+  const exactTotal = Math.max(Number(exactTotalRow.c), exact.length)
+  if (exact.length === 1 && exactTotal === 1) {
     const hit = hitFromItem(exact[0], 'barcode')
     const auditId = writeAudit(ctx.db, {
       storeId: ctx.actor.storeId,
@@ -187,23 +201,37 @@ export function resolveScanCode(ctx: ServiceContext, input: { code?: unknown }):
       label: { auditEventId: auditId },
     }
   }
-  if (exact.length > 1) {
-    const hits = exact.map((item) => hitFromItem(item, 'barcode'))
+  if (exact.length > 0 && exactTotal > 1) {
+    const capped = exact.slice(0, 20)
+    const truncated = exactTotal > capped.length
+    const hits = capped.map((item) => hitFromItem(item, 'barcode'))
     writeAudit(ctx.db, {
       storeId: ctx.actor.storeId,
       actorUserId: ctx.actor.userId,
       action: 'scan.code.resolved',
       entityType: 'scan',
       entityId: null,
-      after: { code, kind: 'ambiguous', matchCount: hits.length, productIds: hits.map((h) => h.productId), names: hits.map((h) => h.name) },
+      after: {
+        code,
+        kind: 'ambiguous',
+        matchCount: exactTotal,
+        shownCount: hits.length,
+        truncated,
+        productIds: hits.map((h) => h.productId),
+        names: hits.map((h) => h.name),
+      },
       now,
     })
     return {
       kind: 'ambiguous',
       code,
-      message: `This barcode is shared by ${hits.length} product variants. Choose the intended strength, form and pack — nothing was selected automatically.`,
+      message: truncated
+        ? `This barcode is shared by ${exactTotal} product variants; only the first ${capped.length} are shown. Choose the intended strength, form and pack — nothing was selected automatically. Correct the shared barcode or search by name/SKU to narrow it down.`
+        : `This barcode is shared by ${hits.length} product variants. Choose the intended strength, form and pack — nothing was selected automatically.`,
       requiresExplicitSelection: true,
       items: hits,
+      totalMatches: exactTotal,
+      truncated,
       auditAction: 'scan.code.resolved',
     }
   }

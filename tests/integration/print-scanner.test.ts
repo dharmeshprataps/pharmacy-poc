@@ -23,6 +23,7 @@ import { DEMO, authHeaders, login, makeHarness, type TestHarness } from '../help
 import { BUSINESS_DATE, count, createCustomer, createTestProduct, para80, stateQty, type TestProduct } from './sales-fixtures'
 import { createOrderProduct } from './staff-orders-fixtures'
 import { lotCanonicalLabelCode, skuCanonicalLabelCode } from '../../src/shared/labels'
+import { documentSnapshotHash } from '../../src/server/services/print'
 import { ensurePrintTemplatesForStore } from '../../src/server/services/print'
 
 const cleanups: Array<() => void> = []
@@ -411,9 +412,9 @@ describe('SYS-12 print attempts — honest status, idempotency, original reprint
     expect(job.body.html).toContain('data-copies="2"')
     expect(job.body.html).not.toContain('REPRINT')
     const attemptId = job.body.attempt.id as string
-    // Mirror into the legacy append-only print_events log + audit trail.
-    const pe = h.db.prepare("SELECT * FROM print_events WHERE id = ?").get(attemptId) as Record<string, any>
-    expect(pe).toMatchObject({ sale_id: saleId, kind: 'invoice', format: 'stockist_10x12', action: 'print' })
+    // Prepared only: audit trail gets print.job.prepared, but print_events is NOT mirrored yet
+    // (the dialog has not opened; prepared-only/failed-before-dialog attempts stay out of RPT-03).
+    expect(count(h.db, "SELECT COUNT(*) FROM print_events WHERE id = ?", attemptId)).toBe(0)
     expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE action = 'print.job.prepared' AND entity_id = ?", attemptId)).toBe(1)
 
     // Same idempotency key: returns the same attempt and creates no second row/audit/print_event.
@@ -425,7 +426,7 @@ describe('SYS-12 print attempts — honest status, idempotency, original reprint
     expect(replay.body.duplicate).toBe(true)
     expect(replay.body.attempt.id).toBe(attemptId)
     expect(attempts(h)).toHaveLength(1)
-    expect(count(h.db, "SELECT COUNT(*) FROM print_events WHERE sale_id = ? AND kind = 'invoice'", saleId)).toBe(1)
+    expect(count(h.db, "SELECT COUNT(*) FROM print_events WHERE sale_id = ? AND kind = 'invoice'", saleId)).toBe(0)
     // Reusing the key for a different document is a conflict.
     const other = await sale(h, s.cashier, cashSaleBody(para.productId, 1, 800, { idempotencyKey: 'other-sale' }))
     const reused = await request(h.app).post('/api/print/jobs').set(authHeaders(s.cashier)).send({ documentType: 'invoice', documentId: other.sale.id, templateId: tpl.id, idempotencyKey: 'print-job-1' })
@@ -440,6 +441,10 @@ describe('SYS-12 print attempts — honest status, idempotency, original reprint
     expect(attempted.status).toBe(200)
     expect(attempted.body.status).toBe('attempted')
     expect(attempted.body.attemptedAt).toBeTruthy()
+    // First transition to `attempted` mirrors exactly one append-only print_events row (same id).
+    const pe = h.db.prepare("SELECT * FROM print_events WHERE id = ?").get(attemptId) as Record<string, any>
+    expect(pe).toMatchObject({ sale_id: saleId, kind: 'invoice', format: 'stockist_10x12', action: 'print' })
+    expect(count(h.db, "SELECT COUNT(*) FROM print_events WHERE sale_id = ? AND kind = 'invoice'", saleId)).toBe(1)
     // Repeating attempted is idempotent (network retry).
     const attemptedAgain = await request(h.app).post(`/api/print/attempts/${attemptId}/status`).set(authHeaders(s.cashier)).send({ status: 'attempted' })
     expect(attemptedAgain.status).toBe(200)
@@ -449,6 +454,8 @@ describe('SYS-12 print attempts — honest status, idempotency, original reprint
     expect(confirmed.body.status).toBe('confirmed')
     expect(confirmed.body.confirmedAt).toBeTruthy()
     expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE action = 'print.job.confirmed' AND entity_id = ?", attemptId)).toBe(1)
+    // Confirming does not add a second print_events row for the same attempt.
+    expect(count(h.db, "SELECT COUNT(*) FROM print_events WHERE sale_id = ? AND kind = 'invoice'", saleId)).toBe(1)
     const finalEdit = await request(h.app).post(`/api/print/attempts/${attemptId}/status`).set(authHeaders(s.cashier)).send({ status: 'failed', reason: 'changed my mind' })
     expect(finalEdit.status).toBe(409)
     expect(finalEdit.body.error.code).toBe('PRINT_ATTEMPT_FINAL')
@@ -761,5 +768,476 @@ describe('SYS-12 keyboard-wedge scanner — focused input API, unknown-code reco
     // Unauthenticated scanner calls rejected.
     expect((await request(h.app).post('/api/scan/resolve').send({ code: '1234' })).status).toBe(401)
     expect((await request(h.app).get('/api/scan/history')).status).toBe(401)
+  })
+})
+
+
+describe('SYS-12 review hardening — DB guards, request-bound idempotency, mirror timing, void/pending/hash integrity, replay, XSS, scanner cap', () => {
+  it('DB guards: identity/snapshot columns are immutable, final attempts cannot change, rows cannot be deleted (direct SQL)', async () => {
+    const h = harness()
+    const s = await sessions(h, ['owner', 'cashier'])
+    const para = para80(h.db)
+    const created = await sale(h, s.cashier, cashSaleBody(para.productId, 3, 2400))
+    const saleId = created.sale.id as string
+    const tpl = templateByPaper(h, 'invoice', 'stockist_10x12')
+
+    // A first attempt with no idempotency key / no reprint reference (nullable identity columns start NULL).
+    const job = await request(h.app).post('/api/print/jobs').set(authHeaders(s.cashier)).send({ documentType: 'invoice', documentId: saleId, templateId: tpl.id })
+    expect(job.status, JSON.stringify(job.body)).toBe(200)
+    const firstId = job.body.attempt.id as string
+    // Prepared (non-final): allowed workflow columns can change.
+    expect(() => h.db.prepare("UPDATE print_attempts SET note = 'allowed note', failure_reason = NULL, updated_at = '2026-12-22T09:00:01.000Z' WHERE id = ?").run(firstId)).not.toThrow()
+    // Identity/snapshot/action/numbering/hash/actor/created/reason/template/paper/copies columns are immutable.
+    const identityPatches: Array<[string, unknown]> = [
+      ['store_id', 'other-store'],
+      ['document_type', 'receipt'],
+      ['document_id', 'other-sale'],
+      ['document_no', 'HACKED-0001'],
+      ['document_date', '1999-01-01'],
+      ['template_id', 'other-template'],
+      ['template_name', 'Tampered template'],
+      ['template_snapshot_json', '{}'],
+      ['document_snapshot_json', '{"documentType":"invoice"}'],
+      ['paper', 'a4'],
+      ['copies', 1],
+      ['action', 'reprint'],
+      ['attempt_no', 99],
+      ['request_fingerprint', 'tampered'],
+      ['reason', 'tampered reason'],
+      ['document_snapshot_sha256', '0'.repeat(64)],
+      ['actor_user_id', 'other-user'],
+      ['created_at', '1999-01-01T00:00:00.000Z'],
+    ]
+    for (const [column, value] of identityPatches) {
+      expect(() => h.db.prepare(`UPDATE print_attempts SET ${column} = ? WHERE id = ?`).run(value as never, firstId), column).toThrowError(/identity and snapshot columns are immutable/)
+    }
+    // Nullable identity columns: NULL → value is rejected too (IS NOT, not <>).
+    const anotherSale = await sale(h, s.cashier, cashSaleBody(para.productId, 1, 800, { idempotencyKey: 'trigger-nullable-guard' }))
+    const second = await request(h.app).post('/api/print/jobs').set(authHeaders(s.cashier)).send({ documentType: 'invoice', documentId: anotherSale.sale.id, templateId: tpl.id })
+    const secondId = second.body.attempt.id as string
+    expect(() => h.db.prepare('UPDATE print_attempts SET reprint_of = ? WHERE id = ?').run(firstId, secondId)).toThrowError(/identity and snapshot columns are immutable/)
+    expect(() => h.db.prepare("UPDATE print_attempts SET idempotency_key = 'late-key' WHERE id = ?").run(secondId)).toThrowError(/identity and snapshot columns are immutable/)
+    expect(() => h.db.prepare('DELETE FROM print_attempts WHERE id = ?').run(secondId)).toThrowError(/history is retained/)
+
+    // Drive the first attempt to a final status through the service, then nothing may change and it cannot be deleted.
+    await request(h.app).post(`/api/print/attempts/${firstId}/status`).set(authHeaders(s.cashier)).send({ status: 'attempted' })
+    const confirmed = await request(h.app).post(`/api/print/attempts/${firstId}/status`).set(authHeaders(s.cashier)).send({ status: 'confirmed' })
+    expect(confirmed.status).toBe(200)
+    expect(() => h.db.prepare("UPDATE print_attempts SET status = 'failed' WHERE id = ?").run(firstId)).toThrowError(/final attempts are immutable/)
+    expect(() => h.db.prepare("UPDATE print_attempts SET note = 'after final' WHERE id = ?").run(firstId)).toThrowError(/final attempts are immutable/)
+    expect(() => h.db.prepare("UPDATE print_attempts SET failure_reason = 'x' WHERE id = ?").run(firstId)).toThrowError(/final attempts are immutable/)
+    expect(() => h.db.prepare('DELETE FROM print_attempts WHERE id = ?').run(firstId)).toThrowError(/history is retained/)
+    expect((h.db.prepare('SELECT status, note FROM print_attempts WHERE id = ?').get(firstId) as Record<string, unknown>)).toMatchObject({ status: 'confirmed', note: 'allowed note' })
+
+    // Attempt-level audit trail stays readable (the guard only blocks UPDATE/DELETE).
+    expect(attempts(h, 'invoice', saleId)).toHaveLength(1)
+  })
+
+  it('binds the idempotency key to the whole requested action (document, template, copies, reason, note, reprint reference)', async () => {
+    const h = harness()
+    const s = await sessions(h, ['owner', 'cashier'])
+    const para = para80(h.db)
+    const created = await sale(h, s.cashier, cashSaleBody(para.productId, 3, 2400))
+    const saleId = created.sale.id as string
+    const tpl10x12 = templateByPaper(h, 'invoice', 'stockist_10x12')
+    const tpl10x6 = templateByPaper(h, 'invoice', 'stockist_10x6')
+    const job = (body: Record<string, unknown>) => request(h.app).post('/api/print/jobs').set(authHeaders(s.cashier)).send(body)
+    const base = { documentType: 'invoice', documentId: saleId, templateId: tpl10x12.id, copies: 2, idempotencyKey: 'bind-key-1' }
+
+    const first = await job(base)
+    expect(first.status, JSON.stringify(first.body)).toBe(200)
+    const firstId = first.body.attempt.id as string
+
+    // Identical request → same attempt (idempotent retry).
+    const identical = await job({ ...base })
+    expect(identical.status).toBe(200)
+    expect(identical.body.duplicate).toBe(true)
+    expect(identical.body.attempt.id).toBe(firstId)
+    expect(attempts(h)).toHaveLength(1)
+
+    // Same key + same document but any different request field → 409 IDEMPOTENCY_KEY_REUSED (never a silent old attempt).
+    const mismatches: Array<[string, Record<string, unknown>]> = [
+      ['template', { ...base, templateId: tpl10x6.id }],
+      ['copies', { ...base, copies: 1 }],
+      ['action/reprint reference', { ...base, reprintOf: firstId, reason: 'Reprint with the same key' }],
+      ['reason', { ...base, reason: 'Different reason' }],
+      ['note', { ...base, note: 'Different note' }],
+    ]
+    for (const [label, body] of mismatches) {
+      const res = await job(body)
+      expect(res.status, label).toBe(409)
+      expect(res.body.error.code, label).toBe('IDEMPOTENCY_KEY_REUSED')
+      expect(attempts(h), label).toHaveLength(1)
+      expect(count(h.db, 'SELECT COUNT(*) FROM audit_events'), label).toBeGreaterThan(0)
+    }
+    // A new key is accepted: because an attempt already exists this is a reprint and needs a reason.
+    const newKeyNoReason = await job({ documentType: 'invoice', documentId: saleId, templateId: tpl10x12.id, copies: 2, idempotencyKey: 'bind-key-2' })
+    expect(newKeyNoReason.status).toBe(400)
+    expect(newKeyNoReason.body.error.code).toBe('REPRINT_REASON_REQUIRED')
+    expect(attempts(h)).toHaveLength(1)
+    const newKey = await job({ documentType: 'invoice', documentId: saleId, templateId: tpl10x12.id, copies: 2, idempotencyKey: 'bind-key-2', reason: 'Customer copy' })
+    expect(newKey.status, JSON.stringify(newKey.body)).toBe(200)
+    expect(newKey.body.attempt).toMatchObject({ action: 'reprint', attemptNo: 2 })
+    expect(attempts(h)).toHaveLength(2)
+  })
+
+  it('mirrors print_events only when the dialog opens: prepared-only / prepared→failed = 0 rows; attempted attempts = exactly 1 row each; RPT-03 shows one row per attempt', async () => {
+    const h = harness()
+    const s = await sessions(h, ['owner', 'cashier'])
+    const para = para80(h.db)
+    const saleA = (await sale(h, s.cashier, cashSaleBody(para.productId, 3, 2400, { idempotencyKey: 'mirror-sale-a' }))).sale.id as string
+    const saleB = (await sale(h, s.cashier, cashSaleBody(para.productId, 2, 1600, { idempotencyKey: 'mirror-sale-b' }))).sale.id as string
+    const tpl = templateByPaper(h, 'invoice', 'stockist_10x12')
+    const job = (saleId: string, key: string, extra: Record<string, unknown> = {}) => request(h.app).post('/api/print/jobs').set(authHeaders(s.cashier)).send({ documentType: 'invoice', documentId: saleId, templateId: tpl.id, idempotencyKey: key, ...extra })
+    const status = (id: string, body: Record<string, unknown>) => request(h.app).post(`/api/print/attempts/${id}/status`).set(authHeaders(s.cashier)).send(body)
+    const events = (saleId: string) => h.db.prepare('SELECT * FROM print_events WHERE sale_id = ? ORDER BY rowid').all(saleId) as Array<Record<string, any>>
+
+    // A: prepared, then failed directly (dialog never opened) → no print_events row at all.
+    const a = await job(saleA, 'mirror-a')
+    expect(a.status, JSON.stringify(a.body)).toBe(200)
+    const aId = a.body.attempt.id as string
+    expect(events(saleA)).toHaveLength(0)
+    const aFailed = await status(aId, { status: 'failed', reason: 'Browser print dialog could not open' })
+    expect(aFailed.status).toBe(200)
+    expect(aFailed.body.status).toBe('failed')
+    expect(events(saleA)).toHaveLength(0)
+
+    // B: prepared → attempted → confirmed → exactly one print_events row (same id), even after confirm.
+    const b = await job(saleB, 'mirror-b')
+    expect(b.status, JSON.stringify(b.body)).toBe(200)
+    const bId = b.body.attempt.id as string
+    expect(events(saleB)).toHaveLength(0)
+    expect((await status(bId, { status: 'attempted' })).status).toBe(200)
+    expect(events(saleB)).toHaveLength(1)
+    expect(events(saleB)[0]).toMatchObject({ id: bId, sale_id: saleB, kind: 'invoice', action: 'print' })
+    // Repeating attempted is idempotent: no second event.
+    expect((await status(bId, { status: 'attempted' })).status).toBe(200)
+    expect(events(saleB)).toHaveLength(1)
+    expect((await status(bId, { status: 'confirmed' })).status).toBe(200)
+    expect(events(saleB)).toHaveLength(1)
+
+    // C: reprint of B: prepared adds nothing; attempted adds the second event; failed after attempted keeps it at 2.
+    const c = await job(saleB, 'mirror-c', { reprintOf: bId, reason: 'Customer copy' })
+    expect(c.status, JSON.stringify(c.body)).toBe(200)
+    const cId = c.body.attempt.id as string
+    expect(events(saleB)).toHaveLength(1)
+    expect((await status(cId, { status: 'attempted' })).status).toBe(200)
+    expect(events(saleB)).toHaveLength(2)
+    expect(events(saleB)[1]).toMatchObject({ id: cId, sale_id: saleB, kind: 'invoice', action: 'reprint' })
+    expect((await status(cId, { status: 'failed', reason: 'Paper out' })).status).toBe(200)
+    expect(events(saleB)).toHaveLength(2)
+
+    // History still shows the prepared→failed attempt A (print_events is not the attempt log).
+    const hist = await request(h.app).get(`/api/print/attempts?documentType=invoice&documentId=${saleA}&limit=50`).set(authHeaders(s.cashier))
+    expect(hist.body.total).toBe(1)
+    expect(hist.body.items[0]).toMatchObject({ id: aId, status: 'failed', failureReason: 'Browser print dialog could not open' })
+    // Legacy receipt reprint counter is unaffected: no kind='receipt' events exist for either sale.
+    expect(count(h.db, "SELECT COUNT(*) FROM print_events WHERE sale_id IN (?, ?) AND kind = 'receipt'", saleA, saleB)).toBe(0)
+    // The full lifecycle still exists in audit_events.
+    expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE entity_id = ? AND action LIKE 'print.job.%'", aId)).toBe(2)
+    expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE entity_id = ? AND action LIKE 'print.job.%'", bId)).toBe(3)
+    // RPT-03 operator feed: one row per dialog-opened attempt (B print, C reprint), never print.job.* duplicates.
+    const audit = await request(h.app).get('/api/reports/audit?from=2026-12-22&to=2026-12-22&limit=500').set(authHeaders(s.owner))
+    expect(audit.status).toBe(200)
+    const feed = (audit.body.items as Array<Record<string, any>>).filter((i) => i.source === 'print')
+    expect(feed.filter((i) => i.entityId === saleA)).toHaveLength(0)
+    expect(feed.filter((i) => i.entityId === saleB).map((i) => i.action).sort()).toEqual(['print.print', 'print.reprint'])
+    expect(feed.some((i) => i.action.startsWith('print.job.'))).toBe(false)
+  })
+
+  it('replays an idempotent reprint with the same REPRINT reference and snapshot comparison (invoice + receipt)', async () => {
+    const h = harness()
+    const s = await sessions(h, ['owner', 'cashier'])
+    const para = para80(h.db)
+    const created = await sale(h, s.cashier, cashSaleBody(para.productId, 3, 2400))
+    const saleId = created.sale.id as string
+    const tpl = templateByPaper(h, 'invoice', 'stockist_10x12')
+    const receiptTpl = templateByPaper(h, 'receipt', 'thermal_80')
+
+    // Invoice: print #1 → confirmed; reprint with a key; replay the identical request.
+    const first = await request(h.app).post('/api/print/jobs').set(authHeaders(s.cashier)).send({ documentType: 'invoice', documentId: saleId, templateId: tpl.id })
+    const firstId = first.body.attempt.id as string
+    await request(h.app).post(`/api/print/attempts/${firstId}/status`).set(authHeaders(s.cashier)).send({ status: 'attempted' })
+    await request(h.app).post(`/api/print/attempts/${firstId}/status`).set(authHeaders(s.cashier)).send({ status: 'confirmed' })
+    const reprintBody = { documentType: 'invoice', documentId: saleId, reprintOf: firstId, reason: 'Customer lost the first copy', idempotencyKey: 'replay-reprint-invoice' }
+    const reprint = await request(h.app).post('/api/print/jobs').set(authHeaders(s.cashier)).send(reprintBody)
+    expect(reprint.status, JSON.stringify(reprint.body)).toBe(200)
+    expect(reprint.body.attempt).toMatchObject({ action: 'reprint', attemptNo: 2, reprintOf: firstId })
+    expect(reprint.body.originalSnapshotMatches).toBe(true)
+    expect(reprint.body.html).toContain('REPRINT of original print attempt #1')
+    const replay = await request(h.app).post('/api/print/jobs').set(authHeaders(s.cashier)).send(reprintBody)
+    expect(replay.status).toBe(200)
+    expect(replay.body.duplicate).toBe(true)
+    expect(replay.body.attempt.id).toBe(reprint.body.attempt.id)
+    // Replay HTML is identical to the original reprint response: REPRINT badge + banner + same hash comparison.
+    expect(replay.body.html).toContain('REPRINT of original print attempt #1')
+    expect(replay.body.html).toContain('REPRINT')
+    expect(replay.body.html).toBe(reprint.body.html)
+    expect(replay.body.originalSnapshotMatches).toBe(true)
+
+    // Receipt: first print → confirmed; reprintOf → HTML references the original attempt; replay identical.
+    const r1 = await request(h.app).post('/api/print/jobs').set(authHeaders(s.cashier)).send({ documentType: 'receipt', documentId: saleId, templateId: receiptTpl.id })
+    expect(r1.status, JSON.stringify(r1.body)).toBe(200)
+    const r1Id = r1.body.attempt.id as string
+    await request(h.app).post(`/api/print/attempts/${r1Id}/status`).set(authHeaders(s.cashier)).send({ status: 'attempted' })
+    await request(h.app).post(`/api/print/attempts/${r1Id}/status`).set(authHeaders(s.cashier)).send({ status: 'confirmed' })
+    const rBody = { documentType: 'receipt', documentId: saleId, reprintOf: r1Id, reason: 'Duplicate receipt', idempotencyKey: 'replay-reprint-receipt' }
+    const r2 = await request(h.app).post('/api/print/jobs').set(authHeaders(s.cashier)).send(rBody)
+    expect(r2.status, JSON.stringify(r2.body)).toBe(200)
+    expect(r2.body.html).toContain('REPRINT of original print attempt #1')
+    const r2Replay = await request(h.app).post('/api/print/jobs').set(authHeaders(s.cashier)).send(rBody)
+    expect(r2Replay.status).toBe(200)
+    expect(r2Replay.body.duplicate).toBe(true)
+    expect(r2Replay.body.html).toBe(r2.body.html)
+    expect(r2Replay.body.html).toContain('REPRINT of original print attempt #1')
+    expect(r2Replay.body.originalSnapshotMatches).toBe(true)
+  })
+
+  it('voided sales: invoice/challan preview & print are blocked; receipts are marked VOIDED; reprint of a pre-void attempt is blocked', async () => {
+    const h = harness()
+    const s = await sessions(h, ['owner', 'cashier'])
+    const para = para80(h.db)
+    const created = await sale(h, s.cashier, cashSaleBody(para.productId, 3, 2400))
+    const saleId = created.sale.id as string
+    const tpl = templateByPaper(h, 'invoice', 'stockist_10x12')
+    const challanTpl = templateByPaper(h, 'challan', 'stockist_10x12')
+    const receiptTpl = templateByPaper(h, 'receipt', 'thermal_80')
+    const preview = (body: Record<string, unknown>) => request(h.app).post('/api/print/preview').set(authHeaders(s.cashier)).send(body)
+    const job = (body: Record<string, unknown>) => request(h.app).post('/api/print/jobs').set(authHeaders(s.cashier)).send(body)
+    const voidSale = (saleIdValue: string, key: string) => request(h.app).post(`/api/sales/${saleIdValue}/void`).set(authHeaders(s.owner)).send({ idempotencyKey: key, reason: 'Entered by mistake — synthetic void test' })
+
+    // Before void: invoice & challan preview fine; print invoice #1 → attempted → confirmed (and a receipt attempt too).
+    expect((await preview({ documentType: 'invoice', documentId: saleId, templateId: tpl.id })).status).toBe(200)
+    expect((await preview({ documentType: 'challan', documentId: saleId, templateId: challanTpl.id })).status).toBe(200)
+    const inv1 = await job({ documentType: 'invoice', documentId: saleId, templateId: tpl.id })
+    const inv1Id = inv1.body.attempt.id as string
+    await request(h.app).post(`/api/print/attempts/${inv1Id}/status`).set(authHeaders(s.cashier)).send({ status: 'attempted' })
+    await request(h.app).post(`/api/print/attempts/${inv1Id}/status`).set(authHeaders(s.cashier)).send({ status: 'confirmed' })
+
+    const voided = await voidSale(saleId, 'void-after-print-1')
+    expect(voided.status, JSON.stringify(voided.body)).toBe(200)
+
+    // After void: invoice/challan preview + new jobs rejected with 409 SALE_NOT_POSTED.
+    const pInv = await preview({ documentType: 'invoice', documentId: saleId, templateId: tpl.id })
+    expect(pInv.status).toBe(409)
+    expect(pInv.body.error.code).toBe('SALE_NOT_POSTED')
+    const pCh = await preview({ documentType: 'challan', documentId: saleId, templateId: challanTpl.id })
+    expect(pCh.status).toBe(409)
+    expect(pCh.body.error.code).toBe('SALE_NOT_POSTED')
+    const jInv = await job({ documentType: 'invoice', documentId: saleId, templateId: tpl.id, idempotencyKey: 'void-new-invoice-job' })
+    expect(jInv.status).toBe(409)
+    expect(jInv.body.error.code).toBe('SALE_NOT_POSTED')
+    const jCh = await job({ documentType: 'challan', documentId: saleId, templateId: challanTpl.id, idempotencyKey: 'void-new-challan-job' })
+    expect(jCh.status).toBe(409)
+    expect(jCh.body.error.code).toBe('SALE_NOT_POSTED')
+
+    // A reprint of the pre-void invoice attempt must not re-present the old snapshot as a valid tax invoice.
+    const reprintVoided = await job({ documentType: 'invoice', documentId: saleId, reprintOf: inv1Id, reason: 'Should be blocked' })
+    expect(reprintVoided.status).toBe(409)
+    expect(reprintVoided.body.error.code).toBe('SALE_VOIDED')
+
+    // Receipt for a voided sale is allowed but clearly tagged VOIDED (existing receipt renderer), never a normal receipt.
+    const pRc = await preview({ documentType: 'receipt', documentId: saleId, templateId: receiptTpl.id })
+    expect(pRc.status, JSON.stringify(pRc.body)).toBe(200)
+    expect(pRc.body.html).toContain('Voided')
+    const jRc = await job({ documentType: 'receipt', documentId: saleId, templateId: receiptTpl.id, idempotencyKey: 'void-receipt-job' })
+    expect(jRc.status).toBe(200)
+    expect(jRc.body.html).toContain('Voided')
+
+    // Separate sale: print a normal receipt before voiding, then a reprintOf that receipt is blocked.
+    const second = await sale(h, s.cashier, cashSaleBody(para.productId, 1, 800, { idempotencyKey: 'void-second-sale' }))
+    const secondId = second.sale.id as string
+    const r1 = await job({ documentType: 'receipt', documentId: secondId, templateId: receiptTpl.id })
+    expect(r1.status).toBe(200)
+    const r1Id = r1.body.attempt.id as string
+    await request(h.app).post(`/api/print/attempts/${r1Id}/status`).set(authHeaders(s.cashier)).send({ status: 'attempted' })
+    expect((await voidSale(secondId, 'void-after-receipt-1')).status).toBe(200)
+    const rVoid = await job({ documentType: 'receipt', documentId: secondId, reprintOf: r1Id, reason: 'Pre-void receipt reprint' })
+    expect(rVoid.status).toBe(409)
+    expect(rVoid.body.error.code).toBe('SALE_VOIDED')
+  })
+
+  it('blocks invoice/challan printing while a digital tender is pending; after confirmation the original invoice reprints with a matching hash; receipt qualification is explicit', async () => {
+    const h = harness()
+    const s = await sessions(h, ['owner', 'cashier'])
+    const para = para80(h.db)
+    const q = await request(h.app).post('/api/sales/quote').set(authHeaders(s.cashier)).send({ items: [{ productId: para.productId, unitCode: 'tablet', qtyUnits: 3 }] })
+    const total = q.body.totals.totalPaise as number
+    expect(total).toBe(2400)
+    const created = await sale(h, s.cashier, {
+      idempotencyKey: 'pending-tender-sale',
+      items: [{ productId: para.productId, unitCode: 'tablet', qtyUnits: 3 }],
+      tenders: [
+        { mode: 'cash', amountPaise: 1000, tenderedPaise: 1000 },
+        { mode: 'upi', amountPaise: 1400, reference: 'UPI-PENDING-1' },
+      ],
+    })
+    const saleId = created.sale.id as string
+    const upiTender = (created.tenders as Array<Record<string, any>>).find((t) => t.mode === 'upi')!
+    expect(upiTender.status).toBe('pending')
+    const tpl = templateByPaper(h, 'invoice', 'stockist_10x12')
+    const receiptTpl = templateByPaper(h, 'receipt', 'thermal_80')
+    const preview = (body: Record<string, unknown>) => request(h.app).post('/api/print/preview').set(authHeaders(s.cashier)).send(body)
+    const job = (body: Record<string, unknown>) => request(h.app).post('/api/print/jobs').set(authHeaders(s.cashier)).send(body)
+
+    // Pending UPI: invoice/challan blocked (settlement is not final yet).
+    for (const [documentType, templateId] of [['invoice', tpl.id], ['challan', templateByPaper(h, 'challan', 'stockist_10x12').id]] as Array<[string, string]>) {
+      const p = await preview({ documentType, documentId: saleId, templateId })
+      expect(p.status, documentType).toBe(409)
+      expect(p.body.error.code, documentType).toBe('PENDING_TENDER')
+      const j = await job({ documentType, documentId: saleId, templateId, idempotencyKey: `pending-${documentType}-job` })
+      expect(j.status, documentType).toBe(409)
+      expect(j.body.error.code, documentType).toBe('PENDING_TENDER')
+    }
+    // Receipt is allowed while pending (it shows the pending tender/settlement as at print time).
+    const rc1 = await job({ documentType: 'receipt', documentId: saleId, templateId: receiptTpl.id, idempotencyKey: 'pending-receipt-1' })
+    expect(rc1.status, JSON.stringify(rc1.body)).toBe(200)
+    const rc1Id = rc1.body.attempt.id as string
+    await request(h.app).post(`/api/print/attempts/${rc1Id}/status`).set(authHeaders(s.cashier)).send({ status: 'attempted' })
+    await request(h.app).post(`/api/print/attempts/${rc1Id}/status`).set(authHeaders(s.cashier)).send({ status: 'confirmed' })
+
+    // Confirm the pending UPI tender → the invoice becomes printable.
+    const confirm = await request(h.app).post(`/api/tenders/${upiTender.id}/confirm`).set(authHeaders(s.cashier)).send({ note: 'Bank SMS matched — synthetic' })
+    expect(confirm.status, JSON.stringify(confirm.body)).toBe(200)
+    expect((await preview({ documentType: 'invoice', documentId: saleId, templateId: tpl.id })).status).toBe(200)
+    const inv1 = await job({ documentType: 'invoice', documentId: saleId, templateId: tpl.id, idempotencyKey: 'confirmed-invoice-1' })
+    expect(inv1.status, JSON.stringify(inv1.body)).toBe(200)
+    const inv1Id = inv1.body.attempt.id as string
+    await request(h.app).post(`/api/print/attempts/${inv1Id}/status`).set(authHeaders(s.cashier)).send({ status: 'attempted' })
+    await request(h.app).post(`/api/print/attempts/${inv1Id}/status`).set(authHeaders(s.cashier)).send({ status: 'confirmed' })
+    const invReprint = await job({ documentType: 'invoice', documentId: saleId, reprintOf: inv1Id, reason: 'Customer copy after UPI confirmation' })
+    expect(invReprint.status, JSON.stringify(invReprint.body)).toBe(200)
+    // Invoice printed after confirmation is stable: the reprint's live-source hash still matches.
+    expect(invReprint.body.originalSnapshotMatches).toBe(true)
+    expect(invReprint.body.html).toContain('REPRINT of original print attempt #1')
+
+    // Receipt printed while pending is explicitly NOT hash-stable after tender confirmation:
+    // its stored snapshot keeps the pending state, the live source now has confirmed settlement → false, and the
+    // stored snapshot is unchanged (original reprint still shows the original pending settlement).
+    const rcReprint = await job({ documentType: 'receipt', documentId: saleId, reprintOf: rc1Id, reason: 'Original receipt copy' })
+    expect(rcReprint.status, JSON.stringify(rcReprint.body)).toBe(200)
+    expect(rcReprint.body.originalSnapshotMatches).toBe(false)
+    expect(rcReprint.body.html).toContain('REPRINT of original print attempt #1')
+    const rcRow = h.db.prepare('SELECT document_snapshot_json, document_snapshot_sha256 FROM print_attempts WHERE id = ?').get(rc1Id) as { document_snapshot_json: string; document_snapshot_sha256: string }
+    expect(documentSnapshotHash(JSON.parse(rcRow.document_snapshot_json))).toBe(rcRow.document_snapshot_sha256)
+  })
+
+  it('stores a document_snapshot_sha256 that always equals hash(document_snapshot_json) for receipt/invoice/challan/order/statement (print + reprint)', async () => {
+    const h = harness()
+    const s = await sessions(h, ['owner', 'cashier', 'accountant'])
+    const para = para80(h.db)
+    const created = await sale(h, s.cashier, cashSaleBody(para.productId, 3, 2400))
+    const saleId = created.sale.id as string
+    const cust = createCustomer(h.db, { name: 'Synthetic Hash Party', creditLimitPaise: 500000 })
+    const credit = await sale(h, s.cashier, { idempotencyKey: 'hash-credit-sale', customerId: cust, items: [{ productId: para.productId, unitCode: 'tablet', qtyUnits: 1 }], tenders: [{ mode: 'credit', amountPaise: 800 }] })
+    const op = createOrderProduct(h, { sku: 'TEST-PRINT-HASH', name: 'Synthetic Hash Order Item', lotQtyBase: 20 })
+    const order = await request(h.app).post('/api/staff-orders').set(authHeaders(s.cashier)).send({ idempotencyKey: 'hash-order-1', source: 'phone', customerName: 'Hash Order Customer', customerPhone: '9000000201', consentContact: false, fulfillmentType: 'pickup', lines: [{ productId: op.productId, unitCode: 'tablet', qtyUnits: 1 }] })
+    expect(order.status).toBe(200)
+
+    const job = (body: Record<string, unknown>, session = s.cashier) => request(h.app).post('/api/print/jobs').set(authHeaders(session)).send(body)
+    const tplFor = (documentType: string, paper: string) => templateByPaper(h, documentType, paper).id as string
+
+    const r1 = await job({ documentType: 'receipt', documentId: saleId, templateId: tplFor('receipt', 'thermal_80') })
+    expect(r1.status, JSON.stringify(r1.body)).toBe(200)
+    const r1Id = r1.body.attempt.id as string
+    const r2 = await job({ documentType: 'receipt', documentId: saleId, reprintOf: r1Id, reason: 'Receipt reprint for hash test' })
+    expect(r2.status, JSON.stringify(r2.body)).toBe(200)
+    expect(r2.body.originalSnapshotMatches).toBe(true)
+    const inv = await job({ documentType: 'invoice', documentId: saleId, templateId: tplFor('invoice', 'stockist_10x12') })
+    expect(inv.status).toBe(200)
+    const invId = inv.body.attempt.id as string
+    const invRe = await job({ documentType: 'invoice', documentId: saleId, reprintOf: invId, reason: 'Invoice reprint for hash test' })
+    expect(invRe.status).toBe(200)
+    expect(invRe.body.originalSnapshotMatches).toBe(true)
+    const ch = await job({ documentType: 'challan', documentId: saleId, templateId: tplFor('challan', 'stockist_10x12') })
+    expect(ch.status).toBe(200)
+    const ord = await job({ documentType: 'order', documentId: order.body.id, templateId: tplFor('order', 'stockist_10x12') })
+    expect(ord.status).toBe(200)
+    const ordId = ord.body.attempt.id as string
+    const ordRe = await job({ documentType: 'order', documentId: order.body.id, reprintOf: ordId, reason: 'Order reprint for hash test' })
+    expect(ordRe.status).toBe(200)
+    const stmt = await job({ documentType: 'collection_statement', documentId: cust, templateId: tplFor('collection_statement', 'stockist_10x12') }, s.accountant)
+    expect(stmt.status, JSON.stringify(stmt.body)).toBe(200)
+    const stmtId = stmt.body.attempt.id as string
+    const stmtRe = await job({ documentType: 'collection_statement', documentId: cust, reprintOf: stmtId, reason: 'Statement reprint for hash test' }, s.accountant)
+    expect(stmtRe.status).toBe(200)
+
+    const rows = h.db.prepare('SELECT id, document_type, action, document_snapshot_json, document_snapshot_sha256 FROM print_attempts WHERE store_id = ? ORDER BY rowid').all(storeIdOf(h)) as Array<Record<string, any>>
+    expect(rows.length).toBeGreaterThanOrEqual(9)
+    for (const row of rows) {
+      const stored = JSON.parse(row.document_snapshot_json)
+      expect(documentSnapshotHash(stored), `${row.document_type}/${row.action}/${row.id}`).toBe(row.document_snapshot_sha256)
+    }
+    // Receipt stored snapshots are render-free: the render-only reprint flags never leak into the stored model.
+    const receiptStored = rows.filter((r) => r.document_type === 'receipt')
+    expect(receiptStored.length).toBe(2)
+    for (const row of receiptStored) {
+      const stored = JSON.parse(row.document_snapshot_json)
+      expect(stored.receiptModel).toMatchObject({ reprint: false, reprintCount: 0 })
+    }
+    // Invoice/challan/order/statement snapshots are stable for an unchanged source.
+    expect(invRe.body.originalSnapshotMatches).toBe(true)
+    // A new credit sale changes the ledger statement's live source: a fresh statement print differs from the stored one.
+    await sale(h, s.cashier, { idempotencyKey: 'hash-credit-sale-2', customerId: cust, items: [{ productId: para.productId, unitCode: 'tablet', qtyUnits: 1 }], tenders: [{ mode: 'credit', amountPaise: 800 }] })
+    const stmtRe2 = await job({ documentType: 'collection_statement', documentId: cust, reprintOf: stmtId, reason: 'Earlier statement copy' }, s.accountant)
+    expect(stmtRe2.status).toBe(200)
+    expect(stmtRe2.body.originalSnapshotMatches).toBe(false)
+    // No business write from any of the above.
+    expect(count(h.db, 'SELECT COUNT(*) FROM sales')).toBe(3)
+  })
+
+  it('escapes hostile text in every printable field (API-level customer name + sale note, invoice preview)', async () => {
+    const h = harness()
+    const s = await sessions(h, ['owner', 'cashier'])
+    const para = para80(h.db)
+    const hostileName = '<img src=x onerror=alert(1)> "Rogue & Sons"'
+    const hostileNote = '<script>alert("note")</script>'
+    const cust = createCustomer(h.db, { name: hostileName, creditLimitPaise: 500000 })
+    const q = await request(h.app).post('/api/sales/quote').set(authHeaders(s.cashier)).send({ customerId: cust, items: [{ productId: para.productId, unitCode: 'tablet', qtyUnits: 1 }] })
+    const created = await sale(h, s.cashier, {
+      idempotencyKey: 'xss-sale-1',
+      customerId: cust,
+      notes: hostileNote,
+      items: [{ productId: para.productId, unitCode: 'tablet', qtyUnits: 1 }],
+      tenders: [{ mode: 'credit', amountPaise: q.body.totals.totalPaise }],
+    })
+    const tpl = templateByPaper(h, 'invoice', 'stockist_10x12')
+    const preview = await request(h.app).post('/api/print/preview').set(authHeaders(s.cashier)).send({ documentType: 'invoice', documentId: created.sale.id, templateId: tpl.id })
+    expect(preview.status, JSON.stringify(preview.body)).toBe(200)
+    const html = preview.body.html as string
+    expect(html).not.toContain('<img src=x')
+    expect(html).not.toContain('<script>')
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;')
+    expect(html).toContain('&lt;script&gt;alert(&quot;note&quot;)&lt;/script&gt;')
+    // Template name/notes/printer hint are not injected into the document HTML.
+    expect(html).not.toContain('<img')
+    expect(html).not.toContain('<script')
+  })
+
+  it('caps a shared barcode with more than 20 active variants: explicit ambiguity, first 20 shown, truthful count, audit', async () => {
+    const h = harness()
+    const s = await sessions(h, ['cashier'])
+    const barcode = '8900000099999'
+    for (let i = 0; i < 21; i++) {
+      const p = createTestProduct(h.db, { sku: `TEST-SHARED-${String(i).padStart(2, '0')}`, name: `Synthetic Shared Barcode ${i}`, packSizeBase: 1, lots: [{ batch: `SB-${i}`, expiry: '2027-06-30', qty: 5, mrpPaise: 1000, costMicros: 500_000_000 }] })
+      h.db.prepare('UPDATE products SET barcode = ? WHERE id = ?').run(barcode, p.productId)
+    }
+    const before = businessSnapshot(h)
+    const res = await request(h.app).post('/api/scan/resolve').set(authHeaders(s.cashier)).send({ code: barcode })
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    expect(res.body.kind).toBe('ambiguous')
+    expect(res.body.requiresExplicitSelection).toBe(true)
+    expect(res.body.product).toBeUndefined()
+    expect(res.body.totalMatches).toBe(21)
+    expect(res.body.truncated).toBe(true)
+    expect(res.body.items).toHaveLength(20)
+    expect(res.body.message).toContain('21')
+    expect(res.body.message).toContain('only the first 20 are shown')
+    expect(res.body.message).toContain('nothing was selected automatically')
+    const audit = h.db.prepare("SELECT after_json FROM audit_events WHERE action = 'scan.code.resolved' ORDER BY rowid DESC LIMIT 1").get() as { after_json: string }
+    expect(JSON.parse(audit.after_json)).toMatchObject({ kind: 'ambiguous', matchCount: 21, shownCount: 20, truncated: true })
+    // Still no sale/stock/reservation from scanning.
+    const after = businessSnapshot(h)
+    expect({ ...after, auditEvents: 0 }).toEqual({ ...before, auditEvents: 0 })
   })
 })

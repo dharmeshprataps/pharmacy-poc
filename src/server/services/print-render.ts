@@ -604,10 +604,11 @@ ${sheets}
 
 /** Reuse the existing receipt renderer for 58/80 mm thermal and A4 receipts. */
 function renderReceiptDocumentHtml(document: PrintDocument, template: PrintTemplateSnapshot, meta: PrintRenderMeta, copies: number): string {
-  const model = document.receiptModel
-  if (!model) throw new Error('receipt document is missing its receipt model')
-  // The receipt model's reprint flag is derived from the attempt number in the
-  // print service; a preview must not look like a reprint.
+  if (!document.receiptModel) throw new Error('receipt document is missing its receipt model')
+  // Render from a deep clone: reprint/reprintCount are render-only flags. Mutating
+  // document.receiptModel here would change the snapshot after its SHA-256 was
+  // computed (the stored hash must always equal hash(document_snapshot_json)).
+  const model: ReceiptModel = structuredClone(document.receiptModel)
   model.reprint = !meta.preview && meta.action === 'reprint'
   model.reprintCount = meta.preview ? 0 : meta.attemptNo
   const paper = PRINT_PAPERS[template.paper]
@@ -620,6 +621,12 @@ function renderReceiptDocumentHtml(document: PrintDocument, template: PrintTempl
   html = html.replace(/@page\s*\{[^}]*\}/, `@page { size: ${pageSize}; margin: ${margins}; }`)
   if (meta.preview) {
     html = html.replace('</body>', `<div class="no-print" style="border:1px dashed #555;padding:4px 8px;margin:8px auto;max-width:190mm;font:12px sans-serif">PREVIEW only — not a print attempt and not in print history.</div></body>`)
+  }
+  // Reference the original attempt on receipt reprints too (the receipt renderer's
+  // “Reprint #N” alone does not identify which attempt is being retried).
+  if (!meta.preview && meta.action === 'reprint' && meta.reprintOfAttemptNo) {
+    const banner = `<div style="border:1px solid #a00;color:#a00;font-weight:700;font-size:11px;line-height:1.35;padding:4px 6px;margin:0 auto 6px;max-width:190mm">REPRINT of original print attempt #${meta.reprintOfAttemptNo} — same original receipt; no new sale, stock, tax or ledger posting.</div>`
+    html = html.replace('<div class="receipt"', `${banner}<div class="receipt"`)
   }
   if (copies <= 1) return html
   // Repeat the receipt markup on separate pages for multi-copy receipt templates.

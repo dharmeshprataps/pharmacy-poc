@@ -355,6 +355,11 @@ function PrintTab({
   const printFrameRef = useRef<HTMLIFrameElement>(null)
   const pendingPrintRef = useRef<PrintJobResult | null>(null)
   const previewSeqRef = useRef(0)
+  // One idempotency key per print intention: a retry of the same click (e.g. after a lost
+  // response) reuses the key, so a server-created `prepared` attempt is replayed instead of
+  // turning the retry into an unexplained reprint. Reset on success or when the user changes
+  // document/template/copies/reason.
+  const lastPrintRequestRef = useRef<{ signature: string; key: string } | null>(null)
 
   const typeTemplates = useMemo(() => templates.filter((t) => t.documentType === documentType), [templates, documentType])
   const selectedTemplate = typeTemplates.find((t) => t.id === selectedTemplateId) ?? null
@@ -498,18 +503,22 @@ function PrintTab({
     setPrintNotice('')
     setPrintBusy(true)
     try {
+      const signature = JSON.stringify({ documentType, documentId: selectedDocId, templateId: selectedTemplate.id, copies, asReprint, reason: asReprint ? reprintReason.trim() : '' })
+      const key = lastPrintRequestRef.current?.signature === signature ? lastPrintRequestRef.current.key : idempotencyKey()
+      lastPrintRequestRef.current = { signature, key }
       const body: Record<string, unknown> = {
         documentType,
         documentId: selectedDocId,
         templateId: selectedTemplate.id,
         copies,
-        idempotencyKey: idempotencyKey(),
+        idempotencyKey: key,
       }
       if (asReprint) {
         body.reprintOf = reprintOfId ?? lastAttempt?.id ?? null
         if (reprintReason.trim()) body.reason = reprintReason.trim()
       }
       const res = await api<PrintJobResult>('/print/jobs', { method: 'POST', body })
+      lastPrintRequestRef.current = null
       setPrintResult(res)
       setPrintNotice(
         res.attempt.action === 'reprint'
@@ -522,6 +531,10 @@ function PrintTab({
       if (res.attempt.action === 'reprint') setReprintReason('')
     } catch (error) {
       setPrintError(errorMessage(error))
+      // The request may have reached the server even if the response was lost: refresh the
+      // attempt list so an existing prepared attempt can be confirmed/reprinted. The next click
+      // with the same signature reuses the idempotency key and replays that attempt.
+      setAttemptsTick((t) => t + 1)
     } finally {
       setPrintBusy(false)
     }

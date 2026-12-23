@@ -23,7 +23,7 @@ import type { Db } from '../db'
 import { fromJson, newId, stableStringify, toJson, withImmediate } from '../db'
 import type { ServiceContext } from '../context'
 import { assertPermission, businessDate } from '../context'
-import { badRequest, conflict, forbidden, notFound } from '../../shared/errors'
+import { AppError, badRequest, conflict, forbidden, notFound } from '../../shared/errors'
 import { writeAudit } from '../audit'
 import {
   ALLOWED_PAPERS,
@@ -603,6 +603,10 @@ export function listPrintDocuments(
 interface LoadedPrintDocument {
   document: PrintDocument
   saleId: string | null
+  /** Sale status for sale-linked documents (posted | voided | …); undefined for order/statement. */
+  saleStatus?: string
+  /** Pending digital tenders on a sale (block invoice/challan printing until confirmed/failed). */
+  pendingTenderCount?: number
 }
 
 function docAccessAndType(documentType: unknown): PrintDocumentType {
@@ -664,6 +668,11 @@ function loadSaleDocument(ctx: ServiceContext, saleId: string): LoadedPrintDocum
   }))
   const tenders = db.prepare('SELECT * FROM tenders WHERE sale_id = ? ORDER BY rowid').all(saleId) as Array<Record<string, any>>
   const receiptModel: ReceiptModel = buildReceiptModel({ sale, lines, tenders } as never, { generatedAt: ctx.now().toISOString(), previousPrintCount: 0 })
+  // The existing receipt renderer tags a voided sale. Keep that truthful for the
+  // new print path too; invoice/challan are rejected for non-posted sales below.
+  const saleStatus = String(saleRow.status ?? 'posted')
+  receiptModel.notes.voided = saleStatus !== 'posted'
+  const pendingTenderCount = tenders.filter((t) => t.status === 'pending').length
   const items: PrintItem[] = receiptModel.lines.map((line, index) => {
     const rawLine = lines[index] ?? {}
     return {
@@ -725,6 +734,8 @@ function loadSaleDocument(ctx: ServiceContext, saleId: string): LoadedPrintDocum
   // Receipts are rendered through the existing receipt model/renderer.
   return {
     saleId,
+    saleStatus,
+    pendingTenderCount,
     document: {
       ...common,
       documentType: 'receipt',
@@ -741,6 +752,15 @@ function saleDocFor(
   documentType: 'invoice' | 'challan',
   base: LoadedPrintDocument,
 ): LoadedPrintDocument {
+  // A tax invoice / delivery challan must only print from a posted sale with no
+  // pending digital tender: printing a voided sale as a valid invoice would be
+  // misleading, and a pending payment could still change the settlement totals.
+  if (base.saleStatus !== 'posted') {
+    throw conflict('SALE_NOT_POSTED', 'This sale was voided. A voided sale cannot be printed as a tax invoice or delivery challan; use the original receipt (marked VOIDED) or the void record instead.')
+  }
+  if ((base.pendingTenderCount ?? 0) > 0) {
+    throw conflict('PENDING_TENDER', 'This invoice has a pending digital payment. Confirm or fail the payment in Invoices before printing a tax invoice or delivery challan.')
+  }
   const b = base.document
   const meta =
     documentType === 'invoice'
@@ -1078,6 +1098,7 @@ interface AttemptRow {
   status: string
   reprint_of: string | null
   idempotency_key: string | null
+  request_fingerprint: string
   reason: string | null
   note: string | null
   failure_reason: string | null
@@ -1152,21 +1173,34 @@ export interface PrintJobResult {
   originalSnapshotMatches: boolean | null
 }
 
-function attemptRenderResult(
-  ctx: ServiceContext,
-  row: AttemptRow,
-  duplicate: boolean,
-  originalSnapshotMatches: boolean | null,
-): PrintJobResult {
+function attemptRenderResult(ctx: ServiceContext, row: AttemptRow, duplicate: boolean): PrintJobResult {
   const templateSnapshot = fromJson<PrintTemplateSnapshot>(row.template_snapshot_json, {} as PrintTemplateSnapshot)
   const documentSnapshot = fromJson<PrintDocument>(row.document_snapshot_json, {} as PrintDocument)
+  // Replay must render exactly like the original response: derive the REPRINT
+  // reference from the stored reprint_of row (never null) and re-evaluate the
+  // original-snapshot comparison the same way as a fresh reprint.
+  let reprintOfAttemptNo: number | null = null
+  if (row.reprint_of) {
+    const origin = ctx.db.prepare('SELECT attempt_no FROM print_attempts WHERE id = ? AND store_id = ?').get(row.reprint_of, ctx.actor.storeId) as { attempt_no: number } | undefined
+    reprintOfAttemptNo = origin ? Number(origin.attempt_no) : null
+  }
   const html = renderPrintDocumentHtml(documentSnapshot, templateSnapshot, {
     action: row.action as PrintAttemptAction,
     attemptNo: Number(row.attempt_no),
-    reprintOfAttemptNo: null,
+    reprintOfAttemptNo,
     generatedAt: row.created_at,
     attemptId: row.id,
   })
+  let originalSnapshotMatches: boolean | null = null
+  if (row.action === 'reprint') {
+    try {
+      const current = loadDocument(ctx, row.document_type as PrintDocumentType, row.document_id).document
+      originalSnapshotMatches = documentSnapshotHash(current) === row.document_snapshot_sha256
+    } catch {
+      // Live source unavailable/not printable (e.g. voided) → unknown; replay still renders the stored snapshot.
+      originalSnapshotMatches = null
+    }
+  }
   return {
     attempt: mapAttempt(row),
     html,
@@ -1181,6 +1215,29 @@ function attemptRenderResult(
     duplicate,
     originalSnapshotMatches,
   }
+}
+
+function normaliseCopiesInput(value: unknown): number | null {
+  if (value === undefined || value === null || value === '') return null
+  return Math.round(parseNumber(value, 'copies'))
+}
+
+/**
+ * Fingerprint of the complete requested print action. Idempotency binds to this
+ * (document, template, copies, reprint target, reason, note) — not just the
+ * document — so the same key cannot silently return an attempt for a different
+ * request. Omitted optional fields (template/copies/reason/note) are null here.
+ */
+function requestFingerprint(input: {
+  documentType: PrintDocumentType
+  documentId: string
+  templateId: string | null
+  copies: number | null
+  reprintOf: string | null
+  reason: string | null
+  note: string | null
+}): string {
+  return createHash('sha256').update(stableStringify(input)).digest('hex')
 }
 
 function latestPriorAttempt(db: Db, storeId: string, documentType: PrintDocumentType, documentId: string): AttemptRow | undefined {
@@ -1206,18 +1263,21 @@ export function createPrintJob(ctx: ServiceContext, input: PrintJobInput): Print
     const reprintOfId = cleanText(input.reprintOf ?? null, 120, 'reprintOf')
     const note = cleanText(input.note ?? null, 300, 'note')
     let reason = cleanText(input.reason ?? null, 300, 'reason')
+    const templateIdInput = cleanText(input.templateId ?? null, 120, 'templateId')
+    const copiesInput = normaliseCopiesInput(input.copies)
     assertDocumentAccess(ctx, documentType)
     ensureBuiltinTemplates(ctx)
+    const fingerprint = requestFingerprint({ documentType, documentId, templateId: templateIdInput, copies: copiesInput, reprintOf: reprintOfId, reason, note })
 
     if (idempotencyKey) {
       const existing = ctx.db
         .prepare('SELECT a.*, u.display_name AS actor_name FROM print_attempts a LEFT JOIN users u ON u.id = a.actor_user_id WHERE a.store_id = ? AND a.idempotency_key = ?')
         .get(ctx.actor.storeId, idempotencyKey) as AttemptRow | undefined
       if (existing) {
-        if (existing.document_type !== documentType || existing.document_id !== documentId) {
-          throw conflict('IDEMPOTENCY_KEY_REUSED', 'This idempotency key was already used for a different document. Use a new key for a new print action.')
+        if (existing.request_fingerprint !== fingerprint) {
+          throw conflict('IDEMPOTENCY_KEY_REUSED', 'This idempotency key was already used for a different print request (document, template, copies, action, reprint reference or reason differs). Use a new key for a new print action.')
         }
-        return attemptRenderResult(ctx, existing, true, null)
+        return attemptRenderResult(ctx, existing, true)
       }
     }
 
@@ -1255,15 +1315,24 @@ export function createPrintJob(ctx: ServiceContext, input: PrintJobInput): Print
       reprintOfAttemptNo = Number(referenced.attempt_no)
       copies = Number(referenced.copies)
       templateId = referenced.template_id
-      // Does the live source still match the original snapshot? (Informational; invoice snapshots are immutable.)
+      // The live source must still be printable: a sale voided after the original
+      // print cannot be re-presented as a valid tax invoice/receipt from a stored
+      // snapshot (it would lack the VOID marker). Block with a clear message.
       try {
-        const current = loadDocument(ctx, documentType, documentId).document
-        originalSnapshotMatches = documentSnapshotHash(current) === documentHash
-      } catch {
+        const currentLoaded = loadDocument(ctx, documentType, documentId)
+        if (currentLoaded.saleStatus !== undefined && currentLoaded.saleStatus !== 'posted') {
+          throw conflict('SALE_VOIDED', 'This sale was voided. The original can no longer be reprinted as a valid invoice/receipt; use Invoices to reprint the original receipt (marked VOIDED) or the void record instead.')
+        }
+        originalSnapshotMatches = documentSnapshotHash(currentLoaded.document) === documentHash
+      } catch (error) {
+        if (error instanceof AppError && error.code === 'SALE_NOT_POSTED') {
+          throw conflict('SALE_VOIDED', 'This sale was voided. The original can no longer be reprinted as a valid invoice/receipt; use Invoices to reprint the original receipt (marked VOIDED) or the void record instead.')
+        }
+        if (error instanceof AppError) throw error
         originalSnapshotMatches = null
       }
     } else {
-      const template = templateForUse(ctx, documentType, cleanText(input.templateId ?? null, 120, 'templateId'))
+      const template = templateForUse(ctx, documentType, templateIdInput)
       templateSnapshot = toTemplateSnapshot(template)
       templateId = template.id
       const loaded = loadDocument(ctx, documentType, documentId)
@@ -1277,7 +1346,7 @@ export function createPrintJob(ctx: ServiceContext, input: PrintJobInput): Print
       } else {
         action = 'print'
       }
-      copies = input.copies === undefined || input.copies === null || input.copies === '' ? template.copies : Math.round(parseNumber(input.copies, 'copies'))
+      copies = copiesInput === null ? template.copies : copiesInput
       if (!Number.isInteger(copies) || copies < 1 || copies > 5) throw badRequest('INVALID_PRINT_COPIES', 'Copies must be a whole number from 1 to 5')
       // Copy overrides are honoured for the attempt, but the stored template snapshot keeps its own copies for future reprints of this attempt.
       templateSnapshot = { ...templateSnapshot, copies }
@@ -1293,8 +1362,8 @@ export function createPrintJob(ctx: ServiceContext, input: PrintJobInput): Print
 
     ctx.db
       .prepare(
-        `INSERT INTO print_attempts(id, store_id, document_type, document_id, document_no, document_date, template_id, template_name, template_snapshot_json, document_snapshot_json, paper, copies, action, attempt_no, status, reprint_of, idempotency_key, reason, note, failure_reason, document_snapshot_sha256, actor_user_id, created_at, attempted_at, confirmed_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'prepared', ?, ?, ?, ?, NULL, ?, ?, ?, NULL, NULL, ?)`,
+        `INSERT INTO print_attempts(id, store_id, document_type, document_id, document_no, document_date, template_id, template_name, template_snapshot_json, document_snapshot_json, paper, copies, action, attempt_no, status, reprint_of, idempotency_key, request_fingerprint, reason, note, failure_reason, document_snapshot_sha256, actor_user_id, created_at, attempted_at, confirmed_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'prepared', ?, ?, ?, ?, ?, NULL, ?, ?, ?, NULL, NULL, ?)`,
       )
       .run(
         attemptId,
@@ -1313,6 +1382,7 @@ export function createPrintJob(ctx: ServiceContext, input: PrintJobInput): Print
         attemptNo,
         reprintOf,
         idempotencyKey,
+        fingerprint,
         reason,
         note,
         documentHash,
@@ -1321,7 +1391,8 @@ export function createPrintJob(ctx: ServiceContext, input: PrintJobInput): Print
         nowStr,
       )
 
-    mirrorPrintEvent(ctx, attemptId, documentType, documentId, templateSnapshot.paper, action, reason ?? note)
+    // NB: print_events is NOT written at `prepared` (see updatePrintAttemptStatus):
+    // it mirrors only attempts whose browser print dialog actually opened.
 
     writeAudit(ctx.db, {
       storeId: ctx.actor.storeId,
@@ -1344,6 +1415,7 @@ export function createPrintJob(ctx: ServiceContext, input: PrintJobInput): Print
         status: 'prepared',
         reprintOf,
         idempotencyKey: idempotencyKey ?? null,
+        requestFingerprint: fingerprint,
         documentSnapshotSha256: documentHash,
         originalSnapshotMatches,
       },
@@ -1401,6 +1473,14 @@ export function updatePrintAttemptStatus(ctx: ServiceContext, attemptId: string,
         `UPDATE print_attempts SET status = ?, failure_reason = ?, note = COALESCE(?, note), attempted_at = COALESCE(attempted_at, ?), confirmed_at = CASE WHEN ? = 'confirmed' THEN ? ELSE confirmed_at END, updated_at = ? WHERE id = ? AND store_id = ?`,
       )
       .run(target, failureReason, note, target === 'attempted' ? nowStr : null, target, nowStr, nowStr, attemptId, ctx.actor.storeId)
+    // print_events mirrors an attempt exactly when/if the browser print dialog
+    // actually opened (first transition to `attempted`), in the same transaction
+    // and with the same id. Prepared-only attempts and prepared→failed (dialog
+    // never opened) never appear in print_events or the RPT-03 feed.
+    if (target === 'attempted') {
+      const mirrored = ctx.db.prepare('SELECT 1 FROM print_events WHERE id = ?').get(attemptId)
+      if (!mirrored) mirrorPrintEvent(ctx, attemptId, row.document_type as PrintDocumentType, row.document_id, row.paper, row.action as PrintAttemptAction, row.reason ?? row.note)
+    }
     const auditAction = target === 'attempted' ? 'print.job.attempted' : target === 'confirmed' ? 'print.job.confirmed' : 'print.job.failed'
     writeAudit(ctx.db, {
       storeId: ctx.actor.storeId,

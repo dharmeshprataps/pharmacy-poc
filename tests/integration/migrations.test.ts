@@ -462,6 +462,10 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
         for (const index of ['idx_print_templates_default', 'idx_print_templates_store', 'idx_print_attempts_doc', 'idx_print_attempts_recent']) {
           expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?").get(index), index).toBeTruthy()
         }
+        for (const trigger of ['print_attempts_no_delete', 'print_attempts_final_no_update', 'print_attempts_identity_no_update']) {
+          expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(trigger), trigger).toBeTruthy()
+        }
+        expect((db.prepare('PRAGMA table_info(print_attempts)').all() as Array<{ name: string }>).map((c) => c.name)).toContain('request_fingerprint')
         expect((db.prepare('SELECT COUNT(*) AS c FROM print_templates').get() as { c: number }).c).toBe(0)
         expect((db.prepare('SELECT COUNT(*) AS c FROM print_attempts').get() as { c: number }).c).toBe(0)
         expect(db.prepare('PRAGMA integrity_check').get()).toMatchObject({ integrity_check: 'ok' })

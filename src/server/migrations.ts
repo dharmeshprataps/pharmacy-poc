@@ -2258,6 +2258,7 @@ CREATE TABLE print_attempts (
   status TEXT NOT NULL DEFAULT 'prepared' CHECK (status IN ('prepared','attempted','confirmed','failed')),
   reprint_of TEXT REFERENCES print_attempts(id) ON DELETE RESTRICT,
   idempotency_key TEXT,
+  request_fingerprint TEXT NOT NULL,
   reason TEXT,
   note TEXT,
   failure_reason TEXT,
@@ -2272,6 +2273,46 @@ CREATE TABLE print_attempts (
 );
 CREATE INDEX idx_print_attempts_doc ON print_attempts(store_id, document_type, document_id, attempt_no);
 CREATE INDEX idx_print_attempts_recent ON print_attempts(store_id, created_at DESC);
+
+-- Integrity guards (SYS-12 review): attempt identity, document/template snapshots,
+-- hash, action/attempt numbering, idempotency binding and actor are immutable once
+-- written; only the status workflow columns (status, failure_reason, note,
+-- attempted_at, confirmed_at, updated_at) may change while an attempt is
+-- prepared/attempted. Confirmed/failed attempts are final and can never change
+-- (reprint the original for a new attempt). Rows are never deleted; print history
+-- is retained. Compare nullable identity columns with IS NOT so NULL -> value
+-- changes are rejected too.
+CREATE TRIGGER print_attempts_no_delete BEFORE DELETE ON print_attempts
+BEGIN SELECT RAISE(ABORT, 'print_attempts history is retained; reprint the original instead of deleting an attempt'); END;
+
+CREATE TRIGGER print_attempts_final_no_update BEFORE UPDATE ON print_attempts
+WHEN OLD.status IN ('confirmed','failed')
+BEGIN SELECT RAISE(ABORT, 'print_attempts final attempts are immutable; reprint the original for a new attempt'); END;
+
+CREATE TRIGGER print_attempts_identity_no_update BEFORE UPDATE ON print_attempts
+WHEN
+  NEW.id IS NOT OLD.id OR
+  NEW.store_id IS NOT OLD.store_id OR
+  NEW.document_type IS NOT OLD.document_type OR
+  NEW.document_id IS NOT OLD.document_id OR
+  NEW.document_no IS NOT OLD.document_no OR
+  NEW.document_date IS NOT OLD.document_date OR
+  NEW.template_id IS NOT OLD.template_id OR
+  NEW.template_name IS NOT OLD.template_name OR
+  NEW.template_snapshot_json IS NOT OLD.template_snapshot_json OR
+  NEW.document_snapshot_json IS NOT OLD.document_snapshot_json OR
+  NEW.paper IS NOT OLD.paper OR
+  NEW.copies IS NOT OLD.copies OR
+  NEW.action IS NOT OLD.action OR
+  NEW.attempt_no IS NOT OLD.attempt_no OR
+  NEW.reprint_of IS NOT OLD.reprint_of OR
+  NEW.idempotency_key IS NOT OLD.idempotency_key OR
+  NEW.request_fingerprint IS NOT OLD.request_fingerprint OR
+  NEW.document_snapshot_sha256 IS NOT OLD.document_snapshot_sha256 OR
+  NEW.actor_user_id IS NOT OLD.actor_user_id OR
+  NEW.created_at IS NOT OLD.created_at OR
+  NEW.reason IS NOT OLD.reason
+BEGIN SELECT RAISE(ABORT, 'print_attempts identity and snapshot columns are immutable'); END;
 `
 
 export const MIGRATIONS: Migration[] = [

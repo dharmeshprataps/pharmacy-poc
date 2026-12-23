@@ -2167,6 +2167,13 @@ export function auditReport(ctx: ServiceContext, input: AuditReportInput = {}): 
   }
   const auditEvents = all<AuditEventRow>(db, `SELECT * FROM audit_events WHERE ${auditWhere} ORDER BY created_at DESC, rowid DESC`, ...auditParams)
   for (const e of auditEvents) {
+    // SYS-12 print-attempt lifecycle rows (print.job.prepared/reprinted/attempted/
+    // confirmed/failed) stay in audit_events (and the /print history), but this
+    // operator feed represents each dialog-opened attempt once via its mirrored
+    // print_events row (print.print / print.reprint). Skipping the lifecycle rows
+    // here prevents a prepared + attempted + confirmed attempt from appearing 2–3
+    // times in the feed.
+    if (e.action.startsWith('print.job.')) continue
     items.push({
       id: e.id,
       source: 'audit',
@@ -2535,9 +2542,9 @@ export function auditReport(ctx: ServiceContext, input: AuditReportInput = {}): 
     csvColumns: AUDIT_CSV_COLUMNS,
     definitions: {
       combined:
-        'Unified operator feed: audit_events (primary trail, including shift.variance.acknowledged and shift.correction.posted) plus print_events, sale_voids, shifts, stock adjustment movements, expenses, below-cost margin alerts and discounted-bill alerts that are not already represented by a matching audit event in range (de-duplicated by action + entity id).',
-      audit: 'All audit_events in [from, to] filtered by actorUserId/action. Immutable append-only rows.',
-      print: 'print_events in range mapped to action print.<action> (e.g. print.reprint). print_events is the authoritative print/reprint log.',
+        'Unified operator feed: audit_events (primary trail, including shift.variance.acknowledged and shift.correction.posted; SYS-12 print-attempt lifecycle rows print.job.* are excluded here and represented once by their print_events attempt row) plus print_events, sale_voids, shifts, stock adjustment movements, expenses, below-cost margin alerts and discounted-bill alerts that are not already represented by a matching audit event in range (de-duplicated by action + entity id).',
+      audit: 'All audit_events in [from, to] filtered by actorUserId/action. Immutable append-only rows. SYS-12 print-attempt lifecycle rows (action print.job.*, entity print_attempt) are present here; the combined feed represents those attempts through print_events instead.',
+      print: 'print_events in range mapped to action print.<action> (e.g. print.reprint). One row per SYS-12 print/reprint attempt whose browser print dialog actually opened (mirrored at status attempted with the same attempt id); prepared-only or failed-before-dialog attempts are not in print_events. Also the legacy receipt/invoice print log.',
       sale_void: 'sale_voids in range mapped to sale.voided, with reason and refund total (only if no audit event with action sale.voided for that sale exists).',
       shift: 'Shift opening/closing report events from shifts (only if no matching shift.opened/shift.closed audit event exists); closing details include expected/counted/variance/reason. FIN-01 follow-up operator events are audit_events: shift.variance.acknowledged (owner who/when/note, variance snapshot) and shift.correction.posted (linked post-close correction: SC number, kind, signed amount, reason/reference, original shift, effect shift or ledger party, cash movement/ledger entry ids).',
       stock_adjustment: 'stock_movements with adjustment/count types or sources in range mapped to inventory.adjusted (only if no audit event references the movement or its source id).',
