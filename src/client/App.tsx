@@ -11,6 +11,7 @@ import ColdChainPage from './pages/ColdChainPage'
 import CustomersPage from './pages/CustomersPage'
 import OrdersPage from './pages/OrdersPage'
 import OffersQuotationsPage from './pages/OffersQuotationsPage'
+import WholesalePricingPage from './pages/WholesalePricingPage'
 import DashboardPage from './pages/DashboardPage'
 import ExpiryPage from './pages/ExpiryPage'
 import InventoryPage from './pages/InventoryPage'
@@ -278,6 +279,8 @@ export default function App() {
       page = <OrdersPage user={auth.user} />
     } else if (path === '/offers') {
       page = <OffersQuotationsPage user={auth.user} />
+    } else if (path === '/wholesale') {
+      page = <WholesalePricingPage user={auth.user} />
     } else if (path === '/reorder') {
       page = <ReorderPage user={auth.user} />
     } else if (path === '/expiry') {
