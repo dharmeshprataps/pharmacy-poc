@@ -11943,3 +11943,99 @@ kbd {
     grid-template-columns: 1fr;
   }
 }
+
+/* ── CRM-04 phone & message orders ─────────────────────────────────────── */
+.muted { color: var(--muted); }
+.order-input {
+  min-height: 36px;
+  padding: 7px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13.5px;
+  box-shadow: inset 0 1px 2px rgba(20, 38, 36, 0.03);
+}
+.order-input:focus { outline: 2px solid rgba(18, 83, 79, 0.22); outline-offset: 1px; border-color: var(--brand-mid); }
+.order-line-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr) 150px auto;
+  gap: 12px 14px;
+  align-items: end;
+  padding: 12px 0;
+  border-bottom: 1px dashed var(--line);
+}
+.order-line-grid .field { margin: 0; }
+.order-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px 18px;
+  padding: 14px 16px;
+  margin: 12px 0;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--surface-2);
+}
+.order-summary-grid > div > .eyebrow { display: block; margin-bottom: 4px; }
+.order-action-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin: 12px 0;
+}
+.order-action-strip .order-input { min-width: 170px; }
+.order-ready-control { display: flex; align-items: center; gap: 6px; }
+.order-ready-input { width: 68px; min-height: 32px; padding: 4px 8px; text-align: right; }
+.order-subpanel {
+  margin-top: 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--surface-2);
+}
+.order-subpanel .panel-heading { margin-top: 0; }
+.order-deposit-grid {
+  display: grid;
+  grid-template-columns: 140px 140px 1fr 1.2fr auto;
+  gap: 10px 12px;
+  align-items: end;
+  margin: 10px 0;
+}
+.order-deposit-grid .field { margin: 0; }
+.order-quote {
+  margin: 10px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface);
+}
+.order-quote-row { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; font-size: 13.5px; }
+.order-quote-total { margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 15px; }
+.order-quote-total strong { color: var(--brand); }
+.order-events { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 7px; font-size: 13px; }
+.order-events li::marker { color: var(--faint); }
+@media (max-width: 1100px) {
+  .order-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .order-line-grid { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 110px auto; }
+  .order-deposit-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* CRM-04 responsive fixes (conductor pre-inspection at 1024×768): keep the queue
+   Open action and the detail "Set ready units" control fully inside the viewport.
+   Low-value columns fold into the caller / held cells at ≤1180px via the shared
+   ops-hide-narrow / ops-narrow-only helpers; these rules only tighten spacing. */
+.order-no { white-space: nowrap; }
+.orders-lines-table .order-ready-input { width: 56px; }
+@media (max-width: 1180px) {
+  .orders-queue-table th,
+  .orders-queue-table td { padding-left: 9px; padding-right: 9px; }
+  .orders-lines-table th,
+  .orders-lines-table td { padding-left: 8px; padding-right: 8px; }
+  .orders-lines-table { font-size: 11.5px; }
+  .orders-queue-table .btn-sm,
+  .orders-lines-table .btn-sm { padding-left: 8px; padding-right: 8px; }
+  .orders-lines-table .order-ready-control { gap: 4px; }
+  .orders-lines-table .order-ready-input { width: 50px; }
+}

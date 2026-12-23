@@ -932,6 +932,14 @@ function prepareTenders(
   saleTotalPaise: number,
   customerId: string | null,
   customerRow: CustomerRow | null,
+  /**
+   * Trusted, server-internal cap (paise) on how much of a `credit` tender may be
+   * covered by an existing prepaid customer advance. Only the staff-order
+   * completion path supplies this, and only up to that order's own unapplied
+   * deposit; the public sale API never accepts a client value. Default 0 keeps
+   * the normal approved-credit-limit rules for every other credit sale.
+   */
+  advanceCreditCoverLimitPaise = 0,
 ): PreparedTender[] {
   if (!tenders || tenders.length === 0) throw badRequest('TENDERS_REQUIRED', 'Explicit tender allocations are required to post a sale')
   const seenRefs = new Set<string>()
@@ -1009,21 +1017,39 @@ function prepareTenders(
     if (!customerId || !customerRow) {
       throw conflict('CREDIT_CUSTOMER_REQUIRED', 'A credit sale requires a saved customer with an approved credit limit', { creditTotalPaise: creditTotal })
     }
-    if (customerRow.credit_limit_paise <= 0) {
-      throw conflict('CREDIT_NOT_ALLOWED', 'This customer has no approved credit limit', { customerId: customerRow.id, creditTotalPaise: creditTotal })
-    }
     const outstandingRow = db
       .prepare("SELECT COALESCE(SUM(amount_paise), 0) AS total FROM ledger_entries WHERE store_id = ? AND party_type = 'customer' AND party_id = ?")
       .get(storeId, customerRow.id) as { total: number }
     const outstanding = Number(outstandingRow.total ?? 0)
-    if (outstanding + creditTotal > customerRow.credit_limit_paise) {
-      throw conflict('CREDIT_LIMIT_EXCEEDED', 'The credit sale exceeds the customer credit limit', {
-        customerId: customerRow.id,
-        creditLimitPaise: customerRow.credit_limit_paise,
-        outstandingPaise: outstanding,
-        creditTotalPaise: creditTotal,
-        availablePaise: Math.max(0, customerRow.credit_limit_paise - outstanding),
-      })
+    // A prepaid customer advance (negative ledger balance) can cover a credit tender ONLY
+    // for the trusted staff-order completion path: the order's unapplied deposit is added
+    // as a credit tender for the applied amount and immediately allocated to the new
+    // invoice's ledger entry. `advanceCreditCoverLimitPaise` is server-internal and capped
+    // at that order's own deposit; regular POS credit sales pass 0 and keep the unchanged
+    // approved-credit-limit checks even when the customer happens to hold an advance (so
+    // an advance is never silently netted against an unallocated credit sale).
+    const advanceCoverPaise = Math.min(creditTotal, Math.min(Math.max(0, -outstanding), Math.max(0, advanceCreditCoverLimitPaise)))
+    const unsecuredCreditPaise = Math.max(0, creditTotal - advanceCoverPaise)
+    if (unsecuredCreditPaise > 0) {
+      if (customerRow.credit_limit_paise <= 0) {
+        throw conflict('CREDIT_NOT_ALLOWED', 'This customer has no approved credit limit', {
+          customerId: customerRow.id,
+          creditTotalPaise: creditTotal,
+          advanceCoverPaise,
+          unsecuredCreditPaise,
+        })
+      }
+      if (outstanding + creditTotal > customerRow.credit_limit_paise) {
+        throw conflict('CREDIT_LIMIT_EXCEEDED', 'The credit sale exceeds the customer credit limit', {
+          customerId: customerRow.id,
+          creditLimitPaise: customerRow.credit_limit_paise,
+          outstandingPaise: outstanding,
+          creditTotalPaise: creditTotal,
+          advanceCoverPaise,
+          unsecuredCreditPaise,
+          availablePaise: Math.max(0, customerRow.credit_limit_paise - outstanding),
+        })
+      }
     }
   }
   return prepared
@@ -1033,6 +1059,8 @@ function prepareTenders(
 
 interface PostSaleOptions {
   sourceDraftId?: string
+  /** Internal only: advance-covered credit cap for staff-order deposit application (never from a request body). */
+  advanceCreditCoverPaise?: number
 }
 
 /**
@@ -1062,7 +1090,15 @@ function postSale(ctx: ServiceContext, input: SaleRequest, options: PostSaleOpti
   }
 
   const rxPlan = planPrescriptionConsumption(db, storeId, input.prescriptionId, prep.lines)
-  const tenders = prepareTenders(db, storeId, input.tenders, prep.priced.totals.totalPaise, prep.customerId, prep.customerRow)
+  const tenders = prepareTenders(
+    db,
+    storeId,
+    input.tenders,
+    prep.priced.totals.totalPaise,
+    prep.customerId,
+    prep.customerRow,
+    options.advanceCreditCoverPaise ?? 0,
+  )
 
   // ── Header, lines, lot allocations, movements, tenders, register, audit ──
   const saleId = newId()
@@ -1377,14 +1413,25 @@ function postSale(ctx: ServiceContext, input: SaleRequest, options: PostSaleOpti
   return { ...view, warnings }
 }
 
-/** POST /api/sales — idempotent atomic sale posting. */
-export function createSale(ctx: ServiceContext, input: SaleRequest): SaleView & { warnings: SaleWarning[] } {
+/**
+ * POST /api/sales — idempotent atomic sale posting.
+ *
+ * `options.advanceCreditCoverPaise` is server-internal (never read from the request
+ * body): only staff-order completion passes it, capped at that order's own unapplied
+ * deposit, so a prepaid advance can settle the advance-covered part of the invoice
+ * without extending unsecured credit. All other callers get the normal credit-limit rules.
+ */
+export function createSale(
+  ctx: ServiceContext,
+  input: SaleRequest,
+  options: { advanceCreditCoverPaise?: number } = {},
+): SaleView & { warnings: SaleWarning[] } {
   assertPermission(ctx, 'sale.create')
   const { idempotencyKey, ...payload } = input
   return withIdempotentOperation(
     ctx.db,
     { storeId: ctx.actor.storeId, key: idempotencyKey, operationType: 'sale.post', payload: { sale: payload }, now: ctx.now() },
-    () => postSale(ctx, input),
+    () => postSale(ctx, input, { advanceCreditCoverPaise: options.advanceCreditCoverPaise ?? 0 }),
   )
 }
 

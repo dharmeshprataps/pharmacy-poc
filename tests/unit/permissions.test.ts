@@ -64,6 +64,19 @@ describe('SYS-01 permission matrix', () => {
     // Ownership is additive: an owner who is also a pharmacist still holds the owner-only permission.
     expect(hasPermission(['owner', 'pharmacist'], 'shift.variance.acknowledge')).toBe(true)
   })
+  it('CRM-04: order.manage is held by owner, pharmacist and cashier; stock clerk and accountant are read-only', () => {
+    for (const role of ['owner', 'pharmacist', 'cashier']) expect(hasPermission([role], 'order.manage'), role).toBe(true)
+    for (const role of ['stock_clerk', 'accountant']) expect(hasPermission([role], 'order.manage'), role).toBe(false)
+    // Viewing orders needs customer.read (or order.manage), held by every operational/finance role.
+    for (const role of ['owner', 'pharmacist', 'cashier', 'stock_clerk', 'accountant']) expect(hasPermission([role], 'customer.read'), role).toBe(true)
+    // Deposits stay behind the finance payment permission; cashier/accountant/owner hold it, pharmacist does not.
+    expect(hasPermission(['cashier'], 'payment.manage')).toBe(true)
+    expect(hasPermission(['accountant'], 'payment.manage')).toBe(true)
+    expect(hasPermission(['pharmacist'], 'payment.manage')).toBe(false)
+    // Ownership remains additive with clinical authority.
+    expect(hasPermission(['owner'], 'order.manage')).toBe(true)
+    expect(hasPermission(['owner'], 'rx.verify')).toBe(false)
+  })
   it('FIN-06 accounting journals: owner and accountant manage the books; cashier/pharmacist/stock cannot', () => {
     for (const role of ['owner', 'accountant']) expect(hasPermission([role], 'accounting.manage'), role).toBe(true)
     for (const role of ['cashier', 'pharmacist', 'stock_clerk']) expect(hasPermission([role], 'accounting.manage'), role).toBe(false)
