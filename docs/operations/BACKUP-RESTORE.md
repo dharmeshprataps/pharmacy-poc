@@ -472,3 +472,30 @@ backup response is a run summary (`id`, `kind`, `status`, `filename`, `archivePa
   responsibilities.
 - Requirement #84 (and SYS-13 #83) remain **In Progress** until the owner accepts the
   real-hardware runs above; this implementation does not self-approve or mark them Done.
+
+---
+
+## 11. Repeatable acceptance drill — encrypted backup → fresh-install restore (SYS-14 #84)
+
+A reproducible, **synthetic-only** end-to-end drill exercises the whole owner/restore path on the real built server (`dist/server.mjs`) using normal HTTP entry points and scratch data directories. It is evidence for the local Mac path and for #145's pre-import backup prerequisite; **it is not the representative 4 GB/HDD Windows target-PC acceptance run.**
+
+```bash
+npm ci
+npm run build
+npx tsx scripts/sys14-restore-drill.ts --out-dir docs/validation/sys14-restore-drill-2026-12-23
+# optional local debugging only (keeps scratch dirs; never commit them): add --keep-scratch
+```
+
+The drill:
+
+1. Creates a fresh isolated **synthetic** demo store (`seedDemo`), then through the normal APIs creates 2 posted invoices (cash + credit → customer ledger balance), a verified prescription with an encrypted PNG attachment, an extra owner user and changed store settings (name, phone, receipt width).
+2. Configures a synthetic passphrase, first attempts a manual backup to an **unavailable destination** (503 `DESTINATION_UNAVAILABLE`, failed run + `LAST_BACKUP_FAILED` warning, no archive), then backs up to a writable scratch destination directory and verifies the encrypted archive (`PHARMBK1`, no plaintext markers/SQLite header, SHA-256, last-success status).
+3. Restores into an **empty fresh data directory** via the real fresh-install path: `/api/setup/restore/preflight` (wrong passphrase, tampered ciphertext, truncated archive and missing archive all rejected first without staging; unconfirmed activation rejected), then `activate` with `confirmation: "RESTORE"`, then stops/restarts the built server so startup applies the staged restore before opening the database.
+4. Reconciles via real logins/APIs **and** a canonical SHA-256 over every non-volatile DB table/row (exact aggregates, invoice/stock/lot/ledger/users/roles/Rx/settings; raw values never written to evidence).
+5. Uses the restored installation as an **existing installation**: adds a later sale, runs owner preflight/activate (which must create & verify an encrypted `pre-restore` **safety backup of current data before any swap**), cancels a staged restore (data untouched), re-stages and restarts to apply (later sale replaced by archive state; safety backup retained).
+6. Runs a **rollback** probe: adds another later sale, stages a restore, tampers a staged attachment while keeping the marker checksum/size consistent (so pre-swap checks pass), restarts; post-swap reconciliation must fail, automatically roll back, and leave the server healthy with the previous data; `restore-log.json` records `rolled_back`, the rollback artifacts and safety backup remain.
+7. Removes all scratch data dirs, archives, temporary state and tampered copies at the end (unless `--keep-scratch`). Only sanitized counts, aggregates, hashes, error codes, timings and redacted event lines are written to the evidence directory.
+
+Evidence and full results/limits: [`docs/validation/sys14-restore-drill-2026-12-23/drill.md`](../validation/sys14-restore-drill-2026-12-23/drill.md), [`drill.json`](../validation/sys14-restore-drill-2026-12-23/drill.json), [`server-events.log`](../validation/sys14-restore-drill-2026-12-23/server-events.log); analysis: [`docs/validation/sys14-fresh-restore-drill.md`](../validation/sys14-fresh-restore-drill.md).
+
+**Still pending / not established (hardware blockers):** real Windows clean-install restore on the 4 GB x64/HDD baseline (NTFS/ACL/file locking), physical external USB drive disconnect/read-only/full, the ≤30-minute restore target and owner-witnessed timings, power cut during the actual file-swap window, scheduler running only while the app is open (no Windows service/Task Scheduler), real 125% scaling and printer/scanner checks. **#84 remains In Progress** until the owner accepts the target-hardware runs. The drill uses a synthetic passphrase only; never run it against real/actual or kept-trial store data, and never commit the scratch dirs/archives.
