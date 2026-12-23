@@ -31,6 +31,7 @@ import ReorderPage from './pages/ReorderPage'
 import ReportsPage from './pages/ReportsPage'
 import ScannerPage from './pages/ScannerPage'
 import SettingsPage from './pages/SettingsPage'
+import MobileOwnerPage from './pages/MobileOwnerPage'
 import SetupPage from './pages/SetupPage'
 import SuppliersPage from './pages/SuppliersPage'
 import HelpPage from './pages/HelpPage'
@@ -241,7 +242,7 @@ export default function App() {
 
   useEffect(() => {
     const module = MODULES.find((item) => item.path === path)
-    const title = path === '/settings' ? 'Settings' : path === '/help' ? 'Keyboard & scanner guide' : module?.title ?? (path === '/' ? 'Overview' : null)
+    const title = path === '/settings' ? 'Settings' : path === '/m' ? 'Owner mobile reports' : path === '/help' ? 'Keyboard & scanner guide' : module?.title ?? (path === '/' ? 'Overview' : null)
     document.title = title ? `${title} · Pharmacy POC` : 'Pharmacy POC · Offline workspace'
   }, [path])
 
@@ -286,6 +287,13 @@ export default function App() {
         }}
       />
     )
+  }
+
+  // SYS-07: /m is the standalone read-only mobile owner view. It authenticates itself:
+  // a paired phone uses its bearer token (stored in this browser), a desktop owner
+  // session previews it directly, and an unpaired phone gets the pairing screen.
+  if (path === '/m' || path.startsWith('/m/')) {
+    return <MobileOwnerPage />
   }
 
   if (!session.authenticated || !session.user || !session.store) {

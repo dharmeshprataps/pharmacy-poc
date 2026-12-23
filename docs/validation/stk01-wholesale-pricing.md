@@ -8,7 +8,7 @@ credit/holds, FIN-02/04/05 ledger + customer receipts, INV-08 lot gating, MD-06/
 **Dependency waiver (lead-approved 23 Dec 2026):** board deps #6/#18/#20/#21/#22/#23/#24/#28/#61/#63/#64
 are In Progress with merged cores + recorded residuals; #28 POS-11 merged via #135 (`d2000d7`). Waiver
 recorded on issue #137 + task-148; `board.dependsOn` was not edited. Final slot for the migration is
-**v21** after #134 v19 and #133 v20; the branch currently uses the branch-local **v19** placeholder.
+**v21** after MD-05 v19 and SYS-07 v20 (both merged to main `1f82cd1`); this branch carries the final **v21** and leaves v1–v20 untouched.
 
 ## Scope delivered (narrow pilot vertical slice, one PR)
 
@@ -167,7 +167,7 @@ recorded on issue #137 + task-148; `board.dependsOn` was not edited. Final slot 
    - Audit: `wholesale.price_rule.created|updated|archived`, `wholesale.trade_scheme.created|updated|
      archived`, `wholesale.policy.updated`, `wholesale.rate_overridden`, plus sale.posted metadata
      (`saleMode`, `wholesalePolicy`, `wholesalePolicyReference`, `wholesaleLines`).
-8. **Migration v19 (branch-local placeholder → final v21 after #134/#133)**
+8. **Migration v21 (final slot after MD-05 v19 and SYS-07 v20)**
    - `src/server/migrations.ts` adds `stk01_wholesale_pricing_and_trade_schemes`:
      `wholesale_price_rules`, `wholesale_trade_schemes`, `wholesale_settings`, no-delete triggers on
      rules/schemes; `sales.sale_mode` (default `'retail'`, CHECK), `sales.wholesale_policy`,
@@ -175,8 +175,9 @@ recorded on issue #137 + task-148; `board.dependsOn` was not edited. Final slot 
      + 13 snapshot columns; `sale_return_lines.return_kind` (`TEXT NOT NULL DEFAULT 'paid' CHECK
      ('paid'|'free')`), index on `(sale_line_id, return_kind)`, and trigger
      `sale_return_lines_free_kind_guard` (free kind only on wholesale invoices); backfill
-     `paid_qty_units = qty_units`, `paid_qty_base = qty_base` for all existing (retail) lines. Additive only; v1–v18 untouched. Renumber to **v21** on sync
-     after #134 (v19) / #133 (v20) merge; tests + docs updated then.
+     `paid_qty_units = qty_units`, `paid_qty_base = qty_base` for all existing (retail) lines. Additive only; v1–v20 untouched. Merged-main continuity: v19 MD-05,
+     v20 SYS-07 (`mobile_owner_reports_access`) kept verbatim; v20→v21 upgrade/backfill test; backup archive schema
+     version 21; SYS-07 update-package test target adapted from v20 to current v21.
 9. **Small shared-engine changes**: `priceBill` accepts `freeQtyUnits` (expected allocated base =
    `(qtyUnits + freeQtyUnits) × unitFactor`; gross stays `unitPrice × paid qty`; COGS/allocations
    cover total physical base; `PricedLine.freeQtyUnits`); non-splittable products may be sold in bulk
@@ -277,8 +278,8 @@ Error codes added: `WHOLESALE_RATE_UNRESOLVED` (409), `WHOLESALE_RATE_INVALID` (
    `tests/e2e/ui-zzzz-stk01-wholesale.spec.ts`: owner creates rule + scheme + policy through the real
    `/wholesale` screen (including unconfigured/attestation refusals), accountant read-only; cashier
    then performs the whole wholesale bill using only Tab/typing/Enter from `/billing?mode=wholesale`:
-   search → Enter add → paid qty 10 → scheme type-ahead `E2E-PACK10+1` → post. **Measured: 61 key
-   events, 1.25–1.30 s** (headless Chromium on the macOS host; includes waits for the 220 ms quote
+   search → Enter add → paid qty 10 → scheme type-ahead `E2E-PACK10+1` → post. **Measured: 63 key
+   events, 1.22–1.47 s** (headless Chromium on the macOS host; includes waits for the 220 ms quote
    debounce; no pointer input). Verified immutable snapshots via API: 10 paid + 1 free, 110 base
    VC-A, PTR ₹33.00/pack, scheme E2E-PACK10+1, policy + reference, total ₹330.00, offers `[]`; retail
    `/billing` still shows the retail cart and no wholesale fields. The e2e also covers the posted
@@ -336,7 +337,7 @@ Error codes added: `WHOLESALE_RATE_UNRESOLVED` (409), `WHOLESALE_RATE_INVALID` (
 - No real patient/shop data; all fixtures synthetic (`Demo Labs Pvt Ltd (synthetic)`, `Synthetic
   Stockist Party`, etc.). No fabricated evidence. Coder does not merge/approve screens.
 
-## Verification commands & evidence (code head `16f1801`, branch-local v19 placeholder; final v21 rerun at sync)
+## Verification commands & evidence (final v21 head; merged main `1f82cd1` with MD-05 v19 + SYS-07 v20 + SYS-02 UI)
 
 ```text
 $ npx tsc --noEmit                                   clean
@@ -351,23 +352,28 @@ $ npx vitest run tests/integration/stk01-wholesale.test.ts
     paid/free returns; H1/Rx total physical base; free-only no-shift return; receipts paid/free
     A4+thermal+JSON; return_kind CHECK/trigger + audit kind)
 
+$ npx vitest run tests/unit/migrations.test.ts           15 passed (15)
+   (v20 SYS-07→v21 STK continuity/backfill incl. paid=full-qty for retail; v1–v20 untouched)
+$ npx vitest run tests/integration/{migrations,backup,stk01-wholesale,permissions,sales,returns}.test.ts
+  6 files / 53 tests passed (sales 17 isolated after a host-load timeout flake)
 $ npx vitest run --maxWorkers=2 <14 affected suites: wholesale engine/integration, pricing unit, sales,
   returns, offers engine/integration, migrations unit/integration, backup, permissions, staff-orders,
   customers, cross-module>
-  Test Files  14 passed (14) / Tests  139 passed (139)
+  Test Files  1 failed | 13 passed (14) / Tests  1 failed | 140 passed (141)
+   failure: sales POS-06 split-tender test timed out under concurrent host load; sales.test.ts rerun
+   isolated 17/17 passed.
 
-$ npx vitest run --maxWorkers=2 (full suite)
-  Test Files  3 failed | 56 passed (59)
-       Tests  3 failed | 535 passed (538)
-   failures (unrelated, concurrent host load): backup-reliability (1 SYS-14 crash simulation),
-   external-degradation (1 SYS-16), suppliers (1 PUR-01). Immediately rerun isolated:
-$ npx vitest run --maxWorkers=2 tests/integration/backup-reliability.test.ts tests/integration/external-degradation.test.ts tests/integration/suppliers.test.ts
-  Test Files  3 passed (3) / Tests  33 passed (33)
-   (CI verify is the authoritative clean-runner full-suite result; no STK-01/POS-11/wholesale test failed.)
+$ npx vitest run --maxWorkers=2 (full suite at final v21)
+  Test Files  1 failed | 61 passed (62)
+       Tests  1 failed | 554 passed (555)
+   failure (unrelated, host load): purchasing-import PUR-03 (1 test); rerun isolated 4/4 passed.
+   SYS-07 mobile-reports tests were adapted to the current schema (update-package target v20→v21) and pass
+   with platform/purchasing (26/26). CI verify is the authoritative clean-runner full-suite result.
 
 $ PHARMACY_E2E_PORT=4331 npx playwright test --reporter=line
-  89 passed (2.0m)        — full Playwright incl. 2 STK-01 specs (extended invoice-detail/returns UI)
-  STK01_KEYBOARD_JOURNEY keys=61 elapsedMs=1221   (keyboard-only wholesale bill: Tab/type/Enter only)
+  101 passed (2.5m)       — full Playwright at final v21 (merged main adds SYS-02 + SYS-07 specs)
+  STK01_KEYBOARD_JOURNEY keys=63 elapsedMs=1472   (keyboard-only wholesale bill: Tab/type/Enter only;
+                                                   #143 SYS-02 keyboard changes moved 61→63 keys)
 
 $ PHARMACY_E2E_PORT=4331 npx playwright test tests/e2e/ui-zzzz-stk01-wholesale.spec.ts
   2 passed (4.7s)         (isolated; full suite passes too after tolerating multi-lot VC-A)
@@ -376,14 +382,14 @@ $ PHARMACY_E2E_PORT=4331 npx playwright test tests/e2e/ui-zzzz-stk01-wholesale.s
 Notes: the STK-01 e2e spec runs after `ui-zzz-pos11-offers` and consumes 110 VC-A base (10 paid + 1 free
 pack); the shared seeded e2e store resets on each full run and leaves enough VC-A for it (FEFO may draw
 from more than one same-batch VC-A lot after earlier receipt specs, so the assertion checks the allocation
-total 110 across batch VC-A). The migration unit test count is 14 (includes the new v18→v19 backfill test);
-integration migrations + backup + permissions = 24 tests pass together. Host-load flakes are reported
-honestly and rerun isolated; CI verify is authoritative. **At final v21 sync the suite is rerun, the 20
-screens are recaptured at the final code head and the PR/comment records the final-head numbers.**
+total 110 across batch VC-A). Host-load flakes are reported honestly and rerun isolated; CI verify is
+authoritative. **Final v21 sync folded MD-05 v19 + SYS-07 v20 + SYS-02/SYS-05 UI from main**; conflicts
+resolved keeping all main tests, migration continuity tests updated (backup schema 21, v20→v21), and the
+20 screens recaptured at the final code head.
 
 **Screens:** 20 real captures at 1366×768 and 1024×768 (`scripts/capture-ui-stk01-wholesale.mjs` on a fresh
-seeded server): wholesale-rules-empty-1366; wholesale-rule-form-1366; wholesale-rules-list-1366;
-wholesale-rules-list-1024; wholesale-scheme-form-1366; wholesale-schemes-list-1366;
+seeded server at the final v21 code head): wholesale-rules-empty-1366; wholesale-rule-form-1366;
+wholesale-rules-list-1366; wholesale-rules-list-1024; wholesale-scheme-form-1366; wholesale-schemes-list-1366;
 wholesale-policy-unconfigured-1366; wholesale-billing-empty-1366; wholesale-billing-policy-blocked-1366
 (selected STK-PACK10+1 + computed free qty visible with the block error); wholesale-billing-lines-1366;
 wholesale-billing-lines-table-1024 (all columns incl. basis/scheme/line totals, no clipping);
@@ -394,7 +400,7 @@ Manifest at the final code head; conductor per-screen approval requested (task-1
 
 ## Files
 
-- `src/server/migrations.ts` — v19 `stk01_wholesale_pricing_and_trade_schemes` (→ v21 at merge).
+- `src/server/migrations.ts` — v21 `stk01_wholesale_pricing_and_trade_schemes` (after MD-05 v19, SYS-07 v20).
 - `src/server/services/wholesale-pricing.ts` — pure engine (precedence, effective dates, pack/box
   conversion, paid/free multiples, policy gate).
 - `src/server/services/wholesale.ts` — rule/scheme/settings CRUD + validation + RBAC/audit + line
