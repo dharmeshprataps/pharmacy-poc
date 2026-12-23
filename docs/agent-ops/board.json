@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "project": "pharmacy-poc",
   "source": "ISSUE_INDEX.md",
-  "generatedAt": "2026-12-23T09:07:50Z",
-  "sourceIssueCount": 91,
+  "generatedAt": "2026-12-23T11:17:32.818Z",
+  "sourceIssueCount": 92,
   "statusModel": {
     "open": "No status label. Not claimed; may or may not have satisfied prerequisites (eligibility is computed in `next`).",
     "in-progress": "status:in-progress — claimed by a coder; DSH task active.",
@@ -18,8 +18,8 @@
     "previousBlocker": "BLOCK-001",
     "mode": "github-project+labels+board.json",
     "updated": true,
-    "lastSyncedAt": "2026-12-23T09:07:50Z",
-    "note": "GitHub Project V2 sync active (BLOCK-001 resolved). Post-CI board sync at main 36f28bc: #16 INV-07, #8 MD-05, #28 POS-11, #55 EXP-05, #77 SYS-07 -> In Progress; verified 8 Done / 72 In Progress / 11 Todo (91 issues); pilot overlay 34 must / 9 next; #137-#139 Todo. See docs/agent-ops/audits/2026-12-23-full-wave-audit.md and STOCKIST-PILOT.md. Never claim a Project change without an actual verified write.",
+    "lastSyncedAt": "2026-12-23T11:18:22Z",
+    "note": "Verified owner-directed WIP reset: 8 Done, 6 In Progress, 78 Todo (92 issues). Active: #77, #82, #83, #84, #85, #137. Previously started work is queued for remaining acceptance; #145 first eligible. Historical audit retained separately.",
     "lastAudit": {
       "at": "2026-12-23T09:07:50Z",
       "mainCommit": "36f28bc188530c77b98c7da86691095c38f5c666",
@@ -131,6 +131,7 @@
     }
   },
   "next": [
+    145,
     71,
     79
   ],
@@ -161,12 +162,38 @@
   ],
   "issues": [
     {
+      "issue": 145,
+      "requirementId": "ON-04",
+      "title": "Actual PKS backup migration preflight and reconciled dry run",
+      "priority": "P0",
+      "milestone": "A — Foundation",
+      "order": 1,
+      "dependsOn": [
+        2
+      ],
+      "prerequisiteIds": [
+        "ON-02"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
       "issue": 71,
       "requirementId": "SYS-01",
       "title": "Local roles, permissions and store isolation",
       "priority": "P0",
       "milestone": "A — Foundation",
-      "order": 1,
+      "order": 2,
       "dependsOn": [],
       "prerequisiteIds": [],
       "prerequisiteNote": "Foundation",
@@ -188,7 +215,7 @@
       "title": "Store setup, fiscal and licence configuration",
       "priority": "P0",
       "milestone": "A — Foundation",
-      "order": 2,
+      "order": 3,
       "dependsOn": [
         71
       ],
@@ -214,7 +241,7 @@
       "title": "Canonical medicine and retail product variants",
       "priority": "P0",
       "milestone": "A — Foundation",
-      "order": 3,
+      "order": 4,
       "dependsOn": [
         71
       ],
@@ -240,7 +267,7 @@
       "title": "Effective-dated tax, schedule and storage classification",
       "priority": "P0",
       "milestone": "A — Foundation",
-      "order": 4,
+      "order": 5,
       "dependsOn": [
         4,
         71
@@ -268,7 +295,7 @@
       "title": "Exact pack hierarchy and loose unit conversion",
       "priority": "P0",
       "milestone": "A — Foundation",
-      "order": 5,
+      "order": 6,
       "dependsOn": [
         4
       ],
@@ -294,7 +321,7 @@
       "title": "Rack and shelf location management",
       "priority": "P0",
       "milestone": "A — Foundation",
-      "order": 6,
+      "order": 7,
       "dependsOn": [
         4
       ],
@@ -320,7 +347,7 @@
       "title": "Keyboard medicine lookup with distinct variants",
       "priority": "P0",
       "milestone": "A — Foundation",
-      "order": 7,
+      "order": 8,
       "dependsOn": [
         4,
         6,
@@ -350,7 +377,7 @@
       "title": "Supplier master and terms management",
       "priority": "P0",
       "milestone": "A — Foundation",
-      "order": 8,
+      "order": 9,
       "dependsOn": [
         71
       ],
@@ -376,7 +403,7 @@
       "title": "Audit trail, transaction evidence and secure change history",
       "priority": "P0",
       "milestone": "A — Foundation",
-      "order": 9,
+      "order": 10,
       "dependsOn": [
         71
       ],
@@ -402,7 +429,7 @@
       "title": "Authoritative batch/receipt-layer stock ledger",
       "priority": "P0",
       "milestone": "A — Foundation",
-      "order": 10,
+      "order": 11,
       "dependsOn": [
         4,
         6,
@@ -432,7 +459,7 @@
       "title": "Opening catalogue, lot inventory and balances import",
       "priority": "P0",
       "milestone": "A — Foundation",
-      "order": 11,
+      "order": 12,
       "dependsOn": [
         1,
         4,
@@ -466,7 +493,7 @@
       "title": "Stock state transitions and hard availability gates",
       "priority": "P0",
       "milestone": "A — Foundation",
-      "order": 12,
+      "order": 13,
       "dependsOn": [
         10,
         5
@@ -494,7 +521,7 @@
       "title": "Patient data minimization and protected attachments",
       "priority": "P0",
       "milestone": "A — Foundation",
-      "order": 13,
+      "order": 14,
       "dependsOn": [
         71
       ],
@@ -520,7 +547,7 @@
       "title": "Idempotent posting and concurrency safety",
       "priority": "P0",
       "milestone": "A — Foundation",
-      "order": 14,
+      "order": 15,
       "dependsOn": [],
       "prerequisiteIds": [],
       "prerequisiteNote": "Foundation",
@@ -542,7 +569,7 @@
       "title": "Self-contained offline Windows installer and first run",
       "priority": "P0",
       "milestone": "A — Foundation",
-      "order": 15,
+      "order": 16,
       "dependsOn": [],
       "prerequisiteIds": [],
       "prerequisiteNote": "Foundation",
@@ -564,7 +591,7 @@
       "title": "Low-end Windows performance benchmark and resource budgets",
       "priority": "P0",
       "milestone": "A — Foundation",
-      "order": 16,
+      "order": 17,
       "dependsOn": [
         79
       ],
@@ -590,7 +617,7 @@
       "title": "Indexed local medicine lookup and version freshness",
       "priority": "P0",
       "milestone": "A — Foundation",
-      "order": 17,
+      "order": 18,
       "dependsOn": [
         4,
         5,
@@ -620,7 +647,7 @@
       "title": "Crash, power interruption and low-disk recovery",
       "priority": "P0",
       "milestone": "A — Foundation",
-      "order": 18,
+      "order": 19,
       "dependsOn": [
         76,
         79
@@ -648,7 +675,7 @@
       "title": "Local authentication and user switching",
       "priority": "P0",
       "milestone": "A — Foundation",
-      "order": 19,
+      "order": 20,
       "dependsOn": [
         71,
         79
@@ -676,7 +703,7 @@
       "title": "FEFO lot selection and actual picked lot confirmation",
       "priority": "P0",
       "milestone": "B — Stock to cash and Android OCR",
-      "order": 20,
+      "order": 21,
       "dependsOn": [
         10,
         11,
@@ -706,7 +733,7 @@
       "title": "Quantity, discount and safe pricing controls",
       "priority": "P0",
       "milestone": "B — Stock to cash and Android OCR",
-      "order": 21,
+      "order": 22,
       "dependsOn": [
         6,
         10,
@@ -736,7 +763,7 @@
       "title": "Lot-specific MRP and deterministic GST calculation",
       "priority": "P0",
       "milestone": "B — Stock to cash and Android OCR",
-      "order": 22,
+      "order": 23,
       "dependsOn": [
         5,
         6,
@@ -766,7 +793,7 @@
       "title": "Keyboard-first counter billing workspace",
       "priority": "P0",
       "milestone": "B — Stock to cash and Android OCR",
-      "order": 23,
+      "order": 24,
       "dependsOn": [
         7,
         12,
@@ -798,7 +825,7 @@
       "title": "Hold, resume and cancel independent sales drafts",
       "priority": "P0",
       "milestone": "B — Stock to cash and Android OCR",
-      "order": 24,
+      "order": 25,
       "dependsOn": [
         18,
         11
@@ -826,7 +853,7 @@
       "title": "Pharmacist-approved disposition of returned medicines",
       "priority": "P0",
       "milestone": "B — Stock to cash and Android OCR",
-      "order": 25,
+      "order": 26,
       "dependsOn": [
         11,
         71
@@ -854,7 +881,7 @@
       "title": "Prescription record capture and line-level pharmacist review",
       "priority": "P0",
       "milestone": "B — Stock to cash and Android OCR",
-      "order": 26,
+      "order": 27,
       "dependsOn": [
         4,
         5,
@@ -886,7 +913,7 @@
       "title": "Walk-in, customer and applicable B2B billing profiles",
       "priority": "P0",
       "milestone": "B — Stock to cash and Android OCR",
-      "order": 27,
+      "order": 28,
       "dependsOn": [
         18,
         29
@@ -914,7 +941,7 @@
       "title": "Prescription/schedule dispensing gates",
       "priority": "P0",
       "milestone": "B — Stock to cash and Android OCR",
-      "order": 28,
+      "order": 29,
       "dependsOn": [
         29,
         5,
@@ -944,7 +971,7 @@
       "title": "Schedule H1 register and inspection export",
       "priority": "P0",
       "milestone": "B — Stock to cash and Android OCR",
-      "order": 29,
+      "order": 30,
       "dependsOn": [
         29,
         30,
@@ -974,7 +1001,7 @@
       "title": "Partial fulfillment and unsupported controlled-drug gate",
       "priority": "P0",
       "milestone": "B — Stock to cash and Android OCR",
-      "order": 30,
+      "order": 31,
       "dependsOn": [
         29,
         30
@@ -1002,7 +1029,7 @@
       "title": "Manual distributor invoice receiving workflow",
       "priority": "P0",
       "milestone": "B — Stock to cash and Android OCR",
-      "order": 31,
+      "order": 32,
       "dependsOn": [
         34,
         4,
@@ -1032,7 +1059,7 @@
       "title": "Offline CSV/XLSX invoice import and supplier mappings",
       "priority": "P0",
       "milestone": "B — Stock to cash and Android OCR",
-      "order": 32,
+      "order": 33,
       "dependsOn": [
         34,
         35,
@@ -1062,7 +1089,7 @@
       "title": "Purchase validation, duplicate prevention and physical receipt checks",
       "priority": "P0",
       "milestone": "B — Stock to cash and Android OCR",
-      "order": 33,
+      "order": 34,
       "dependsOn": [
         35,
         6,
@@ -1092,7 +1119,7 @@
       "title": "Atomic purchase posting and payable creation",
       "priority": "P0",
       "milestone": "B — Stock to cash and Android OCR",
-      "order": 34,
+      "order": 35,
       "dependsOn": [
         35,
         37,
@@ -1124,7 +1151,7 @@
       "title": "Purchase deal history and effective cost comparison",
       "priority": "P0",
       "milestone": "B — Stock to cash and Android OCR",
-      "order": 35,
+      "order": 36,
       "dependsOn": [
         35,
         40,
@@ -1154,7 +1181,7 @@
       "title": "Android offline capture and bundled on-device invoice OCR",
       "priority": "P0",
       "milestone": "B — Stock to cash and Android OCR",
-      "order": 36,
+      "order": 37,
       "dependsOn": [
         80
       ],
@@ -1180,7 +1207,7 @@
       "title": "Secure offline Android-to-Windows pairing and transfer",
       "priority": "P0",
       "milestone": "B — Stock to cash and Android OCR",
-      "order": 37,
+      "order": 38,
       "dependsOn": [
         43,
         71,
@@ -1210,7 +1237,7 @@
       "title": "Windows supplier-table reconstruction and reviewed purchase draft",
       "priority": "P0",
       "milestone": "B — Stock to cash and Android OCR",
-      "order": 38,
+      "order": 39,
       "dependsOn": [
         37,
         43,
@@ -1242,7 +1269,7 @@
       "title": "Local Windows printer and scanner integration",
       "priority": "P0",
       "milestone": "B — Stock to cash and Android OCR",
-      "order": 39,
+      "order": 40,
       "dependsOn": [
         79
       ],
@@ -1268,7 +1295,7 @@
       "title": "Physical cycle count and approved adjustments",
       "priority": "P0",
       "milestone": "C — Inventory and daily operations",
-      "order": 40,
+      "order": 41,
       "dependsOn": [
         10,
         11,
@@ -1298,7 +1325,7 @@
       "title": "Digital shortage book and unmet demand capture",
       "priority": "P0",
       "milestone": "C — Inventory and daily operations",
-      "order": 41,
+      "order": 42,
       "dependsOn": [
         7,
         11
@@ -1326,7 +1353,7 @@
       "title": "Explainable min/max and demand-based reorder proposal",
       "priority": "P0",
       "milestone": "C — Inventory and daily operations",
-      "order": 42,
+      "order": 43,
       "dependsOn": [
         46,
         11,
@@ -1356,7 +1383,7 @@
       "title": "Supplier-grouped reorder and purchase order drafts",
       "priority": "P0",
       "milestone": "C — Inventory and daily operations",
-      "order": 43,
+      "order": 44,
       "dependsOn": [
         46,
         47,
@@ -1386,7 +1413,7 @@
       "title": "Partial PO receipt and damaged/short/excess goods",
       "priority": "P0",
       "milestone": "B — Stock to cash and Android OCR",
-      "order": 44,
+      "order": 45,
       "dependsOn": [
         35,
         48,
@@ -1416,7 +1443,7 @@
       "title": "Purchase order lifecycle and partial receipt status",
       "priority": "P0",
       "milestone": "C — Inventory and daily operations",
-      "order": 45,
+      "order": 46,
       "dependsOn": [
         48,
         40
@@ -1444,7 +1471,7 @@
       "title": "Batch expiry and return-deadline action queue",
       "priority": "P0",
       "milestone": "C — Inventory and daily operations",
-      "order": 46,
+      "order": 47,
       "dependsOn": [
         10,
         11,
@@ -1474,7 +1501,7 @@
       "title": "Quarantine and initiate supplier purchase returns",
       "priority": "P0",
       "milestone": "C — Inventory and daily operations",
-      "order": 47,
+      "order": 48,
       "dependsOn": [
         11,
         51,
@@ -1504,7 +1531,7 @@
       "title": "Track supplier return claims and replacements",
       "priority": "P0",
       "milestone": "C — Inventory and daily operations",
-      "order": 48,
+      "order": 49,
       "dependsOn": [
         52,
         34
@@ -1532,7 +1559,7 @@
       "title": "Customer request through shortage, receipt and fulfillment",
       "priority": "P0",
       "milestone": "C — Inventory and daily operations",
-      "order": 49,
+      "order": 50,
       "dependsOn": [
         46,
         49
@@ -1560,7 +1587,7 @@
       "title": "Low-resolution keyboard-first Windows UI",
       "priority": "P0",
       "milestone": "D — Reliability, usability and reporting",
-      "order": 50,
+      "order": 51,
       "dependsOn": [
         79
       ],
@@ -1586,7 +1613,7 @@
       "title": "Consistent encrypted backup and guided restore",
       "priority": "P0",
       "milestone": "D — Reliability, usability and reporting",
-      "order": 51,
+      "order": 52,
       "dependsOn": [
         74,
         79,
@@ -1616,7 +1643,7 @@
       "title": "Signed, versioned offline updates and safe migrations",
       "priority": "P0",
       "milestone": "D — Reliability, usability and reporting",
-      "order": 52,
+      "order": 53,
       "dependsOn": [
         79,
         84
@@ -1644,7 +1671,7 @@
       "title": "Offline external-service degradation and retry contracts",
       "priority": "P0",
       "milestone": "D — Reliability, usability and reporting",
-      "order": 53,
+      "order": 54,
       "dependsOn": [
         76,
         79
@@ -1672,7 +1699,7 @@
       "title": "Cash, UPI, card, credit and mixed tender",
       "priority": "P0",
       "milestone": "B — Stock to cash and Android OCR",
-      "order": 54,
+      "order": 55,
       "dependsOn": [
         18,
         86
@@ -1700,7 +1727,7 @@
       "title": "Atomic sale posting, invoice numbering and receipt",
       "priority": "P0",
       "milestone": "B — Stock to cash and Android OCR",
-      "order": 55,
+      "order": 56,
       "dependsOn": [
         10,
         11,
@@ -1740,7 +1767,7 @@
       "title": "Immutable invoice history, reprint and reversal",
       "priority": "P0",
       "milestone": "B — Stock to cash and Android OCR",
-      "order": 56,
+      "order": 57,
       "dependsOn": [
         24,
         74
@@ -1768,7 +1795,7 @@
       "title": "Full and partial invoice-linked sales returns",
       "priority": "P0",
       "milestone": "B — Stock to cash and Android OCR",
-      "order": 57,
+      "order": 58,
       "dependsOn": [
         24,
         11,
@@ -1798,7 +1825,7 @@
       "title": "Batch recall, quarantine and trace-back report",
       "priority": "P0",
       "milestone": "C — Inventory and daily operations",
-      "order": 58,
+      "order": 59,
       "dependsOn": [
         10,
         11,
@@ -1828,7 +1855,7 @@
       "title": "Cash shift opening, expenses and daily close",
       "priority": "P0",
       "milestone": "C — Inventory and daily operations",
-      "order": 59,
+      "order": 60,
       "dependsOn": [
         23,
         74
@@ -1856,7 +1883,7 @@
       "title": "Bill-wise supplier/customer outstanding ledger",
       "priority": "P0",
       "milestone": "C — Inventory and daily operations",
-      "order": 60,
+      "order": 61,
       "dependsOn": [
         24,
         40,
@@ -1886,7 +1913,7 @@
       "title": "Supplier credit note and replacement settlement",
       "priority": "P0",
       "milestone": "C — Inventory and daily operations",
-      "order": 61,
+      "order": 62,
       "dependsOn": [
         53,
         61,
@@ -1916,7 +1943,7 @@
       "title": "Minimal customer profiles and purchase/credit history",
       "priority": "P0",
       "milestone": "C — Inventory and daily operations",
-      "order": 62,
+      "order": 63,
       "dependsOn": [
         22,
         61,
@@ -1946,7 +1973,7 @@
       "title": "Tender reconciliation and pending payment states",
       "priority": "P0",
       "milestone": "C — Inventory and daily operations",
-      "order": 63,
+      "order": 64,
       "dependsOn": [
         23,
         60
@@ -1974,7 +2001,7 @@
       "title": "GST invoice, tax register and linked note export",
       "priority": "P0",
       "milestone": "C — Inventory and daily operations",
-      "order": 64,
+      "order": 65,
       "dependsOn": [
         21,
         24,
@@ -2006,7 +2033,7 @@
       "title": "Lot-specific COGS, revenue and gross profit",
       "priority": "P0",
       "milestone": "C — Inventory and daily operations",
-      "order": 65,
+      "order": 66,
       "dependsOn": [
         10,
         24,
@@ -2038,7 +2065,7 @@
       "title": "Actionable owner dashboard and drill-downs",
       "priority": "P0",
       "milestone": "D — Reliability, usability and reporting",
-      "order": 66,
+      "order": 67,
       "dependsOn": [
         60,
         61,
@@ -2072,7 +2099,7 @@
       "title": "Inventory valuation, availability and movement reports",
       "priority": "P0",
       "milestone": "D — Reliability, usability and reporting",
-      "order": 67,
+      "order": 68,
       "dependsOn": [
         10,
         11,
@@ -2104,7 +2131,7 @@
       "title": "Operator audit, reprints, voids and closing reports",
       "priority": "P0",
       "milestone": "D — Reliability, usability and reporting",
-      "order": 68,
+      "order": 69,
       "dependsOn": [
         74,
         25,
@@ -2134,7 +2161,7 @@
       "title": "End-to-end offline-first store operation",
       "priority": "P0",
       "milestone": "D — Reliability, usability and reporting",
-      "order": 69,
+      "order": 70,
       "dependsOn": [
         79,
         87,
@@ -2168,7 +2195,7 @@
       "title": "Guided legacy ERP migration and reconciliation",
       "priority": "P1",
       "milestone": "E — Pilot extensions",
-      "order": 70,
+      "order": 71,
       "dependsOn": [
         2,
         61,
@@ -2198,7 +2225,7 @@
       "title": "Verified catalogue provenance and versioned updates",
       "priority": "P1",
       "milestone": "E — Pilot extensions",
-      "order": 71,
+      "order": 72,
       "dependsOn": [
         4,
         5,
@@ -2228,7 +2255,7 @@
       "title": "Composition reference lookup with prescriber authorization",
       "priority": "P1",
       "milestone": "E — Pilot extensions",
-      "order": 72,
+      "order": 73,
       "dependsOn": [
         4,
         5,
@@ -2258,7 +2285,7 @@
       "title": "Local SKU and lot barcode/QR label printing",
       "priority": "P1",
       "milestone": "E — Pilot extensions",
-      "order": 73,
+      "order": 74,
       "dependsOn": [
         4,
         10,
@@ -2288,7 +2315,7 @@
       "title": "Cold storage log and excursion quarantine",
       "priority": "P1",
       "milestone": "E — Pilot extensions",
-      "order": 74,
+      "order": 75,
       "dependsOn": [
         11,
         5
@@ -2316,7 +2343,7 @@
       "title": "Customer discounts, offers and institutional quotations",
       "priority": "P1",
       "milestone": "E — Pilot extensions",
-      "order": 75,
+      "order": 76,
       "dependsOn": [
         20,
         22
@@ -2344,7 +2371,7 @@
       "title": "Prescription image-to-draft extraction",
       "priority": "P1",
       "milestone": "E — Pilot extensions",
-      "order": 76,
+      "order": 77,
       "dependsOn": [
         29,
         4,
@@ -2374,7 +2401,7 @@
       "title": "Desktop OCR and PDF text extraction fallback",
       "priority": "P1",
       "milestone": "E — Pilot extensions",
-      "order": 77,
+      "order": 78,
       "dependsOn": [
         35,
         45,
@@ -2404,7 +2431,7 @@
       "title": "Budget-aware supplier selection",
       "priority": "P1",
       "milestone": "E — Pilot extensions",
-      "order": 78,
+      "order": 79,
       "dependsOn": [
         47,
         48,
@@ -2436,7 +2463,7 @@
       "title": "Expiry exposure, aging and realized recovery reports",
       "priority": "P1",
       "milestone": "E — Pilot extensions",
-      "order": 79,
+      "order": 80,
       "dependsOn": [
         51,
         53,
@@ -2466,7 +2493,7 @@
       "title": "Consented refill reminders and family grouping",
       "priority": "P1",
       "milestone": "E — Pilot extensions",
-      "order": 80,
+      "order": 81,
       "dependsOn": [
         56,
         57,
@@ -2498,7 +2525,7 @@
       "title": "Staff-entered phone/messaging orders and pickup/delivery",
       "priority": "P1",
       "milestone": "E — Pilot extensions",
-      "order": 81,
+      "order": 82,
       "dependsOn": [
         57,
         30,
@@ -2528,7 +2555,7 @@
       "title": "Balanced accounting journals and accountant export",
       "priority": "P1",
       "milestone": "E — Pilot extensions",
-      "order": 82,
+      "order": 83,
       "dependsOn": [
         61,
         63,
@@ -2558,7 +2585,7 @@
       "title": "ABC, dead stock and demand trend analytics",
       "priority": "P1",
       "milestone": "E — Pilot extensions",
-      "order": 83,
+      "order": 84,
       "dependsOn": [
         68,
         64,
@@ -2588,7 +2615,7 @@
       "title": "Optional encrypted cloud backup and resumable owner snapshot sync",
       "priority": "P1",
       "milestone": "E — Pilot extensions",
-      "order": 84,
+      "order": 85,
       "dependsOn": [
         84,
         86
@@ -2616,7 +2643,7 @@
       "title": "Optional mobile owner reports and sync status",
       "priority": "P1",
       "milestone": "E — Pilot extensions",
-      "order": 85,
+      "order": 86,
       "dependsOn": [
         67,
         71,
@@ -2646,7 +2673,7 @@
       "title": "Authorized distributor connector and electronic ordering",
       "priority": "P2",
       "milestone": "F — Later integrations / expansion",
-      "order": 86,
+      "order": 87,
       "dependsOn": [
         36,
         48,
@@ -2676,7 +2703,7 @@
       "title": "Authorized online bank, PSP and applicable statutory filing",
       "priority": "P2",
       "milestone": "F — Later integrations / expansion",
-      "order": 87,
+      "order": 88,
       "dependsOn": [
         62,
         63,
@@ -2706,7 +2733,7 @@
       "title": "Multi-store and warehouse stock transfer expansion",
       "priority": "P2",
       "milestone": "F — Later integrations / expansion",
-      "order": 88,
+      "order": 89,
       "dependsOn": [
         10,
         71,
@@ -2736,7 +2763,7 @@
       "title": "Wholesale PTR pricing, party/company price rules and paid/free trade schemes",
       "priority": "P0",
       "milestone": "B — Stock to cash and Android OCR",
-      "order": 89,
+      "order": 90,
       "dependsOn": [
         6,
         18,
@@ -2782,7 +2809,7 @@
       "title": "Stockist B2B sale orders, delivery challans and partial invoicing",
       "priority": "P0",
       "milestone": "B — Stock to cash and Android OCR",
-      "order": 90,
+      "order": 91,
       "dependsOn": [
         18,
         19,
@@ -2830,7 +2857,7 @@
       "title": "Single-shop godown stock, location balances and internal transfers",
       "priority": "P1",
       "milestone": "E — Pilot extensions",
-      "order": 91,
+      "order": 92,
       "dependsOn": [
         10,
         11,
@@ -3098,9 +3125,10 @@
       82,
       84,
       137,
-      138
+      138,
+      145
     ],
-    "mustCount": 34,
+    "mustCount": 35,
     "next": [
       38,
       41,
@@ -3113,8 +3141,11 @@
       139
     ],
     "nextCount": 9,
-    "rule": "Prefer the next eligible pilot:stockist-must issue in dependency order before elective follow-up or unrelated integration work. The original priority remains recorded; the pilot overlay determines sequencing. Do not bypass board acceptance or code review/screenshot/architecture evidence gates; record real hardware/business evidence separately from automated/synthetic checks.",
-    "nextPriority": "Pilot must first: #79 SYS-09 installer (only dependency-eligible pilot:stockist-must; #71 SYS-01 foundation prerequisite is also board-next and blocks #4/#34) -> then #80 SYS-10, #82 SYS-12, #72 SYS-02 before elective work; #137 STK-01 and #138 STK-02 only after their dependencies; #139 STK-03 is pilot:stockist-next (confirm godown need first).",
-    "note": "34 must-have / 9 follow-up issues from the owner directive; GitHub labels pilot:stockist-must and pilot:stockist-next mirror these lists. #137-#139 remain Todo."
+    "rule": "Complete three end-to-end workflows; max three active slices, one per workflow. #145 first eligible. Active claims/PRs only in Progress; queued partials in Todo.",
+    "nextPriority": "#145 ON-04 actual PKS backup first; migration, billing and collections, Windows reliability and purchase receiving. #79 SYS-09 installer; #80 SYS-10, #82 SYS-12, #72 SYS-02 remain necessary.",
+    "note": "35 must-have, 9 follow-up; #145 first priority. See STOCKIST-PILOT.md for current WIP and workflow rules.",
+    "first": [
+      145
+    ]
   }
 }

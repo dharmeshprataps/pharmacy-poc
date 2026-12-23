@@ -3,6 +3,7 @@ import { ApiError, api, errorCode, errorMessage, formatBusinessDate, formatDateT
 import { Icon } from '../components/Icons'
 import { Alert, Field, PageHeader, Spinner, StatusPill } from '../components/Ui'
 import { canAccess } from '../routes'
+import { queryValue, queryValueIn, setQueryParams } from '../persist'
 import OcrReviewWorkspace from './OcrReviewWorkspace'
 import {
   channelLabel,
@@ -312,16 +313,29 @@ export default function ScannerPage({ user, navigate, businessDate }: ScannerPag
   // or review a scan (purchase.import / ocr.review); read-only roles see jobs only.
   const canRunDesktop = canImportScans || canAccess(user.permissions, ['ocr.review'])
 
-  const [tab, setTab] = useState<'scans' | 'devices'>('scans')
+  // SYS-02: scanner tab and filters persist in the URL across reloads and shared links.
+  const [tab, setTab] = useState<'scans' | 'devices'>(() => (queryValue('tab') === 'devices' ? 'devices' : 'scans'))
 
   // ---- scans list ---------------------------------------------------------
   const [scans, setScans] = useState<ScanSummary[]>([])
   const [scanTotal, setScanTotal] = useState(0)
   const [scansLoading, setScansLoading] = useState(true)
   const [scansError, setScansError] = useState('')
-  const [statusFilter, setStatusFilter] = useState('')
-  const [channelFilter, setChannelFilter] = useState('')
+  const [statusFilter, setStatusFilter] = useState<string>(() => queryValueIn(['received', 'parsed', 'draft_created', 'rejected'] as const, 'status'))
+  const [channelFilter, setChannelFilter] = useState<string>(() => queryValueIn(['lan', 'usb'] as const, 'channel'))
   const [scansTick, setScansTick] = useState(0)
+
+  useEffect(() => {
+    setQueryParams({ tab: tab === 'devices' ? 'devices' : null })
+  }, [tab])
+
+  useEffect(() => {
+    setQueryParams({ status: statusFilter || null })
+  }, [statusFilter])
+
+  useEffect(() => {
+    setQueryParams({ channel: channelFilter || null })
+  }, [channelFilter])
 
   // ---- USB / local-file import -------------------------------------------
   const [importing, setImporting] = useState(false)
@@ -1858,6 +1872,49 @@ export default function ScannerPage({ user, navigate, businessDate }: ScannerPag
             <p className="panel-sub supply-pair-copy">
               The <strong>Pharmacy Invoice Scanner</strong> Android app captures a supplier bill, runs on-device OCR and queues the package offline. Pairing lets that phone upload to this PC over local Wi-Fi; without Wi-Fi, save the phone’s invoice file and <strong>Import file</strong> on this screen under Scan packages. This screen never captures a photo or simulates a scan.
             </p>
+            {!challenge ? (
+              <div className="supply-pair-action">
+                <button type="button" className="btn btn-primary" onClick={() => void generatePairing()} disabled={pairingBusy}>
+                  {pairingBusy ? (
+                    <>
+                      <Spinner size={17} /> Generating code…
+                    </>
+                  ) : (
+                    <>
+                      <Icon name="plus" size={17} /> Generate pairing code
+                    </>
+                  )}
+                </button>
+                <span className="supply-pair-action-note">One-time 8-character code, valid for 5 minutes. Generate it first, then enter it on the phone using the address below.</span>
+              </div>
+            ) : (
+              <>
+                <div className={`supply-pair-code-box ${pairingExpired ? 'supply-pair-code-expired' : ''}`} aria-live="polite">
+                  <span className="supply-pair-code-label">One-time pairing code</span>
+                  <strong className="supply-pair-code" data-testid="pairing-code" aria-label={`Pairing code ${challenge.code}`}>
+                    {challenge.code}
+                  </strong>
+                  <span className="supply-pair-expiry">
+                    {pairingExpired ? (
+                      <>Code expired. Generate a new code — this one can no longer be used.</>
+                    ) : (
+                      <>
+                        Valid for <strong>{countdownLabel(pairingSecondsLeft)}</strong> more · expires {formatDateTime(challenge.expiresAt)} · single use
+                      </>
+                    )}
+                  </span>
+                </div>
+                <div className="supply-pair-actions">
+                  <button type="button" className="btn btn-primary" onClick={() => void generatePairing()} disabled={pairingBusy}>
+                    {pairingBusy ? <Spinner size={17} /> : <Icon name="refresh" size={17} />} Generate new code
+                  </button>
+                  <button type="button" className="btn btn-secondary" onClick={() => setDevicesTick((tick) => tick + 1)}>
+                    <Icon name="refresh" size={17} /> Refresh devices
+                  </button>
+                </div>
+              </>
+            )}
+
             <div className="supply-address-panel" data-testid="pairing-address-panel" aria-label="This computer’s pairing address">
               <div className="supply-address-head">
                 <span className="eyebrow">This computer’s address</span>
@@ -1947,8 +2004,7 @@ export default function ScannerPage({ user, navigate, businessDate }: ScannerPag
               )}
             </div>
             {!challenge ? (
-              <>
-                <ol className="supply-steps">
+              <ol className="supply-steps">
                   <li>On the Android phone, open the Pharmacy Invoice Scanner app and go to its pairing section.</li>
                   <li>
                     On this PC, choose <strong>Generate pairing code</strong> — a one-time 8-character code appears below for 5 minutes.
@@ -1975,36 +2031,8 @@ export default function ScannerPage({ user, navigate, businessDate }: ScannerPag
                     , and keep the phone on the same Wi-Fi or hotspot.
                   </li>
                 </ol>
-                <button type="button" className="btn btn-primary" onClick={() => void generatePairing()} disabled={pairingBusy}>
-                  {pairingBusy ? (
-                    <>
-                      <Spinner size={17} /> Generating code…
-                    </>
-                  ) : (
-                    <>
-                      <Icon name="plus" size={17} /> Generate pairing code
-                    </>
-                  )}
-                </button>
-              </>
             ) : (
-              <>
-                <div className={`supply-pair-code-box ${pairingExpired ? 'supply-pair-code-expired' : ''}`} aria-live="polite">
-                  <span className="supply-pair-code-label">One-time pairing code</span>
-                  <strong className="supply-pair-code" data-testid="pairing-code" aria-label={`Pairing code ${challenge.code}`}>
-                    {challenge.code}
-                  </strong>
-                  <span className="supply-pair-expiry">
-                    {pairingExpired ? (
-                      <>Code expired. Generate a new code — this one can no longer be used.</>
-                    ) : (
-                      <>
-                        Valid for <strong>{countdownLabel(pairingSecondsLeft)}</strong> more · expires {formatDateTime(challenge.expiresAt)} · single use
-                      </>
-                    )}
-                  </span>
-                </div>
-                <ol className="supply-steps">
+              <ol className="supply-steps">
                   <li>
                     On the Android phone, open the Pharmacy Invoice Scanner app and enter this PC’s address and port:{' '}
                     <strong>{recommendedAddress ?? `10.0.2.2:${fallbackPort}`}</strong>
@@ -2019,16 +2047,8 @@ export default function ScannerPage({ user, navigate, businessDate }: ScannerPag
                     After pairing, tap <strong>Refresh devices</strong>. The phone appears under Paired devices by the name it sent. The code is shown only here and only its hash is stored.
                   </li>
                 </ol>
-                <div className="supply-pair-actions">
-                  <button type="button" className="btn btn-primary" onClick={() => void generatePairing()} disabled={pairingBusy}>
-                    {pairingBusy ? <Spinner size={17} /> : <Icon name="refresh" size={17} />} Generate new code
-                  </button>
-                  <button type="button" className="btn btn-secondary" onClick={() => setDevicesTick((tick) => tick + 1)}>
-                    <Icon name="refresh" size={17} /> Refresh devices
-                  </button>
-                </div>
-              </>
             )}
+
             <p className="supply-fineprint">No QR image is shown on this screen — the Android app pairs by entering the code and this PC’s address. Pairing codes, device tokens and the QR payload are managed by the local server; the phone never receives a browser session.</p>
           </section>
 

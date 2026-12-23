@@ -2198,12 +2198,128 @@ BEGIN SELECT RAISE(ABORT, 'quotation_lines cannot be deleted; issue a new quotat
 CREATE TRIGGER quotations_no_delete BEFORE DELETE ON quotations
 BEGIN SELECT RAISE(ABORT, 'quotations cannot be deleted; cancel instead'); END;`
 
+
 const v19 = `
--- v19 (STK-01): wholesale PTR / party / company price-basis rules and paid+free trade schemes.
--- BRANCH-LOCAL PLACEHOLDER: final slot assigned at wave merge (after #134 v19 / #133 v20 → v21);
--- renumber the version and this comment only. Additive only: new wholesale rule/scheme/settings
--- tables, sale/sale-line/return snapshot columns; existing rows are backfilled with paid=full qty.
--- No legacy purchase PTR or offer fields are reinterpreted; wholesale pricing is an explicit mode.
+-- v19: MD-05 verified catalogue provenance and versioned updates (final wave slot after
+-- MD-06 v16, EXP-05 v17 and POS-11 v18 on main). Adds source/version/verification provenance
+-- per critical catalogue field, append-only product/classification version
+-- snapshots with diffs, import/package batches (rejected rows retained), and a
+-- reviewer queue for new/disputed/unverified catalogue data. Historical sales
+-- keep their own line/rule snapshots; nothing here rewrites them.
+CREATE TABLE catalogue_import_batches (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  batch_no TEXT NOT NULL,
+  source_kind TEXT NOT NULL CHECK (source_kind IN ('manual_feed','signed_package')),
+  source_label TEXT NOT NULL,
+  source_ref TEXT,
+  source_version TEXT NOT NULL,
+  package_id TEXT,
+  package_version TEXT,
+  package_sha256 TEXT,
+  content_hash TEXT NOT NULL,
+  received_by TEXT,
+  received_at TEXT NOT NULL,
+  applied_at TEXT,
+  status TEXT NOT NULL CHECK (status IN ('applied','partially_applied','awaiting_review','rejected')),
+  rows_total INTEGER NOT NULL DEFAULT 0,
+  rows_applied INTEGER NOT NULL DEFAULT 0,
+  rows_rejected INTEGER NOT NULL DEFAULT 0,
+  rows_held INTEGER NOT NULL DEFAULT 0,
+  rejected_rows_json TEXT NOT NULL DEFAULT '[]',
+  summary_json TEXT NOT NULL DEFAULT '{}',
+  UNIQUE (store_id, batch_no)
+);
+CREATE INDEX idx_catalogue_batches_store_time ON catalogue_import_batches(store_id, received_at);
+-- Duplicate package delivery is refused at the data boundary as well as in the service.
+CREATE UNIQUE INDEX uq_catalogue_batches_package_version ON catalogue_import_batches(store_id, package_id, package_version) WHERE package_id IS NOT NULL;
+CREATE UNIQUE INDEX uq_catalogue_batches_package_sha ON catalogue_import_batches(store_id, package_sha256) WHERE package_sha256 IS NOT NULL;
+
+CREATE TABLE catalogue_field_provenance (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  field TEXT NOT NULL,
+  value_json TEXT NOT NULL,
+  source_kind TEXT NOT NULL CHECK (source_kind IN ('manual','existing_record','import','signed_package','correction','rollback')),
+  source_label TEXT NOT NULL,
+  source_ref TEXT,
+  source_version TEXT,
+  verified INTEGER NOT NULL DEFAULT 0,
+  verified_by TEXT,
+  verified_at TEXT,
+  recorded_by TEXT,
+  recorded_at TEXT NOT NULL,
+  batch_id TEXT REFERENCES catalogue_import_batches(id) ON DELETE RESTRICT,
+  updated_at TEXT NOT NULL,
+  UNIQUE (product_id, field)
+);
+CREATE INDEX idx_catalogue_provenance_product ON catalogue_field_provenance(product_id, field);
+CREATE INDEX idx_catalogue_provenance_batch ON catalogue_field_provenance(batch_id);
+
+CREATE TABLE catalogue_product_versions (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,
+  change_type TEXT NOT NULL CHECK (change_type IN ('baseline','created','updated','classification_added','classification_corrected','archived','rollback')),
+  source_kind TEXT NOT NULL,
+  source_label TEXT,
+  source_ref TEXT,
+  source_version TEXT,
+  batch_id TEXT REFERENCES catalogue_import_batches(id) ON DELETE RESTRICT,
+  actor_user_id TEXT,
+  reason TEXT,
+  restored_from_version INTEGER,
+  snapshot_json TEXT NOT NULL,
+  diff_json TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL,
+  UNIQUE (product_id, version)
+);
+CREATE INDEX idx_catalogue_versions_product ON catalogue_product_versions(product_id, version);
+CREATE INDEX idx_catalogue_versions_batch ON catalogue_product_versions(batch_id);
+-- Version evidence is append-only: corrections/removals/rollbacks add a new
+-- version, never edit or delete history.
+CREATE TRIGGER catalogue_product_versions_no_update BEFORE UPDATE ON catalogue_product_versions
+BEGIN SELECT RAISE(ABORT, 'catalogue_product_versions is append-only'); END;
+CREATE TRIGGER catalogue_product_versions_no_delete BEFORE DELETE ON catalogue_product_versions
+BEGIN SELECT RAISE(ABORT, 'catalogue_product_versions is append-only'); END;
+
+CREATE TABLE catalogue_review_items (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  batch_id TEXT NOT NULL REFERENCES catalogue_import_batches(id) ON DELETE RESTRICT,
+  row_no INTEGER NOT NULL,
+  sku_code TEXT NOT NULL,
+  review_kind TEXT NOT NULL CHECK (review_kind IN ('new_variant','conflict','unverified','changed_restriction')),
+  proposed_json TEXT NOT NULL,
+  conflicts_json TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
+  decision_by TEXT,
+  decided_at TEXT,
+  decision_note TEXT,
+  applied_product_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (batch_id, row_no)
+);
+CREATE INDEX idx_catalogue_reviews_status ON catalogue_review_items(store_id, status, created_at);
+CREATE INDEX idx_catalogue_reviews_batch ON catalogue_review_items(batch_id, row_no);
+-- Reviewer decisions are evidence: after a decision the row can never be edited or deleted.
+CREATE TRIGGER catalogue_review_items_decided_no_update BEFORE UPDATE ON catalogue_review_items
+WHEN OLD.status <> 'pending'
+BEGIN SELECT RAISE(ABORT, 'catalogue review decisions are immutable'); END;
+CREATE TRIGGER catalogue_review_items_no_delete BEFORE DELETE ON catalogue_review_items
+BEGIN SELECT RAISE(ABORT, 'catalogue review items are append-only evidence'); END;
+`
+
+const v20 = `
+-- v20 (STK-01, INTERIM): wholesale PTR / party / company price-basis rules and paid+free trade schemes.
+-- Merged main already has MD-05 catalogue v19; SYS-07 will take v20 on main, so this block is
+-- renumbered v20 -> v21 at the final #133 sync (migration text/name unchanged). Additive only:
+-- new wholesale rule/scheme/settings tables, sale/sale-line/return snapshot columns; existing rows
+-- are backfilled with paid=full qty. No legacy purchase PTR or offer fields are reinterpreted;
+-- wholesale pricing is an explicit mode.
 
 CREATE TABLE wholesale_price_rules (
   id TEXT PRIMARY KEY,
@@ -2345,5 +2461,6 @@ export const MIGRATIONS: Migration[] = [
   { version: 16, name: 'composition_reference_and_rx_substitution', sql: v16 },
   { version: 17, name: 'expiry_followup_tasks', sql: v17 },
   { version: 18, name: 'pos11_offers_and_quotations', sql: v18 },
-  { version: 19, name: 'stk01_wholesale_pricing_and_trade_schemes', sql: v19 },
+  { version: 19, name: 'catalogue_provenance_and_versions', sql: v19 },
+  { version: 20, name: 'stk01_wholesale_pricing_and_trade_schemes', sql: v20 },
 ]

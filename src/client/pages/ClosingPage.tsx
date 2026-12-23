@@ -5,6 +5,7 @@ import { Icon } from '../components/Icons'
 import { Alert, Field, PageHeader, Spinner, StatusPill } from '../components/Ui'
 import { formatPaise, formatVariancePaise, newIdempotencyKey, parseRupeesToPaise } from '../format'
 import { focusFirstInvalid } from '../keyboard'
+import { queryValue, queryValueIn, setQueryParams } from '../persist'
 import ShiftFollowUp from './closing/ShiftFollowUp'
 import ShiftSummaryView from './closing/ShiftSummaryView'
 import type { CurrentShiftResponse, ShiftListResponse, ShiftSummaryResponse, ShiftView } from './closing/types'
@@ -59,10 +60,15 @@ export default function ClosingPage({ user, businessDate, navigate }: ClosingPag
   const [summary, setSummary] = useState<ShiftSummaryResponse | null>(null)
   const [shifts, setShifts] = useState<ShiftView[]>([])
   const [shiftTotal, setShiftTotal] = useState(0)
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('')
+  // SYS-02: the status filter and the selected shift summary live in the URL, so a reload or
+  // reopening the link reopens the same drawer view. Only an explicitly opened summary
+  // (View summary / deep link) is persisted — the summary auto-selected right after a close
+  // stays a transient result so a reload shows a normal "View summary" button on the row.
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>(() => queryValueIn(['open', 'closed', 'pending_ack'] as const, 'shiftStatus'))
   const [notice, setNotice] = useState<Notice | null>(null)
 
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(() => queryValue('shift') || null)
+  const persistSelectionRef = useRef(Boolean(queryValue('shift')))
   const [detail, setDetail] = useState<ShiftSummaryResponse | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState('')
@@ -99,6 +105,27 @@ export default function ClosingPage({ user, businessDate, navigate }: ClosingPag
   const pendingDetailScroll = useRef(false)
 
   const openShiftId = current?.shift?.id ?? null
+
+  useEffect(() => {
+    setQueryParams({ shiftStatus: statusFilter || null })
+  }, [statusFilter])
+
+  useEffect(() => {
+    if (persistSelectionRef.current) setQueryParams({ shift: selectedId })
+  }, [selectedId])
+
+  // Browser Back/Forward between closing views (query-only history) restores the filter and summary.
+  useEffect(() => {
+    const sync = () => {
+      const nextFilter = queryValueIn(['open', 'closed', 'pending_ack'] as const, 'shiftStatus')
+      setStatusFilter(nextFilter)
+      const nextSelected = queryValue('shift') || null
+      persistSelectionRef.current = Boolean(nextSelected)
+      setSelectedId(nextSelected)
+    }
+    window.addEventListener('popstate', sync)
+    return () => window.removeEventListener('popstate', sync)
+  }, [])
 
   const refresh = useCallback(
     async (quiet = false) => {
@@ -203,7 +230,9 @@ export default function ClosingPage({ user, businessDate, navigate }: ClosingPag
         title: 'Shift opened',
         message: `The cash drawer opened with ${formatPaise(paise)}. Cash sales, receipts, refunds and expenses now post against this shift.`,
       })
+      persistSelectionRef.current = false
       setSelectedId(null)
+      setQueryParams({ shift: null })
       await refresh(true)
     } catch (error) {
       setOpenFormError(errorMessage(error))
@@ -297,7 +326,9 @@ export default function ClosingPage({ user, businessDate, navigate }: ClosingPag
       setVarianceReason('')
       setCloseErrors({})
       setServerVariance(null)
+      persistSelectionRef.current = false
       setSelectedId(openShiftId)
+      setQueryParams({ shift: null })
       setDetail(closed)
       const reasonNote = closed.varianceReason?.trim() ? ` Reason: “${closed.varianceReason.trim()}”.` : ''
       setNotice({
@@ -336,7 +367,9 @@ export default function ClosingPage({ user, businessDate, navigate }: ClosingPag
         })
         closeKey.current = null
         setServerVariance(null)
+        persistSelectionRef.current = false
         setSelectedId(openShiftId)
+        setQueryParams({ shift: null })
         await refresh(true)
       } else {
         setCloseFormError(errorMessage(error))
@@ -820,11 +853,12 @@ export default function ClosingPage({ user, businessDate, navigate }: ClosingPag
                                 aria-pressed={selectedId === shift.id}
                                 onClick={() => {
                                   pendingDetailScroll.current = true
+                                  persistSelectionRef.current = true
                                   setSelectedId(shift.id)
                                   setDetailReloadKey((value) => value + 1)
                                 }}
                               >
-                                {selectedId === shift.id ? 'Viewing summary' : 'View summary'}
+                                {selectedId === shift.id ? 'View summary · open' : 'View summary'}
                               </button>
                             )}
                           </td>

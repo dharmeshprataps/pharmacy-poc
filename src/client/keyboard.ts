@@ -23,7 +23,9 @@ export interface NavShortcut {
 export const NAV_SHORTCUTS: NavShortcut[] = [
   { id: 'overview', combo: 'Alt+Shift+O', key: 'o', path: '/', label: 'Overview' },
   { id: 'billing', combo: 'Alt+Shift+B', key: 'b', path: '/billing', label: 'New bill — counter billing' },
+  { id: 'invoices', combo: 'Alt+Shift+I', key: 'i', path: '/invoices', label: 'Invoices, reprints & returns' },
   { id: 'receiving', combo: 'Alt+Shift+R', key: 'r', path: '/receiving', label: 'Receive stock — purchase entry' },
+  { id: 'reports', combo: 'Alt+Shift+P', key: 'p', path: '/reports', label: 'Reports & exports' },
   { id: 'reorder', combo: 'Alt+Shift+S', key: 's', path: '/reorder', label: 'Shortage book, reorder & purchase orders' },
   { id: 'expiry', combo: 'Alt+Shift+E', key: 'e', path: '/expiry', label: 'Expiry & supplier claims' },
   { id: 'closing', combo: 'Alt+Shift+D', key: 'd', path: '/closing', label: 'Daily close' },
@@ -98,3 +100,66 @@ export function moveTableRowFocus(event: KeyboardEvent): boolean {
 export function comboKeys(combo: string): string[] {
   return combo.split('+').map((part) => part.trim()).filter(Boolean)
 }
+
+/** Route of the in-app keyboard, scanner and 1024/125% help page. */
+export const HELP_PATH = '/help'
+
+export interface ShortcutDef {
+  combo: string
+  label: string
+}
+
+export interface ShortcutGroupDef {
+  title: string
+  hint?: string
+  items: ShortcutDef[]
+}
+
+/**
+ * Screen-level shortcut contracts beyond the counter. Single source of truth
+ * for both the shortcut dialog and the in-app Keyboard & scanner guide.
+ * Only shortcuts that are actually implemented are listed here.
+ */
+export const SCREEN_SHORTCUT_GROUPS: ShortcutGroupDef[] = [
+  {
+    title: 'Invoices & returns',
+    hint: 'Open an invoice from a posted-sale link, the sidebar or the invoice search.',
+    items: [
+      { combo: '/', label: 'Jump to the invoice-number search box' },
+      { combo: '↓', label: 'From the invoice-number box, focus the first matching invoice’s Open button' },
+      { combo: '↑ / ↓', label: 'Move between the Open buttons of the invoice result rows' },
+      { combo: 'Home / End', label: 'First or last invoice row' },
+      { combo: 'Enter', label: 'Search invoices, or open the focused invoice detail' },
+      { combo: 'Esc', label: 'Close the invoice detail and return focus to its Open button' },
+      { combo: 'Tab', label: 'Move through the return form: quantity → refund mode → reason → Create return' },
+    ],
+  },
+  {
+    title: 'Receive stock — purchase grid',
+    hint: 'Enter the bill header, then fill the grid without the mouse.',
+    items: [
+      { combo: 'Enter', label: 'Next cell (and from the last cell, add a new row)' },
+      { combo: 'Shift+Enter', label: 'Previous cell' },
+      { combo: 'Tab', label: 'Next field' },
+      { combo: 'Ctrl+Enter', label: 'Save & validate the draft' },
+    ],
+  },
+  {
+    title: 'Scanner & unknown codes',
+    hint: 'A keyboard-wedge scanner types into the focused field and ends with Enter — no special driver or browser extension.',
+    items: [
+      { combo: 'Scan + Enter', label: 'Counter billing: flush the barcode lookup immediately and add an exact match' },
+      { combo: 'Enter', label: 'Unknown code: retry the same lookup' },
+      { combo: 'Tab', label: 'Unknown code: move to Retry code → Search by name → Open catalogue search' },
+      { combo: 'Esc', label: 'Clear the search box and return to an empty lookup' },
+    ],
+  },
+  {
+    title: 'Reports & settings',
+    items: [
+      { combo: '← / →', label: 'Move between report tabs (Home / End jump to the first or last)' },
+      { combo: 'Enter', label: 'Apply the focused date preset or tab' },
+      { combo: 'Tab', label: 'Move through date fields, presets and the report table' },
+    ],
+  },
+]
