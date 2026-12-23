@@ -58,6 +58,8 @@ export const PERMISSIONS = [
   'shift.correction.manage',
   'expense.manage',
   'report.dashboard',
+  // SYS-07: owner-only mobile read-only reports/pairing. No other role is granted it.
+  'report.mobile',
   'report.financial',
   'report.tax',
   'report.audit',

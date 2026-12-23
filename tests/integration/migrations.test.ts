@@ -57,11 +57,16 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
     expect(pur08[0].version).toBe(14)
     expect(MIGRATIONS[pur08[0].version - 1]).toBe(pur08[0])
     // ON-03 legacy ERP migration is present exactly once at its final merged slot v15 (after v9–v14).
+    // SYS-07 mobile owner reports access is the next free slot v16.
     const on03 = MIGRATIONS.filter((migration) => migration.name === 'on03_erp_migration')
     expect(on03).toHaveLength(1)
     expect(on03[0].version).toBe(15)
     expect(MIGRATIONS[on03[0].version - 1]).toBe(on03[0])
-    expect(MIGRATIONS).toHaveLength(15)
+    const sys07 = MIGRATIONS.filter((migration) => migration.name === 'mobile_owner_reports_access')
+    expect(sys07).toHaveLength(1)
+    expect(sys07[0].version).toBe(16)
+    expect(MIGRATIONS[sys07[0].version - 1]).toBe(sys07[0])
+    expect(MIGRATIONS).toHaveLength(16)
   })
 
   it('applies each migration exactly once on a fresh database; reopening does not re-apply anything', () => {
@@ -306,18 +311,19 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
         ).run()
 
         expect(runMigrations(db)).toBe(MIGRATIONS.length)
-        expect(MIGRATIONS.length).toBe(15)
+        expect(MIGRATIONS.length).toBe(16)
         const afterRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
         expect(afterRows).toHaveLength(MIGRATIONS.length)
         // v1–v13 rows/timestamps were not rewritten; only v14 is newly stamped.
         for (const before of beforeRows) expect(afterRows.find((row) => row.version === before.version)).toMatchObject({ name: before.name, applied_at: before.applied_at })
         expect(afterRows.find((row) => row.version === 14)).toMatchObject({ name: 'desktop_extraction_jobs' })
         expect(afterRows.find((row) => row.version === 15)).toMatchObject({ name: 'on03_erp_migration' })
+        expect(afterRows.find((row) => row.version === 16)).toMatchObject({ name: 'mobile_owner_reports_access' })
 
         const tablesAfter = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name)
         for (const table of tablesBefore) expect(tablesAfter).toContain(table)
         expect(tablesAfter).toContain('desktop_extract_jobs')
-        expect(tablesAfter).toEqual(expect.arrayContaining(['outbox_attempts', 'staff_orders', 'journal_entries', 'update_jobs', 'temperature_logs', 'migration_runs']))
+        expect(tablesAfter).toEqual(expect.arrayContaining(['outbox_attempts', 'staff_orders', 'journal_entries', 'update_jobs', 'temperature_logs', 'migration_runs', 'mobile_pairing_challenges', 'mobile_access_tokens']))
         for (const index of ['idx_desktop_extract_jobs_store', 'idx_desktop_extract_jobs_status']) {
           expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?").get(index), index).toBeTruthy()
         }
