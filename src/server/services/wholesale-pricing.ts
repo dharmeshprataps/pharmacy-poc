@@ -119,6 +119,7 @@ export type WholesaleIneligibleReason =
   | 'scheme_unit_conversion_not_integral'
   | 'scheme_policy_unconfigured'
   | 'scheme_policy_unsupported'
+  | 'scheme_not_found'
 
 export const WHOLESALE_REASON_LABELS: Record<WholesaleIneligibleReason, string> = {
   rule_archived: 'rule is archived',
@@ -145,6 +146,7 @@ export const WHOLESALE_REASON_LABELS: Record<WholesaleIneligibleReason, string> 
   scheme_unit_conversion_not_integral: 'scheme units do not convert exactly to this sale unit',
   scheme_policy_unconfigured: 'scheme GST policy is not configured',
   scheme_policy_unsupported: 'scheme GST policy is not supported',
+  scheme_not_found: 'scheme was not found',
 }
 
 export function normalizeScopeText(value: string | null | undefined): string | null {
