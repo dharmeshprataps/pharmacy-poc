@@ -53,7 +53,7 @@ import { assertPermission, businessDate } from '../context'
 import { writeAudit } from '../audit'
 import { badRequest, conflict, notFound } from '../../shared/errors'
 import { isIsoDate } from '../../shared/dates'
-import { getCustomerRow, type CustomerRow } from './customers'
+import { getCustomerRow, normalizeCustomerCategory, type CustomerRow } from './customers'
 import { getProduct, getProductUnit, getRuleForDate } from './inventory-core'
 
 export const OFFER_KINDS = ['customer_discount', 'non_drug_promotion'] as const
@@ -255,7 +255,9 @@ function normalizeOfferInput(
 
   const customerId = input.customerId === undefined ? (existing?.customer_id ?? null) : input.customerId || null
   const customerType = input.customerType === undefined ? (existing?.customer_type ?? null) : input.customerType || null
-  const customerCategory = input.customerCategory === undefined ? (existing?.customer_category ?? null) : (input.customerCategory ?? '').trim().toLowerCase() || null
+  // Same normalizer/validation as the customer profile (trim + lowercase + allowed characters),
+  // so an offer's customer category and customers.customer_category always compare consistently.
+  const customerCategory = input.customerCategory === undefined ? (existing?.customer_category ?? null) : normalizeCustomerCategory(input.customerCategory)
   let customerRow: CustomerRow | null = null
   if (customerId) {
     try {

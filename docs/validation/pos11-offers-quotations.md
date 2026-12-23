@@ -56,8 +56,9 @@ the PR's `docs/agent-ops/screens/pr-<N>/` manifest (conductor-approved separatel
   offer that is merely suppressed by overlap resolution is NOT rejected**: selecting an
   eligible exclusive together with a stackable applies the exclusive only; selecting two
   exclusives applies the higher-priority one (priority → computed discount → code); the
-  winners are resolved deterministically as above, non-winning eligible offers stay in
-  `offers.available` with `applied: false` and the UI explains why (“exclusive … wins”).
+  winners are resolved deterministically as above, non-winning eligible offers **contribute ₹0
+  on those lines (this is not an error)**, stay in `offers.available` with `applied: false`
+  and the UI explains why (“exclusive … wins”).
   The quote still returns `offers.available` (all eligible offers for the cart, with
   potential amount + why) so the UI can show tick-boxes even when none is selected.
 - **Pricing parity & threshold semantics**: the offer amount is part of the line
@@ -96,9 +97,14 @@ the PR's `docs/agent-ops/screens/pr-<N>/` manifest (conductor-approved separatel
 - **Conversion revalidation** (`POST /quotations/:id/convert`, one transaction + idempotent):
   checks acceptance, validity window and the quotation's business date; re-runs `quoteSale`
   at **current** lot MRP/FEFO/tax rules and compares every line's effective unit price,
-  gross, discount, taxable and line total plus the bill total against the frozen snapshot →
-  any difference is `409 QUOTATION_PRICE_CHANGED` (details: quoted vs current, changed
-  fields; also covers `PRICE_ABOVE_MRP` when a negotiated price is now above MRP). Current
+  gross, discount, taxable, **tax rate (`taxRateBp`), inclusive/exclusive flag
+  (`taxInclusive`), CGST/SGST/IGST split** and line total plus the bill total against the
+  frozen snapshot → any difference is `409 QUOTATION_PRICE_CHANGED` (details: quoted vs
+  current, changed fields; also covers `PRICE_ABOVE_MRP` when a negotiated price is now
+  above MRP). Comparing the tax fields matters because a GST-rate change, a switch between
+  tax-inclusive and tax-exclusive, or a customer-state change (intra-state CGST+SGST →
+  inter-state IGST) can alter the tax liability/split **while the total stays the same**;
+  such a change is refused and asks for a re-quote. Current
   lot availability is checked by the same quote (e.g. `409 INSUFFICIENT_STOCK`); the normal
   Rx gate is evaluated (`RX_REQUIRED` / `RX_VERIFICATION_REQUIRED` / `RX_QUANTITY_EXCEEDED`
   …) using the quotation's prescription link or the conversion's `prescriptionId`. On any
@@ -165,10 +171,62 @@ available applied flags, posted sale snapshot; archived id in selection still 40
 sale). This replace the earlier “any selected ineligible → 409” reading for
 eligible-suppressed offers; truly ineligible/unknown selections still 409 as before.
 
-## Data model — migration v16 (branch-local placeholder)
+## Review follow-up — tax basis/split revalidation (architect item 2)
 
-`src/server/migrations.ts` adds **v16 `pos11_offers_and_quotations`** after v15
-(`on03_erp_migration`) on main base `2a75dcc`, creating:
+`convertQuotation` revalidation now compares **`taxRateBp`, `taxInclusive`, `cgstPaise`,
+`sgstPaise`, `igstPaise`** in addition to unit price, gross, discount, taxable, line total
+and bill total against the frozen `quotation_lines` snapshot. This closes the gap where a
+GST-rate change, an inclusive/exclusive flip or an intra-state→inter-state change could
+alter tax liability/split while leaving the total unchanged. Integration test ›
+“revalidation catches tax-rate, tax-inclusive and tax-split (CGST/SGST vs IGST) changes
+even when the total is unchanged”: (a) set the customer state 27→29 → 409 with changed
+cgst 161→0, sgst 160→0, igst 0→321, same total ₹30.00; (b) `tax_inclusive` 1→0 → 409 with
+`taxInclusive` 1→0; (c) `gst_rate_bp` 1200→500 → 409 with `taxRateBp` 1200→500; restore →
+converts at ₹30.00 with cgst 161/sgst 160/igst 0, one sale.
+
+## Review follow-up — lot/batch, expiry and void semantics (architect item 3)
+
+**Quotation = price offer, not a stock reservation.** Creating/accepting a quotation moves
+no stock and creates no reservation row (asserted: saleable quantities and reservation
+count unchanged). **Conversion uses current FEFO** lot allocations and does not pin lots
+at quote time: integration test adds `EXP-30-B` at the same ₹25 MRP as `EXP-30`; an
+unrelated cash sale consumes 20 base FEFO from `EXP-30` (leaving 5) while the accepted
+quote is for 20 base; conversion succeeds at the unchanged ₹50.00 and the sale uses
+5 × EXP-30 + 15 × EXP-30-B (FEFO), leaving EXP-30 0 / EXP-30-B 5; the quotation snapshot
+stays frozen. A shortage refuses with `INSUFFICIENT_STOCK` (acceptance-3 test) and a
+price/tax difference refuses with `QUOTATION_PRICE_CHANGED`. **Accepted-then-expired** cannot
+convert: accept a quote valid only for 22 Dec, roll the store business date to 23 Dec →
+state `expired`, `canConvert:false`, convert → `409 QUOTATION_EXPIRED`, no sale (the
+`QUOTATION_EXPIRED` check runs before the accepted check; now explicitly tested for an
+accepted quote). **Void-after-convert:** convert then owner-void the invoice → sale
+`voided` (stock restored via the normal void path), quotation stays `converted` with
+`convertedSale { id, status: 'voided' }`, `canAccept/canConvert/canCancel` all false,
+`convertedAt` unchanged, re-convert (new key) → `QUOTATION_ALREADY_CONVERTED`; no posted sale
+remains for the quotation. The invoice reversal is the correction path; a quotation is
+never reopened.
+
+## Review follow-up — held sale drafts carry offers; category normalization (reviewer minor)
+
+- **Held drafts:** `offerIds` travel in the held draft payload (validated by
+  `draftPayloadSchema`, shown back in `payload.offerIds`). Posting a draft re-evaluates
+  offers in `prepareSale`: draft A with explicit `[DRAFT20]` posts at ₹67.20 with
+  `sale_offers` snapshot; draft B with `[DRAFT10-TEMP]` is refused after that rule is
+  archived (`409 OFFER_NOT_ELIGIBLE`, `offer_archived`), stays `held`, nothing posted; the
+  cashier re-posts with `payload: { offerIds: [DRAFT20], tenders: … }` → ₹33.60 and posted.
+- **Customer category consistency:** offers now use the same exported
+  `normalizeCustomerCategory` as customer profiles (trim + lowercase + allowed-character
+  regex, max 60, `INVALID_CUSTOMER_CATEGORY`). Integration assertions: `Senior_Citizen` on
+  both customer and offer → `senior_citizen`; `'  Institution  '` on an offer →
+  `institution`; `'no!!'` refused 400 with `INVALID_CUSTOMER_CATEGORY`.
+- **Doc wording:** suppressed eligible offers **apply ₹0** on the lines won by the
+  exclusive/priority winner — they are not an error and not rejected. The billing panel
+  shows “Not applied — contributes ₹0 on these lines; exclusive offer “…” wins”.
+
+## Data model — migration v18 (final wave-2 slot: v16 MD-06, v17 EXP-05, v18 POS-11)
+
+`src/server/migrations.ts` adds **v18 `pos11_offers_and_quotations`** after v17
+(`expiry_followup_tasks`; v16 = MD-06 `composition_reference_and_rx_substitution`),
+creating:
 - `discount_offers` (rule definitions; `UNIQUE(store_id, code)`; checks: one discount
   mechanism, valid range, kind/type/status domains; DELETE trigger → archive instead).
 - `quotations` (header: `quote_no` `QT-nnnn` per store unique, customer + snapshot,
@@ -182,12 +240,13 @@ eligible-suppressed offers; truly ineligible/unknown selections still 409 as bef
   `ALTER TABLE sales ADD COLUMN quotation_id TEXT REFERENCES quotations(id)`;
   `ALTER TABLE sale_lines ADD COLUMN offer_discount_paise INTEGER NOT NULL DEFAULT 0`.
 Additive-only: no existing row is rewritten; all new columns are nullable/defaulted.
-**Branch-local placeholder:** v16 is the next free slot after main `2a75dcc` (v15 = ON-03);
-if another branch claims v16 before merge, renumber this migration and its tests/comment
-to the next free slot (lead coordinates; no schema change). `tests/unit/migrations.test.ts`
-asserts the contiguous v1–v16 list, fresh DB, the v5→latest and v11→latest upgrades, a new
-**v15→v16** upgrade preserving rows/timestamps, the v16 objects/columns/triggers, and
-`tests/integration/migrations.test.ts` + `tests/integration/backup.test.ts` pin schema v16.
+**Final wave-2 slot:** the branch was synced onto main `c27a57c` (v16 MD-06, v17 EXP-05)
+and POS-11 was renumbered from its branch-local v16 placeholder to **v18**; v5–v17 are
+untouched. `tests/unit/migrations.test.ts` asserts the contiguous v1–v18 list, fresh DB,
+the v5→latest, v11→latest, v14→latest, v15→latest and v16→latest upgrades, a dedicated
+**v17→v18** upgrade preserving rows/timestamps, the v18 objects/columns/triggers, and
+`tests/integration/migrations.test.ts` (v13→v14 upgrade now through v18) +
+`tests/integration/backup.test.ts` pin schema **v18**.
 
 ## API summary (all under `/api`, authenticated + store-scoped)
 
@@ -234,10 +293,20 @@ Error codes added: `OFFER_NOT_ELIGIBLE` (409; reasons in `details.selections`),
   the store business date; `scheduled`/`expired` rules simply never match. No automatic
   notifications/campaigns; offers never read purchase history or infer treatment needs.
 - **Quotations are priced and revalidated, not reserved.** A quotation does not hold stock
-  (stock is only checked/reserved at conversion); if stock or price moves before posting,
-  conversion is refused and the quotation stays accepted for a re-quote (or cancellation).
-  A converted quotation cannot be edited; reverse the invoice through a sales return/void
-  as usual. Cancelling an expired/cancelled/converted quotation follows the state rules.
+  (stock is only checked/reserved at conversion); if stock or **price/tax basis** moves
+  before posting, conversion is refused (`QUOTATION_PRICE_CHANGED`, `INSUFFICIENT_STOCK`)
+  and the quotation stays accepted for a re-quote (or cancellation). **Lot/batch semantics:**
+  the quote freezes a price, not lot allocations — conversion re-plans **current FEFO** at
+  posting, so an equal-price batch change (e.g. the first batch is consumed by another
+  sale and a later same-MRP batch is used) converts at the quoted price using the current
+  lots; only a price/tax difference or a stock shortage refuses. Lots are not pinned at
+  quote time. An **accepted quotation that later expires** cannot convert
+  (`QUOTATION_EXPIRED`). **Void-after-convert:** voiding the converted invoice (normal
+  owner void) leaves the quotation `converted` (`convertedSale.status = voided`); it is
+  never reopened or re-converted — the invoice reversal is the correction path. A
+  converted quotation cannot be edited/cancelled; reverse the invoice through a sales
+  return/void as usual. Cancelling an expired/cancelled/converted quotation follows the
+  state rules.
 - **Quotation lines are frozen after creation**; validity/notes/terms/prescription link are
   editable only while open. No revision history table beyond `audit_events`; no PDF/print
   quotation document (the screen + API view are the quote; print/export can be a later
@@ -254,8 +323,9 @@ Error codes added: `OFFER_NOT_ELIGIBLE` (409; reasons in `details.selections`),
 - **Platforms:** automated evidence is macOS host + Chromium; Windows x64 CI runs the same
   unit/integration/e2e suite; no Windows/Android hardware benchmark is claimed for this
   issue. Core pricing/offers/quotes are fully local (SQLite) with no WAN dependency.
-- **Migration v16 is a branch-local placeholder** — renumber on merge if another branch
-  claims v16 first.
+- **Migration numbering:** POS-11 takes the final wave-2 slot **v18** after v16 MD-06 and
+  v17 EXP-05; v5–v17 are unchanged (renumbered from the branch-local v16 placeholder on
+  sync with main `c27a57c`).
 
 ## Acceptance scenarios → evidence
 
@@ -359,7 +429,7 @@ Screens: ~12 real captures at 1366×768 and 1024×768 in `docs/agent-ops/screens
 
 ## Files
 
-- `src/server/migrations.ts` — v16 (tables/columns/triggers).
+- `src/server/migrations.ts` — v18 (tables/columns/triggers; v16 MD-06 / v17 EXP-05 untouched).
 - `src/server/services/offers.ts` — deterministic offer engine + rule CRUD/validation.
 - `src/server/services/quotations.ts` — quotation lifecycle + revalidated conversion.
 - `src/server/routes/offers.ts`, `src/server/app.ts` — REST routes + mount.

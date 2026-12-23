@@ -1940,10 +1940,121 @@ BEGIN
 END;
 `
 
+
 const v16 = `
--- v16 (POS-11): customer discounts, non-drug offers and institutional quotations.
--- Branch-local placeholder: take the next free slot at merge if another branch
--- authors a v16 first (renumber the version + this comment only). Additive only:
+-- v16: MD-06 composition reference lookup with prescriber authorization.
+-- BRANCH-LOCAL PLACEHOLDER version (main ends at v15); wave merge order assigns
+-- the final slot. Adds the Rx substitution workflow/evidence and sale-line
+-- references; composition matching itself is derived from the existing
+-- products.composition_json + strength/route/form/release fields (no duplicate
+-- ingredient master).
+CREATE TABLE rx_substitutions (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  prescription_id TEXT NOT NULL REFERENCES prescriptions(id) ON DELETE RESTRICT,
+  prescription_line_id TEXT NOT NULL REFERENCES prescription_lines(id) ON DELETE RESTRICT,
+  original_product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  replacement_product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  status TEXT NOT NULL DEFAULT 'requested' CHECK (status IN ('requested','prescriber_approved','verified','rejected','cancelled')),
+  reason TEXT,
+  match_key TEXT NOT NULL,
+  match_basis_json TEXT NOT NULL DEFAULT '[]',
+  original_product_snapshot_json TEXT NOT NULL,
+  replacement_product_snapshot_json TEXT NOT NULL,
+  requested_by TEXT NOT NULL,
+  requested_at TEXT NOT NULL,
+  prescriber_approval_method TEXT,
+  prescriber_approval_reference TEXT,
+  prescriber_approval_at TEXT,
+  prescriber_approval_notes TEXT,
+  prescriber_approval_recorded_by TEXT,
+  prescriber_approval_recorded_at TEXT,
+  verified_by TEXT,
+  verified_at TEXT,
+  verification_note TEXT,
+  rejected_by TEXT,
+  rejected_at TEXT,
+  rejection_reason TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+-- Only one active substitution request per prescription line + replacement.
+CREATE UNIQUE INDEX uq_rx_substitutions_active ON rx_substitutions(store_id, prescription_line_id, replacement_product_id) WHERE status IN ('requested','prescriber_approved','verified');
+CREATE INDEX idx_rx_substitutions_store_status ON rx_substitutions(store_id, status, created_at);
+CREATE INDEX idx_rx_substitutions_prescription ON rx_substitutions(prescription_id, created_at);
+CREATE INDEX idx_rx_substitutions_line ON rx_substitutions(prescription_line_id);
+CREATE INDEX idx_rx_substitutions_replacement ON rx_substitutions(store_id, replacement_product_id, status);
+-- A verified/rejected substitution is evidence: no further edits; no row may be
+-- deleted (invoice/prescription references must remain resolvable).
+CREATE TRIGGER rx_substitutions_terminal_no_update BEFORE UPDATE ON rx_substitutions
+WHEN OLD.status IN ('verified','rejected','cancelled')
+BEGIN
+  SELECT RAISE(ABORT, 'RX_SUBSTITUTION_IMMUTABLE: a verified, rejected or cancelled substitution cannot be changed');
+END;
+CREATE TRIGGER rx_substitutions_identity_no_update BEFORE UPDATE ON rx_substitutions
+WHEN NEW.prescription_id <> OLD.prescription_id
+  OR NEW.prescription_line_id <> OLD.prescription_line_id
+  OR NEW.original_product_id <> OLD.original_product_id
+  OR NEW.replacement_product_id <> OLD.replacement_product_id
+  OR NEW.match_key <> OLD.match_key
+  OR NEW.match_basis_json <> OLD.match_basis_json
+  OR NEW.original_product_snapshot_json <> OLD.original_product_snapshot_json
+  OR NEW.replacement_product_snapshot_json <> OLD.replacement_product_snapshot_json
+  OR NEW.requested_by <> OLD.requested_by
+  OR NEW.requested_at <> OLD.requested_at
+BEGIN
+  SELECT RAISE(ABORT, 'RX_SUBSTITUTION_IDENTITY_IMMUTABLE: the original request and chosen product cannot be rewritten');
+END;
+CREATE TRIGGER rx_substitutions_no_delete BEFORE DELETE ON rx_substitutions
+BEGIN
+  SELECT RAISE(ABORT, 'RX_SUBSTITUTION_IMMUTABLE: substitution evidence cannot be deleted');
+END;
+-- Sale-line references retain the original request + chosen product on the invoice.
+-- No ON DELETE action: referenced substitution evidence is never deleted.
+ALTER TABLE sale_lines ADD COLUMN substitution_id TEXT REFERENCES rx_substitutions(id);
+ALTER TABLE sale_lines ADD COLUMN substituted_for_product_id TEXT REFERENCES products(id);
+CREATE INDEX idx_sale_lines_substitution ON sale_lines(substitution_id) WHERE substitution_id IS NOT NULL;
+`
+
+const v17 = `
+-- v17: EXP-05 expiry exposure, aging and realized-recovery reporting — staff follow-up tasks.
+-- A follow-up task assigns accountability for a lot (and optionally a specific supplier return/claim)
+-- to an active staff user. The report derives its "owner" dimension from the latest OPEN task for a lot
+-- (or claim), while closed tasks remain as history. Tasks are mutable workflow records (unlike stock
+-- or ledger documents): status transitions open -> done/cancelled and reopen to open are audited.
+CREATE TABLE expiry_followup_tasks (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  lot_id TEXT NOT NULL REFERENCES lots(id) ON DELETE RESTRICT,
+  supplier_return_id TEXT REFERENCES supplier_returns(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  note TEXT,
+  assignee_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','done','cancelled')),
+  due_date TEXT,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_by TEXT,
+  updated_at TEXT NOT NULL,
+  closed_by TEXT,
+  closed_at TEXT
+);
+CREATE INDEX idx_expiry_followups_store_status ON expiry_followup_tasks(store_id, status);
+CREATE INDEX idx_expiry_followups_lot ON expiry_followup_tasks(store_id, lot_id);
+CREATE INDEX idx_expiry_followups_return ON expiry_followup_tasks(store_id, supplier_return_id);
+
+-- Workflow history is retained: tasks are mutable (status, assignee, due date, note) but rows are never
+-- deleted; complete/cancel instead. Reopen is a status transition, not a new row.
+CREATE TRIGGER expiry_followup_tasks_no_delete BEFORE DELETE ON expiry_followup_tasks
+BEGIN
+  SELECT RAISE(ABORT, 'expiry_followup_tasks history is retained; complete or cancel the task instead of deleting it');
+END;
+`
+
+const v18 = `
+-- v18 (POS-11): customer discounts, non-drug offers and institutional quotations.
+-- Wave-2 merge order: v16 MD-06, v17 EXP-05, v18 POS-11 (final slot after #131/#132).
+-- Additive only:
 -- new offer/quotation/sale-offer tables, one nullable customer category column,
 -- two defaulted/nullable sale columns, and append-only history triggers. No
 -- existing row is rewritten.
@@ -2085,8 +2196,7 @@ BEGIN SELECT RAISE(ABORT, 'sale_offers is append-only'); END;
 CREATE TRIGGER quotation_lines_no_delete BEFORE DELETE ON quotation_lines
 BEGIN SELECT RAISE(ABORT, 'quotation_lines cannot be deleted; issue a new quotation'); END;
 CREATE TRIGGER quotations_no_delete BEFORE DELETE ON quotations
-BEGIN SELECT RAISE(ABORT, 'quotations cannot be deleted; cancel instead'); END;
-`
+BEGIN SELECT RAISE(ABORT, 'quotations cannot be deleted; cancel instead'); END;`
 
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'initial_schema', sql: v1 },
@@ -2104,5 +2214,7 @@ export const MIGRATIONS: Migration[] = [
   { version: 13, name: 'external_service_outbox_contracts', sql: v13 },
   { version: 14, name: 'desktop_extraction_jobs', sql: v14 },
   { version: 15, name: 'on03_erp_migration', sql: v15 },
-  { version: 16, name: 'pos11_offers_and_quotations', sql: v16 },
+  { version: 16, name: 'composition_reference_and_rx_substitution', sql: v16 },
+  { version: 17, name: 'expiry_followup_tasks', sql: v17 },
+  { version: 18, name: 'pos11_offers_and_quotations', sql: v18 },
 ]

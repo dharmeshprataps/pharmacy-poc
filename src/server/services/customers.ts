@@ -219,7 +219,7 @@ function validatePhone(phone: string | null | undefined): string | null {
   return trimmed
 }
 
-function normalizeCustomerCategory(value: string | null | undefined): string | null {
+export function normalizeCustomerCategory(value: string | null | undefined): string | null {
   const trimmed = (value ?? '').trim().toLowerCase()
   if (!trimmed) return null
   if (trimmed.length > 60) throw badRequest('VALIDATION_ERROR', 'Customer category must be at most 60 characters')

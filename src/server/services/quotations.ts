@@ -739,6 +739,14 @@ export function convertQuotation(ctx: ServiceContext, id: string, input: Quotati
             ['grossPaise', Number(stored.gross_paise), num(nowLine?.grossPaise)],
             ['discountPaise', Number(stored.discount_paise), num(nowLine?.discountPaise)],
             ['taxablePaise', Number(stored.taxable_paise), num(nowLine?.taxablePaise)],
+            // Tax basis/split must match exactly too: a rate or inclusive/exclusive change, or an
+            // inter-state vs intra-state change (IGST vs CGST+SGST), can keep the same line/bill
+            // total while changing the tax liability — it must not slip through the revalidation.
+            ['taxRateBp', Number(stored.tax_rate_bp), num(nowLine?.taxRateBp)],
+            ['taxInclusive', Number(stored.tax_inclusive), typeof nowLine?.taxInclusive === 'boolean' ? (nowLine.taxInclusive ? 1 : 0) : null],
+            ['cgstPaise', Number(stored.cgst_paise), num(nowLine?.cgstPaise)],
+            ['sgstPaise', Number(stored.sgst_paise), num(nowLine?.sgstPaise)],
+            ['igstPaise', Number(stored.igst_paise), num(nowLine?.igstPaise)],
             ['lineTotalPaise', Number(stored.line_total_paise), num(nowLine?.lineTotalPaise)],
           ]
           for (const [field, quoted, currentValue] of checks) {
@@ -752,7 +760,7 @@ export function convertQuotation(ctx: ServiceContext, id: string, input: Quotati
         changed.push({ lineId: 'bill', lineNo: 0, productId: '', field: 'totalPaise', quoted: Number(row.quoted_total_paise), current: current.totals.totalPaise })
       }
       if (changed.length > 0) {
-        throw conflict('QUOTATION_PRICE_CHANGED', 'Prices, tax, discount basis or rounding changed since this quotation was issued; re-quote before billing', {
+        throw conflict('QUOTATION_PRICE_CHANGED', 'Prices, tax rate/split, discount basis or rounding changed since this quotation was issued; re-quote before billing', {
           quotationId: id,
           quoteNo: row.quote_no,
           quotedTotalPaise: Number(row.quoted_total_paise),

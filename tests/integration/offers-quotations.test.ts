@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import request from 'supertest'
 import { DEMO, authHeaders, login, makeHarness, type TestHarness } from '../helpers/app'
 import { countRows, lotIdByBatch, productBySku, stateQty, userIdByUsername } from './staff-orders-fixtures'
+import { addLot } from './ops-fixtures'
 
 vi.setConfig({ testTimeout: 120000, hookTimeout: 120000 })
 
@@ -190,6 +191,14 @@ describe('POS-11 offers — management, validation and RBAC', () => {
     expect(categoryChanged.status).toBe(200)
     expect(categoryChanged.body.customerCategory).toBe('staff')
     expect((await createCustomer({ name: 'Bad Category', phone: '9000000302', customerCategory: 'no!!' })).status).toBe(400)
+    // The same shared normalizer/validation applies to an offer's customer category: surrounding
+    // whitespace/case is normalized identically to the customer profile, and invalid characters are refused.
+    const badOfferCategory = await createOffer({ code: 'BADCAT', name: 'Bad category offer', kind: 'customer_discount', customerCategory: 'no!!', discountBp: 500 })
+    expect(badOfferCategory.status).toBe(400)
+    expect(badOfferCategory.body.error.code).toBe('INVALID_CUSTOMER_CATEGORY')
+    const trimmedCategory = await createOffer({ code: 'TRIMCAT', name: 'Trimmed category offer', kind: 'customer_discount', customerCategory: '  Institution  ', discountBp: 500 })
+    expect(trimmedCategory.status).toBe(200)
+    expect(trimmedCategory.body.customerCategory).toBe('institution')
   })
 })
 
@@ -657,5 +666,223 @@ describe('POS-11 institutional quotations — acceptance scenario 3: conversion 
     const totalPosted = countRows(h, "SELECT COUNT(*) FROM sales WHERE status = 'posted'")
     expect(totalPosted).toBe(3) // restored price quote + stock sale + H1 quote
     expect(stateQty(h, lotIdByBatch(h, 'CC-H1-A'), 'saleable')).toBe(40)
+  })
+})
+
+describe('POS-11 institutional quotations — arch follow-up: tax basis/split revalidation', () => {
+  it('revalidation catches tax-rate, tax-inclusive and tax-split (CGST/SGST vs IGST) changes even when the total is unchanged', async () => {
+    const retailId = customerIdByName('Demo Customer') // state 27 (intra-state with the store)
+    const created = await request(h.app)
+      .post('/api/quotations')
+      .set(authHeaders(cashier))
+      .send({ customerId: retailId, validFrom: '2026-12-22', validUntil: '2026-12-31', items: [{ productId: PARA(), unitCode: 'pack', qtyUnits: 1 }] })
+    expect(created.status).toBe(200)
+    const q = created.body
+    expect(q.quotedTotalPaise).toBe(3000)
+    expect(q.lines[0]).toMatchObject({ taxRateBp: 1200, taxInclusive: true, taxablePaise: 2679, cgstPaise: 161, sgstPaise: 160, igstPaise: 0, lineTotalPaise: 3000 })
+    expect((await request(h.app).post(`/api/quotations/${q.id}/accept`).set(authHeaders(cashier)).send({})).status).toBe(200)
+
+    // (a) Intra-state → inter-state: the line/bill total stays exactly ₹30.00, but the tax split
+    // changes from CGST+SGST to IGST. Without the split checks this would have silently converted.
+    h.db.prepare("UPDATE customers SET state_code = '29' WHERE id = ?").run(retailId)
+    const split = await request(h.app).post(`/api/quotations/${q.id}/convert`).set(authHeaders(cashier)).send({ idempotencyKey: 'pos11-tax-split', tenders: [{ mode: 'cash', amountPaise: 3000 }] })
+    expect(split.status).toBe(409)
+    expect(split.body.error.code).toBe('QUOTATION_PRICE_CHANGED')
+    expect(split.body.error.details).toMatchObject({ quotationId: q.id, quoteNo: q.quoteNo, quotedTotalPaise: 3000, currentTotalPaise: 3000 })
+    const splitFields = split.body.error.details.changed.map((c: { field: string }) => c.field)
+    expect(splitFields).toEqual(expect.arrayContaining(['cgstPaise', 'sgstPaise', 'igstPaise']))
+    expect(splitFields).not.toContain('totalPaise')
+    expect(splitFields).not.toContain('taxRateBp')
+    expect(split.body.error.details.changed.find((c: { field: string }) => c.field === 'cgstPaise')).toMatchObject({ quoted: 161, current: 0 })
+    expect(split.body.error.details.changed.find((c: { field: string }) => c.field === 'sgstPaise')).toMatchObject({ quoted: 160, current: 0 })
+    expect(split.body.error.details.changed.find((c: { field: string }) => c.field === 'igstPaise')).toMatchObject({ quoted: 0, current: 321 })
+    h.db.prepare("UPDATE customers SET state_code = '27' WHERE id = ?").run(retailId)
+    expect(countRows(h, 'SELECT COUNT(*) FROM sales WHERE quotation_id = ?', q.id)).toBe(0)
+
+    // (b) tax-inclusive → tax-exclusive (same rate): taxInclusive and the tax/total bases change.
+    h.db.prepare('UPDATE product_rules SET tax_inclusive = 0 WHERE product_id = ?').run(PARA())
+    const incl = await request(h.app).post(`/api/quotations/${q.id}/convert`).set(authHeaders(cashier)).send({ idempotencyKey: 'pos11-tax-inclusive', tenders: [{ mode: 'cash', amountPaise: 3000 }] })
+    expect(incl.status).toBe(409)
+    expect(incl.body.error.code).toBe('QUOTATION_PRICE_CHANGED')
+    expect(incl.body.error.details.changed.find((c: { field: string }) => c.field === 'taxInclusive')).toMatchObject({ quoted: 1, current: 0 })
+    expect(incl.body.error.details.changed.find((c: { field: string }) => c.field === 'taxRateBp')).toBeUndefined()
+    h.db.prepare('UPDATE product_rules SET tax_inclusive = 1 WHERE product_id = ?').run(PARA())
+
+    // (c) GST rate 12% → 5%: taxRateBp itself is compared (and the taxable/tax amounts follow).
+    h.db.prepare('UPDATE product_rules SET gst_rate_bp = 500 WHERE product_id = ?').run(PARA())
+    const rate = await request(h.app).post(`/api/quotations/${q.id}/convert`).set(authHeaders(cashier)).send({ idempotencyKey: 'pos11-tax-rate', tenders: [{ mode: 'cash', amountPaise: 3000 }] })
+    expect(rate.status).toBe(409)
+    expect(rate.body.error.code).toBe('QUOTATION_PRICE_CHANGED')
+    expect(rate.body.error.details.changed.find((c: { field: string }) => c.field === 'taxRateBp')).toMatchObject({ quoted: 1200, current: 500 })
+    expect(rate.body.error.details.changed.find((c: { field: string }) => c.field === 'taxInclusive')).toBeUndefined()
+    h.db.prepare('UPDATE product_rules SET gst_rate_bp = 1200 WHERE product_id = ?').run(PARA())
+    expect(countRows(h, 'SELECT COUNT(*) FROM sales WHERE quotation_id = ?', q.id)).toBe(0)
+
+    // Restored to the quoted basis: conversion now succeeds at the exact quoted total/tax split.
+    const ok = await request(h.app).post(`/api/quotations/${q.id}/convert`).set(authHeaders(cashier)).send({ idempotencyKey: 'pos11-tax-ok', tenders: [{ mode: 'cash', amountPaise: 3000 }] })
+    expect(ok.status).toBe(200)
+    expect(ok.body.quotation.status).toBe('converted')
+    expect(ok.body.sale.sale).toMatchObject({ total_paise: 3000, cgst_paise: 161, sgst_paise: 160, igst_paise: 0 })
+    expect(countRows(h, 'SELECT COUNT(*) FROM sales WHERE quotation_id = ?', q.id)).toBe(1)
+  })
+})
+
+describe('POS-11 institutional quotations — lot/batch, expiry and void semantics', () => {
+  it('is a price offer, not a reservation: same-price FEFO lots may change at conversion; quote/accept hold no stock', async () => {
+    const clinicId = customerIdByName('Demo Clinic (Synthetic)')
+    const expId = productBySku(h, 'DEMO-EXPIRING-30').id
+    // A second lot of the same product at the same MRP ₹25, with a later expiry.
+    addLot(h, { productId: expId, batchNo: 'EXP-30-B', expiryDate: '2027-03-31', qtyBase: 20, mrpPaise: 2500, costPaisePerBase: 1000 })
+    const lotA = lotIdByBatch(h, 'EXP-30')
+    const lotB = lotIdByBatch(h, 'EXP-30-B')
+    expect(stateQty(h, lotA, 'saleable')).toBe(25)
+    expect(stateQty(h, lotB, 'saleable')).toBe(20)
+    const reservationsBefore = countRows(h, 'SELECT COUNT(*) FROM reservations')
+
+    // 2 packs = 20 base: quoted at ₹50.00 from the current FEFO plan (EXP-30).
+    const created = await request(h.app)
+      .post('/api/quotations')
+      .set(authHeaders(cashier))
+      .send({ customerId: clinicId, validFrom: '2026-12-22', validUntil: '2026-12-31', items: [{ productId: expId, unitCode: 'pack', qtyUnits: 2 }] })
+    expect(created.status).toBe(200)
+    expect(created.body.quotedTotalPaise).toBe(5000)
+    const qid = created.body.id as string
+    expect((await request(h.app).post(`/api/quotations/${qid}/accept`).set(authHeaders(cashier)).send({})).status).toBe(200)
+
+    // A quotation is a price offer, NOT a reservation: quote + accept reserve nothing and move no stock.
+    expect(stateQty(h, lotA, 'saleable')).toBe(25)
+    expect(stateQty(h, lotB, 'saleable')).toBe(20)
+    expect(countRows(h, 'SELECT COUNT(*) FROM reservations')).toBe(reservationsBefore)
+    expect(countRows(h, 'SELECT COUNT(*) FROM sales WHERE quotation_id = ?', qid)).toBe(0)
+
+    // An unrelated cash sale consumes 20 base FEFO from EXP-30, leaving only 5 there (same-price EXP-30-B still has 20).
+    const consumed = await postSale({ idempotencyKey: 'pos11-batch-consume', items: [{ productId: expId, unitCode: 'pack', qtyUnits: 2 }], tenders: [{ mode: 'cash', amountPaise: 5000 }] })
+    expect(consumed.status).toBe(200)
+    expect(consumed.body.sale.total_paise).toBe(5000)
+    expect(stateQty(h, lotA, 'saleable')).toBe(5)
+    expect(stateQty(h, lotB, 'saleable')).toBe(20)
+
+    // Conversion re-plans FEFO at posting: the 20 base now come from 5 × EXP-30 + 15 × EXP-30-B.
+    // Same price/tax basis → no QUOTATION_PRICE_CHANGED; the accepted quote converts at ₹50.00.
+    const conv = await request(h.app).post(`/api/quotations/${qid}/convert`).set(authHeaders(cashier)).send({ idempotencyKey: 'pos11-batch-convert', tenders: [{ mode: 'cash', amountPaise: 5000 }] })
+    expect(conv.status).toBe(200)
+    expect(conv.body.quotation.status).toBe('converted')
+    expect(conv.body.sale.sale.total_paise).toBe(5000)
+    const usedLots = conv.body.sale.lines[0].lots.map((l: { batch_snapshot: string; qty_base: number }) => [l.batch_snapshot, l.qty_base])
+    expect(usedLots).toEqual([['EXP-30', 5], ['EXP-30-B', 15]])
+    expect(stateQty(h, lotA, 'saleable')).toBe(0)
+    expect(stateQty(h, lotB, 'saleable')).toBe(5)
+    // The quotation snapshot/lines stay frozen at the quoted basis; only the lot allocation is current FEFO.
+    expect(conv.body.quotation.lines[0]).toMatchObject({ unitPricePaise: 2500, qtyBase: 20, lineTotalPaise: 5000 })
+  })
+
+  it('an accepted quotation cannot convert after expiry, and voiding the converted invoice leaves the quotation converted (not reopened)', async () => {
+    const clinicId = customerIdByName('Demo Clinic (Synthetic)')
+    // (a) Accepted while valid on 22 Dec 2026, then the store business date rolls to 23 Dec → expired.
+    const short = await request(h.app)
+      .post('/api/quotations')
+      .set(authHeaders(cashier))
+      .send({ customerId: clinicId, validFrom: '2026-12-22', validUntil: '2026-12-22', items: [{ productId: PARA(), unitCode: 'pack', qtyUnits: 1 }] })
+    expect(short.status).toBe(200)
+    const shortId = short.body.id as string
+    expect((await request(h.app).post(`/api/quotations/${shortId}/accept`).set(authHeaders(cashier)).send({})).status).toBe(200)
+    h.db.prepare("UPDATE stores SET business_date = '2026-12-23'").run()
+    const expiredView = await request(h.app).get(`/api/quotations/${shortId}`).set(authHeaders(cashier))
+    expect(expiredView.status).toBe(200)
+    expect(expiredView.body).toMatchObject({ status: 'accepted', state: 'expired', expired: true, canConvert: false })
+    const expiredConvert = await request(h.app).post(`/api/quotations/${shortId}/convert`).set(authHeaders(cashier)).send({ idempotencyKey: 'pos11-accepted-expired', tenders: [{ mode: 'cash', amountPaise: 3000 }] })
+    expect(expiredConvert.status).toBe(409)
+    expect(expiredConvert.body.error.code).toBe('QUOTATION_EXPIRED')
+    expect(countRows(h, 'SELECT COUNT(*) FROM sales WHERE quotation_id = ?', shortId)).toBe(0)
+    // Back to the normal business date for the rest of the scenario.
+    h.db.prepare("UPDATE stores SET business_date = '2026-12-22'").run()
+
+    // (b) Convert normally, then the owner voids that invoice: the sale is voided and stock is restored,
+    // but the quotation stays converted (it is history; the invoice reversal is the correction path).
+    const quote = await request(h.app)
+      .post('/api/quotations')
+      .set(authHeaders(cashier))
+      .send({ customerId: clinicId, validFrom: '2026-12-22', validUntil: '2026-12-31', items: [{ productId: PARA(), unitCode: 'pack', qtyUnits: 1 }] })
+    expect(quote.status).toBe(200)
+    const quoteId = quote.body.id as string
+    expect((await request(h.app).post(`/api/quotations/${quoteId}/accept`).set(authHeaders(cashier)).send({})).status).toBe(200)
+    const converted = await request(h.app).post(`/api/quotations/${quoteId}/convert`).set(authHeaders(cashier)).send({ idempotencyKey: 'pos11-void-convert', tenders: [{ mode: 'cash', amountPaise: 3000 }] })
+    expect(converted.status).toBe(200)
+    const saleId = converted.body.sale.sale.id as string
+    expect(countRows(h, "SELECT COUNT(*) FROM sales WHERE status = 'posted'")).toBe(1)
+
+    const voided = await request(h.app).post(`/api/sales/${saleId}/void`).set(authHeaders(owner)).send({ idempotencyKey: 'pos11-void-after-convert', reason: 'Synthetic void-after-convert semantics test' })
+    expect(voided.status).toBe(200)
+    expect(voided.body.sale ?? voided.body).toMatchObject({ id: saleId, status: 'voided' })
+    // Stock is back, and the normal invoice↔quotation link is retained.
+    expect(countRows(h, "SELECT COUNT(*) FROM sales WHERE id = ? AND status = 'voided' AND quotation_id = ?", saleId, quoteId)).toBe(1)
+
+    const after = await request(h.app).get(`/api/quotations/${quoteId}`).set(authHeaders(cashier))
+    expect(after.status).toBe(200)
+    // The quotation is NOT reopened: converted stays converted; convertedSale reports the voided invoice.
+    expect(after.body).toMatchObject({ status: 'converted', state: 'converted', canAccept: false, canConvert: false, canCancel: false, convertedSale: { id: saleId, status: 'voided' } })
+    expect(after.body.convertedAt).toBe(converted.body.quotation.convertedAt)
+    expect((await request(h.app).post(`/api/quotations/${quoteId}/convert`).set(authHeaders(cashier)).send({ idempotencyKey: 'pos11-void-reconvert', tenders: [{ mode: 'cash', amountPaise: 3000 }] })).body.error.code).toBe('QUOTATION_ALREADY_CONVERTED')
+    expect(countRows(h, "SELECT COUNT(*) FROM sales WHERE quotation_id = ? AND status = 'posted'", quoteId)).toBe(0)
+  })
+})
+
+describe('POS-11 offers — held sale drafts carry offerIds and revalidate at posting', () => {
+  it('holds an explicit offer selection in the draft payload, posts it with the snapshot, and refuses an archived selection without posting until re-selected', async () => {
+    const senior = await createCustomer({ name: 'Synthetic Draft Senior', phone: '9000000311', type: 'individual', customerCategory: 'senior_citizen' })
+    const seniorId = senior.body.id as string
+    const offer = await createOffer({ code: 'DRAFT20', name: 'Draft senior 20%', kind: 'customer_discount', customerCategory: 'senior_citizen', productCategory: 'Wellness', discountBp: 2000 })
+    expect(offer.status).toBe(200)
+    const offerId = offer.body.id as string
+    expect((await createOffer({ code: 'DRAFT10-TEMP', name: 'Draft temp 10%', kind: 'customer_discount', customerCategory: 'senior_citizen', productCategory: 'Wellness', discountBp: 1000 })).status).toBe(200)
+    const tempOfferId = (h.db.prepare("SELECT id FROM discount_offers WHERE code = 'DRAFT10-TEMP'").get() as { id: string }).id
+
+    // Hold A with explicit offerIds. 2 packs = ₹84.00 gross; DRAFT20 exclusive? no → auto selection would also
+    // pick DRAFT10-TEMP, but the explicit [DRAFT20] selection applies only DRAFT20: ₹84.00 − 20% = ₹67.20.
+    const draftA = await request(h.app).post('/api/sale-drafts').set(authHeaders(cashier)).send({
+      label: 'POS11 draft with offer',
+      customerId: seniorId,
+      payload: { items: [{ productId: VITC(), unitCode: 'pack', qtyUnits: 2 }], offerIds: [offerId], roundOff: false, tenders: [{ mode: 'cash', amountPaise: 6720 }] },
+    })
+    expect(draftA.status).toBe(200)
+    expect(draftA.body.status).toBe('held')
+    expect(draftA.body.payload.offerIds).toEqual([offerId])
+    const postedA = await request(h.app).post(`/api/sale-drafts/${draftA.body.id}/post`).set(authHeaders(cashier)).send({ idempotencyKey: 'pos11-draft-offer-post-a' })
+    expect(postedA.status).toBe(200)
+    expect(postedA.body.sale).toMatchObject({ total_paise: 6720, discount_paise: 1680 })
+    expect(postedA.body.offers.map((o: { code: string; discountPaise: number }) => [o.code, o.discountPaise])).toEqual([['DRAFT20', 1680]])
+    expect(postedA.body.lines[0]).toMatchObject({ offer_discount_paise: 1680, discount_paise: 1680 })
+    expect((await request(h.app).get(`/api/sale-drafts/${draftA.body.id}`).set(authHeaders(cashier))).body).toMatchObject({ status: 'posted', sale_id: postedA.body.sale.id })
+    expect(countRows(h, 'SELECT COUNT(*) FROM sales')).toBe(1)
+
+    // Hold B with DRAFT10-TEMP selected (₹42.00 − 10% = ₹37.80). The rule is archived before posting:
+    // posting revalidates offers and refuses the explicit selection — draft stays held, nothing posted.
+    const draftB = await request(h.app).post('/api/sale-drafts').set(authHeaders(cashier)).send({
+      label: 'POS11 draft with soon-archived offer',
+      customerId: seniorId,
+      payload: { items: [{ productId: VITC(), unitCode: 'pack', qtyUnits: 1 }], offerIds: [tempOfferId], roundOff: false, tenders: [{ mode: 'cash', amountPaise: 3780 }] },
+    })
+    expect(draftB.status).toBe(200)
+    expect(draftB.body.payload.offerIds).toEqual([tempOfferId])
+    expect((await request(h.app).post(`/api/offers/${tempOfferId}/archive`).set(authHeaders(owner)).send({})).status).toBe(200)
+    const stalePost = await request(h.app).post(`/api/sale-drafts/${draftB.body.id}/post`).set(authHeaders(cashier)).send({ idempotencyKey: 'pos11-draft-offer-post-b' })
+    expect(stalePost.status).toBe(409)
+    expect(stalePost.body.error.code).toBe('OFFER_NOT_ELIGIBLE')
+    expect(stalePost.body.error.details.selections.map((r: { offerId: string; reasons: string[] }) => [r.offerId, r.reasons])).toEqual([[tempOfferId, ['offer_archived']]])
+    expect((await request(h.app).get(`/api/sale-drafts/${draftB.body.id}`).set(authHeaders(cashier))).body.status).toBe('held')
+    expect(countRows(h, 'SELECT COUNT(*) FROM sales')).toBe(1)
+
+    // The cashier re-selects the still-eligible DRAFT20 in the post payload and updates the tenders:
+    // 1 pack ₹42.00 − 20% = ₹33.60 → posts, and the draft becomes posted.
+    const repost = await request(h.app).post(`/api/sale-drafts/${draftB.body.id}/post`).set(authHeaders(cashier)).send({
+      idempotencyKey: 'pos11-draft-offer-post-b2',
+      payload: { offerIds: [offerId], tenders: [{ mode: 'cash', amountPaise: 3360 }] },
+    })
+    expect(repost.status).toBe(200)
+    expect(repost.body.sale).toMatchObject({ total_paise: 3360, discount_paise: 840 })
+    expect(repost.body.offers.map((o: { code: string }) => o.code)).toEqual(['DRAFT20'])
+    expect(repost.body.lines[0]).toMatchObject({ offer_discount_paise: 840 })
+    expect((await request(h.app).get(`/api/sale-drafts/${draftB.body.id}`).set(authHeaders(cashier))).body).toMatchObject({ status: 'posted', sale_id: repost.body.sale.id })
+    expect(countRows(h, 'SELECT COUNT(*) FROM sales')).toBe(2)
   })
 })

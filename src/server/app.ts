@@ -18,6 +18,7 @@ import { claimsRouter } from './routes/claims'
 import { customersRouter } from './routes/customers'
 import { importsRouter } from './routes/imports'
 import { migrationsRouter } from './routes/migrations'
+import { compositionReferenceRouter } from './routes/composition-reference'
 import { ocrRouter } from './routes/ocr'
 import { purchasingRouter } from './routes/purchasing'
 import { salesRouter } from './routes/sales'
@@ -122,6 +123,7 @@ export function createApp(options: AppOptions): express.Express {
   app.use('/api', offersRouter())
   app.use('/api', importsRouter())
   app.use('/api', migrationsRouter())
+  app.use('/api', compositionReferenceRouter())
   app.use('/api', salesRouter())
   app.use('/api', prescriptionsRouter())
   app.use('/api', financeRouter())

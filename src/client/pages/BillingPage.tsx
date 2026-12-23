@@ -1927,7 +1927,7 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
                           <span className="pos-offer-why">{offer.why}</span>
                           {!checked && quote.offers!.applied.some((a) => a.exclusive) && (
                             <span className="pos-offer-why">
-                              Not applied — the exclusive offer “{quote.offers!.applied.find((a) => a.exclusive)?.name}” wins on these lines (priority first).
+                              Not applied — contributes ₹0 on these lines; exclusive offer “{quote.offers!.applied.find((a) => a.exclusive)?.name}” wins (priority first).
                             </span>
                           )}
                         </span>
