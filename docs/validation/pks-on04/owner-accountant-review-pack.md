@@ -2,11 +2,15 @@
 
 **Actual backup: 2026-12-21 (PKS Stockist v26.03); mapping `pks-stockist-v26.03-v1`; dry run only — nothing posted.**
 
-This is a **sanitised review pack** for the owner and the accountant. It uses the
-committed aggregate report only (`docs/validation/pks-on04/actual-backup-2026-12-21/`)
-— no raw rows, customer/supplier names, batch values or local paths are in this
-repository. The actual backup, the local exception drill-down and the local kept
-trial store stay on the owner's authorised computer.
+This is a **sanitised review pack** for the owner and the accountant. All source,
+row, cost, MRP, exception, balance and history figures come from the committed
+aggregate report only (`docs/validation/pks-on04/actual-backup-2026-12-21/`) — no
+raw rows, customer/supplier names, batch values or local paths are in this
+repository. Checklist K additionally cites the later kept-trial re-run timing/memory
+from `docs/agent-ops/LOOP.md` (~6.6 s / ~457 MB); that observation is outside the
+committed aggregate report and is clearly labelled as such. The actual backup, the
+local exception drill-down and the local kept trial store stay on the owner's
+authorised computer.
 
 **Status:** #145 ON-04 remains **In Progress**. The reconciled dry run is staged in
 an isolated local trial store; an approved opening commit is **not** requested by
@@ -16,6 +20,7 @@ cutover). PKS stays authoritative.
 
 - Sanitised aggregate report: [`docs/validation/pks-on04/actual-backup-2026-12-21/report.md`](actual-backup-2026-12-21/report.md) · `report.json` · `run-manifest.json`
 - Method / evidence: [`docs/validation/pks-on04-preflight.md`](../pks-on04-preflight.md)
+- Later kept-trial re-run observation cited in checklist K (not part of the committed aggregate report): [`docs/agent-ops/LOOP.md`](../../agent-ops/LOOP.md)
 - Operator runbook: [`docs/operations/PKS-ON04-PREFLIGHT.md`](../../operations/PKS-ON04-PREFLIGHT.md)
 
 ## 1. Source identity and mapping
