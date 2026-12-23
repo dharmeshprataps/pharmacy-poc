@@ -113,7 +113,7 @@ Inventory checks are intentionally **unfiltered** at asOf (INV-05 has no window/
 
 ## Screenshots
 
-Captured at the final code head under `docs/agent-ops/screens/pr-<PR>/` and approved by the conductor per `SCREEN-APPROVAL.md`: reports tab bar incl. Expiry & recovery; exposure overview/metrics/alerts/expiry buckets; supplier/owner grouping; recovery & aging + overdue claims; claim drill-down with documents; lot drill-down with assignment + movements; 1024 layout; cashier/role boundary as appropriate. See PR body for the exact screen table and manifest.
+Captured at the final code head under `docs/agent-ops/screens/pr-132/` and approved by the conductor per `SCREEN-APPROVAL.md`: reports tab bar incl. Expiry & recovery; exposure overview/metrics/alerts/expiry buckets; supplier/owner grouping; recovery & aging + overdue claims; claim drill-down with documents; lot drill-down with assignment + movements; 1024 layout; cashier/role boundary as appropriate. See PR #132 body for the exact screen table and manifest.
 
 ## Limitations / follow-ups (POC)
 
