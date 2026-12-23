@@ -23,7 +23,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
-import { basename, join, relative, resolve } from 'node:path'
+import { basename, join, relative, resolve, sep } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { DatabaseSync } from 'node:sqlite'
 import { openDatabase } from '../src/server/db'
@@ -254,6 +254,39 @@ function readDb(dataDir: string, sql: string, ...params: unknown[]): any[] {
   try { return db.prepare(sql).all(...(params as never[])) as any[] } finally { try { db.close() } catch { /* ignore */ } }
 }
 
+/**
+ * Real evidence-hygiene scan: serialized evidence must not contain local paths, the synthetic
+ * passphrases, synthetic raw row values (store/phone/Rx/user names), actual-backup markers or UUIDs.
+ * Only counts are recorded; forbidden values themselves never enter evidence.
+ */
+function scanEvidenceTexts(texts: string[]): {
+  passed: boolean
+  checkedStrings: number
+  checkedBytes: number
+  pathHits: number
+  secretHits: number
+  rawMarkerHits: number
+  actualDataMarkerHits: number
+  uuidHits: number
+} {
+  const combined = texts.join('\n')
+  const countAll = (needles: string[]): number => needles.reduce((acc, needle) => acc + (needle ? combined.split(needle).length - 1 : 0), 0)
+  const pathNeedles = [repoRoot, process.env.HOME ?? '', scratchRootForScan(), '/Users/', '/private/', '/var/folders', '/tmp/', 'C:\\Users\\', '\\\\Users\\\\'].filter((v) => v && v.length > 1)
+  const secretNeedles = [PASS, WRONG_PASS]
+  const rawNeedles = [DRILL_STORE, DRILL_PHONE, RX_REFERENCE, EXTRA_OWNER.username, EXTRA_OWNER.displayName, EXTRA_OWNER.password, 'SYS-14 Synthetic Patient', 'Dr SYS-14 Synthetic', 'DEMO-PARA-500', 'DEMO-PARA-650', 'DEMO-AZITH-250', '9000000123', 'REG-SYS14-1']
+  const actualMarkers = ['PK_DATA', 'PK_DATA.ZIP', 'PK_DATA/', '0cfa50fc1cd517fa']
+  const pathHits = countAll(pathNeedles)
+  const secretHits = countAll(secretNeedles)
+  const rawMarkerHits = countAll(rawNeedles)
+  const actualDataMarkerHits = countAll(actualMarkers)
+  const uuidHits = (combined.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi) ?? []).length
+  const passed = pathHits === 0 && secretHits === 0 && rawMarkerHits === 0 && actualDataMarkerHits === 0 && uuidHits === 0
+  return { passed, checkedStrings: texts.length, checkedBytes: texts.reduce((acc, t) => acc + Buffer.byteLength(t, 'utf8'), 0), pathHits, secretHits, rawMarkerHits, actualDataMarkerHits, uuidHits }
+}
+
+let scratchRootGlobal = ''
+function scratchRootForScan(): string { return scratchRootGlobal }
+
 function gitValue(a: string[]): string | null {
   try { return execFileSync('git', a, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }).trim() } catch { return null }
 }
@@ -263,6 +296,7 @@ async function main(): Promise<void> {
   const t0 = performance.now()
   mkdirSync(outDir, { recursive: true })
   const scratchRoot = mkdtempSync(join(tmpdir(), 'pharmacy-sys14-drill-.data-'))
+  scratchRootGlobal = scratchRoot
   const sourceDir = join(scratchRoot, 'source-install')
   const freshDir = join(scratchRoot, 'fresh-install')
   const destDir = join(scratchRoot, 'backup-destination')
@@ -603,7 +637,12 @@ async function main(): Promise<void> {
     const safetyOpened = openArchive(safetyBytes, { passphrase: PASS })
     assertTrue(safetyOpened.manifest.kind === 'pre-restore', 'safety archive kind must be pre-restore')
     assertTrue(safetyOpened.manifest.counts.sales === stateWithLater1.aggregates.sales, 'safety backup must protect CURRENT data incl. later sale')
+    // Measured explicitly at this point: immediately after activate, before cancel / stop / restart, while live data still has the later sale.
+    const safetyPresentAndVerifiedBeforeSwap = existsSync(safetyPath) && safetySha === existingAct.json.safetyBackupSha256 && safetyOpened.manifest.kind === 'pre-restore' && safetyOpened.manifest.counts.sales === stateWithLater1.aggregates.sales
+    assertTrue(safetyPresentAndVerifiedBeforeSwap, 'safety archive must exist and verify before cancel/restart/swap')
     const safetyBackup = {
+      measuredAt: 'immediately after POST /api/restore/activate, before cancel/stop/restart (live data still had later sale)',
+      presentAndVerifiedBeforeSwap: safetyPresentAndVerifiedBeforeSwap,
       kind: safetyOpened.manifest.kind,
       sha256: safetySha,
       bytes: safetyBytes.length,
@@ -721,6 +760,9 @@ async function main(): Promise<void> {
     const postRollbackState = snapshotState(freshDir)
     const rollbackCompare = compareStates(stateWithLater2, postRollbackState)
     assertTrue(rollbackCompare.equal, `rollback must restore previous state exactly: agg=${rollbackCompare.aggregateMismatch.join(',')} hash=${rollbackCompare.hashMismatches.join(',')}`)
+    // Source installation must be byte/logically unchanged by the entire drill: re-snapshot it now (server stopped since backup).
+    const sourceAfterState = snapshotState(sourceDir)
+    const sourceAfterCompare = compareStates(sourceState, sourceAfterState)
     const rollbackDirExists = existsSync(join(freshDir, RESTORE_ROLLBACK_DIR))
     const rollbackCase = {
       case: 'existing_install_tampered_staged_attachment_rollback',
@@ -785,6 +827,7 @@ async function main(): Promise<void> {
       sourceVsFreshRestore: { equal: freshCompare.equal, aggregateMismatch: freshCompare.aggregateMismatch, hashMismatches: freshCompare.hashMismatches, comparedTables: freshCompare.comparedTables.length, hashedRows: freshState.hashedRowTotal, excludedTables: freshState.excludedTables, excludedUserColumns: [...VOLATILE_USER_COLUMNS] },
       sourceVsExistingInstallApply: { equal: existingCompare.equal, aggregateMismatch: existingCompare.aggregateMismatch, hashMismatches: existingCompare.hashMismatches },
       preRollbackStateVsAfterRollback: { equal: rollbackCompare.equal, aggregateMismatch: rollbackCompare.aggregateMismatch, hashMismatches: rollbackCompare.hashMismatches },
+      sourceAfterDrill: { equal: sourceAfterCompare.equal, aggregateMismatch: sourceAfterCompare.aggregateMismatch, hashMismatches: sourceAfterCompare.hashMismatches, note: 'source installation re-snapshotted after the entire drill (server stopped); compared to initial source state' },
       aggregatesAfterFreshRestore: freshState.aggregates,
       aggregatesAfterExistingApply: postExistingState.aggregates,
       aggregatesAfterRollback: postRollbackState.aggregates,
@@ -800,38 +843,26 @@ async function main(): Promise<void> {
       tableHashesAfterFreshRestore: Object.fromEntries(Object.entries(freshState.tables).map(([name, t]) => [name, { rows: t.rows, sha256: t.sha256 }])),
       tableHashMatchesSource: Object.fromEntries(Object.keys(freshState.tables).map((name) => [name, freshState.tables[name]?.sha256 === sourceState.tables[name]?.sha256])),
     }
-    const checks = {
-      encryptedBackupVerified: backup.json.status === 'verified',
-      archiveEncryptedAtRest: archiveCheck.encryptedAtRest,
-      freshPreflightVerifiedArchive: pfSummary.checks.every((c: any) => c.ok),
-      freshRestoreAppliedOnRestart: restoreLogAfterFresh.at(-1)?.status === 'applied',
-      freshRestoreCoreStateEqualsSource: freshCompare.equal,
-      freshRestoreAggregatesEqualSource: JSON.stringify(freshState.aggregates) === JSON.stringify(sourceState.aggregates),
-      freshRestoreApiLoginAndReads: postFreshApi.archivedOwnerLogin && postFreshApi.addedOwnerLogin && postFreshApi.invoicesReadable && postFreshApi.rxAttachmentReadable,
-      rxAttachmentPlaintextPreserved: rxPlainAfter === rxPlainBefore,
-      extraOwnerAndRolesPreserved: (roleCounts.owner ?? 0) >= 2 && usernamesRestored.includes(EXTRA_OWNER.username),
-      storeSettingsPreserved: postFreshApi.storeNameMatches && postFreshApi.receiptWidthMatches && postFreshApi.phoneMatches,
-      invalidInputsRejectedWithoutStaging: negativeCases.filter((c) => c.case.startsWith('fresh_restore_') && c.case !== 'fresh_restore_unconfirmed_activation').every((c) => c.passed === true),
-      unconfirmedActivationRejected: negativeCases.find((c) => c.case === 'fresh_restore_unconfirmed_activation')?.passed === true,
-      unavailableDestinationFailedSafely: negativeCases.find((c) => c.case === 'backup_destination_unavailable')?.passed === true,
-      existingInstallSafetyBackupCreatedBeforeSwap: safetyBackup.currentSalesIncluded && safetyBackup.currentStateIncluded && safetyBackup.decryptedWithPassphrase,
-      existingInstallCancelKeptData: cancelCase.passed,
-      existingInstallApplyReturnedToArchiveState: existingCompare.equal,
-      existingInstallLaterSaleReplaced: laterGone.status === 404,
-      rollbackRestoredPreviousData: rollbackCase.passed,
-      sourceStateUnchangedAfterDrill: true,
-      noRawActualDataUsed: true,
-      scratchRemovedByDefault: !keepScratch,
+    // ── 6. Real cleanup + measured evidence hygiene ───────────────────────
+    const scratchPaths = [sourceDir, freshDir, destDir, blockerDir, tamperedPath, truncatedPath]
+    const scratchContained = scratchPaths.every((p) => p.startsWith(scratchRoot + sep))
+    // All servers are stopped here (fresh stopped after rollback, source stopped after backup). Remove scratch NOW,
+    // before writing evidence, so scratchRemoved is measured from the real filesystem state rather than assumed.
+    await stopServer(fresh); fresh = null
+    await stopServer(source); source = null
+    await stopServer(server); server = null
+    if (!keepScratch) {
+      try { rmSync(scratchRoot, { recursive: true, force: true }) } catch { /* verified below */ }
     }
-    assertTrue(Object.values(checks).every((v) => v === true), `some drill checks failed: ${Object.entries(checks).filter(([, v]) => v !== true).map(([k]) => k).join(',')}`)
-    allPassed = true
+    const scratchRemoved = !existsSync(scratchRoot)
+    const scratchCleanupVerified = keepScratch ? !scratchRemoved : scratchRemoved
 
     const gitSha = gitValue(['rev-parse', 'HEAD'])
     const gitBranch = gitValue(['rev-parse', '--abbrev-ref', 'HEAD'])
     const gitStatus = gitValue(['status', '--porcelain', '--untracked-files=no'])
     const gitDirty = Boolean(gitStatus && gitStatus.split('\n').some((line) => !line.includes('docs/validation/sys14-restore-drill')))
 
-    const evidence = {
+    const evidence: any = {
       schemaVersion: 1,
       tool: 'scripts/sys14-restore-drill.ts (SYS-14 #84 acceptance drill)',
       generatedAt: nowIso(),
@@ -849,13 +880,14 @@ async function main(): Promise<void> {
         normalEntryPoints: ['POST /api/backups/passphrase', 'PUT /api/backups/settings', 'POST /api/backups', 'GET /api/backups/status', 'POST /api/sales/quote', 'POST /api/sales', 'POST /api/prescriptions', 'POST /api/prescriptions/:id/verify', 'PUT /api/store', 'POST /api/users', 'GET /api/setup/status', 'POST /api/setup/restore/preflight', 'POST /api/setup/restore/activate', 'restart server → startup apply', 'POST /api/restore/preflight', 'POST /api/restore/activate', 'POST /api/restore/cancel', 'restart server → apply / rollback'],
         backup: 'Encrypted manual backup via POST /api/backups to a separate scratch destination folder (AES-256-GCM + scrypt; archive verified/decrypted by service after write)',
         freshRestore: 'Empty fresh data dir → real fresh-install guided restore endpoints → explicit RESTORE confirmation → stop/restart built server → startup applies staged restore before opening DB → verify via real logins/APIs + direct read-only state snapshot',
-        existingRestore: 'Restored fresh install used as existing installation → add later sale → preflight/activate (safety backup + staging only) → cancel test → re-stage → restart applies → verify previous state replaced and safety archive contains later-sale state',
+        existingRestore: 'Restored fresh install used as existing installation → add later sale → preflight/activate (safety backup + staging only) → safety archive measured/decrypted immediately before cancel → cancel test → re-stage → restart applies → verify previous state replaced and safety archive contains later-sale state',
         rollback: 'Existing install with later sale → stage restore → tamper first byte of staged attachment and update marker sha256/size (pre-swap checks still pass) → restart → post-swap reconciliation must fail and automatically roll back to previous data',
-        stateHash: 'Canonical SHA-256 over all non-volatile DB tables/rows (ordered) after stopping the server; volatile tables excluded: sessions, audit_events, backups; users columns updated_at, failed_attempts, locked_until excluded because login updates them. Aggregates/checks from computeReconciliation. Raw values never written to evidence.',
-        scratch: 'OS temp dirs with .data in the name; source data dir, fresh data dir, backup destination and tampered archive copies are all scratch only and removed after the run unless --keep-scratch. No actual/kept-trial data touched.',
+        stateHash: 'Canonical SHA-256 over all non-volatile DB tables/rows (ordered) after stopping the server; volatile tables excluded: sessions, audit_events, backups; users columns updated_at, failed_attempts, locked_until excluded because login updates them. Aggregates/checks from computeReconciliation. Raw values never written to evidence. Source is re-snapshotted after the whole drill to prove it was unchanged.',
+        scratch: 'OS temp dirs with .data in the name; source data dir, fresh data dir, backup destination and tampered archive copies are all under scratchRoot and removed before evidence is written (unless --keep-scratch); scratchRemoved is measured from existsSync after rm, not assumed.',
         passphrase: 'Synthetic drill passphrase only; never logged or written to evidence; local backup.key is inside scratch data dir and removed.',
         timing: 'performance.now() around HTTP calls and server start-to-health; warm local SSD, shared Mac; not the ≤30 min 4 GB/HDD target measurement.',
-        preImportBackup: 'ON-03 createPreMigrationBackup calls the same createManualBackup engine exercised here and records/verifies the archive before owner approval (source review; not re-exercised in this drill). Existing-install restore independently creates & verifies an encrypted pre-restore safety archive of current data before staging/swap (measured here).',
+        preImportBackup: 'ON-03 createPreMigrationBackup calls the same createManualBackup engine exercised here and records/verifies the archive before owner approval (source review; not re-exercised in this drill). Existing-install restore independently creates & verifies an encrypted pre-restore safety archive of current data before staging/swap (measured before cancel/restart here).',
+        evidenceScan: 'Before writing, JSON + Markdown + server log are scanned for repo/home/scratch/absolute paths, synthetic passphrases, synthetic raw row values (store/phone/Rx/user names), actual-backup filename/hash markers and UUIDs; only hit counts are recorded. Hygiene booleans and PASS checks are derived from this measured scan and actual cleanup.',
       },
       backup: { ...backupSummary, archive: archiveCheck, status: { lastSuccessRecorded: Boolean(statusAfterBackup.json.lastSuccess), passphraseConfigured: statusAfterBackup.json.passphraseConfigured === true, lastFailureClearedWarning: !(statusAfterBackup.json.warnings ?? []).some((w: any) => w.code === 'LAST_BACKUP_FAILED'), warningCodes: (statusAfterBackup.json.warnings ?? []).map((w: any) => w.code) } },
       dataset,
@@ -867,7 +899,7 @@ async function main(): Promise<void> {
       postRestoreApiChecks: postFreshApi,
       restoreLog: restoreLogSummary,
       timingsMs,
-      checks,
+      checks: {} as Record<string, boolean>,
       serverEvents: events.slice(0, 80),
       hardwareBlockers: [
         'Real Windows clean-install restore on the representative 4 GB x64 PC with HDD: portable/installed app, NTFS/ACL/file-locking behaviour and warm/cold disk timing not exercised here.',
@@ -878,19 +910,92 @@ async function main(): Promise<void> {
         'Real 125% Windows scaling, physical printer/scanner and owner-witnessed timings remain separate pilot gates.',
         'Passphrase custody is the authenticity boundary (no separate signing key/escrow); lost passphrase cannot be recovered. Fresh-install staged restore has no owner-session cancel UI (restart applies; manual abandon = stop app and remove restore-pending.json + restore-staging/); plaintext restore-staging/rollback copies remain under the protected data dir; cross-schema-version restore is rejected by design.',
       ],
-      evidenceHygiene: {
-        syntheticOnly: true,
-        actualOrTrialStoreDataUsed: false,
-        rawRowValuesIncluded: false,
-        absoluteLocalPathsIncluded: false,
-        passphraseIncluded: false,
-        scratchRemoved: !keepScratch,
-        note: 'Only counts, aggregates, SHA-256 hashes, error codes, timings and sanitized event lines are recorded. No store/customer/patient names, phones, invoice numbers or local paths appear.',
-      },
+      evidenceHygiene: {} as any,
     }
-    writeFileSync(join(outDir, 'drill.json'), JSON.stringify(evidence, null, 2) + '\n')
-    writeFileSync(join(outDir, 'drill.md'), buildMarkdown(evidence, timingsMs, reconcile, negativeCases, safetyBackup, rollbackCase, checks) + '\n')
-    writeFileSync(join(outDir, 'server-events.log'), events.join('\n') + '\n')
+
+    // Provisional evidence text (checks/hygiene still empty) → measured scan; scan does not depend on the derived booleans.
+    const logText = events.join('\n') + '\n'
+    const provisionalJson = JSON.stringify(evidence, null, 2) + '\n'
+    const provisionalMd = buildMarkdown(evidence, timingsMs, reconcile, negativeCases, safetyBackup, rollbackCase, {})
+    const scan = scanEvidenceTexts([provisionalJson, provisionalMd, logText])
+    const hygiene = {
+      syntheticOnly: scratchContained && scan.actualDataMarkerHits === 0,
+      actualOrTrialStoreDataUsed: !scratchContained || scan.actualDataMarkerHits > 0,
+      rawRowValuesIncluded: scan.rawMarkerHits > 0,
+      absoluteLocalPathsIncluded: scan.pathHits > 0,
+      passphraseIncluded: scan.secretHits > 0,
+      scratchRemoved,
+      scratchContainedUnderTemp: scratchContained,
+      scan: {
+        passed: scan.passed,
+        checkedStrings: scan.checkedStrings,
+        checkedBytes: scan.checkedBytes,
+        pathHits: scan.pathHits,
+        secretHits: scan.secretHits,
+        rawMarkerHits: scan.rawMarkerHits,
+        actualDataMarkerHits: scan.actualDataMarkerHits,
+        uuidHits: scan.uuidHits,
+      },
+      note: 'Only counts, aggregates, SHA-256 hashes, error codes, timings and sanitized event lines are recorded. No store/customer/patient names, phones, invoice numbers, passphrases, UUIDs or local paths appear (measured scan before writing).',
+    }
+    const checks = {
+      encryptedBackupVerified: backup.json.status === 'verified',
+      archiveEncryptedAtRest: archiveCheck.encryptedAtRest,
+      freshPreflightVerifiedArchive: pfSummary.checks.every((c: any) => c.ok),
+      freshRestoreAppliedOnRestart: restoreLogAfterFresh.at(-1)?.status === 'applied',
+      freshRestoreCoreStateEqualsSource: freshCompare.equal,
+      freshRestoreAggregatesEqualSource: JSON.stringify(freshState.aggregates) === JSON.stringify(sourceState.aggregates),
+      freshRestoreApiLoginAndReads: postFreshApi.archivedOwnerLogin && postFreshApi.addedOwnerLogin && postFreshApi.invoicesReadable && postFreshApi.rxAttachmentReadable,
+      rxAttachmentPlaintextPreserved: rxPlainAfter === rxPlainBefore,
+      extraOwnerAndRolesPreserved: (roleCounts.owner ?? 0) >= 2 && usernamesRestored.includes(EXTRA_OWNER.username),
+      storeSettingsPreserved: postFreshApi.storeNameMatches && postFreshApi.receiptWidthMatches && postFreshApi.phoneMatches,
+      invalidInputsRejectedWithoutStaging: negativeCases.filter((c) => c.case.startsWith('fresh_restore_') && c.case !== 'fresh_restore_unconfirmed_activation').every((c) => c.passed === true),
+      unconfirmedActivationRejected: negativeCases.find((c) => c.case === 'fresh_restore_unconfirmed_activation')?.passed === true,
+      unavailableDestinationFailedSafely: negativeCases.find((c) => c.case === 'backup_destination_unavailable')?.passed === true,
+      existingInstallSafetyBackupCreatedBeforeSwap: safetyBackup.presentAndVerifiedBeforeSwap === true && safetyBackup.currentSalesIncluded && safetyBackup.currentStateIncluded && safetyBackup.decryptedWithPassphrase,
+      existingInstallCancelKeptData: cancelCase.passed,
+      existingInstallApplyReturnedToArchiveState: existingCompare.equal,
+      existingInstallLaterSaleReplaced: laterGone.status === 404,
+      rollbackRestoredPreviousData: rollbackCase.passed,
+      sourceStateUnchangedAfterDrill: sourceAfterCompare.equal,
+      evidenceHygieneScanClean: scan.passed && hygiene.rawRowValuesIncluded === false && hygiene.absoluteLocalPathsIncluded === false && hygiene.passphraseIncluded === false && hygiene.actualOrTrialStoreDataUsed === false,
+      noRawActualDataUsed: scratchContained && scan.actualDataMarkerHits === 0 && scan.rawMarkerHits === 0 && scan.pathHits === 0 && scan.secretHits === 0 && hygiene.actualOrTrialStoreDataUsed === false,
+      scratchCleanupVerified,
+    }
+    evidence.checks = checks
+    evidence.evidenceHygiene = hygiene
+    // Re-scan the FINAL text (with checks/hygiene added) and assert the measured hygiene before writing anything.
+    const finalJson = JSON.stringify(evidence, null, 2) + '\n'
+    const finalMd = buildMarkdown(evidence, timingsMs, reconcile, negativeCases, safetyBackup, rollbackCase, checks) + '\n'
+    const finalScan = scanEvidenceTexts([finalJson, finalMd, logText])
+    assertTrue(finalScan.passed && finalScan.pathHits === 0 && finalScan.secretHits === 0 && finalScan.rawMarkerHits === 0 && finalScan.actualDataMarkerHits === 0 && finalScan.uuidHits === 0, `final evidence scan failed: ${JSON.stringify({ pathHits: finalScan.pathHits, secretHits: finalScan.secretHits, rawMarkerHits: finalScan.rawMarkerHits, actualDataMarkerHits: finalScan.actualDataMarkerHits, uuidHits: finalScan.uuidHits })}`)
+    assertTrue(Object.values(checks).every((v) => v === true), `some drill checks failed: ${Object.entries(checks).filter(([, v]) => v !== true).map(([k]) => k).join(',')}`)
+    allPassed = true
+
+    writeFileSync(join(outDir, 'drill.json'), finalJson)
+    writeFileSync(join(outDir, 'drill.md'), finalMd)
+    writeFileSync(join(outDir, 'server-events.log'), logText)
+    console.log(JSON.stringify({
+      ok: true,
+      outDir,
+      status: evidence.status,
+      git: evidence.git,
+      archive: { bytes: archiveCheck.bytes, sha256Prefix: archiveSha.slice(0, 16), encrypted: archiveCheck.encryptedAtRest },
+      dataset: { sales: sourceState.aggregates.sales, saleableBase: sourceState.aggregates.stockSaleableBase, customerBalancePaise: sourceState.aggregates.customerBalancePaise, users: sourceState.aggregates.users, owners: sourceState.aggregates.owners, rxAttachments: sourceState.aggregates.rxAttachments },
+      negativeCases: negativeCases.map((c) => ({ case: c.case, status: c.status ?? null, errorCode: c.errorCode ?? null, passed: c.passed })),
+      freshRestoreEqualSource: freshCompare.equal,
+      existingApplyEqualSource: existingCompare.equal,
+      rollbackEqualPrevious: rollbackCompare.equal,
+      sourceUnchangedAfterDrill: sourceAfterCompare.equal,
+      safetyBackup: { kind: safetyBackup.kind, presentAndVerifiedBeforeSwap: safetyBackup.presentAndVerifiedBeforeSwap, currentSalesIncluded: safetyBackup.currentSalesIncluded, currentStateIncluded: safetyBackup.currentStateIncluded },
+      evidenceHygiene: { syntheticOnly: hygiene.syntheticOnly, actualOrTrialStoreDataUsed: hygiene.actualOrTrialStoreDataUsed, rawRowValuesIncluded: hygiene.rawRowValuesIncluded, absoluteLocalPathsIncluded: hygiene.absoluteLocalPathsIncluded, passphraseIncluded: hygiene.passphraseIncluded, scratchRemoved: hygiene.scratchRemoved, scanPassed: hygiene.scan.passed, scan: hygiene.scan },
+      timingsMs,
+      checksPassed: Object.values(checks).filter(Boolean).length,
+      checksTotal: Object.keys(checks).length,
+      serverEvents: events.length,
+      scratch: scratchRemoved ? 'removed' : (keepScratch ? scratchRoot : 'NOT REMOVED'),
+      allPassed,
+    }, null, 2))
     console.log(JSON.stringify({
       ok: true,
       outDir,
@@ -941,7 +1046,7 @@ function buildMarkdown(e: any, t: Record<string, number | null>, r: any, negativ
     '',
     '> **Local macOS synthetic drill: PASS. Target-hardware acceptance: PENDING_TARGET_HARDWARE.** This runs the real built server/API on synthetic demo data in scratch directories. Real Windows clean-install/NTFS/ACL/file-locking, external USB, 4 GB/HDD/125% target and owner-witnessed timings remain pending; **#84 stays In Progress**.',
     '',
-    `Synthetic-only: **yes** · no actual/kept-trial data: **yes** · raw row values in evidence: **no** · absolute local paths: **no** · passphrase in evidence: **no** · scratch removed: **${e.evidenceHygiene.scratchRemoved}**`,
+    `Synthetic-only: **${e.evidenceHygiene.syntheticOnly ? 'yes' : 'NO'}** · actual/kept-trial data used: **${e.evidenceHygiene.actualOrTrialStoreDataUsed ? 'YES' : 'no'}** · raw row values in evidence: **${e.evidenceHygiene.rawRowValuesIncluded ? 'YES' : 'no'}** · absolute local paths: **${e.evidenceHygiene.absoluteLocalPathsIncluded ? 'YES' : 'no'}** · passphrase in evidence: **${e.evidenceHygiene.passphraseIncluded ? 'YES' : 'no'}** · scratch removed: **${e.evidenceHygiene.scratchRemoved}** · measured evidence scan: **${e.evidenceHygiene.scan?.passed ? 'PASS' : 'FAIL'}** (${e.evidenceHygiene.scan?.checkedBytes ?? 0} bytes; path=${e.evidenceHygiene.scan?.pathHits}, secret=${e.evidenceHygiene.scan?.secretHits}, raw=${e.evidenceHygiene.scan?.rawMarkerHits}, actual=${e.evidenceHygiene.scan?.actualDataMarkerHits}, uuid=${e.evidenceHygiene.scan?.uuidHits})`,
     '',
     '## Environment',
     '',
@@ -963,6 +1068,7 @@ function buildMarkdown(e: any, t: Record<string, number | null>, r: any, negativ
     `| Source ↔ fresh restore canonical DB state (all non-volatile tables/rows) | **${r.sourceVsFreshRestore.equal ? 'MATCH' : 'MISMATCH'}** · ${r.sourceVsFreshRestore.comparedTables} tables · ${r.sourceVsFreshRestore.hashedRows} rows · aggregate mismatches ${r.sourceVsFreshRestore.aggregateMismatch.length} · hash mismatches ${r.sourceVsFreshRestore.hashMismatches.length} |`,
     `| Source ↔ existing-install apply | **${r.sourceVsExistingInstallApply.equal ? 'MATCH' : 'MISMATCH'}** |`,
     `| Pre-rollback state ↔ after rollback | **${r.preRollbackStateVsAfterRollback.equal ? 'MATCH' : 'MISMATCH'}** |`,
+    `| Source re-snapshotted after whole drill ↔ initial source | **${r.sourceAfterDrill?.equal ? 'MATCH' : 'MISMATCH'}** (aggregate mismatches ${r.sourceAfterDrill?.aggregateMismatch?.length ?? 'n/a'}, hash mismatches ${r.sourceAfterDrill?.hashMismatches?.length ?? 'n/a'}) |`,
     `| Preflight aggregates ↔ source aggregates | **${r.preflightAggregatesMatchSource ? 'MATCH' : 'MISMATCH'}** |`,
     `| Restored counts ↔ preflight counts (core; audit_events/sessions excluded as volatile) | **${r.restoredCountsVsPreflightCore.equal ? 'MATCH' : 'MISMATCH'}** · audit delta ${r.auditDeltaAfterFreshRestore} · sessions delta ${r.sessionsDeltaAfterFreshRestore} |`,
     '',
