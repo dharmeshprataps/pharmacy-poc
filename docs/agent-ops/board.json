@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "project": "pharmacy-poc",
   "source": "ISSUE_INDEX.md",
-  "generatedAt": "2026-12-23T12:31:00Z",
+  "generatedAt": "2026-12-23T12:58:00Z",
   "sourceIssueCount": 92,
   "statusModel": {
     "open": "No status label. Not claimed; may or may not have satisfied prerequisites (eligibility is computed in `next`).",
@@ -18,11 +18,11 @@
     "previousBlocker": "BLOCK-001",
     "mode": "github-project+labels+board.json",
     "updated": true,
-    "lastSyncedAt": "2026-12-23T12:31:00Z",
-    "note": "Verified delivery-focus state after #144/#147/#142 merged and WIP round 2 claimed: 8 Done / 3 In Progress (#80 SYS-10 resumed task-150 coder-integration, #138 STK-02 task-166 coder-sales with lead dependency waiver, #145 ON-04 task-170/task-161) / 81 Todo (92 items). #82/#137 queued partials (Todo + pilot:queued-partial); WIP limit 3 active slices one per workflow; next eligible board.next [71,79].",
+    "lastSyncedAt": "2026-12-23T12:58:00Z",
+    "note": "Verified delivery-focus state after #149 merged: 8 Done / 2 In Progress (#138 STK-02 task-166 coder-sales, #145 ON-04 task-161) / 82 Todo (92 items); #80 SYS-10 merged in #149 but stays OPEN -> Todo + pilot:queued-partial (no active claim; 4 GB target/owner timings/memory over-target open); WIP 2 active, one C slot open (#84 drill recommended); board.next [71,79].",
     "lastAudit": {
-      "at": "2026-12-23T12:31:00Z",
-      "mainCommit": "69f8c178b7f290945762048cd6205228e7036f4e",
+      "at": "2026-12-23T12:58:00Z",
+      "mainCommit": "60958e7bcf54a51d59f04581ab672e712089a6b8",
       "previousReport": "docs/agent-ops/audits/2026-12-23-full-wave-audit.md",
       "report": "docs/agent-ops/audits/2026-12-23-full-wave-audit.md",
       "done": [
@@ -36,7 +36,6 @@
         76
       ],
       "inProgress": [
-        80,
         138,
         145
       ],
@@ -112,6 +111,7 @@
         77,
         78,
         79,
+        80,
         81,
         82,
         83,
@@ -125,10 +125,10 @@
       ],
       "statusCounts": {
         "done": 8,
-        "in-progress": 3,
-        "todo": 81
+        "in-progress": 2,
+        "todo": 82
       },
-      "note": "Delivery-focus reconciliation at main 69f8c17 after #144/#147/#142 merged (all three active PRs drained): actual Project re-read of all 92 items = 8 Done / 1 In Progress (#145 ON-04, task-161) / 83 Todo. #82 SYS-12 and #137 STK-01 -> Todo + pilot:queued-partial (merged partials, no active slice); #83/#84/#85/#77 and other merged partials queued; #145 stays In Progress pending actual-backup trial installation (actual family stockist data, explicit exceptions, original backup preserved), owner+accountant review, same-date source report and 4 GB Windows target evidence; #3 ON-03 queued-partial. WIP limit 3 slices one per workflow; slots now open. Historical full-wave audit lists remain in fullWaveAudit; lastAudit counts are a snapshot. Actual-backup outcome: lead ran the merged read-only pipeline with --keep-trial into a LOCAL-ONLY trial store (outside repo; 4.6 MB; staged PKS migration + local exception sidecar; synthetic demo seed; nothing posted; source unchanged; all controls matched; dry run 6.6 s, RSS 457 MB; handoff note local-only README-TRIAL.md). Raw/family data stays local only; actual approved ON-03 opening commit still blocked on owner+accountant acknowledgements, same-date outstanding/valuation reports (BL_AMT all zero), classification/cost/GST review and 4 GB Windows target evidence. After the fold, WIP claims recorded: #138 STK-02 claimed by coder-sales (task-166) with lead-approved dependency waiver (deps are merged partials + STK-01 merged; dependsOn untouched; waiver comment on #138); #80 SYS-10 resumed and claimed by coder-integration (task-150, slice C; branch fed8ca1; real 4 GB target open); #145 remains In Progress. Final Project read: 8 Done / 3 In Progress (#80,#138,#145) / 81 Todo."
+      "note": "Delivery-focus reconciliation at main 60958e7 after #149 SYS-10 merged (and #148 board fold 9f619ba): actual Project re-read of all 92 items = 8 Done / 2 In Progress (#138 STK-02 coder-sales task-166, #145 ON-04 task-161) / 82 Todo. #80 SYS-10 merged but remains OPEN with residuals -> Todo + pilot:queued-partial (no active claim; actual 4 GB/HDD Windows target, owner-witnessed timings, Mac memory over target [steady 627.2 vs 400MB; import/OCR ~665 vs 600MB] stay open; search/bill pass). WIP 2 active slices; one workflow-C slot open. #82/#137/#77/#83/#84/#85 and other merged partials queued. Historical full-wave audit lists remain in fullWaveAudit; lastAudit counts are a snapshot."
     }
   },
   "next": [
@@ -599,17 +599,17 @@
         "SYS-09"
       ],
       "prerequisiteNote": null,
-      "status": "in-progress",
-      "owner": "coder-integration",
-      "taskId": "task-150",
+      "status": "open",
+      "owner": null,
+      "taskId": null,
       "pr": null,
       "blockedBy": [],
       "blockedFrom": null,
       "blockedNote": null,
-      "startedAt": "2026-12-23T12:29:23.951Z",
+      "startedAt": null,
       "inReviewAt": null,
       "completedAt": null,
-      "updatedAt": "2026-12-23T12:29:23.951Z"
+      "updatedAt": null
     },
     {
       "issue": 81,
@@ -2893,15 +2893,15 @@
     }
   ],
   "mergeState": {
-    "recordedAt": "2026-12-23T12:32:00Z",
-    "mainCommit": "69f8c178b7f290945762048cd6205228e7036f4e",
+    "recordedAt": "2026-12-23T12:58:00Z",
+    "mainCommit": "60958e7bcf54a51d59f04581ab672e712089a6b8",
     "auditSnapshot": {
-      "mainCommit": "69f8c178b7f290945762048cd6205228e7036f4e",
-      "recordedAt": "2026-12-23T12:32:00Z"
+      "mainCommit": "60958e7bcf54a51d59f04581ab672e712089a6b8",
+      "recordedAt": "2026-12-23T12:58:00Z"
     },
     "previousAudit": {
-      "mainCommit": "1f82cd1299015b5c8a689e5eefe347a26420b89a",
-      "recordedAt": "2026-12-23T11:38:30Z"
+      "mainCommit": "69f8c178b7f290945762048cd6205228e7036f4e",
+      "recordedAt": "2026-12-23T12:32:00Z"
     },
     "merged": [
       "#90",
@@ -2957,7 +2957,8 @@
       "#133",
       "#144",
       "#147",
-      "#142"
+      "#142",
+      "#149"
     ],
     "inReview": [],
     "notCoveredByAudit": [
@@ -2973,10 +2974,11 @@
       "#143",
       "#144",
       "#145",
-      "#147"
+      "#147",
+      "#149"
     ],
-    "note": "Post-wave delivery-focus board fold at main 69f8c17 (after #144 STK-01 v21 043be26, #147 ON-04 44868a8, #142 SYS-12 v22 69f8c17; prior board refresh #146 9509310): 92 issues; Project re-read all 92 items = 8 Done / 1 In Progress (#145 ON-04, task-161) / 83 Todo. All three active PRs merged; no open PRs (inReview []). #82 SYS-12 and #137 STK-01 merged partials return to Todo + pilot:queued-partial (no active slice); #145 stays In Progress for actual-backup trial install, owner+accountant review, same-date source report and 4 GB Windows target evidence; #3 ON-03 queued-partial. WIP rule kept: max 3 active slices one per workflow; owner expects reconciled trial installation with actual stockist data, explicit exceptions and preserved original backup. merged += #144,#147,#142; notCoveredByAudit lists merged PRs since last full audit (2a75dcc). Board state transitions recorded: #82/#137 in-review -> open (queued partial), #145 in-progress. Full-wave audit lists remain in fullWaveAudit. Actual-backup outcome: lead ran the merged read-only pipeline with --keep-trial into a LOCAL-ONLY trial store (outside repo; 4.6 MB; staged PKS migration + local exception sidecar; synthetic demo seed; nothing posted; source unchanged; all controls matched; dry run 6.6 s, RSS 457 MB; handoff note local-only README-TRIAL.md). Raw/family data stays local only; actual approved ON-03 opening commit still blocked on owner+accountant acknowledgements, same-date outstanding/valuation reports (BL_AMT all zero), classification/cost/GST review and 4 GB Windows target evidence. WIP claims recorded after the fold: #138 claimed (coder-sales, task-166; lead-approved dependency waiver, board dependsOn untouched, waiver comment on #138); #80 claimed (coder-integration, task-150, resumed slice C); #145 stays in-progress. Project final read: 8 Done / 3 In Progress (#80,#138,#145) / 81 Todo.",
-    "updatedAt": "2026-12-23T12:32:00Z"
+    "note": "Post-#149 delivery-focus board fold at main 60958e7 (after #149 SYS-10 benchmark harness merged 60958e7 and #148 board fold 9f619ba): 92 issues; Project re-read all 92 items = 8 Done / 2 In Progress (#138 STK-02 task-166 coder-sales, #145 ON-04 task-161) / 82 Todo. #80 SYS-10 merged in #149 but stays OPEN with residuals -> Todo + pilot:queued-partial (no active claim; actual 4 GB/HDD Windows target, owner-witnessed timings, memory over-target Mac results 627/400 steady + 665/600 import stay open). #80 status:in-progress removed; WIP now 2 active slices (B #138, A #145); one workflow-C slot open (recommendation pending lead: #84 backup/restore acceptance drill). Kept #145 trial store health-checked HTTP 200 (local-only; stopped clean; no reset); raw/family data stays local only. merged += #149; notCoveredByAudit adds #149. #82/#137/#77/#83/#84/#85 and other merged partials remain Todo + pilot:queued-partial. Full-wave audit lists remain in fullWaveAudit.",
+    "updatedAt": "2026-12-23T12:58:00Z"
   },
   "ownerUxUpdate": {
     "recordedAt": "2026-12-22T19:31:44.722Z",

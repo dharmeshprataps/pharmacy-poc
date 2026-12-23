@@ -25,28 +25,26 @@ node scripts/agent-board.mjs sync --check
 node scripts/agent-board.mjs show
 ```
 
-- **Board state after the 23 Dec post-wave board fold + WIP round 2 (main `69f8c17`):**
+- **Board state after the 23 Dec post-#149 board fold (main `60958e7`):**
   **92 issues**; 8 Done (ON-02 #2, INV-05 #14, SYS-06 #76, PUR-02 #35, PUR-04
-  #37, PUR-07 #40, RX-02 #30, RX-04 #32), **3 In Progress (#80 SYS-10,
-  #138 STK-02, #145 ON-04), 81 Todo**; `next = [71, 79]`. All three active PRs merged
-  (#144 STK-01 v21 `043be26`, #147 ON-04 `44868a8`, #142 SYS-12 v22
-  `69f8c17`); no open PRs (`inReview []`). **#82 SYS-12 and #137 STK-01**
-  merged partials → Todo + `pilot:queued-partial` (no active slice);
-  #77/#83/#84/#85 and other merged partials queued. **WIP round 2 (max 3 slices,
-  one per workflow):** A #145 ON-04 continuation (`task-170`/`task-161`; actual
-  trial install + owner+accountant review, same-date source report, 4 GB
-  Windows target); B #138 STK-02 orders→challans→partial invoicing
-  (coder-sales `task-166`; lead-approved dependency waiver; v23 after v22);
-  C #80 SYS-10 benchmark harness resumed (coder-integration `task-150`; branch
-  `fed8ca1`; real 4 GB/HDD target open). **Actual-backup outcome:** --keep-trial run
-  staged a LOCAL-ONLY trial store outside the repo (4.6 MB; nothing posted;
-  source unchanged; controls matched; dry run 6.6 s, RSS 457 MB; handoff note
-  local-only README-TRIAL.md); raw/family data stays local only; approved
-  ON-03 opening commit blocked on owner+accountant acks, same-date reports
-  (BL_AMT all zero), classification/cost/GST review and 4 GB Windows target.
-  `mergeState` main `69f8c17`, merged += #144,#147,#142, `inReview []`,
-  `notCoveredByAudit` #130–#136,#141–#145,#147; `projectSync.lastAudit`
-  **8/3/81** (92 items re-read). The last full audit at `2a75dcc` remains in
+  #37, PUR-07 #40, RX-02 #30, RX-04 #32), **2 In Progress (#138 STK-02,
+  #145 ON-04), 82 Todo**; `next = [71, 79]`. #149 SYS-10 merged at
+  `60958e7`; #148 board fold `9f619ba`; no open PRs (`inReview []`).
+  **WIP (2 active slices, one per workflow):** A #145 ON-04 continuation
+  (`task-170`/`task-161`; local kept trial store health-checked HTTP 200,
+  stopped cleanly, no reset; owner+accountant review, same-date reports, 4 GB
+  Windows target pending); B #138 STK-02 orders→challans→partial invoicing
+  (coder-sales `task-166`; lead-approved dependency waiver; v23 after v22;
+  screens `task-167`, reviewer-4 `task-168`, architect `task-169`).
+  **#80 SYS-10** merged in #149 but stays OPEN → **Todo + `pilot:queued-partial`**
+  (no active claim; `status:in-progress` removed; actual 4 GB/HDD target,
+  owner timings, Mac memory over target 627/400 steady + 665/600 import stay
+  open). Workflow-C slot open — recommendation #84 backup/restore drill; no C
+  claim yet. #82/#137/#77/#83/#84/#85 and other merged partials queued.
+  `mergeState` main `60958e7`, merged += #149, `inReview []`,
+  `notCoveredByAudit` #130–#136,#141–#145,#147,#149;
+  `projectSync.lastAudit` **8/2/82** (92 items re-read). The last full audit
+  at `2a75dcc` remains in
   [audits/2026-12-23-full-wave-audit.md](audits/2026-12-23-full-wave-audit.md).
 - **BLOCK-001 is resolved** (22 Dec 2026): the user granted the `project` scope
   and the GitHub Project is readable/writable (`board.json.projectSync` is
