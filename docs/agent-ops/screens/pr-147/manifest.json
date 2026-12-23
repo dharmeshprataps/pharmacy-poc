@@ -1,0 +1,97 @@
+{
+  "schemaVersion": 1,
+  "pr": 147,
+  "head": "ed03140e25787aac9a7b4e74d90005220494147a",
+  "generatedAt": "2026-12-23T11:54:02.142Z",
+  "generator": "scripts/agent-screens.mjs manifest",
+  "screens": [
+    {
+      "id": "pks-preflight-entry-1366",
+      "title": "ERP migration entry — PKS read-only preflight panel (synthetic backup path)",
+      "route": "/migrations",
+      "viewport": "1366x768",
+      "image": "pks-preflight-entry-1366.png",
+      "capturedAt": "2026-12-23T11:53:37.741Z",
+      "evidence": "npm run build && node scripts/capture-ui-pks-on04.mjs --out docs/agent-ops/screens/pr-147",
+      "notes": "Normal ON-03 /migrations entry with the ON-04 PKS panel. Local synthetic ZIP path; read-only/dry-run-only preamble; no actual backup used.",
+      "sha256": "e12aeeb4f616c560f7b90f8d1f2883c3c09de2ecfdaabdec37620f7728dc776c"
+    },
+    {
+      "id": "pks-preflight-readonly-1366",
+      "title": "PKS preflight — read-only aggregate summary (synthetic backup)",
+      "route": "/migrations",
+      "viewport": "1366x768",
+      "image": "pks-preflight-readonly-1366.png",
+      "capturedAt": "2026-12-23T11:53:48.513Z",
+      "evidence": "npm run build && node scripts/capture-ui-pks-on04.mjs --out docs/agent-ops/screens/pr-147",
+      "notes": "Preflight only: mapping v1, backup date 2026-12-21, fingerprint, source row partitions, exact quantity reconciliation, zero silent loss and exception codes for the synthetic fixture. No migration staged and nothing posted.",
+      "sha256": "95662334cf5241a11a496eb2b9479e8cdcf23f7411453f661c67ed45fcd788f7"
+    },
+    {
+      "id": "pks-preflight-dry-run-1366",
+      "title": "PKS reconciled dry run — summary, review and blockers",
+      "route": "/migrations",
+      "viewport": "1366x768",
+      "image": "pks-preflight-dry-run-1366.png",
+      "capturedAt": "2026-12-23T11:53:49.310Z",
+      "evidence": "npm run build && node scripts/capture-ui-pks-on04.mjs --out docs/agent-ops/screens/pr-147",
+      "notes": "Synthetic dry run staged through createMigration → ON-02 preview. Shows accepted/excluded/exception totals, accepted stock cost/MRP interpretation, required owner/accountant + pharmacist review and commit blockers. Dry run only — nothing posted; review pending.",
+      "sha256": "253fa9bba4514b0f3c5113a082c952b0b7084f53d4622fee1554f7cda336c35f"
+    },
+    {
+      "id": "pks-preflight-exceptions-1366",
+      "title": "PKS preflight — explicit exception codes + local-only drill-down (synthetic rows)",
+      "route": "/migrations",
+      "viewport": "1366x768",
+      "image": "pks-preflight-exceptions-1366.png",
+      "capturedAt": "2026-12-23T11:53:49.909Z",
+      "evidence": "npm run build && node scripts/capture-ui-pks-on04.mjs --out docs/agent-ops/screens/pr-147",
+      "notes": "Synthetic fixture exceptions: repeated batch layers preserved, negative/fractional qty, missing unit/HSN/batch/expiry, non-positive MRP, unsupported pack, encoding, unmatched item, unknown supplier, lock, balance-equation mismatch, duplicate customers. Local-only drill-down is separated from the aggregate download/report.",
+      "sha256": "2c55e186750d8c39de5ff2b566afb29b3a3a4faef4860cfe618d03271694d6d3"
+    },
+    {
+      "id": "pks-preflight-staged-1366",
+      "title": "PKS dry run — staged ON-03 migration, unchanged business tables, sanitized report downloads",
+      "route": "/migrations",
+      "viewport": "1366x768",
+      "image": "pks-preflight-staged-1366.png",
+      "capturedAt": "2026-12-23T11:53:50.826Z",
+      "evidence": "npm run build && node scripts/capture-ui-pks-on04.mjs --out docs/agent-ops/screens/pr-147",
+      "notes": "Staged migration status, ON-02 preview rows/blocking, proof business tables unchanged, aggregate .md/.json report links and owner/accountant review acknowledgement form.",
+      "sha256": "5ee8b2cc4fdb958ede6dd22f7a11e1d4b9fcbb3e98275d269d4f7f4b3e22713e"
+    },
+    {
+      "id": "pks-preflight-reviewed-1366",
+      "title": "PKS preflight — owner review acknowledgement recorded; migration stays staged",
+      "route": "/migrations",
+      "viewport": "1366x768",
+      "image": "pks-preflight-reviewed-1366.png",
+      "capturedAt": "2026-12-23T11:53:51.575Z",
+      "evidence": "npm run build && node scripts/capture-ui-pks-on04.mjs --out docs/agent-ops/screens/pr-147",
+      "notes": "Owner acknowledgement recorded on the local preflight sidecar only; migration remains staged, nothing posted; account/owner + source-report reconciliation blockers still shown above.",
+      "sha256": "19ddde488a88ccb24552aa6dd17b00f2190af6ef8c553c6ccb3552bc5e56b281"
+    },
+    {
+      "id": "pks-preflight-on03-preview-1366",
+      "title": "ON-03 migration preview reached from the PKS dry run (normal entry point)",
+      "route": "/migrations",
+      "viewport": "1366x768",
+      "image": "pks-preflight-on03-preview-1366.png",
+      "capturedAt": "2026-12-23T11:53:54.015Z",
+      "evidence": "npm run build && node scripts/capture-ui-pks-on04.mjs --out docs/agent-ops/screens/pr-147",
+      "notes": "Normal ON-03 wizard step 2 after opening the staged PKS migration: ON-02 preview rows/controls and blocking issues visible; owner approval still required (backup, expected controls, PKS owner+accountant review); nothing posted.",
+      "sha256": "b954873d7b619b89d3f3bcd171edf339b61eb58e7a5f8cd3187b28af1aa42678"
+    },
+    {
+      "id": "pks-preflight-1024",
+      "title": "PKS preflight — 1024px responsive summary (synthetic backup)",
+      "route": "/migrations",
+      "viewport": "1024x768",
+      "image": "pks-preflight-1024.png",
+      "capturedAt": "2026-12-23T11:53:54.833Z",
+      "evidence": "npm run build && node scripts/capture-ui-pks-on04.mjs --out docs/agent-ops/screens/pr-147",
+      "notes": "Narrow desktop 1024×768: cards wrap to two columns, reconciliation and blockers remain readable; repeat dry run reuses the staged migration.",
+      "sha256": "b49f61f1f684a426473a073beae493e2dbd999d99822099371fb6bca99321161"
+    }
+  ]
+}
