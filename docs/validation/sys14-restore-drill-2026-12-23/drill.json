@@ -1,0 +1,1106 @@
+{
+  "schemaVersion": 1,
+  "tool": "scripts/sys14-restore-drill.ts (SYS-14 #84 acceptance drill)",
+  "generatedAt": "2026-12-23T13:02:36.018Z",
+  "startedAt": "2026-12-23T13:02:31.329Z",
+  "durationMs": 4650,
+  "status": "PASS_LOCAL_SYNTHETIC_DRILL",
+  "acceptance": {
+    "localSyntheticMacDrill": "PASS",
+    "targetHardwareAcceptance": "PENDING_TARGET_HARDWARE",
+    "note": "This is a local macOS synthetic drill through the real built server/API. Real Windows clean-install/NTFS/ACL/file-locking, external USB, 4 GB/HDD/125% target and owner-witnessed timings remain pending. #84 stays In Progress."
+  },
+  "environment": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "node": "v26.8.1",
+    "osRelease": "25.3.0",
+    "cpu": "Apple M4",
+    "totalMemoryMb": 16384,
+    "hostNote": "shared macOS development host — NOT the 4 GB Windows target PC"
+  },
+  "git": {
+    "sha": "df6ca42432637d77dc288b39fdf4f952b2edc125",
+    "branch": "feat/sys14-fresh-restore-drill",
+    "dirty": false
+  },
+  "method": {
+    "normalEntryPoints": [
+      "POST /api/backups/passphrase",
+      "PUT /api/backups/settings",
+      "POST /api/backups",
+      "GET /api/backups/status",
+      "POST /api/sales/quote",
+      "POST /api/sales",
+      "POST /api/prescriptions",
+      "POST /api/prescriptions/:id/verify",
+      "PUT /api/store",
+      "POST /api/users",
+      "GET /api/setup/status",
+      "POST /api/setup/restore/preflight",
+      "POST /api/setup/restore/activate",
+      "restart server → startup apply",
+      "POST /api/restore/preflight",
+      "POST /api/restore/activate",
+      "POST /api/restore/cancel",
+      "restart server → apply / rollback"
+    ],
+    "backup": "Encrypted manual backup via POST /api/backups to a separate scratch destination folder (AES-256-GCM + scrypt; archive verified/decrypted by service after write)",
+    "freshRestore": "Empty fresh data dir → real fresh-install guided restore endpoints → explicit RESTORE confirmation → stop/restart built server → startup applies staged restore before opening DB → verify via real logins/APIs + direct read-only state snapshot",
+    "existingRestore": "Restored fresh install used as existing installation → add later sale → preflight/activate (safety backup + staging only) → cancel test → re-stage → restart applies → verify previous state replaced and safety archive contains later-sale state",
+    "rollback": "Existing install with later sale → stage restore → tamper first byte of staged attachment and update marker sha256/size (pre-swap checks still pass) → restart → post-swap reconciliation must fail and automatically roll back to previous data",
+    "stateHash": "Canonical SHA-256 over all non-volatile DB tables/rows (ordered) after stopping the server; volatile tables excluded: sessions, audit_events, backups; users columns updated_at, failed_attempts, locked_until excluded because login updates them. Aggregates/checks from computeReconciliation. Raw values never written to evidence.",
+    "scratch": "OS temp dirs with .data in the name; source data dir, fresh data dir, backup destination and tampered archive copies are all scratch only and removed after the run unless --keep-scratch. No actual/kept-trial data touched.",
+    "passphrase": "Synthetic drill passphrase only; never logged or written to evidence; local backup.key is inside scratch data dir and removed.",
+    "timing": "performance.now() around HTTP calls and server start-to-health; warm local SSD, shared Mac; not the ≤30 min 4 GB/HDD target measurement.",
+    "preImportBackup": "ON-03 createPreMigrationBackup calls the same createManualBackup engine exercised here and records/verifies the archive before owner approval (source review; not re-exercised in this drill). Existing-install restore independently creates & verifies an encrypted pre-restore safety archive of current data before staging/swap (measured here)."
+  },
+  "backup": {
+    "kind": "manual",
+    "triggerSource": "manual",
+    "status": {
+      "lastSuccessRecorded": true,
+      "passphraseConfigured": true,
+      "lastFailureClearedWarning": true,
+      "warningCodes": [
+        "DESTINATION_SAME_DEVICE"
+      ]
+    },
+    "filename": "backup-pharmacy-manual-20261223T130232Z-f3c518.phb",
+    "archiveSha256": "7f126b71b801ca7d39b469034b213c5ece4926f45281957ae44592a4f1397cf5",
+    "filenamePatternOk": true,
+    "archive": {
+      "bytes": 1802155,
+      "sha256": "7f126b71b801ca7d39b469034b213c5ece4926f45281957ae44592a4f1397cf5",
+      "magic": "PHARMBK1",
+      "plaintextMarkerLeaks": 0,
+      "containsDatabasePlaintext": false,
+      "encryptedAtRest": true
+    }
+  },
+  "dataset": {
+    "syntheticOnly": true,
+    "seedSource": "seedDemo synthetic demo store + API-created synthetic sales/prescription/attachment/settings/user",
+    "cashSaleQtyBase": 10,
+    "creditSaleQtyBase": 10,
+    "laterSale1QtyBase": 10,
+    "laterSale2QtyBase": 10,
+    "extraOwnerAdded": 1,
+    "rxAttachments": 1,
+    "rxAttachmentPlaintextSha256": "c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77",
+    "storeSettingsChanged": true,
+    "storeSettingsReconciled": [
+      "name",
+      "phone",
+      "receipt_width"
+    ],
+    "knownGapNotInScope": "receiptPrinter camelCase input is silently ignored by updateStore (pre-existing gap documented in seven-day-offline tests); backup/restore preserves whatever is stored but this drill reconciles name/phone/receipt_width only.",
+    "sourceAggregates": {
+      "stockMovements": 13,
+      "stockSaleableBase": 679,
+      "lots": 11,
+      "receivedBaseQty": 699,
+      "sales": 2,
+      "postedSales": 2,
+      "voidedSales": 0,
+      "invoiceTotalPaise": 6000,
+      "saleLineTotalPaise": 6000,
+      "saleReturns": 0,
+      "ledgerEntries": 1,
+      "customerBalancePaise": 3000,
+      "supplierBalancePaise": 0,
+      "users": 6,
+      "activeUsers": 6,
+      "owners": 2,
+      "attachments": 1,
+      "rxAttachments": 1,
+      "attachmentBytes": 70
+    }
+  },
+  "negativeCases": [
+    {
+      "case": "backup_destination_unavailable",
+      "expected": "HTTP 503 DESTINATION_UNAVAILABLE, failed run recorded, actionable LAST_BACKUP_FAILED warning, no archive created",
+      "status": 503,
+      "errorCode": "DESTINATION_UNAVAILABLE",
+      "failedRunRecorded": true,
+      "lastFailureErrorCode": "DESTINATION_UNAVAILABLE",
+      "warningCodes": [
+        "DESTINATION_UNAVAILABLE",
+        "LAST_BACKUP_FAILED",
+        "NO_BACKUP_YET"
+      ],
+      "archiveCreated": false,
+      "passed": true
+    },
+    {
+      "case": "fresh_restore_wrong_passphrase",
+      "expected": "HTTP 4xx ARCHIVE_DECRYPT_FAILED, no pending marker/staging",
+      "status": 422,
+      "errorCode": "ARCHIVE_DECRYPT_FAILED",
+      "pendingMarker": false,
+      "passed": true
+    },
+    {
+      "case": "fresh_restore_tampered_ciphertext",
+      "expected": "HTTP 4xx ARCHIVE_DECRYPT_FAILED (auth tag / checksum), no pending marker",
+      "status": 422,
+      "errorCode": "ARCHIVE_DECRYPT_FAILED",
+      "pendingMarker": false,
+      "passed": true
+    },
+    {
+      "case": "fresh_restore_truncated_archive",
+      "expected": "HTTP 4xx ARCHIVE_TRUNCATED, no pending marker",
+      "status": 422,
+      "errorCode": "ARCHIVE_TRUNCATED",
+      "pendingMarker": false,
+      "passed": true
+    },
+    {
+      "case": "fresh_restore_missing_archive",
+      "expected": "HTTP 4xx ARCHIVE_NOT_FOUND, no staging",
+      "status": 400,
+      "errorCode": "ARCHIVE_NOT_FOUND",
+      "pendingMarker": false,
+      "passed": true
+    },
+    {
+      "case": "fresh_restore_unconfirmed_activation",
+      "expected": "HTTP 400 RESTORE_CONFIRMATION_REQUIRED, no pending marker",
+      "status": 400,
+      "errorCode": "RESTORE_CONFIRMATION_REQUIRED",
+      "pendingMarker": false,
+      "passed": true
+    },
+    {
+      "case": "existing_install_tampered_staged_attachment_rollback",
+      "expected": "post-swap reconciliation fails → automatic rollback; startup continues with previous data; restore-log rolled_back; safety backup retained",
+      "restoreLogStatus": "rolled_back",
+      "errorCode": "RESTORE_RECONCILIATION_FAILED",
+      "restoreLogErrorSanitized": "Restored data failed reconciliation: restored attachment checksum mismatch: <id>; previous artifacts restored",
+      "errorIndicatesPreviousArtifactsRestored": true,
+      "pendingMarkerCleared": true,
+      "previousDataActive": true,
+      "hashEqualsStateBeforeAttempt": true,
+      "aggregateMismatch": [],
+      "hashMismatches": [],
+      "rollbackArtifactsPresent": true,
+      "safetyBackupStillExists": true,
+      "passed": true
+    }
+  ],
+  "safeExistingCancel": {
+    "case": "existing_install_cancel_staged_restore",
+    "expected": "pending marker/staging removed, live data untouched (later sale still readable), safety backup retained",
+    "cancelled": true,
+    "pendingMarker": false,
+    "laterSaleStillReadable": true,
+    "safetyBackupStillExists": true,
+    "passed": true
+  },
+  "safetyBackup": {
+    "kind": "pre-restore",
+    "sha256": "e104058120fa56a61593f5c43562e467ccb6298593954e68b4a717c435722097",
+    "bytes": 1826756,
+    "archiveShaMatchesApi": true,
+    "manifestSales": 3,
+    "currentSalesIncluded": true,
+    "currentStateIncluded": true,
+    "decryptedWithPassphrase": true,
+    "pathLabel": "local safety-backups dir (absolute path omitted)"
+  },
+  "rollback": {
+    "case": "existing_install_tampered_staged_attachment_rollback",
+    "expected": "post-swap reconciliation fails → automatic rollback; startup continues with previous data; restore-log rolled_back; safety backup retained",
+    "restoreLogStatus": "rolled_back",
+    "errorCode": "RESTORE_RECONCILIATION_FAILED",
+    "restoreLogErrorSanitized": "Restored data failed reconciliation: restored attachment checksum mismatch: <id>; previous artifacts restored",
+    "errorIndicatesPreviousArtifactsRestored": true,
+    "pendingMarkerCleared": true,
+    "previousDataActive": true,
+    "hashEqualsStateBeforeAttempt": true,
+    "aggregateMismatch": [],
+    "hashMismatches": [],
+    "rollbackArtifactsPresent": true,
+    "safetyBackupStillExists": true,
+    "passed": true
+  },
+  "reconciliation": {
+    "sourceVsFreshRestore": {
+      "equal": true,
+      "aggregateMismatch": [],
+      "hashMismatches": [],
+      "comparedTables": 97,
+      "hashedRows": 143,
+      "excludedTables": [
+        "audit_events",
+        "backups",
+        "sessions"
+      ],
+      "excludedUserColumns": [
+        "failed_attempts",
+        "locked_until",
+        "updated_at"
+      ]
+    },
+    "sourceVsExistingInstallApply": {
+      "equal": true,
+      "aggregateMismatch": [],
+      "hashMismatches": []
+    },
+    "preRollbackStateVsAfterRollback": {
+      "equal": true,
+      "aggregateMismatch": [],
+      "hashMismatches": []
+    },
+    "aggregatesAfterFreshRestore": {
+      "stockMovements": 13,
+      "stockSaleableBase": 679,
+      "lots": 11,
+      "receivedBaseQty": 699,
+      "sales": 2,
+      "postedSales": 2,
+      "voidedSales": 0,
+      "invoiceTotalPaise": 6000,
+      "saleLineTotalPaise": 6000,
+      "saleReturns": 0,
+      "ledgerEntries": 1,
+      "customerBalancePaise": 3000,
+      "supplierBalancePaise": 0,
+      "users": 6,
+      "activeUsers": 6,
+      "owners": 2,
+      "attachments": 1,
+      "rxAttachments": 1,
+      "attachmentBytes": 70
+    },
+    "aggregatesAfterExistingApply": {
+      "stockMovements": 13,
+      "stockSaleableBase": 679,
+      "lots": 11,
+      "receivedBaseQty": 699,
+      "sales": 2,
+      "postedSales": 2,
+      "voidedSales": 0,
+      "invoiceTotalPaise": 6000,
+      "saleLineTotalPaise": 6000,
+      "saleReturns": 0,
+      "ledgerEntries": 1,
+      "customerBalancePaise": 3000,
+      "supplierBalancePaise": 0,
+      "users": 6,
+      "activeUsers": 6,
+      "owners": 2,
+      "attachments": 1,
+      "rxAttachments": 1,
+      "attachmentBytes": 70
+    },
+    "aggregatesAfterRollback": {
+      "stockMovements": 14,
+      "stockSaleableBase": 669,
+      "lots": 11,
+      "receivedBaseQty": 699,
+      "sales": 3,
+      "postedSales": 3,
+      "voidedSales": 0,
+      "invoiceTotalPaise": 9000,
+      "saleLineTotalPaise": 9000,
+      "saleReturns": 0,
+      "ledgerEntries": 1,
+      "customerBalancePaise": 3000,
+      "supplierBalancePaise": 0,
+      "users": 6,
+      "activeUsers": 6,
+      "owners": 2,
+      "attachments": 1,
+      "rxAttachments": 1,
+      "attachmentBytes": 70
+    },
+    "preflightAggregatesMatchSource": true,
+    "preflightCountsVsSourceCore": {
+      "equal": true,
+      "mismatches": []
+    },
+    "restoredCountsVsPreflightCore": {
+      "equal": true,
+      "mismatches": []
+    },
+    "auditDeltaAfterFreshRestore": 10,
+    "sessionsDeltaAfterFreshRestore": 8,
+    "countExclusionsAfterRestore": [
+      "audit_events (restore-applied event expected +1)",
+      "sessions (verification logins)"
+    ],
+    "reconciliationChecksSource": [
+      {
+        "id": "sqlite_integrity",
+        "label": "SQLite integrity check",
+        "ok": true,
+        "detail": "ok"
+      },
+      {
+        "id": "foreign_keys",
+        "label": "Foreign-key references",
+        "ok": true,
+        "detail": "no violations"
+      },
+      {
+        "id": "stock_non_negative",
+        "label": "No negative lot/state stock balance",
+        "ok": true,
+        "detail": "all balances non-negative"
+      },
+      {
+        "id": "invoice_totals",
+        "label": "Invoice totals reconcile to lines + round-off",
+        "ok": true,
+        "detail": "all invoices reconcile"
+      },
+      {
+        "id": "invoices_have_lines",
+        "label": "Every invoice has at least one line",
+        "ok": true,
+        "detail": "all invoices have lines"
+      },
+      {
+        "id": "rx_attachments_linked",
+        "label": "Prescription attachment references resolve",
+        "ok": true,
+        "detail": "1 Rx attachment(s) linked"
+      },
+      {
+        "id": "owner_account",
+        "label": "At least one active owner account",
+        "ok": true,
+        "detail": "2 active owner(s)"
+      }
+    ],
+    "reconciliationChecksFreshRestore": [
+      {
+        "id": "sqlite_integrity",
+        "label": "SQLite integrity check",
+        "ok": true,
+        "detail": "ok"
+      },
+      {
+        "id": "foreign_keys",
+        "label": "Foreign-key references",
+        "ok": true,
+        "detail": "no violations"
+      },
+      {
+        "id": "stock_non_negative",
+        "label": "No negative lot/state stock balance",
+        "ok": true,
+        "detail": "all balances non-negative"
+      },
+      {
+        "id": "invoice_totals",
+        "label": "Invoice totals reconcile to lines + round-off",
+        "ok": true,
+        "detail": "all invoices reconcile"
+      },
+      {
+        "id": "invoices_have_lines",
+        "label": "Every invoice has at least one line",
+        "ok": true,
+        "detail": "all invoices have lines"
+      },
+      {
+        "id": "rx_attachments_linked",
+        "label": "Prescription attachment references resolve",
+        "ok": true,
+        "detail": "1 Rx attachment(s) linked"
+      },
+      {
+        "id": "owner_account",
+        "label": "At least one active owner account",
+        "ok": true,
+        "detail": "2 active owner(s)"
+      }
+    ],
+    "reconciliationChecksAfterRollback": [
+      {
+        "id": "sqlite_integrity",
+        "label": "SQLite integrity check",
+        "ok": true,
+        "detail": "ok"
+      },
+      {
+        "id": "foreign_keys",
+        "label": "Foreign-key references",
+        "ok": true,
+        "detail": "no violations"
+      },
+      {
+        "id": "stock_non_negative",
+        "label": "No negative lot/state stock balance",
+        "ok": true,
+        "detail": "all balances non-negative"
+      },
+      {
+        "id": "invoice_totals",
+        "label": "Invoice totals reconcile to lines + round-off",
+        "ok": true,
+        "detail": "all invoices reconcile"
+      },
+      {
+        "id": "invoices_have_lines",
+        "label": "Every invoice has at least one line",
+        "ok": true,
+        "detail": "all invoices have lines"
+      },
+      {
+        "id": "rx_attachments_linked",
+        "label": "Prescription attachment references resolve",
+        "ok": true,
+        "detail": "1 Rx attachment(s) linked"
+      },
+      {
+        "id": "owner_account",
+        "label": "At least one active owner account",
+        "ok": true,
+        "detail": "2 active owner(s)"
+      }
+    ],
+    "tableHashesAfterFreshRestore": {
+      "accounting_periods": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "allocations": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "attachments": {
+        "rows": 1,
+        "sha256": "d9438a8322b07d62c2ea5c4efb1ea2864f97fb8d99d93f2da806d07d8d2dde8e"
+      },
+      "backup_settings": {
+        "rows": 1,
+        "sha256": "8271dbfa9beeb839946ee9d74bf9ac2068c998c6288f29520699a850ba42c14c"
+      },
+      "cash_movements": {
+        "rows": 1,
+        "sha256": "8041de4e662f56bc57fcc9929a8f1e86af0b34099172cac6696e4fd4899aed6a"
+      },
+      "catalogue_field_provenance": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "catalogue_import_batches": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "catalogue_product_versions": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "catalogue_review_items": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "customer_requests": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "customers": {
+        "rows": 2,
+        "sha256": "0fcaf84f71158793b138d36ce4fecd26b4738d0541e301b4aa3642e0c336c753"
+      },
+      "desktop_extract_jobs": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "devices": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "discount_offers": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "expense_category_mappings": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "expenses": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "expiry_followup_tasks": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "h1_register": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "idempotency_keys": {
+        "rows": 2,
+        "sha256": "34c08f2b37bb9c8e5130bf4c6e49f137987fab81d9a3d8c6c5c265e6caff0553"
+      },
+      "import_applied_items": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "import_batches": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "import_rows": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "invoice_series": {
+        "rows": 1,
+        "sha256": "b134904d3b7caddb9c4085657ab8578019bda56d57ca6b461b0396741fe9e305"
+      },
+      "journal_entries": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "journal_lines": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "ledger_entries": {
+        "rows": 1,
+        "sha256": "ee725c27ddc85a99199737d5989456dc8de1d04f146a6a1600ba223781a865aa"
+      },
+      "lots": {
+        "rows": 11,
+        "sha256": "34bd9e84d52bf0c2c1b2d98304808f8fdae775caaa55609bbf92bd51820847ea"
+      },
+      "migration_runs": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "mobile_access_tokens": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "mobile_pairing_challenges": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "ocr_scans": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "outbox": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "outbox_attempts": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "pairing_challenges": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "payments": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "prescription_lines": {
+        "rows": 1,
+        "sha256": "8591fad256f880b6f5d6eff0cfb5d63f166cb647a7107cc3684afed98b006e29"
+      },
+      "prescriptions": {
+        "rows": 1,
+        "sha256": "ce5d71095bc920974220d5ad0d385ee3547611fef7317f1c940fe412b0599290"
+      },
+      "print_attempts": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "print_events": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "print_templates": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "product_aliases": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "product_rules": {
+        "rows": 10,
+        "sha256": "dac9cbb622c465edece2488c6653d0203ce30533afa4eafa6ea1c2a160d3d033"
+      },
+      "product_units": {
+        "rows": 20,
+        "sha256": "100372292595703646b20eb1bf530d0495db61ae2832a9067a23493f6846da7a"
+      },
+      "products": {
+        "rows": 10,
+        "sha256": "5a4bd474a08724e5e28a354c0bd1d944b0a5cf9cf6e31530828ea2bfa05bf1e6"
+      },
+      "purchase_lines": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "purchase_order_lines": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "purchase_orders": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "purchases": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "quotation_lines": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "quotations": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "recalls": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "reservations": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "rx_substitutions": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "sale_drafts": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "sale_line_lots": {
+        "rows": 2,
+        "sha256": "fa854f0481cbbe04979750be3ac125edd085ea492461ad924b82384a1e6a0577"
+      },
+      "sale_lines": {
+        "rows": 2,
+        "sha256": "8728f0647405a82a28e8729ec285fc0918dd190dffd4979677bb9fd2c29a36c6"
+      },
+      "sale_offers": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "sale_return_lines": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "sale_return_lots": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "sale_returns": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "sale_voids": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "sales": {
+        "rows": 2,
+        "sha256": "7f0fcce70aa08276a1e1e56d05a4a9116ebcc703f1e34c5537903ae4b89fc69e"
+      },
+      "schema_migrations": {
+        "rows": 22,
+        "sha256": "3602678b63d58ea6f27bd49e8d3e77bb19077d8efbc2f89c5356b657e0074007"
+      },
+      "shift_corrections": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "shift_variance_acknowledgements": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "shifts": {
+        "rows": 1,
+        "sha256": "b30883314158784895dd2802d3b95b747e886005f90c1fdd08076ed3981454a3"
+      },
+      "shortages": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "staff_order_deposits": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "staff_order_events": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "staff_order_lines": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "staff_order_sales": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "staff_orders": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "stock_count_lines": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "stock_counts": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "stock_movements": {
+        "rows": 13,
+        "sha256": "770056e75c6d3f2b389b6686cc246899d7daf748a62d8bf917e5df5edb545af8"
+      },
+      "stock_policies": {
+        "rows": 10,
+        "sha256": "411cd063a0eab848b54c7070e172d1bb8192339a6442052a2cc6ef13943e953d"
+      },
+      "storage_locations": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "store_settings": {
+        "rows": 3,
+        "sha256": "f2c17a34a5eed69eb593f61c15aebefde68fd9fc69c73da9c349c261f748602e"
+      },
+      "stores": {
+        "rows": 1,
+        "sha256": "7d727c67ce2990a2bd0b4f02487c745932de7cd2aa8349262a0bfd9ac9361664"
+      },
+      "supplier_products": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "supplier_return_events": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "supplier_returns": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "suppliers": {
+        "rows": 3,
+        "sha256": "d60b4042b9bb4d611ede3a6cd771b1a85487dfe291173e45a90357dacbd0a092"
+      },
+      "temperature_excursion_events": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "temperature_excursion_lots": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "temperature_excursions": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "temperature_logs": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "tender_events": {
+        "rows": 2,
+        "sha256": "7432d0a20a203ffc5e276072c33612e1ebe714fbc414299258d8de053531d936"
+      },
+      "tenders": {
+        "rows": 2,
+        "sha256": "a2f5575bd8152da7a5a83804921b74b8680a7e2f556e8fe6c7fd929c2372b8db"
+      },
+      "update_jobs": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "update_log": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "user_roles": {
+        "rows": 6,
+        "sha256": "39f3fc11ed06be1fd24b1cc0f0c77cbc9737070b51f675e9fec1f1039039fdd8"
+      },
+      "user_stores": {
+        "rows": 6,
+        "sha256": "e769af7f612fd0fe9d407880c83ec28b1eaea8e99f355f89b2e12aeef2b54c64"
+      },
+      "users": {
+        "rows": 6,
+        "sha256": "e0580e02c12505bb122a504cfaa384c3b07d148a396ca915b19a6725ac551dc1"
+      },
+      "wholesale_price_rules": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "wholesale_settings": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "wholesale_trade_schemes": {
+        "rows": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    "tableHashMatchesSource": {
+      "accounting_periods": true,
+      "allocations": true,
+      "attachments": true,
+      "backup_settings": true,
+      "cash_movements": true,
+      "catalogue_field_provenance": true,
+      "catalogue_import_batches": true,
+      "catalogue_product_versions": true,
+      "catalogue_review_items": true,
+      "customer_requests": true,
+      "customers": true,
+      "desktop_extract_jobs": true,
+      "devices": true,
+      "discount_offers": true,
+      "expense_category_mappings": true,
+      "expenses": true,
+      "expiry_followup_tasks": true,
+      "h1_register": true,
+      "idempotency_keys": true,
+      "import_applied_items": true,
+      "import_batches": true,
+      "import_rows": true,
+      "invoice_series": true,
+      "journal_entries": true,
+      "journal_lines": true,
+      "ledger_entries": true,
+      "lots": true,
+      "migration_runs": true,
+      "mobile_access_tokens": true,
+      "mobile_pairing_challenges": true,
+      "ocr_scans": true,
+      "outbox": true,
+      "outbox_attempts": true,
+      "pairing_challenges": true,
+      "payments": true,
+      "prescription_lines": true,
+      "prescriptions": true,
+      "print_attempts": true,
+      "print_events": true,
+      "print_templates": true,
+      "product_aliases": true,
+      "product_rules": true,
+      "product_units": true,
+      "products": true,
+      "purchase_lines": true,
+      "purchase_order_lines": true,
+      "purchase_orders": true,
+      "purchases": true,
+      "quotation_lines": true,
+      "quotations": true,
+      "recalls": true,
+      "reservations": true,
+      "rx_substitutions": true,
+      "sale_drafts": true,
+      "sale_line_lots": true,
+      "sale_lines": true,
+      "sale_offers": true,
+      "sale_return_lines": true,
+      "sale_return_lots": true,
+      "sale_returns": true,
+      "sale_voids": true,
+      "sales": true,
+      "schema_migrations": true,
+      "shift_corrections": true,
+      "shift_variance_acknowledgements": true,
+      "shifts": true,
+      "shortages": true,
+      "staff_order_deposits": true,
+      "staff_order_events": true,
+      "staff_order_lines": true,
+      "staff_order_sales": true,
+      "staff_orders": true,
+      "stock_count_lines": true,
+      "stock_counts": true,
+      "stock_movements": true,
+      "stock_policies": true,
+      "storage_locations": true,
+      "store_settings": true,
+      "stores": true,
+      "supplier_products": true,
+      "supplier_return_events": true,
+      "supplier_returns": true,
+      "suppliers": true,
+      "temperature_excursion_events": true,
+      "temperature_excursion_lots": true,
+      "temperature_excursions": true,
+      "temperature_logs": true,
+      "tender_events": true,
+      "tenders": true,
+      "update_jobs": true,
+      "update_log": true,
+      "user_roles": true,
+      "user_stores": true,
+      "users": true,
+      "wholesale_price_rules": true,
+      "wholesale_settings": true,
+      "wholesale_trade_schemes": true
+    }
+  },
+  "postRestoreApiChecks": {
+    "setupNeedsSetup": false,
+    "archivedOwnerLogin": true,
+    "archivedCashierLogin": true,
+    "archivedPharmacistLogin": true,
+    "addedOwnerLogin": true,
+    "roleCounts": {
+      "accountant": 1,
+      "cashier": 1,
+      "owner": 2,
+      "pharmacist": 1,
+      "stock_clerk": 1
+    },
+    "usersListed": 6,
+    "storeNameMatches": true,
+    "receiptWidthMatches": true,
+    "phoneMatches": true,
+    "invoicesReadable": true,
+    "prescriptionReadable": true,
+    "rxAttachmentReadable": true,
+    "rxPlaintextSha256": "c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77",
+    "rxPlaintextMatchesBefore": true,
+    "salesListStatus": 200
+  },
+  "restoreLog": [
+    {
+      "at": "2026-12-23T13:02:32.955Z",
+      "status": "applied",
+      "error": null,
+      "reason": null,
+      "hasSafetyBackup": false,
+      "hasRollbackDir": true,
+      "countsIncludeSales": 2
+    },
+    {
+      "at": "2026-12-23T13:02:34.256Z",
+      "status": "cancelled",
+      "error": null,
+      "reason": "cancelled by owner before restart",
+      "hasSafetyBackup": false,
+      "hasRollbackDir": false,
+      "countsIncludeSales": null
+    },
+    {
+      "at": "2026-12-23T13:02:34.599Z",
+      "status": "applied",
+      "error": null,
+      "reason": null,
+      "hasSafetyBackup": true,
+      "hasRollbackDir": true,
+      "countsIncludeSales": 2
+    },
+    {
+      "at": "2026-12-23T13:02:35.804Z",
+      "status": "rolled_back",
+      "error": "Restored data failed reconciliation: restored attachment checksum mismatch: <id>; previous artifacts restored",
+      "reason": null,
+      "hasSafetyBackup": true,
+      "hasRollbackDir": true,
+      "countsIncludeSales": null
+    }
+  ],
+  "timingsMs": {
+    "sourceStartupMs": 489.6,
+    "manualBackupMs": 23.34,
+    "freshColdStartupMs": 214,
+    "freshRestorePreflightMs": 59.95,
+    "freshRestoreActivateMs": 62.79,
+    "freshRestoreRestartApplyMs": 157,
+    "existingRestoreStartupMs": 161.7,
+    "existingPreflightStartupMs": 160,
+    "existingRestorePreflightMs": 63.83,
+    "existingRestoreActivateMs": 137.85,
+    "existingRestoreRestartApplyMs": 161.2,
+    "rollbackRestartMs": 214.9,
+    "totalDrillMs": 4650,
+    "freshRestorePathMs": 279.7,
+    "existingRestorePathMs": 362.9
+  },
+  "checks": {
+    "encryptedBackupVerified": true,
+    "archiveEncryptedAtRest": true,
+    "freshPreflightVerifiedArchive": true,
+    "freshRestoreAppliedOnRestart": true,
+    "freshRestoreCoreStateEqualsSource": true,
+    "freshRestoreAggregatesEqualSource": true,
+    "freshRestoreApiLoginAndReads": true,
+    "rxAttachmentPlaintextPreserved": true,
+    "extraOwnerAndRolesPreserved": true,
+    "storeSettingsPreserved": true,
+    "invalidInputsRejectedWithoutStaging": true,
+    "unconfirmedActivationRejected": true,
+    "unavailableDestinationFailedSafely": true,
+    "existingInstallSafetyBackupCreatedBeforeSwap": true,
+    "existingInstallCancelKeptData": true,
+    "existingInstallApplyReturnedToArchiveState": true,
+    "existingInstallLaterSaleReplaced": true,
+    "rollbackRestoredPreviousData": true,
+    "sourceStateUnchangedAfterDrill": true,
+    "noRawActualDataUsed": true,
+    "scratchRemovedByDefault": true
+  },
+  "serverEvents": [
+    "[source] Pharmacy POC listening at http://127.0.0.1:51689",
+    "[source] Data directory: <scratch>/source-install",
+    "[fresh-before-apply] Pharmacy POC listening at http://127.0.0.1:51701",
+    "[fresh-before-apply] Data directory: <scratch>/fresh-install",
+    "[fresh-after-apply] [restore] Applied staged restore <id> (<synthetic-store>); reconciliation passed (11 lots, 2 invoices, 6 users, 1 attachments). Rollback copy: <scratch>/fresh-install/restore-rollback/<id>",
+    "[fresh-after-apply] Pharmacy POC listening at http://127.0.0.1:51708",
+    "[fresh-after-apply] Data directory: <scratch>/fresh-install",
+    "[fresh-after-apply] [backup] LAST_BACKUP_FAILED: The last backup attempt failed: The backup destination is not available: <scratch>/blocked-destination-parent/not-a-directory/pharmacy-backups — Connect the backup drive (or choose a writable folder under Settings → Backup & restore) and run the backup again.",
+    "[existing-before-later-sale] Pharmacy POC listening at http://127.0.0.1:51714",
+    "[existing-before-later-sale] Data directory: <scratch>/fresh-install",
+    "[existing-before-later-sale] [backup] LAST_BACKUP_FAILED: The last backup attempt failed: The backup destination is not available: <scratch>/blocked-destination-parent/not-a-directory/pharmacy-backups — Connect the backup drive (or choose a writable folder under Settings → Backup & restore) and run the backup again.",
+    "[existing-before-apply] Pharmacy POC listening at http://127.0.0.1:51720",
+    "[existing-before-apply] Data directory: <scratch>/fresh-install",
+    "[existing-before-apply] [backup] LAST_BACKUP_FAILED: The last backup attempt failed: The backup destination is not available: <scratch>/blocked-destination-parent/not-a-directory/pharmacy-backups — Connect the backup drive (or choose a writable folder under Settings → Backup & restore) and run the backup again.",
+    "[existing-after-apply] [restore] Applied staged restore <id> (<synthetic-store>); reconciliation passed (11 lots, 2 invoices, 6 users, 1 attachments). Rollback copy: <scratch>/fresh-install/restore-rollback/<id>",
+    "[existing-after-apply] Pharmacy POC listening at http://127.0.0.1:51726",
+    "[existing-after-apply] Data directory: <scratch>/fresh-install",
+    "[existing-after-apply] [backup] LAST_BACKUP_FAILED: The last backup attempt failed: The backup destination is not available: <scratch>/blocked-destination-parent/not-a-directory/pharmacy-backups — Connect the backup drive (or choose a writable folder under Settings → Backup & restore) and run the backup again.",
+    "[rollback-before-later-sale] Pharmacy POC listening at http://127.0.0.1:51732",
+    "[rollback-before-later-sale] Data directory: <scratch>/fresh-install",
+    "[rollback-before-later-sale] [backup] LAST_BACKUP_FAILED: The last backup attempt failed: The backup destination is not available: <scratch>/blocked-destination-parent/not-a-directory/pharmacy-backups — Connect the backup drive (or choose a writable folder under Settings → Backup & restore) and run the backup again.",
+    "[rollback-before-restart] Pharmacy POC listening at http://127.0.0.1:51739",
+    "[rollback-before-restart] Data directory: <scratch>/fresh-install",
+    "[rollback-before-restart] [backup] LAST_BACKUP_FAILED: The last backup attempt failed: The backup destination is not available: <scratch>/blocked-destination-parent/not-a-directory/pharmacy-backups — Connect the backup drive (or choose a writable folder under Settings → Backup & restore) and run the backup again.",
+    "[rollback-after-restart] [restore] Staged restore <id> failed (RESTORE_RECONCILIATION_FAILED) and was rolled back. The previous database is active. See restore-log.json.",
+    "[rollback-after-restart] Pharmacy POC listening at http://127.0.0.1:51745",
+    "[rollback-after-restart] Data directory: <scratch>/fresh-install"
+  ],
+  "hardwareBlockers": [
+    "Real Windows clean-install restore on the representative 4 GB x64 PC with HDD: portable/installed app, NTFS/ACL/file-locking behaviour and warm/cold disk timing not exercised here.",
+    "External USB drive: physical disconnect/reconnect, read-only media, drive-letter change, sleep/lock and genuinely full partition not exercised here (destination was a local scratch folder on the same host).",
+    "≤30-minute restore target and memory/CPU pressure on the 4 GB/HDD baseline: not measured; Mac timings are tiny-fixture, warm-SSD observations only.",
+    "Power cut / hard reset during the actual file-swap window: rollback-after-post-swap-failure is exercised here, and interrupted-swap states are covered by existing automated tests, but physical power loss is not tested on hardware.",
+    "Scheduler only runs while the app is open; no Windows Task Scheduler/Windows service integration or overnight unattended test here.",
+    "Real 125% Windows scaling, physical printer/scanner and owner-witnessed timings remain separate pilot gates.",
+    "Passphrase custody is the authenticity boundary (no separate signing key/escrow); lost passphrase cannot be recovered. Fresh-install staged restore has no owner-session cancel UI (restart applies; manual abandon = stop app and remove restore-pending.json + restore-staging/); plaintext restore-staging/rollback copies remain under the protected data dir; cross-schema-version restore is rejected by design."
+  ],
+  "evidenceHygiene": {
+    "syntheticOnly": true,
+    "actualOrTrialStoreDataUsed": false,
+    "rawRowValuesIncluded": false,
+    "absoluteLocalPathsIncluded": false,
+    "passphraseIncluded": false,
+    "scratchRemoved": true,
+    "note": "Only counts, aggregates, SHA-256 hashes, error codes, timings and sanitized event lines are recorded. No store/customer/patient names, phones, invoice numbers or local paths appear."
+  }
+}
