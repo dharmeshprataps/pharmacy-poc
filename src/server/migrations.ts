@@ -1476,10 +1476,380 @@ BEGIN
 END;
 `
 
-// v10 (PUR-08): authored as v9 on top of main v1..v8; renumbered to v10 after
-// INV-08/#122 merged its v9. If another branch merges ahead of this PR, keep
-// this additive migration at the next contiguous version.
 const v10 = `
+-- v10: SYS-15 signed offline update state.
+-- update_jobs tracks one update attempt through its lifecycle:
+--   validated (preflight token issued) -> backup_created -> applying ->
+--   applied | failed | rolled_back. Rejected packages get a 'rejected' row.
+-- The signed package is only applied after preflight + a pre-update encrypted
+-- backup; a pending marker file survives a crash so startup can reconcile the
+-- job (the migration itself runs in one SQLite transaction, so a crash rolls
+-- the schema/data back automatically).
+CREATE TABLE update_jobs (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  token_hash TEXT,
+  package_id TEXT NOT NULL,
+  package_version TEXT NOT NULL,
+  package_kind TEXT NOT NULL CHECK (package_kind IN ('software','catalogue','configuration','combined','unknown')),
+  package_sha256 TEXT NOT NULL,
+  package_path TEXT,
+  key_id TEXT,
+  from_schema_version INTEGER NOT NULL,
+  to_schema_version INTEGER NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('validated','backup_created','applying','applied','failed','rolled_back','rejected')),
+  backup_run_id TEXT,
+  backup_path TEXT,
+  backup_sha256 TEXT,
+  error_code TEXT,
+  error_message TEXT,
+  summary_json TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  finished_at TEXT
+);
+CREATE INDEX idx_update_jobs_store_created ON update_jobs(store_id, created_at);
+CREATE INDEX idx_update_jobs_status ON update_jobs(status);
+CREATE UNIQUE INDEX uq_update_jobs_token_hash ON update_jobs(token_hash) WHERE token_hash IS NOT NULL;
+`
+
+const v11 = `
+-- v11: FIN-06 balanced accounting journals, expense-category mapping and accounting periods.
+-- Journals are append-only, double-entry and idempotently generated from committed operational
+-- documents: a journal entry has UNIQUE(store_id, source_type, source_id) so a retry/regeneration
+-- never duplicates it. Every entry asserts debit_total = credit_total and > 0; every line has
+-- exactly one of debit/credit > 0. Source documents (sales, purchases, returns, payments, expenses,
+-- shifts, corrections) remain the authoritative records and are never rewritten by journals.
+--
+-- FIN-06 B1/B3 accounting-date contract: every operational document that creates a journal or a cash
+-- movement carries the store business date on which it was accounted. This lets journals and the cash
+-- reconciliation use ONE accounting date per source (no UTC-vs-IST drift), clamps reversals so a void or
+-- backdated return can never be dated before the original sale, and lets cash movements sort with
+-- their GL entries. Existing rows are backfilled deterministically from the linked document date or
+-- the UTC created/closed/approved timestamp; services write the real business date from now on.
+ALTER TABLE sale_voids ADD COLUMN business_date TEXT;
+ALTER TABLE shifts ADD COLUMN business_date TEXT;
+ALTER TABLE shifts ADD COLUMN closed_business_date TEXT;
+ALTER TABLE expenses ADD COLUMN business_date TEXT;
+ALTER TABLE shift_corrections ADD COLUMN business_date TEXT;
+ALTER TABLE stock_counts ADD COLUMN approved_business_date TEXT;
+ALTER TABLE supplier_return_events ADD COLUMN business_date TEXT;
+ALTER TABLE cash_movements ADD COLUMN business_date TEXT;
+
+UPDATE sale_voids SET business_date = substr(created_at, 1, 10) WHERE business_date IS NULL;
+UPDATE shifts SET business_date = substr(opened_at, 1, 10) WHERE business_date IS NULL;
+UPDATE shifts SET closed_business_date = substr(closed_at, 1, 10) WHERE closed_at IS NOT NULL AND closed_business_date IS NULL;
+UPDATE expenses SET business_date = COALESCE((SELECT sh.business_date FROM shifts sh WHERE sh.id = expenses.shift_id), substr(created_at, 1, 10)) WHERE business_date IS NULL;
+UPDATE shift_corrections SET business_date = COALESCE((SELECT le.doc_date FROM ledger_entries le WHERE le.id = shift_corrections.ledger_entry_id), substr(created_at, 1, 10)) WHERE business_date IS NULL;
+UPDATE stock_counts SET approved_business_date = substr(approved_at, 1, 10) WHERE approved_at IS NOT NULL AND approved_business_date IS NULL;
+UPDATE supplier_return_events SET business_date = CASE WHEN type = 'credit_note' THEN COALESCE((SELECT le.doc_date FROM ledger_entries le WHERE le.doc_type = 'supplier_return' AND le.doc_id = supplier_return_events.return_id AND le.entry_type = 'credit_note' ORDER BY le.rowid LIMIT 1), substr(created_at, 1, 10)) ELSE substr(created_at, 1, 10) END WHERE business_date IS NULL;
+UPDATE cash_movements SET business_date = COALESCE(
+  CASE type
+    WHEN 'cash_sale' THEN (SELECT s.business_date FROM sales s WHERE s.id = cash_movements.reference_id)
+    WHEN 'sale_refund' THEN (SELECT r.business_date FROM sale_returns r WHERE r.id = cash_movements.reference_id)
+    WHEN 'sale_void_refund' THEN (SELECT CASE WHEN s.business_date >= v.business_date THEN s.business_date ELSE v.business_date END FROM sale_voids v JOIN sales s ON s.id = v.sale_id WHERE v.id = cash_movements.reference_id)
+    WHEN 'receipt' THEN (SELECT p.business_date FROM payments p WHERE p.id = cash_movements.reference_id)
+    WHEN 'supplier_payment' THEN (SELECT p.business_date FROM payments p WHERE p.id = cash_movements.reference_id OR p.reference = 'purchase:' || cash_movements.reference_id LIMIT 1)
+    WHEN 'expense' THEN (SELECT e.business_date FROM expenses e WHERE e.id = cash_movements.reference_id)
+    WHEN 'shift_correction' THEN (SELECT sc.business_date FROM shift_corrections sc WHERE sc.id = cash_movements.reference_id)
+    WHEN 'opening' THEN (SELECT sh.business_date FROM shifts sh WHERE sh.id = cash_movements.shift_id)
+  END,
+  substr(created_at, 1, 10)
+) WHERE business_date IS NULL;
+
+CREATE TABLE expense_category_mappings (
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  category_key TEXT NOT NULL,
+  category_label TEXT NOT NULL,
+  account_code TEXT NOT NULL,
+  updated_by TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (store_id, category_key)
+);
+
+CREATE TABLE journal_entries (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  entry_no TEXT NOT NULL,
+  entry_date TEXT NOT NULL,
+  period TEXT NOT NULL,
+  source_type TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  source_ref TEXT,
+  description TEXT NOT NULL,
+  reverses_entry_id TEXT REFERENCES journal_entries(id) ON DELETE RESTRICT,
+  debit_total_paise INTEGER NOT NULL CHECK (debit_total_paise > 0),
+  credit_total_paise INTEGER NOT NULL CHECK (credit_total_paise > 0),
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  CHECK (debit_total_paise = credit_total_paise),
+  UNIQUE (store_id, entry_no),
+  UNIQUE (store_id, source_type, source_id)
+);
+CREATE INDEX idx_journal_entries_date ON journal_entries(store_id, entry_date);
+CREATE INDEX idx_journal_entries_period ON journal_entries(store_id, period);
+CREATE INDEX idx_journal_entries_reversal ON journal_entries(store_id, reverses_entry_id);
+
+CREATE TABLE journal_lines (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  entry_id TEXT NOT NULL REFERENCES journal_entries(id) ON DELETE RESTRICT,
+  line_no INTEGER NOT NULL,
+  account_code TEXT NOT NULL,
+  account_name TEXT NOT NULL,
+  account_type TEXT NOT NULL CHECK (account_type IN ('asset','liability','equity','income','expense')),
+  debit_paise INTEGER NOT NULL DEFAULT 0 CHECK (debit_paise >= 0),
+  credit_paise INTEGER NOT NULL DEFAULT 0 CHECK (credit_paise >= 0),
+  party_type TEXT CHECK (party_type IS NULL OR party_type IN ('customer','supplier')),
+  party_id TEXT,
+  party_name TEXT,
+  description TEXT,
+  created_at TEXT NOT NULL,
+  CHECK ((debit_paise > 0 AND credit_paise = 0) OR (credit_paise > 0 AND debit_paise = 0)),
+  UNIQUE (entry_id, line_no)
+);
+CREATE INDEX idx_journal_lines_entry ON journal_lines(entry_id);
+CREATE INDEX idx_journal_lines_account ON journal_lines(store_id, account_code);
+
+CREATE TABLE accounting_periods (
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  period TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','closed')),
+  closed_by TEXT REFERENCES users(id) ON DELETE RESTRICT,
+  closed_at TEXT,
+  reopened_by TEXT REFERENCES users(id) ON DELETE RESTRICT,
+  reopened_at TEXT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (store_id, period)
+);
+
+CREATE TRIGGER journal_entries_no_update BEFORE UPDATE ON journal_entries
+BEGIN SELECT RAISE(ABORT, 'journal_entries is append-only'); END;
+CREATE TRIGGER journal_entries_no_delete BEFORE DELETE ON journal_entries
+BEGIN SELECT RAISE(ABORT, 'journal_entries is append-only'); END;
+CREATE TRIGGER journal_lines_no_update BEFORE UPDATE ON journal_lines
+BEGIN SELECT RAISE(ABORT, 'journal_lines is append-only'); END;
+CREATE TRIGGER journal_lines_no_delete BEFORE DELETE ON journal_lines
+BEGIN SELECT RAISE(ABORT, 'journal_lines is append-only'); END;
+`
+
+const v12 = `
+-- v12 (CRM-04): staff-entered phone/messaging orders with pickup/delivery
+-- lifecycle, catalogue lines, holds, deposits and linked invoices.
+-- Renumbered from the branch-local v9 placeholder onto the next free slot after
+-- v11 (cold storage v9, offline updates v10, accounting journals v11); v5-v11
+-- are unchanged and this migration only appends its own tables/indexes.
+--
+-- An order is staff-entered from a phone call or an approved messaging channel
+-- (WhatsApp/SMS); there is no online messaging integration or callback and no
+-- outbound message is sent. Caller name/phone are minimal contact data with an
+-- explicit contact-consent flag; the store business date is the order date.
+--
+-- Stock holds reuse the shared reservations table (source_type='staff_order',
+-- source_id=order id); a sale consumes them through the normal
+-- reservationIds consume-on-sale path. Fulfilment is tracked cumulatively
+-- through staff_order_sales links to posted invoices.
+CREATE TABLE staff_orders (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  order_no TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'phone' CHECK (source IN ('phone','whatsapp','sms','other')),
+  customer_id TEXT REFERENCES customers(id) ON DELETE RESTRICT,
+  customer_name TEXT NOT NULL,
+  customer_phone TEXT NOT NULL,
+  consent_contact INTEGER NOT NULL DEFAULT 0,
+  consent_note TEXT,
+  fulfillment_type TEXT NOT NULL DEFAULT 'pickup' CHECK (fulfillment_type IN ('pickup','delivery')),
+  delivery_address TEXT,
+  delivery_window TEXT,
+  prescription_id TEXT REFERENCES prescriptions(id) ON DELETE RESTRICT,
+  notes TEXT,
+  status TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting','partially_ready','ready','dispatched','completed','cancelled')),
+  order_date TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  ready_at TEXT,
+  dispatched_at TEXT,
+  completed_at TEXT,
+  cancelled_at TEXT,
+  cancelled_by TEXT,
+  cancel_reason TEXT,
+  sale_id TEXT REFERENCES sales(id) ON DELETE RESTRICT,
+  linked_at TEXT,
+  UNIQUE (store_id, order_no)
+);
+CREATE INDEX idx_staff_orders_store_status ON staff_orders(store_id, status);
+CREATE INDEX idx_staff_orders_customer ON staff_orders(store_id, customer_id);
+CREATE INDEX idx_staff_orders_phone ON staff_orders(store_id, customer_phone);
+CREATE INDEX idx_staff_orders_sale ON staff_orders(store_id, sale_id);
+
+CREATE TABLE staff_order_lines (
+  id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL REFERENCES staff_orders(id) ON DELETE CASCADE,
+  line_no INTEGER NOT NULL,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  unit_code TEXT NOT NULL,
+  qty_units INTEGER NOT NULL CHECK (qty_units > 0),
+  qty_base INTEGER NOT NULL CHECK (qty_base > 0),
+  ready_qty_base INTEGER NOT NULL DEFAULT 0 CHECK (ready_qty_base >= 0),
+  fulfilled_qty_base INTEGER NOT NULL DEFAULT 0 CHECK (fulfilled_qty_base >= 0),
+  sale_line_id TEXT,
+  notes TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE (order_id, line_no),
+  UNIQUE (order_id, product_id)
+);
+CREATE INDEX idx_staff_order_lines_order ON staff_order_lines(order_id);
+CREATE INDEX idx_staff_order_lines_product ON staff_order_lines(product_id);
+
+CREATE TABLE staff_order_events (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  order_id TEXT NOT NULL REFERENCES staff_orders(id) ON DELETE RESTRICT,
+  action TEXT NOT NULL,
+  actor_user_id TEXT,
+  note TEXT,
+  metadata_json TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_staff_order_events_order ON staff_order_events(order_id, created_at);
+
+-- Deposit/prepayment links: each deposit is a real finance customer receipt
+-- (ledger_entries + payments + a cash movement on the open shift for cash).
+-- Unapplied value is derived from the payment's remaining allocations, so an
+-- advance auto-allocated to older dues is never double-counted.
+CREATE TABLE staff_order_deposits (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  order_id TEXT NOT NULL REFERENCES staff_orders(id) ON DELETE RESTRICT,
+  amount_paise INTEGER NOT NULL CHECK (amount_paise > 0),
+  mode TEXT NOT NULL CHECK (mode IN ('cash','upi','card','bank')),
+  reference TEXT,
+  note TEXT,
+  payment_id TEXT NOT NULL UNIQUE REFERENCES payments(id) ON DELETE RESTRICT,
+  ledger_entry_id TEXT NOT NULL REFERENCES ledger_entries(id) ON DELETE RESTRICT,
+  received_by TEXT NOT NULL,
+  received_at TEXT NOT NULL
+);
+CREATE INDEX idx_staff_order_deposits_order ON staff_order_deposits(order_id);
+
+-- Posted invoices linked to an order (multiple partial invoices allowed).
+CREATE TABLE staff_order_sales (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  order_id TEXT NOT NULL REFERENCES staff_orders(id) ON DELETE RESTRICT,
+  sale_id TEXT NOT NULL REFERENCES sales(id) ON DELETE RESTRICT,
+  amount_paise INTEGER NOT NULL DEFAULT 0,
+  linked_by TEXT NOT NULL,
+  linked_at TEXT NOT NULL,
+  UNIQUE (order_id, sale_id)
+);
+CREATE INDEX idx_staff_order_sales_order ON staff_order_sales(order_id);
+CREATE INDEX idx_staff_order_sales_sale ON staff_order_sales(sale_id);
+-- One posted invoice can fulfil at most one staff order (partial invoices = many sales per
+-- order, never one sale across two orders). Service rejects with 409 SALE_ALREADY_LINKED;
+-- this unique index is the DB backstop (and the service maps a unique race to the same 409).
+CREATE UNIQUE INDEX uq_staff_order_sales_store_sale ON staff_order_sales(store_id, sale_id);
+
+-- Append-only history: order events can never be edited or deleted; invoice links and
+-- deposit receipt links can never be deleted (voids keep the history row; receipts stay on
+-- the customer ledger). A direct UPDATE on staff_order_events aborts; DELETE aborts on all
+-- three history tables. (UPDATES to staff_order_sales/deposits are not part of any service path.)
+CREATE TRIGGER staff_order_events_no_update BEFORE UPDATE ON staff_order_events
+BEGIN SELECT RAISE(ABORT, 'staff_order_events is append-only'); END;
+CREATE TRIGGER staff_order_events_no_delete BEFORE DELETE ON staff_order_events
+BEGIN SELECT RAISE(ABORT, 'staff_order_events is append-only'); END;
+CREATE TRIGGER staff_order_sales_no_delete BEFORE DELETE ON staff_order_sales
+BEGIN SELECT RAISE(ABORT, 'staff_order_sales is append-only; retain invoice link history'); END;
+CREATE TRIGGER staff_order_deposits_no_delete BEFORE DELETE ON staff_order_deposits
+BEGIN SELECT RAISE(ABORT, 'staff_order_deposits is append-only; retain deposit receipt links'); END;
+`
+
+/**
+ * v13 — SYS-16 external-service degradation/retry contracts (renumbered from the
+ * branch-local v9 after #122/#121/#125/#126 took v9..v12 on main).
+ *
+ * `outbox` becomes the durable record of authorized external operations with
+ * explicit states: unavailable (capability down), queued (accepted, waiting),
+ * pending (attempted, outcome not yet confirmed), confirmed, failed, cancelled.
+ * It gains the retry/backoff fields, the provider acknowledgement identity and
+ * the local source identity/timestamp. `outbox_attempts` keeps every provider
+ * attempt (including timeouts and invalid acknowledgements) so a retry never
+ * loses history. The rebuild carries any pre-v13 rows through the new state
+ * names (pending→queued, sent→confirmed, failed/cancelled preserved). The
+ * baseline `outbox.kind` had no CHECK, so unknown legacy kinds are carried over
+ * verbatim instead of failing the upgrade; only the four known kinds are ever
+ * written by the service or dispatched automatically.
+ */
+const v13 = `
+CREATE TABLE outbox_v13 (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  -- Deliberately not CHECK-constrained: pre-v13 outbox.kind had no CHECK, so an unknown legacy
+  -- kind must be carried over verbatim (never auto-dispatched) instead of failing the upgrade.
+  -- New writes are limited to the four known kinds by the service/API validation.
+  kind TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('unavailable','queued','pending','confirmed','failed','cancelled')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  max_attempts INTEGER NOT NULL DEFAULT 3,
+  next_attempt_at TEXT,
+  last_attempt_at TEXT,
+  last_error_code TEXT,
+  last_error TEXT,
+  external_ref TEXT,
+  provider TEXT,
+  provider_status TEXT,
+  provider_acknowledged_at TEXT,
+  source_type TEXT,
+  source_id TEXT,
+  source_created_at TEXT,
+  confirmed_by TEXT,
+  confirmed_at TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (store_id, idempotency_key)
+);
+INSERT INTO outbox_v13 (id, store_id, kind, idempotency_key, payload_json, status, attempts, max_attempts, next_attempt_at,
+  last_error, external_ref, provider, source_created_at, created_at, updated_at)
+  SELECT id, store_id, kind, idempotency_key, payload_json,
+    CASE status WHEN 'sent' THEN 'confirmed' WHEN 'pending' THEN 'queued' ELSE status END,
+    attempts, 3, next_attempt_at, last_error, external_ref, 'legacy', created_at, created_at, updated_at
+  FROM outbox;
+DROP TABLE outbox;
+ALTER TABLE outbox_v13 RENAME TO outbox;
+CREATE INDEX idx_outbox_store_status ON outbox(store_id, status, next_attempt_at);
+CREATE INDEX idx_outbox_source ON outbox(store_id, source_type, source_id);
+CREATE INDEX idx_outbox_kind ON outbox(store_id, kind, status);
+
+CREATE TABLE outbox_attempts (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  outbox_id TEXT NOT NULL REFERENCES outbox(id) ON DELETE RESTRICT,
+  attempt_no INTEGER NOT NULL,
+  outcome TEXT NOT NULL CHECK (outcome IN ('in_flight','acknowledged','rejected','invalid','timeout','unavailable','error')),
+  error_code TEXT,
+  message TEXT,
+  provider_ref TEXT,
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE (outbox_id, attempt_no)
+);
+CREATE INDEX idx_outbox_attempts_outbox ON outbox_attempts(outbox_id, attempt_no);
+CREATE TRIGGER outbox_attempts_no_delete BEFORE DELETE ON outbox_attempts
+BEGIN SELECT RAISE(ABORT, 'outbox_attempts is append-only'); END;
+`
+
+// v14 (PUR-08): authored as v9 on top of main v1..v8, then v10 after #122;
+// renumbered to v14 when #121 v10, #125 v11, #126 v12 and #124 v13 merged.
+// Keep this additive migration at the next contiguous version if another
+// branch merges ahead of this PR.
+const v14 = `
 -- PUR-08 desktop fallback: bounded offline PDF-text / CPU bitmap-OCR extraction
 -- jobs. The original document is stored encrypted in attachments; job rows
 -- carry only metadata, progress, diagnostics and versioned extraction evidence.
@@ -1530,5 +1900,9 @@ export const MIGRATIONS: Migration[] = [
   { version: 7, name: 'reservation_lifecycle_links', sql: v7 },
   { version: 8, name: 'shift_variance_acknowledgement_and_corrections', sql: v8 },
   { version: 9, name: 'cold_storage_temperature_logs_and_excursions', sql: v9 },
-  { version: 10, name: 'desktop_extraction_jobs', sql: v10 },
+  { version: 10, name: 'offline_update_jobs', sql: v10 },
+  { version: 11, name: 'accounting_journals_and_trial_balance', sql: v11 },
+  { version: 12, name: 'staff_orders_pickup_delivery', sql: v12 },
+  { version: 13, name: 'external_service_outbox_contracts', sql: v13 },
+  { version: 14, name: 'desktop_extraction_jobs', sql: v14 },
 ]

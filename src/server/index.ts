@@ -1,10 +1,11 @@
 import { existsSync, mkdirSync, rmSync, statfsSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { openDatabase, runMigrations, assertIntegrity } from './db'
 import { createApp } from './app'
 import { setupStatus } from './services/platform'
 import { applyPendingRestore, getBackupStatus } from './services/backup'
 import { createBackupScheduler } from './services/backup-scheduler'
+import { reconcileUpdateState, updateRecoveryFatalExit } from './services/updates'
 
 const port = Number(process.env.PHARMACY_PORT ?? 4310)
 const host = process.env.PHARMACY_HOST ?? '127.0.0.1'
@@ -22,7 +23,7 @@ if (process.env.PHARMACY_RESET_DATA === '1') {
   // derived backup keys, restore logs and safety backups must not leak across
   // runs. Only paths owned by the backup feature under the test data dir are
   // removed.
-  for (const name of ['restore-pending.json', 'restore-staging', 'restore-requests', 'restore-rollback', 'restore-log.json', 'backup.key', 'safety-backups']) {
+  for (const name of ['restore-pending.json', 'restore-staging', 'restore-requests', 'restore-rollback', 'restore-log.json', 'backup.key', 'safety-backups', 'update-pending.json']) {
     rmSync(resolve(dataDir, name), { recursive: true, force: true })
   }
 }
@@ -72,6 +73,47 @@ try {
     db.close()
   } catch {}
   process.exit(4)
+}
+
+// SYS-15: reconcile an interrupted update before serving requests. The
+// transaction is all-or-nothing, so a non-applied job means SQLite rolled the
+// update back; the previous data stays live and the pre-update backup path is
+// kept. Stale preflight tokens from a previous run are expired here.
+//
+// If the marker is unreadable/invalid, or an interrupted update cannot be
+// reconciled safely (inconsistent schema / recovery failure), startup STOPS
+// with a non-zero exit code. The marker and pre-update backup are kept; never
+// continue with a half-reconciled update state.
+try {
+  const reconciled = reconcileUpdateState(db, dataDir, new Date())
+  const fatalExit = updateRecoveryFatalExit(reconciled.recovery)
+  if (fatalExit !== null) {
+    console.error(
+      `[update] CRITICAL: startup stopped because an interrupted update could not be reconciled safely (${reconciled.recovery.status}${reconciled.recovery.error ? `: ${reconciled.recovery.error}` : ''}${reconciled.recovery.markerError ? ` — ${reconciled.recovery.markerError}` : ''}).`,
+    )
+    console.error(
+      `[update] The pending-update marker (${join(dataDir, 'update-pending.json')}) and the pre-update backup were kept. Do not delete them. Inspect Settings → Offline updates history (or update_log/update_jobs); to recover, restore the pre-update backup through Settings → Backup & restore, or contact the vendor.`,
+    )
+    console.error('[update] The old installation is not served automatically while an update is in an unknown state.')
+    try {
+      db.close()
+    } catch {}
+    process.exit(fatalExit)
+  }
+  if (reconciled.recovery.status === 'rolled_back') {
+    console.log(`[update] Interrupted update ${reconciled.recovery.jobId ?? ''} was rolled back by SQLite; previous data is live. Pre-update backup remains available.`)
+  } else if (reconciled.recovery.status === 'applied_cleanup') {
+    console.log(`[update] Update ${reconciled.recovery.jobId ?? ''} had already committed; cleared the leftover pending marker.`)
+  }
+  if (reconciled.expiredValidations > 0) console.log(`[update] Expired ${reconciled.expiredValidations} stale update validation(s) from a previous run.`)
+  if (reconciled.staleJobs > 0) console.log(`[update] Marked ${reconciled.staleJobs} stale in-progress update job(s) as rolled_back (the app restarted before they committed).`)
+} catch (error) {
+  console.error('[update] CRITICAL: startup update reconciliation failed; stopping rather than serving a possibly half-reconciled update state:', error)
+  console.error('[update] The pending-update marker and pre-update backup (if any) were kept. Inspect them and restore the pre-update backup if needed.')
+  try {
+    db.close()
+  } catch {}
+  process.exit(3)
 }
 
 if (process.env.PHARMACY_SEED_DEMO === '1' && setupStatus(db).needsSetup) {

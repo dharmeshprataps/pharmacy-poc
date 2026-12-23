@@ -52,7 +52,7 @@ export interface CsvExportResult {
   rowCount: number
 }
 
-function csvEscape(value: unknown): string {
+export function csvEscape(value: unknown): string {
   if (value === null || value === undefined) return ''
   let text: string
   if (typeof value === 'number' || typeof value === 'boolean') {
@@ -67,7 +67,7 @@ function csvEscape(value: unknown): string {
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
 }
 
-function toCsv(columns: string[], rows: Array<Record<string, unknown>>): string {
+export function toCsv(columns: string[], rows: Array<Record<string, unknown>>): string {
   const lines = [columns.map(csvEscape).join(',')]
   for (const row of rows) lines.push(columns.map((c) => csvEscape(row[c])).join(','))
   return `${lines.join('\n')}\n`
@@ -1134,6 +1134,8 @@ export interface TaxReportInput {
   from?: string
   to?: string
   format?: 'json' | 'csv'
+  /** Internal: allow a wider range (accounting reconciliation over full history); the public API stays at the default 366 days. */
+  maxDays?: number
 }
 
 const TAX_CSV_COLUMNS = [
@@ -1203,7 +1205,7 @@ export function taxReport(ctx: ServiceContext, input: TaxReportInput = {}): Reco
   assertPermission(ctx, 'report.tax')
   const db = ctx.db
   const storeId = ctx.actor.storeId
-  const { from, to } = resolveRange(input, businessDate(ctx))
+  const { from, to } = resolveRange(input, businessDate(ctx), input.maxDays ?? 366)
   const format = input.format ?? 'json'
   if (format !== 'json' && format !== 'csv') throw badRequest('VALIDATION_ERROR', 'format must be json or csv')
   const store = getStoreRow(db, storeId)
@@ -1556,6 +1558,8 @@ export interface ProfitReportInput {
   from?: string
   to?: string
   format?: 'json' | 'csv'
+  /** Internal: allow a wider range (accounting reconciliation over full history); the public API stays at the default 366 days. */
+  maxDays?: number
 }
 
 const PROFIT_CSV_COLUMNS = [
@@ -1579,7 +1583,7 @@ export function profitReport(ctx: ServiceContext, input: ProfitReportInput = {})
   assertPermission(ctx, 'report.profit')
   const db = ctx.db
   const storeId = ctx.actor.storeId
-  const { from, to } = resolveRange(input, businessDate(ctx))
+  const { from, to } = resolveRange(input, businessDate(ctx), input.maxDays ?? 366)
   const format = input.format ?? 'json'
   if (format !== 'json' && format !== 'csv') throw badRequest('VALIDATION_ERROR', 'format must be json or csv')
 
@@ -2109,7 +2113,7 @@ interface AuditEventRow {
 }
 
 const AUDIT_CSV_COLUMNS = ['source', 'action', 'createdAt', 'actorUserId', 'actorName', 'entityType', 'entityId', 'reason', 'amountPaise', 'details']
-const AUDIT_ACTION_VALUES = ['print.print', 'print.reprint', 'sale.voided', 'shift.opened', 'shift.closed', 'shift.variance.acknowledged', 'shift.correction.posted', 'inventory.adjusted', 'expense.created', 'sale.margin_alert', 'sale.discount_alert']
+const AUDIT_ACTION_VALUES = ['print.print', 'print.reprint', 'sale.voided', 'shift.opened', 'shift.closed', 'shift.variance.acknowledged', 'shift.correction.posted', 'accounting.journals.posted', 'accounting.mapping.updated', 'accounting.mapping.reset', 'accounting.period.closed', 'accounting.period.reopened', 'accounting.exported', 'inventory.adjusted', 'expense.created', 'sale.margin_alert', 'sale.discount_alert']
 
 interface AuditItem {
   id: string

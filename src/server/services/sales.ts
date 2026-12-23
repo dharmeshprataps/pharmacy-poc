@@ -74,6 +74,7 @@ import { newId, toJson, fromJson, withImmediate, withIdempotentOperation, pagina
 import type { ServiceContext } from '../context'
 import { assertPermission, businessDate } from '../context'
 import { writeAudit } from '../audit'
+import { enqueueOutboxOperation, findPaymentReferenceConflict, syncDigitalPaymentOutboxOnTenderResolution } from './outbox-enqueue'
 import { AppError, badRequest, conflict, forbidden, notFound } from '../../shared/errors'
 import { isIsoDate } from '../../shared/dates'
 import {
@@ -932,6 +933,14 @@ function prepareTenders(
   saleTotalPaise: number,
   customerId: string | null,
   customerRow: CustomerRow | null,
+  /**
+   * Trusted, server-internal cap (paise) on how much of a `credit` tender may be
+   * covered by an existing prepaid customer advance. Only the staff-order
+   * completion path supplies this, and only up to that order's own unapplied
+   * deposit; the public sale API never accepts a client value. Default 0 keeps
+   * the normal approved-credit-limit rules for every other credit sale.
+   */
+  advanceCreditCoverLimitPaise = 0,
 ): PreparedTender[] {
   if (!tenders || tenders.length === 0) throw badRequest('TENDERS_REQUIRED', 'Explicit tender allocations are required to post a sale')
   const seenRefs = new Set<string>()
@@ -1009,21 +1018,39 @@ function prepareTenders(
     if (!customerId || !customerRow) {
       throw conflict('CREDIT_CUSTOMER_REQUIRED', 'A credit sale requires a saved customer with an approved credit limit', { creditTotalPaise: creditTotal })
     }
-    if (customerRow.credit_limit_paise <= 0) {
-      throw conflict('CREDIT_NOT_ALLOWED', 'This customer has no approved credit limit', { customerId: customerRow.id, creditTotalPaise: creditTotal })
-    }
     const outstandingRow = db
       .prepare("SELECT COALESCE(SUM(amount_paise), 0) AS total FROM ledger_entries WHERE store_id = ? AND party_type = 'customer' AND party_id = ?")
       .get(storeId, customerRow.id) as { total: number }
     const outstanding = Number(outstandingRow.total ?? 0)
-    if (outstanding + creditTotal > customerRow.credit_limit_paise) {
-      throw conflict('CREDIT_LIMIT_EXCEEDED', 'The credit sale exceeds the customer credit limit', {
-        customerId: customerRow.id,
-        creditLimitPaise: customerRow.credit_limit_paise,
-        outstandingPaise: outstanding,
-        creditTotalPaise: creditTotal,
-        availablePaise: Math.max(0, customerRow.credit_limit_paise - outstanding),
-      })
+    // A prepaid customer advance (negative ledger balance) can cover a credit tender ONLY
+    // for the trusted staff-order completion path: the order's unapplied deposit is added
+    // as a credit tender for the applied amount and immediately allocated to the new
+    // invoice's ledger entry. `advanceCreditCoverLimitPaise` is server-internal and capped
+    // at that order's own deposit; regular POS credit sales pass 0 and keep the unchanged
+    // approved-credit-limit checks even when the customer happens to hold an advance (so
+    // an advance is never silently netted against an unallocated credit sale).
+    const advanceCoverPaise = Math.min(creditTotal, Math.min(Math.max(0, -outstanding), Math.max(0, advanceCreditCoverLimitPaise)))
+    const unsecuredCreditPaise = Math.max(0, creditTotal - advanceCoverPaise)
+    if (unsecuredCreditPaise > 0) {
+      if (customerRow.credit_limit_paise <= 0) {
+        throw conflict('CREDIT_NOT_ALLOWED', 'This customer has no approved credit limit', {
+          customerId: customerRow.id,
+          creditTotalPaise: creditTotal,
+          advanceCoverPaise,
+          unsecuredCreditPaise,
+        })
+      }
+      if (outstanding + creditTotal > customerRow.credit_limit_paise) {
+        throw conflict('CREDIT_LIMIT_EXCEEDED', 'The credit sale exceeds the customer credit limit', {
+          customerId: customerRow.id,
+          creditLimitPaise: customerRow.credit_limit_paise,
+          outstandingPaise: outstanding,
+          creditTotalPaise: creditTotal,
+          advanceCoverPaise,
+          unsecuredCreditPaise,
+          availablePaise: Math.max(0, customerRow.credit_limit_paise - outstanding),
+        })
+      }
     }
   }
   return prepared
@@ -1033,6 +1060,8 @@ function prepareTenders(
 
 interface PostSaleOptions {
   sourceDraftId?: string
+  /** Internal only: advance-covered credit cap for staff-order deposit application (never from a request body). */
+  advanceCreditCoverPaise?: number
 }
 
 /**
@@ -1062,7 +1091,15 @@ function postSale(ctx: ServiceContext, input: SaleRequest, options: PostSaleOpti
   }
 
   const rxPlan = planPrescriptionConsumption(db, storeId, input.prescriptionId, prep.lines)
-  const tenders = prepareTenders(db, storeId, input.tenders, prep.priced.totals.totalPaise, prep.customerId, prep.customerRow)
+  const tenders = prepareTenders(
+    db,
+    storeId,
+    input.tenders,
+    prep.priced.totals.totalPaise,
+    prep.customerId,
+    prep.customerRow,
+    options.advanceCreditCoverPaise ?? 0,
+  )
 
   // ── Header, lines, lot allocations, movements, tenders, register, audit ──
   const saleId = newId()
@@ -1241,12 +1278,36 @@ function postSale(ctx: ServiceContext, input: SaleRequest, options: PostSaleOpti
       `Tender recorded as ${t.status}`,
       nowStr,
     )
+    // SYS-16: a pending UPI/card tender leaves the counter immediately and the
+    // external verification is a durable outbox row in this same transaction.
+    // No network call happens here; the counter/cash/stock path is unaffected.
+    if ((t.mode === 'upi' || t.mode === 'card') && t.status === 'pending') {
+      enqueueOutboxOperation(db, {
+        storeId,
+        kind: 'digital_payment_verification',
+        idempotencyKey: `payment-verify:${tenderId}`,
+        payload: {
+          tenderId,
+          saleId,
+          invoiceNo: invoice.invoiceNo,
+          mode: t.mode,
+          amountPaise: t.amountPaise,
+          reference: t.reference ?? null,
+        },
+        sourceType: 'tender',
+        sourceId: tenderId,
+        sourceCreatedAt: nowStr,
+        createdBy: actor.userId,
+        actorUserId: actor.userId,
+        now,
+      })
+    }
     if (t.mode === 'cash' && t.status === 'confirmed') {
       cashConfirmedPaise += t.amountPaise
       db.prepare(
-        `INSERT INTO cash_movements(id, store_id, shift_id, type, amount_paise, reference_type, reference_id, note, created_by, created_at)
-         VALUES (?, ?, ?, 'cash_sale', ?, 'sale', ?, ?, ?, ?)`,
-      ).run(newId(), storeId, prep.shift?.id ?? null, t.amountPaise, saleId, `Cash sale ${invoice.invoiceNo}`, actor.userId, nowStr)
+        `INSERT INTO cash_movements(id, store_id, shift_id, type, amount_paise, reference_type, reference_id, note, created_by, created_at, business_date)
+         VALUES (?, ?, ?, 'cash_sale', ?, 'sale', ?, ?, ?, ?, ?)`,
+      ).run(newId(), storeId, prep.shift?.id ?? null, t.amountPaise, saleId, `Cash sale ${invoice.invoiceNo}`, actor.userId, nowStr, bizDate)
     }
     if (t.mode === 'credit' && t.status === 'confirmed') {
       creditPaise += t.amountPaise
@@ -1377,14 +1438,25 @@ function postSale(ctx: ServiceContext, input: SaleRequest, options: PostSaleOpti
   return { ...view, warnings }
 }
 
-/** POST /api/sales — idempotent atomic sale posting. */
-export function createSale(ctx: ServiceContext, input: SaleRequest): SaleView & { warnings: SaleWarning[] } {
+/**
+ * POST /api/sales — idempotent atomic sale posting.
+ *
+ * `options.advanceCreditCoverPaise` is server-internal (never read from the request
+ * body): only staff-order completion passes it, capped at that order's own unapplied
+ * deposit, so a prepaid advance can settle the advance-covered part of the invoice
+ * without extending unsecured credit. All other callers get the normal credit-limit rules.
+ */
+export function createSale(
+  ctx: ServiceContext,
+  input: SaleRequest,
+  options: { advanceCreditCoverPaise?: number } = {},
+): SaleView & { warnings: SaleWarning[] } {
   assertPermission(ctx, 'sale.create')
   const { idempotencyKey, ...payload } = input
   return withIdempotentOperation(
     ctx.db,
     { storeId: ctx.actor.storeId, key: idempotencyKey, operationType: 'sale.post', payload: { sale: payload }, now: ctx.now() },
-    () => postSale(ctx, input),
+    () => postSale(ctx, input, { advanceCreditCoverPaise: options.advanceCreditCoverPaise ?? 0 }),
   )
 }
 
@@ -1730,7 +1802,11 @@ function postVoid(ctx: ServiceContext, saleId: string, reason: string): SaleView
     })
     restoredQtyBase += lot.qty_base
   }
-  db.prepare('INSERT INTO sale_voids(id, sale_id, void_no, reason, refund_total_paise, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+  // Persist the store business date of the void; the journal/reversal accounting date is clamped to
+  // max(original sale business date, void business date) so a void can never be dated before its sale
+  // (e.g. 00:30 IST is still the previous UTC day). FIN-06 B1/B3.
+  const voidAccountingDate = bizDate >= sale.business_date ? bizDate : sale.business_date
+  db.prepare('INSERT INTO sale_voids(id, sale_id, void_no, reason, refund_total_paise, created_by, created_at, business_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
     voidId,
     saleId,
     voidNo,
@@ -1738,6 +1814,7 @@ function postVoid(ctx: ServiceContext, saleId: string, reason: string): SaleView
     sale.total_paise,
     ctx.actor.userId,
     nowStr,
+    bizDate,
   )
   db.prepare('UPDATE sales SET status = ?, voided_at = ?, void_reason = ?, voided_by = ? WHERE id = ?').run('voided', nowStr, reason, ctx.actor.userId, saleId)
 
@@ -1745,9 +1822,9 @@ function postVoid(ctx: ServiceContext, saleId: string, reason: string): SaleView
   // digital tender states are handled below.
   for (const t of cashTenders) {
     db.prepare(
-      `INSERT INTO cash_movements(id, store_id, shift_id, type, amount_paise, reference_type, reference_id, note, created_by, created_at)
-       VALUES (?, ?, ?, 'sale_void_refund', ?, 'sale_void', ?, ?, ?, ?)`,
-    ).run(newId(), storeId, openShift!.id, -t.amount_paise, voidId, `Cash refund — void ${sale.invoice_no}: ${reason}`, ctx.actor.userId, nowStr)
+      `INSERT INTO cash_movements(id, store_id, shift_id, type, amount_paise, reference_type, reference_id, note, created_by, created_at, business_date)
+       VALUES (?, ?, ?, 'sale_void_refund', ?, 'sale_void', ?, ?, ?, ?, ?)`,
+    ).run(newId(), storeId, openShift!.id, -t.amount_paise, voidId, `Cash refund — void ${sale.invoice_no}: ${reason}`, ctx.actor.userId, nowStr, voidAccountingDate)
   }
   // Digital tenders: a confirmed UPI/card payment is marked refunded (linked to the
   // void through a tender event); a still-pending one is marked failed. There is no
@@ -1766,6 +1843,16 @@ function postVoid(ctx: ServiceContext, saleId: string, reason: string): SaleView
       nowStr,
     )
     digitalTenderReversals.push({ tenderId: t.id, mode: t.mode, from: t.status, to: nextStatus, amountPaise: t.amount_paise })
+    // SYS-16: a pending verification cannot outlive a voided sale; a confirmed
+    // payment's verification record stays confirmed (void refunds are separate).
+    syncDigitalPaymentOutboxOnTenderResolution(db, {
+      storeId,
+      tenderId: t.id,
+      outcome: nextStatus === 'refunded' ? 'refunded' : 'failed',
+      actorUserId: ctx.actor.userId,
+      note: `Sale ${sale.invoice_no} voided: ${reason}`,
+      now,
+    })
   }
   const creditTenders = db.prepare("SELECT * FROM tenders WHERE sale_id = ? AND mode = 'credit' AND status = 'confirmed'").all(saleId) as unknown as TenderRow[]
   const creditReversedPaise = creditTenders.reduce((s, t) => s + t.amount_paise, 0)
@@ -1862,16 +1949,15 @@ export function confirmTender(ctx: ServiceContext, tenderId: string, input: Tend
     if (input.reference !== undefined) {
       reference = input.reference?.trim() || null
       if (reference) {
-        const dup = db
-          .prepare(
-            `SELECT t.id AS tender_id, s.invoice_no FROM tenders t JOIN sales s ON s.id = t.sale_id
-             WHERE s.store_id = ? AND t.reference = ? AND t.id <> ? AND t.status IN ('pending','confirmed') AND s.status = 'posted' LIMIT 1`,
-          )
-          .get(storeId, reference, tenderId) as { tender_id: string; invoice_no: string } | undefined
+        // SYS-16: also refuse a reference already recorded as another payment's confirmed
+        // provider acknowledgement (outbox external_ref), not only another tender's reference.
+        const dup = findPaymentReferenceConflict(db, { storeId, reference, tenderId })
         if (dup) {
           throw conflict('DUPLICATE_TENDER_REFERENCE', 'This payment reference is already attached to another posted sale', {
             reference,
-            invoiceNo: dup.invoice_no,
+            invoiceNo: dup.invoiceNo ?? null,
+            ...(dup.outboxId ? { outboxId: dup.outboxId } : {}),
+            ...(dup.tenderId ? { tenderId: dup.tenderId } : {}),
           })
         }
       }
@@ -1898,6 +1984,17 @@ export function confirmTender(ctx: ServiceContext, tenderId: string, input: Tend
       before: { status: 'pending', reference: tender.reference },
       after: { status: 'confirmed', reference, saleId: sale.id, invoiceNo: sale.invoice_no, mode: tender.mode, amountPaise: tender.amount_paise },
       metadata: { note: input.note?.trim() || null },
+      now,
+    })
+    // SYS-16: the manual confirmation is also the outbox acknowledgement, so a
+    // later retry never calls the provider or duplicates the confirmation.
+    syncDigitalPaymentOutboxOnTenderResolution(db, {
+      storeId,
+      tenderId,
+      outcome: 'confirmed',
+      actorUserId: ctx.actor.userId,
+      externalRef: reference,
+      note: input.note?.trim() || 'Manually confirmed at the counter',
       now,
     })
     return tenderActionResult(db, tenderId, sale)
@@ -1946,6 +2043,14 @@ export function failTender(ctx: ServiceContext, tenderId: string, input: TenderA
       before: { status: 'pending', reference: tender.reference },
       after: { status: 'failed', reference: tender.reference, saleId: sale.id, invoiceNo: sale.invoice_no, mode: tender.mode, amountPaise: tender.amount_paise },
       metadata: { note: input.note?.trim() || null },
+      now,
+    })
+    syncDigitalPaymentOutboxOnTenderResolution(db, {
+      storeId,
+      tenderId,
+      outcome: 'failed',
+      actorUserId: ctx.actor.userId,
+      note: input.note?.trim() || 'Marked failed at the counter',
       now,
     })
     return tenderActionResult(db, tenderId, sale)
@@ -2751,10 +2856,13 @@ function postSaleReturn(ctx: ServiceContext, saleId: string, input: SaleReturnRe
   }
 
   if (input.refundMode === 'cash') {
+    // Same accounting date as the return journal: max(sale business date, return business date), so a
+    // (backdated) return can never be dated before the sale. FIN-06 B1/B3.
+    const refundAccountingDate = bizDate >= sale.business_date ? bizDate : sale.business_date
     db.prepare(
-      `INSERT INTO cash_movements(id, store_id, shift_id, type, amount_paise, reference_type, reference_id, note, created_by, created_at)
-       VALUES (?, ?, ?, 'sale_refund', ?, 'sale_return', ?, ?, ?, ?)`,
-    ).run(newId(), storeId, openShift!.id, -refundTotal, returnId, `Cash refund ${returnNo} against ${sale.invoice_no}`, ctx.actor.userId, nowStr)
+      `INSERT INTO cash_movements(id, store_id, shift_id, type, amount_paise, reference_type, reference_id, note, created_by, created_at, business_date)
+       VALUES (?, ?, ?, 'sale_refund', ?, 'sale_return', ?, ?, ?, ?, ?)`,
+    ).run(newId(), storeId, openShift!.id, -refundTotal, returnId, `Cash refund ${returnNo} against ${sale.invoice_no}`, ctx.actor.userId, nowStr, refundAccountingDate)
   } else {
     db.prepare(
       `INSERT INTO ledger_entries(id, store_id, party_type, party_id, entry_type, doc_type, doc_id, doc_no, doc_date, amount_paise, description, created_by, created_at)

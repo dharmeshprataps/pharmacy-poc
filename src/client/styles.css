@@ -11523,6 +11523,445 @@ kbd {
   }
 }
 
+/* ------------------------------------------------------------------ */
+/* FIN-06 — Accounting journals, trial balance & accountant export     */
+/* ------------------------------------------------------------------ */
+.acct-report .rpt-panel {
+  margin-bottom: 14px;
+}
+
+.acct-export-locked {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 10px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
+  max-width: 340px;
+}
+
+.acct-type {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  color: var(--ink-soft);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.acct-credit {
+  color: var(--info);
+}
+
+.acct-tb-table tfoot td {
+  background: var(--surface-2);
+  border-top: 1px solid var(--line-strong);
+}
+
+.acct-recon-table td,
+.acct-tb-table td {
+  vertical-align: top;
+}
+
+.acct-recon-bad {
+  background: var(--danger-bg);
+}
+
+.acct-basis {
+  max-width: 330px;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.acct-unmapped {
+  margin-top: 10px;
+  padding: 11px 12px;
+  border: 1px solid #e7c79a;
+  border-radius: 14px;
+  background: var(--warning-bg);
+}
+
+.acct-unmapped h4 {
+  margin: 0 0 7px;
+  font-size: 11.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--warning);
+}
+
+.acct-map-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(210px, 280px) auto;
+  align-items: end;
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px dashed rgba(149, 91, 19, 0.25);
+}
+
+.acct-map-row:first-of-type {
+  border-top: 0;
+}
+
+.acct-map-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.acct-map-label strong {
+  font-size: 13px;
+}
+
+.acct-map-select .field-hint {
+  display: none;
+}
+
+.acct-map-select label {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.acct-map-new {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(190px, 260px) auto;
+  align-items: end;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.acct-map-new .field {
+  margin: 0;
+}
+
+.acct-map-list {
+  margin-top: 12px;
+}
+
+.acct-map-list summary,
+.acct-about summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.acct-map-list .table-wrap {
+  margin-top: 8px;
+  max-height: 260px;
+  overflow: auto;
+}
+
+.acct-journal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.acct-journal {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.acct-journal > summary {
+  display: grid;
+  grid-template-columns: 82px 82px minmax(120px, 190px) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  cursor: pointer;
+  font-size: 12px;
+  list-style: none;
+}
+
+.acct-journal > summary::-webkit-details-marker {
+  display: none;
+}
+
+.acct-journal > summary::before {
+  content: '▸';
+  position: absolute;
+  margin-left: -7px;
+  color: var(--faint);
+}
+
+.acct-journal[open] > summary {
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.acct-journal[open] > summary::before {
+  content: '▾';
+}
+
+.acct-journal-no {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-weight: 700;
+  font-size: 11.5px;
+  color: var(--brand-mid);
+}
+
+.acct-journal-date {
+  font-size: 11px;
+  color: var(--ink-soft);
+}
+
+.acct-journal-src {
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+}
+
+.acct-journal-desc {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink-soft);
+}
+
+.acct-journal-total {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.acct-journal .table-wrap {
+  padding: 6px 10px 9px;
+  background: var(--surface);
+}
+
+.acct-lines-table td {
+  font-size: 11.5px;
+}
+
+.acct-period-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+
+.acct-about {
+  margin-top: 6px;
+}
+
+.acct-about-body {
+  margin-top: 8px;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--ink-soft);
+}
+
+.acct-about-body p {
+  margin: 0 0 6px;
+}
+
+.acct-about-body ul {
+  margin: 4px 0 8px;
+  padding-left: 18px;
+}
+
+@media (max-width: 900px) {
+  .acct-map-row,
+  .acct-map-new {
+    grid-template-columns: 1fr;
+    align-items: stretch;
+  }
+
+  .acct-journal > summary {
+    grid-template-columns: 70px 76px minmax(0, 1fr) auto;
+  }
+
+  .acct-journal-src {
+    display: none;
+  }
+}
+
+.acct-report .rpt-report-head > div:first-child {
+  min-width: 0;
+  flex: 1 1 360px;
+}
+
+.acct-report .rpt-head-actions {
+  flex-shrink: 1;
+  max-width: 100%;
+  min-width: 0;
+  justify-content: flex-start;
+}
+/* ---- SYS-15 signed offline updates (Settings → Offline updates) ---- */
+.update-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.update-blockers {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.update-status-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.update-status-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  min-width: 0;
+}
+.update-status-card strong {
+  font-size: 14.5px;
+  color: var(--ink);
+}
+.update-status-card > span:not(.backup-summary-label) {
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.update-status-good {
+  border-color: #b9dcc9;
+  background: var(--success-bg);
+}
+.update-status-bad {
+  border-color: #e3b8b1;
+  background: var(--danger-bg);
+}
+.update-status-card .btn {
+  align-self: flex-start;
+  margin-top: 4px;
+}
+.update-anchor {
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.update-muted {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.update-trust-note {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.update-rollback-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin-top: 12px;
+  padding: 9px 12px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  line-height: 1.5;
+}
+.update-rollback-note .btn {
+  margin-left: auto;
+}
+.update-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.update-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.update-summary-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  min-width: 0;
+}
+.update-summary-card strong {
+  font-size: 14px;
+}
+.update-summary-card > span:not(.backup-summary-label) {
+  font-size: 12px;
+  color: var(--ink-soft);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.update-change-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.update-change-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.update-confirm-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.update-applied {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.update-jobs-table td {
+  vertical-align: top;
+}
+.update-settings-allowlist {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+.update-panel code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+@media (max-width: 1180px) {
+  .update-status-grid,
+  .update-summary-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* INV-08 cold-chain log and excursion review */
 .cold-page .stat-grid {
   margin-bottom: 16px;
@@ -11685,4 +12124,353 @@ kbd {
   .cold-review-controls {
     grid-template-columns: 1fr;
   }
+}
+
+/* ── CRM-04 phone & message orders ─────────────────────────────────────── */
+.muted { color: var(--muted); }
+.order-input {
+  min-height: 36px;
+  padding: 7px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13.5px;
+  box-shadow: inset 0 1px 2px rgba(20, 38, 36, 0.03);
+}
+.order-input:focus { outline: 2px solid rgba(18, 83, 79, 0.22); outline-offset: 1px; border-color: var(--brand-mid); }
+.order-line-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr) 150px auto;
+  gap: 12px 14px;
+  align-items: end;
+  padding: 12px 0;
+  border-bottom: 1px dashed var(--line);
+}
+.order-line-grid .field { margin: 0; }
+.order-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px 18px;
+  padding: 14px 16px;
+  margin: 12px 0;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--surface-2);
+}
+.order-summary-grid > div > .eyebrow { display: block; margin-bottom: 4px; }
+.order-action-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin: 12px 0;
+}
+.order-action-strip .order-input { min-width: 170px; }
+.order-ready-control { display: flex; align-items: center; gap: 6px; }
+.order-ready-input { width: 68px; min-height: 32px; padding: 4px 8px; text-align: right; }
+.order-subpanel {
+  margin-top: 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--surface-2);
+}
+.order-subpanel .panel-heading { margin-top: 0; }
+.order-deposit-grid {
+  display: grid;
+  grid-template-columns: 140px 140px 1fr 1.2fr auto;
+  gap: 10px 12px;
+  align-items: end;
+  margin: 10px 0;
+}
+.order-deposit-grid .field { margin: 0; }
+.order-quote {
+  margin: 10px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface);
+}
+.order-quote-row { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; font-size: 13.5px; }
+.order-quote-total { margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 15px; }
+.order-quote-total strong { color: var(--brand); }
+.order-events { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 7px; font-size: 13px; }
+.order-events li::marker { color: var(--faint); }
+@media (max-width: 1100px) {
+  .order-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .order-line-grid { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 110px auto; }
+  .order-deposit-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* CRM-04 responsive fixes (conductor pre-inspection at 1024×768): keep the queue
+   Open action and the detail "Set ready units" control fully inside the viewport.
+   Low-value columns fold into the caller / held cells at ≤1180px via the shared
+   ops-hide-narrow / ops-narrow-only helpers; these rules only tighten spacing. */
+.order-no { white-space: nowrap; }
+.orders-lines-table .order-ready-input { width: 56px; }
+@media (max-width: 1180px) {
+  .orders-queue-table th,
+  .orders-queue-table td { padding-left: 9px; padding-right: 9px; }
+  .orders-lines-table th,
+  .orders-lines-table td { padding-left: 8px; padding-right: 8px; }
+  .orders-lines-table { font-size: 11.5px; }
+  .orders-queue-table .btn-sm,
+  .orders-lines-table .btn-sm { padding-left: 8px; padding-right: 8px; }
+  .orders-lines-table .order-ready-control { gap: 4px; }
+  .orders-lines-table .order-ready-input { width: 50px; }
+}
+
+/* ---------------------- SYS-16 external services & outbox ---------------------- */
+
+.integrations-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+.integrations-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.integrations-policy {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
+  font-size: 12.5px;
+  color: var(--ink-soft);
+}
+
+.integrations-policy span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.integrations-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.integrations-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.integrations-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.integrations-card-head h4 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.integrations-reason,
+.integrations-fallback {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.integrations-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  font-size: 11.5px;
+  color: var(--ink-soft);
+}
+
+.integrations-count strong {
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+
+.integrations-count-live {
+  color: var(--ink);
+}
+
+.integrations-count-live strong {
+  color: var(--ink);
+}
+
+.integrations-last {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.integrations-table td {
+  vertical-align: top;
+}
+
+.integrations-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.integrations-action-form {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  margin-top: 8px;
+  padding: 8px 9px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.integrations-action-form .form-actions {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.integrations-action-form .field label {
+  font-size: 11px;
+}
+
+.integrations-action-form .btn {
+  white-space: normal;
+}
+
+.integrations-action-form .field {
+  margin-bottom: 0;
+}
+
+.integrations-action-form .form-actions {
+  margin-top: 0;
+}
+
+.integrations-detail {
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--ink-soft);
+  max-width: 280px;
+}
+
+.integrations-detail summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.integrations-detail p {
+  margin: 6px 0 0;
+  line-height: 1.45;
+}
+
+.integrations-states {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+}
+
+.integrations-states > div {
+  display: grid;
+  grid-template-columns: 170px minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.integrations-states dt {
+  margin: 0;
+}
+
+.integrations-states dd {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+
+@media (max-width: 1100px) {
+  .integrations-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .integrations-states > div {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+}
+
+.integrations-table {
+  table-layout: fixed;
+  width: 100%;
+}
+
+.integrations-table th {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+
+.integrations-table th:nth-child(1) {
+  width: 25%;
+}
+
+.integrations-table th:nth-child(2) {
+  width: 21%;
+}
+
+.integrations-table th:nth-child(3) {
+  width: 24%;
+}
+
+.integrations-table th:nth-child(4) {
+  width: 30%;
+}
+
+.integrations-table td {
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.integrations-key {
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+
+.integrations-error {
+  color: var(--danger);
+}
+
+.integrations-table .ops-code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.integrations-table thead th:first-child,
+.integrations-table tbody td:first-child {
+  position: static;
+  box-shadow: none;
 }

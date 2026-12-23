@@ -465,13 +465,21 @@ test.describe('Connected POS — invoices & returns', () => {
     await signIn(page, 'cashier', 'Cashier#2026')
     const para = await demoProduct(page, 'Demo Para 500')
     const customer = await demoCustomer(page)
+    // Derive the cash tender from the real quote instead of a hardcoded ₹60: with earlier specs'
+    // stock use, a 2-pack FEFO sale can span DP500-A (₹30/pack) and DP500-B (₹32/pack), so the
+    // invoice total can be ₹62 (or ₹60 if both packs come from DP500-A). The quote keeps this
+    // pre-existing journey correct regardless of earlier stock consumption (e.g. ui-orders.spec).
+    const quote = await apiCall<{ totals: { totalPaise: number } }>(page, '/sales/quote', {
+      method: 'POST',
+      body: { customerId: customer.id, items: [{ productId: para.id, unitCode: 'pack', qtyUnits: 2 }] },
+    })
     const sale = await apiCall<{ sale: { invoice_no: string } }>(page, '/sales', {
       method: 'POST',
       body: {
         idempotencyKey: `e2e-return-${Date.now()}`,
         customerId: customer.id,
         items: [{ productId: para.id, unitCode: 'pack', qtyUnits: 2 }],
-        tenders: [{ mode: 'cash', amountPaise: 6000 }],
+        tenders: [{ mode: 'cash', amountPaise: quote.totals.totalPaise }],
       },
     })
     const invoiceNo = sale.sale.invoice_no
