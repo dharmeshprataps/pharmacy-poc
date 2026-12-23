@@ -28,23 +28,27 @@ Follow [STOCKIST-PILOT.md](STOCKIST-PILOT.md) for the three end-to-end workflows
 | [labels.json](labels.json) | Machine-readable label taxonomy (`agent-labels.mjs ensure`) |
 | [screens/](screens/README.md) | Manifest/approval/registry schemas, illustrative example (not evidence), durable registry |
 
-## Current state (post-wave delivery-focus board fold, 23 Dec 2026)
+## Current state (post-wave board fold + WIP round 2, 23 Dec 2026)
 
 - **92 issues** from [ISSUE_INDEX.md](../../ISSUE_INDEX.md) with dependency IDs.
   Board fold at main `69f8c17` after **all three active PRs merged**: #144 STK-01
   v21 (`043be26`), #147 ON-04 (`44868a8`), #142 SYS-12 v22 (`69f8c17`); no
   open PRs (`inReview []`). `board.next = [71, 79]` (SYS-01, SYS-09).
   Project re-read all 92 items: **8 Done (ON-02 #2, INV-05 #14, SYS-06 #76,
-  PUR-02 #35, PUR-04 #37, PUR-07 #40, RX-02 #30, RX-04 #32) · 1 In Progress
-  (#145 ON-04) · 83 Todo**. Done list unchanged.
-  **WIP status:** only **#145 ON-04** is active (actual-backup trial
-  installation, owner+accountant review, same-date source report, 4 GB Windows
-  target; `task-161`). **#82 SYS-12 and #137 STK-01** merged partials →
-  **Todo + `pilot:queued-partial`** (no active slice); #77/#83/#84/#85 and
-  other merged partials queued. **WIP slots are open** (max 3 active slices,
-  one per workflow). `mergeState` main `69f8c17`, merged += #144,#147,#142,
-  `inReview []`, `notCoveredByAudit` #130–#136,#141–#145,#147;
-  `projectSync.lastAudit` snapshot **8/1/83**.
+  PUR-02 #35, PUR-04 #37, PUR-07 #40, RX-02 #30, RX-04 #32) · 3 In Progress
+  (#80 SYS-10, #138 STK-02, #145 ON-04) · 81 Todo**. Done list unchanged.
+  **WIP round 2 (max 3 slices, one per workflow):** **A** #145 ON-04
+  continuation (actual-backup trial staged locally; owner+accountant review,
+  same-date source report, 4 GB Windows target; `task-170`/`task-161`);
+  **B** #138 STK-02 orders→challans→partial invoicing (coder-sales,
+  `task-166`; lead-approved dependency waiver — board `dependsOn` untouched,
+  waiver comment on #138; migration v23 after v22); **C** #80 SYS-10 benchmark
+  harness resumed (coder-integration, `task-150`; branch `fed8ca1`; real
+  4 GB/HDD target evidence still open). **#82 SYS-12 and #137 STK-01** merged
+  partials → **Todo + `pilot:queued-partial`**; #77/#83/#84/#85 and other
+  merged partials queued. `mergeState` main `69f8c17`, merged +=
+  #144,#147,#142, `inReview []`, `notCoveredByAudit` #130–#136,#141–#145,#147;
+  `projectSync.lastAudit` snapshot **8/3/81**.
 - **#145 actual-backup outcome:** lead ran the merged read-only PKS pipeline
   with `--keep-trial` into a **LOCAL-ONLY trial store outside the repo**
   (4.6 MB; staged PKS migration + local exception sidecar; synthetic demo
@@ -56,9 +60,10 @@ Follow [STOCKIST-PILOT.md](STOCKIST-PILOT.md) for the three end-to-end workflows
   evidence.
 - **GitHub Project sync active (BLOCK-001 resolved):** the `project` scope is
   granted and the Project is readable/writable. `board.json.projectSync` is
-  `active`/`updated: true`; after the fold all **92** items were re-read and
-  **8 / 1 / 83** verified (writes: #82/#137 → Todo + `pilot:queued-partial`;
-  #145 stays In Progress). Issue labels + `board.json` remain the durable
+  `active`/`updated: true`; after the fold + WIP claims all **92** items were
+  re-read and **8 / 3 / 81** verified (writes: #82/#137 → Todo +
+  `pilot:queued-partial`; #138/#80 → In Progress with `status:in-progress`;
+  #80 `pilot:queued-partial` removed; #145 stays In Progress). Issue labels + `board.json` remain the durable
   mirror; **never claim a GitHub Project update without an actual verified
   write**. See [BLOCKERS.md](BLOCKERS.md).
 - **Owner-directed stockist pilot overlay (23 Dec 2026):** see
@@ -73,8 +78,10 @@ Follow [STOCKIST-PILOT.md](STOCKIST-PILOT.md) for the three end-to-end workflows
   #135 POS-11 (v18), #134 MD-05 (v19), #133 SYS-07 (v20), #144 STK-01 (v21),
   #142 SYS-12 (v22)**; #143 SYS-02 UX, #136 packaging (#79 installer draft),
   #141/#145/#146 docs/audits. Main `69f8c17` is green; no open PRs. Migrations
-  v1–v22 are contiguous. Next slice is chosen after this fold (see STOCKIST-PILOT
-  and the next round report); no new claim yet. See the historical audits
+  v1–v22 are contiguous. WIP round 2 claims are recorded in `board.json`
+  (#138 coder-sales/task-166 with lead dependency waiver; #80
+  coder-integration/task-150; #145 continuation); see STOCKIST-PILOT for the
+  workflow order. See the historical audits
   below for independent full-suite counts.
 - **Historical — owner-directed chemist UX acceptance update (19:00Z 22 Dec 2026):**
   mandatory criteria were added to **17 requirements** (#7, #13, #18, #19, #23,

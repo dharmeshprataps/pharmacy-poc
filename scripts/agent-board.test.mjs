@@ -162,7 +162,7 @@ test('board: real docs/agent-ops/board.json is in sync with ISSUE_INDEX.md and r
   assert.equal(issueOf(board, 2).pr, 116);
   assert.equal(issueOf(board, 35).pr, 111);
   for (const [issue, pr] of [[76, 96], [30, 96], [32, 96], [37, 95], [40, 95]]) assert.equal(issueOf(board, issue).pr, pr);
-  assert.equal(board.issues.filter((issue) => issue.status === 'open').length, EXPECTED_ISSUE_COUNT - done.length - 1);
+  assert.equal(board.issues.filter((issue) => issue.status === 'open').length, EXPECTED_ISSUE_COUNT - done.length - 3);
   assert.equal(issueOf(board, 145).status, 'in-progress');
   assert.equal(issueOf(board, 145).owner, 'coder-integration');
   assert.equal(issueOf(board, 145).taskId, 'task-161');
@@ -170,6 +170,12 @@ test('board: real docs/agent-ops/board.json is in sync with ISSUE_INDEX.md and r
   assert.equal(issueOf(board, 82).pr, null);
   assert.equal(issueOf(board, 137).status, 'open');
   assert.equal(issueOf(board, 137).pr, null);
+  assert.equal(issueOf(board, 80).status, 'in-progress');
+  assert.equal(issueOf(board, 80).owner, 'coder-integration');
+  assert.equal(issueOf(board, 80).taskId, 'task-150');
+  assert.equal(issueOf(board, 138).status, 'in-progress');
+  assert.equal(issueOf(board, 138).owner, 'coder-sales');
+  assert.equal(issueOf(board, 138).taskId, 'task-166');
   assert.deepEqual(board.next, [71, 79]);
   assert.equal(board.blockers[0].id, 'BLOCK-001');
   assert.equal(board.blockers[0].status, 'resolved');
@@ -186,10 +192,10 @@ test('board: real docs/agent-ops/board.json is in sync with ISSUE_INDEX.md and r
   assert.match(board.mergeState.note, /Post-wave delivery-focus board fold at main 69f8c17/);
   assert.match(board.blockers[0].title, /RESOLVED/);
   assert.deepEqual(board.projectSync.lastAudit.done, [2, 14, 30, 32, 35, 37, 40, 76]);
-  assert.deepEqual(board.projectSync.lastAudit.statusCounts, { done: 8, 'in-progress': 1, todo: 83 });
-  assert.equal(board.projectSync.lastAudit.inProgress.length, 1);
-  assert.deepEqual(board.projectSync.lastAudit.inProgress, [145]);
-  assert.deepEqual(board.projectSync.lastAudit.todo, [1,3,4,5,6,7,8,9,10,11,12,13,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,31,33,34,36,38,39,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,77,78,79,80,81,82,83,84,85,86,87,88,137,138,139]);
+  assert.deepEqual(board.projectSync.lastAudit.statusCounts, { done: 8, 'in-progress': 3, todo: 81 });
+  assert.equal(board.projectSync.lastAudit.inProgress.length, 3);
+  assert.deepEqual(board.projectSync.lastAudit.inProgress, [80, 138, 145]);
+  assert.deepEqual(board.projectSync.lastAudit.todo, [1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 31, 33, 34, 36, 38, 39, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 77, 78, 79, 81, 82, 83, 84, 85, 86, 87, 88, 137, 139]);
   assert.equal(board.projectSync.lastAudit.report, 'docs/agent-ops/audits/2026-12-23-full-wave-audit.md');
   assert.equal(board.pilotStockist.mustCount, 35);
   assert.equal(board.pilotStockist.must.length, 35);

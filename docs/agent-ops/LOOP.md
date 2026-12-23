@@ -25,17 +25,20 @@ node scripts/agent-board.mjs sync --check
 node scripts/agent-board.mjs show
 ```
 
-- **Board state after the 23 Dec post-wave delivery-focus board fold (main `69f8c17`):**
+- **Board state after the 23 Dec post-wave board fold + WIP round 2 (main `69f8c17`):**
   **92 issues**; 8 Done (ON-02 #2, INV-05 #14, SYS-06 #76, PUR-02 #35, PUR-04
-  #37, PUR-07 #40, RX-02 #30, RX-04 #32), **1 In Progress (#145 ON-04,
-  `task-161`), 83 Todo**; `next = [71, 79]`. All three active PRs merged
+  #37, PUR-07 #40, RX-02 #30, RX-04 #32), **3 In Progress (#80 SYS-10,
+  #138 STK-02, #145 ON-04), 81 Todo**; `next = [71, 79]`. All three active PRs merged
   (#144 STK-01 v21 `043be26`, #147 ON-04 `44868a8`, #142 SYS-12 v22
   `69f8c17`); no open PRs (`inReview []`). **#82 SYS-12 and #137 STK-01**
   merged partials → Todo + `pilot:queued-partial` (no active slice);
-  #77/#83/#84/#85 and other merged partials queued. **WIP slots open** (max 3
-  active slices, one per workflow); only #145 ON-04 is active pending actual
-  trial installation, owner+accountant review, same-date source report and
-  4 GB Windows target evidence. **Actual-backup outcome:** --keep-trial run
+  #77/#83/#84/#85 and other merged partials queued. **WIP round 2 (max 3 slices,
+  one per workflow):** A #145 ON-04 continuation (`task-170`/`task-161`; actual
+  trial install + owner+accountant review, same-date source report, 4 GB
+  Windows target); B #138 STK-02 orders→challans→partial invoicing
+  (coder-sales `task-166`; lead-approved dependency waiver; v23 after v22);
+  C #80 SYS-10 benchmark harness resumed (coder-integration `task-150`; branch
+  `fed8ca1`; real 4 GB/HDD target open). **Actual-backup outcome:** --keep-trial run
   staged a LOCAL-ONLY trial store outside the repo (4.6 MB; nothing posted;
   source unchanged; controls matched; dry run 6.6 s, RSS 457 MB; handoff note
   local-only README-TRIAL.md); raw/family data stays local only; approved
@@ -43,7 +46,7 @@ node scripts/agent-board.mjs show
   (BL_AMT all zero), classification/cost/GST review and 4 GB Windows target.
   `mergeState` main `69f8c17`, merged += #144,#147,#142, `inReview []`,
   `notCoveredByAudit` #130–#136,#141–#145,#147; `projectSync.lastAudit`
-  **8/1/83** (92 items re-read). The last full audit at `2a75dcc` remains in
+  **8/3/81** (92 items re-read). The last full audit at `2a75dcc` remains in
   [audits/2026-12-23-full-wave-audit.md](audits/2026-12-23-full-wave-audit.md).
 - **BLOCK-001 is resolved** (22 Dec 2026): the user granted the `project` scope
   and the GitHub Project is readable/writable (`board.json.projectSync` is
