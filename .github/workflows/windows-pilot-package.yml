@@ -1,0 +1,149 @@
+name: Windows pilot package
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/windows-pilot-package.yml'
+      - 'packaging/windows/**'
+      - 'scripts/build-windows.mjs'
+      - 'scripts/verify-package.mjs'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-pilot-package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build offline package
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build and verify the Windows ZIP
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        run: |
+          npm ci --no-audit --no-fund
+          node scripts/build-windows.mjs
+          git rev-parse HEAD > dist/source-commit.txt
+      - name: Transfer exact build to Windows runner
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-for-windows-smoke
+          path: |
+            dist/pharmacy-poc-win-x64-portable.zip
+            dist/pharmacy-poc-win-x64-portable.zip.sha256
+            dist/source-commit.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  windows-smoke:
+    name: Verify package on Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 15
+    needs: build
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: package-for-windows-smoke
+          path: candidate
+      - name: Verify checksum and extract
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path (Resolve-Path 'candidate').Path 'pharmacy-poc-win-x64-portable.zip'
+          $expected = ((Get-Content "$zip.sha256" -Raw).Trim() -split '\s+')[0]
+          $actual = (Get-FileHash -Path $zip -Algorithm SHA256).Hash
+          if ($actual -ne $expected) { throw "Package checksum mismatch: $actual != $expected" }
+          Write-Host "Verified package SHA-256 $actual"
+          Expand-Archive -Path $zip -DestinationPath $env:RUNNER_TEMP\pharmacy-extracted
+      - name: Exercise bundled runtime, installer, launcher, upgrade and uninstall
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $package = Join-Path $env:RUNNER_TEMP 'pharmacy-extracted\pharmacy-poc-win-x64-portable'
+          $installRoot = Join-Path $env:RUNNER_TEMP 'pharmacy-pilot-installed'
+          $app = Join-Path $installRoot 'app'
+          $data = Join-Path $installRoot 'data'
+          $database = Join-Path $data 'pharmacy.db'
+          $entry = Join-Path $package 'install-pharmacy.cmd'
+
+          # Executing the wrapper with NoLaunch exercises the same installation path
+          # used by the owner. Headless startup below is a separate check.
+          & $entry -InstallDir $installRoot -NoLaunch
+          if ($LASTEXITCODE -ne 0) { throw 'Installer wrapper failed.' }
+          $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Pharmacy POC\Pharmacy POC.lnk'
+          if (-not (Test-Path $shortcut)) { throw 'Start Menu shortcut missing.' }
+          $desktop = [Environment]::GetFolderPath('Desktop')
+          if (-not $desktop) { throw 'Windows desktop path unavailable.' }
+          if (-not (Test-Path (Join-Path $desktop 'Pharmacy POC.lnk'))) { throw 'Desktop shortcut missing.' }
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $app 'verify-windows.ps1')
+          if ($LASTEXITCODE -ne 0) { throw 'Installed package verifier failed.' }
+
+          # Start the exact bundled launcher with a persistent temporary store.
+          $env:PHARMACY_DATA_DIR = $data
+          $env:PHARMACY_PORT = '4398'
+          $env:PHARMACY_NO_BROWSER = '1'
+          $proc = $null
+          $stdout = Join-Path $env:RUNNER_TEMP 'pilot-launcher.stdout.log'
+          $stderr = Join-Path $env:RUNNER_TEMP 'pilot-launcher.stderr.log'
+          try {
+            $proc = Start-Process -FilePath (Join-Path $app 'node.exe') -ArgumentList 'launcher.mjs','--no-browser' -WorkingDirectory $app -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr -WindowStyle Hidden
+            $ready = $false
+            for ($i=0; $i -lt 60; $i++) {
+              if ($proc.HasExited) { break }
+              try {
+                $answer = Invoke-RestMethod -Uri 'http://127.0.0.1:4398/api/health' -TimeoutSec 2
+                if ($answer.ok -eq $true) { $ready = $true; break }
+              } catch { }
+              Start-Sleep -Milliseconds 500
+            }
+            if (-not $ready) { throw 'Installed launcher did not bring up the local server.' }
+            $ui = Invoke-WebRequest -Uri 'http://127.0.0.1:4398/' -UseBasicParsing -TimeoutSec 5
+            if ($ui.StatusCode -ne 200 -or $ui.Content -notmatch '<script[^>]+src') { throw 'Built web UI not served.' }
+            $setup = Invoke-RestMethod -Uri 'http://127.0.0.1:4398/api/setup/status' -TimeoutSec 5
+            if (-not $setup.needsSetup) { throw 'Fresh pilot database did not show first-run setup.' }
+            if (-not (Test-Path $database)) { throw 'Persistent SQLite database missing.' }
+          } finally {
+            if ($proc -and -not $proc.HasExited) {
+              & taskkill.exe /PID $proc.Id /T /F
+              Start-Sleep -Milliseconds 300
+            }
+            if (Test-Path $stdout) { Get-Content $stdout }
+            if (Test-Path $stderr) { Get-Content $stderr }
+          }
+
+          # Reinstall and uninstall using the package in the runner's isolated
+          # folder; the persisted database must survive both operations.
+          $before = (Get-FileHash -Path $database -Algorithm SHA256).Hash
+          & $entry -InstallDir $installRoot -NoLaunch
+          if ($LASTEXITCODE -ne 0) { throw 'Reinstall failed.' }
+          if ((Get-FileHash -Path $database -Algorithm SHA256).Hash -ne $before) { throw 'Reinstall changed persisted data.' }
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $package 'uninstall.ps1') -InstallDir $installRoot
+          if ($LASTEXITCODE -ne 0) { throw 'Uninstall failed.' }
+          if (Test-Path $app) { throw 'App folder remained after uninstall.' }
+          if ((Get-FileHash -Path $database -Algorithm SHA256).Hash -ne $before) { throw 'Uninstall changed persisted data.' }
+          if (Test-Path $shortcut) { throw 'Start Menu shortcut remained after uninstall.' }
+
+          @(
+            '### Windows pilot package verification'
+            'PASS: package checksum, per-user installation, desktop/Start Menu shortcuts, bundled Node/SQLite, local UI, fresh setup, reinstallation and uninstall preserving the database.'
+            'This hosted Windows smoke check does not establish 4 GB hardware performance, physical printer/scanner behavior, WAN-disconnected installation, or migration of real shop data.'
+          ) | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+      - name: Publish Windows-tested package for supervised pilot
+        uses: actions/upload-artifact@v4
+        with:
+          name: pharmacy-windows-x64-pilot
+          path: candidate
+          if-no-files-found: error
+          retention-days: 30
