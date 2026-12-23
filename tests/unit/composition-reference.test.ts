@@ -74,12 +74,13 @@ describe('MD-06 composition matching — exact reference requires equivalent ing
     expect(result.exact).toBe(true)
     expect(result.near).toBe(false)
     expect(result.mismatches).toEqual([])
-    expect(result.matchReasons).toHaveLength(5)
+    expect(result.matchReasons).toHaveLength(6)
     expect(result.matchReasons.join(' ')).toMatch(/Active ingredients and per-ingredient strengths match exactly/)
     expect(result.matchReasons.join(' ')).toMatch(/Overall strength matches/)
     expect(result.matchReasons.join(' ')).toMatch(/Route matches/)
     expect(result.matchReasons.join(' ')).toMatch(/Dosage form matches/)
     expect(result.matchReasons.join(' ')).toMatch(/Release characteristics match/)
+    expect(result.matchReasons.join(' ')).toMatch(/Base unit matches \(tablet\)/)
   })
 
   it('treats combination strengths/ingredients order-insensitively and canonicalises g/mg/mcg', () => {
@@ -100,6 +101,30 @@ describe('MD-06 composition matching — exact reference requires equivalent ing
     expect(canonicalStrength('500 mg / 5 mg')).toBe(canonicalStrength('5 mg / 500 mg'))
     expect(canonicalStrength('0.5 g')).toBe('500mg')
     expect(canonicalStrength('250 mcg')).toBe('0.25mg')
+  })
+
+  it('Reviewer-2/architect repro: base unit is part of the exact signature and match key — tablet vs capsule/strip/missing is NOT exact, case/space-only differences are equivalent', () => {
+    const source = product()
+    // Same composition, strength, route, form, release; only base unit differs.
+    for (const base of ['capsule', 'strip', '']) {
+      const candidate = product({ id: `p-base-${base || 'missing'}`, sku_code: `CAND-BASE-${base || 'MISSING'}`, base_unit_label: base })
+      const result = compareComposition(source, candidate)
+      expect(result.exact, `base=${base || 'missing'}`).toBe(false)
+      expect(result.near).toBe(true)
+      expect(result.mismatches.map((m) => m.code)).toContain('BASE_UNIT_MISMATCH')
+      expect(result.mismatches.find((m) => m.code === 'BASE_UNIT_MISMATCH')).toMatchObject({ field: 'baseUnit', label: 'Base unit', source: 'tablet', candidate: base || 'not recorded' })
+      expect(result.matchReasons.join(' ')).not.toMatch(/Base unit matches/)
+      // match_key / composition signature differs from the tablet signature.
+      expect(compositionSignature(candidate).key).not.toBe(compositionSignature(source).key)
+    }
+    // Base unit is normalised (case/whitespace) just like the other dimensions.
+    const spaced = product({ id: 'p-base-spaced', sku_code: 'CAND-BASE-SPACED', base_unit_label: ' Tablet ' })
+    const normalized = compareComposition(source, spaced)
+    expect(normalized.exact).toBe(true)
+    expect(normalized.matchReasons.join(' ')).toMatch(/Base unit matches \(tablet\)/)
+    expect(compositionSignature(spaced).key).toBe(compositionSignature(source).key)
+    // A missing base unit on the source side is also never exact.
+    expect(compareComposition(product({ base_unit_label: '' }), product({ id: 'p-cand', base_unit_label: '' })).exact).toBe(false)
   })
 
   it('returns NO exact match for a different strength — the candidate is a near match with explicit STRENGTH mismatch reasons', () => {
@@ -123,7 +148,7 @@ describe('MD-06 composition matching — exact reference requires equivalent ing
     expect(result.near).toBe(true)
     expect(result.mismatches).toHaveLength(1)
     expect(result.mismatches[0]).toMatchObject({ field: 'releaseType', code: 'RELEASE_TYPE_MISMATCH', label: 'Release characteristics', source: 'Immediate', candidate: 'Extended Release' })
-    expect(result.matchReasons).toHaveLength(4)
+    expect(result.matchReasons).toHaveLength(5)
   })
 
   it('returns NO exact match for a different dosage form or route — both remain near matches', () => {
@@ -162,6 +187,36 @@ describe('MD-06 composition matching — exact reference requires equivalent ing
     expect(compareComposition(product({ route: null }), product({ route: null })).exact).toBe(false)
   })
 
+  it('Reviewer-2 repro: both products omitting per-ingredient strengths is NEVER exact, even when overall strength/route/form/release match', () => {
+    // Repro from review: composition entries exist but carry no strength; overall strength still matches.
+    const noStrength = JSON.stringify([{ ingredient: 'Synthetic paracetamol' }])
+    const source = product({ composition_json: noStrength })
+    const candidate = product({ id: 'p-cand', sku_code: 'CAND-NOSTRENGTH', composition_json: noStrength })
+    const result = compareComposition(source, candidate)
+    expect(result.exact).toBe(false)
+    expect(result.mismatches.map((m) => m.code)).toContain('INGREDIENT_STRENGTH_MISSING')
+    expect(result.mismatches.find((m) => m.code === 'INGREDIENT_STRENGTH_MISSING')).toMatchObject({ field: 'ingredients', label: 'Per-ingredient strengths' })
+    // Must not claim per-ingredient strengths matched when neither side recorded one.
+    expect(result.matchReasons.join(' ')).not.toMatch(/Active ingredients and per-ingredient strengths match exactly/)
+    // Overall strength/route/form/release may still match, but that cannot make the reference exact.
+    expect(result.matchReasons.join(' ')).toMatch(/Overall strength matches/)
+    expect(result.near).toBe(true)
+    // One side missing a per-ingredient strength is also never exact (even if the other has 500 mg).
+    const oneMissing = compareComposition(product(), product({ id: 'p-one-missing', composition_json: noStrength }))
+    expect(oneMissing.exact).toBe(false)
+    expect(oneMissing.mismatches.map((m) => m.code)).toContain('INGREDIENT_STRENGTH_MISSING')
+    // Combination product: every ingredient strength must be present.
+    const comboMissing = product({ strength: '5 mg / 500 mg', composition_json: JSON.stringify([{ ingredient: 'Synthetic A', strength: '5 mg' }, { ingredient: 'Synthetic B' }]) })
+    const comboComplete = product({ id: 'p-combo', strength: '5 mg / 500 mg', composition_json: JSON.stringify([{ ingredient: 'Synthetic A', strength: '5 mg' }, { ingredient: 'Synthetic B', strength: '500 mg' }]) })
+    const comboResult = compareComposition(comboMissing, comboComplete)
+    expect(comboResult.exact).toBe(false)
+    expect(comboResult.mismatches.map((m) => m.code)).toContain('INGREDIENT_STRENGTH_MISSING')
+    // A string composition entry with no parseable strength is likewise not exact.
+    const stringNoStrength = compareComposition(product({ composition_json: JSON.stringify(['Synthetic paracetamol']) }), product({ id: 'p-string', composition_json: JSON.stringify(['Synthetic paracetamol']) }))
+    expect(stringNoStrength.exact).toBe(false)
+    expect(stringNoStrength.mismatches.map((m) => m.code)).toContain('INGREDIENT_STRENGTH_MISSING')
+  })
+
   it('parses composition strings and object aliases and hashes a stable signature', () => {
     expect(parseCompositionIngredients('Synthetic A: 5 mg; Synthetic B: 500 mg')).toEqual([]) // string input must be JSON array of entries
     expect(parseCompositionIngredients([{ ingredient: 'A', strength: '5 mg' }, { name: 'B', potency: '10 mg' }, 'C 20 mg', { activeIngredient: 'D', amount: '1 g' }])).toEqual([
@@ -181,8 +236,19 @@ describe('MD-06 composition matching — exact reference requires equivalent ing
 
 describe('MD-06 substitution blocker rules (exact match is not sufficient on its own)', () => {
   const exact: CompositionComparison = { exact: true, near: false, sameIngredientNames: true, matchReasons: ['all'], mismatches: [] }
-  it('permits an active, verified, same-schedule, same-prescription-requirement exact match', () => {
+  it('permits an active, verified, same-schedule, same-prescription-requirement exact match with the same base unit', () => {
     expect(referenceSubstitutionBlockers(product(), product({ id: 'p-cand' }), rule(), rule({ product_id: 'p-cand' }), exact)).toEqual([])
+  })
+  it('Reviewer-2 repro: blocks an exact composition match whose base unit differs (tablet vs strip) or is missing, so qty_base cannot be compared across different units', () => {
+    const strip = product({ id: 'p-strip', sku_code: 'CAND-STRIP', pack_size_base: 1, pack_label: 'Single strip', base_unit_label: 'strip' })
+    const blockers = referenceSubstitutionBlockers(product(), strip, rule(), rule({ product_id: 'p-strip' }), exact)
+    expect(blockers.map((b) => b.code)).toContain('BASE_UNIT_MISMATCH')
+    expect(blockers.find((b) => b.code === 'BASE_UNIT_MISMATCH')?.message).toMatch(/tablet → strip is not permitted/)
+    // Missing/blank base unit on either side is also not permitted.
+    expect(referenceSubstitutionBlockers(product(), product({ id: 'p-cand', base_unit_label: '' }), rule(), rule({ product_id: 'p-cand' }), exact).map((b) => b.code)).toContain('BASE_UNIT_MISMATCH')
+    expect(referenceSubstitutionBlockers(product({ base_unit_label: '' }), product({ id: 'p-cand' }), rule(), rule({ product_id: 'p-cand' }), exact).map((b) => b.code)).toContain('BASE_UNIT_MISMATCH')
+    // Case/whitespace-only differences are equivalent.
+    expect(referenceSubstitutionBlockers(product(), product({ id: 'p-cand', base_unit_label: ' Tablet ' }), rule(), rule({ product_id: 'p-cand' }), exact)).toEqual([])
   })
   it('blocks unverified/archived/schedule-x/ndps/schedule-mismatch/prescription-requirement-mismatch and non-exact matches', () => {
     const cases: Array<{ name: string; candidate?: Partial<ProductRow>; candidateRule?: Partial<ProductRuleRow>; sourceRule?: Partial<ProductRuleRow>; comparison?: CompositionComparison; code: string }> = [

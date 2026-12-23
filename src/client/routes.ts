@@ -104,6 +104,23 @@ export const MODULES: ModuleDefinition[] = [
     ],
   },
   {
+    path: '/labels',
+    navLabel: 'Labels & barcodes',
+    title: 'Labels & barcodes',
+    kicker: 'INV-07',
+    icon: 'barcode',
+    permissions: ['inventory.read'],
+    implemented: true,
+    summary: 'Generate internal SKU and batch/lot labels with QR or Code 39 codes, preview label sheets, print or reprint locally, and resolve a scanned label back to the correct product or exact lot.',
+    requirements: ['INV-07'],
+    capabilities: [
+      'Internal PSKU-/PLOT- label codes and canonical QR payloads, separate from manufacturer barcodes',
+      'SKU shelf labels (name, pack, SKU, rack) and lot labels (batch, expiry, MRP, rack, SKU)',
+      'Four templates and sizes, single-label/roll or A4 sheet grids with live preview',
+      'Local browser printing, audited print/reprint history and safe scan resolution with lot confirmation',
+    ],
+  },
+  {
     path: '/receiving',
     navLabel: 'Receive stock',
     title: 'Receive stock',
@@ -342,7 +359,7 @@ export function canAccess(permissions: string[], required?: string[]): boolean {
 export function visibleNav(permissions: string[]): NavSection[] {
   const sections: Array<{ label: string; paths: string[] }> = [
     { label: 'Workspace', paths: ['/', '/billing', '/invoices'] },
-    { label: 'Stock', paths: ['/catalogue', '/inventory', '/cold-chain', '/receiving', '/imports', '/migrations', '/scanner'] },
+    { label: 'Stock', paths: ['/catalogue', '/inventory', '/cold-chain', '/labels', '/receiving', '/imports', '/migrations', '/scanner'] },
     { label: 'Operations', paths: ['/reorder', '/expiry', '/customers', '/orders', '/prescriptions', '/composition-reference', '/suppliers'] },
     { label: 'Finance', paths: ['/closing', '/reports'] },
     { label: 'Administration', paths: ['/settings'] },

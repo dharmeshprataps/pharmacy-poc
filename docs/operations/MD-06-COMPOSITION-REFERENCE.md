@@ -16,17 +16,18 @@ The API enforces the same rules: all `/api/composition-reference/*` endpoints re
 
 Exact matches require **all** of the following:
 
-1. Equivalent active ingredients **and per-ingredient strengths** (the full multiset; order-insensitive).
+1. Equivalent active ingredients **and per-ingredient strengths** (the full multiset; order-insensitive). **Every active ingredient must carry a recorded strength on both products** — a missing per-ingredient strength is never exact (`INGREDIENT_STRENGTH_MISSING`), even if the overall strength label matches.
 2. Equivalent overall strength (e.g. `500 mg` equals `0.5 g`; `5 mg / 500 mg` equals `500 mg / 5 mg`).
 3. Equivalent route.
 4. Equivalent dosage form.
 5. Equivalent release characteristics (`Immediate`, `Extended Release`, etc.).
+6. Equivalent **base unit label** (`tablet`, `capsule`, `strip`, …; both recorded and normalised). Authorised quantity is expressed in base units (`qty_base`); a product whose base unit differs is **not an exact match** (`BASE_UNIT_MISMATCH`), because 1 strip must never consume 1 tablet of authorisation. Pack size may differ when the base unit is the same.
 
-Ingredient names are compared case/punctuation-insensitively. Strength tokens are canonicalised (g → mg, mcg/µg/µg/ug → mg; combination tokens sorted). Missing composition, strength, route, form or release is **never** treated as an exact match.
+The normalised base unit is part of the **exact signature and `match_key`** — changing tablet → capsule/strip, or omitting the base unit, creates a different equivalence class. Ingredient names are compared case/punctuation-insensitively. Strength tokens are canonicalised (g → mg, mcg/µg/µg/ug → mg; combination tokens sorted). Missing composition, per-ingredient strength, overall strength, route, form, release or base unit is **never** treated as an exact match.
 
-**Near misses** (same ingredient names, but different strength, route, form or release) are shown separately with the mismatch reason (for example `STRENGTH_MISMATCH`, `RELEASE_TYPE_MISMATCH`, `DOSAGE_FORM_MISMATCH`, `ROUTE_MISMATCH`) and source → candidate values. Near matches are never substitution-eligible. A different active ingredient is neither an exact nor a near match.
+**Near misses** (same ingredient names, but different strength, route, form, release or base unit) are shown separately with the mismatch reason (for example `STRENGTH_MISMATCH`, `RELEASE_TYPE_MISMATCH`, `DOSAGE_FORM_MISMATCH`, `ROUTE_MISMATCH`, `BASE_UNIT_MISMATCH`) and source → candidate values. Near matches are never substitution-eligible. A different active ingredient is neither an exact nor a near match.
 
-The lookup also shows why a match is exact (five match reasons: active ingredients + per-ingredient strengths, overall strength, route, dosage form, release characteristics) so the pharmacist can see the basis rather than relying on a score.
+The lookup also shows why a match is exact (six match reasons: active ingredients + per-ingredient strengths, overall strength, route, dosage form, release characteristics, base unit) so the pharmacist can see the basis rather than relying on a score.
 
 ## Availability and price comparison
 
@@ -48,8 +49,9 @@ Even an exact match is shown as **Reference only** unless all of these hold:
 - Source/ prescribed product classification is verified and not `x`/`ndps`.
 - Candidate schedule equals the prescribed product schedule, and prescription-required status is preserved.
 - Candidate is not the same product as the source.
+- Candidate **base unit label** matches the prescribed product (both recorded and normalised). Authorised quantity is in base units (`qty_base`); an exact tablet alternative whose base unit is `strip` is reference-only (`BASE_UNIT_MISMATCH`) so 1 strip can never consume 1 tablet of authorization.
 
-Blockers are shown on the card with stable codes (`ARCHIVED`, `CLASSIFICATION_UNVERIFIED`, `SCHEDULE_UNSUPPORTED`, `SOURCE_SCHEDULE_UNSUPPORTED`, `SCHEDULE_MISMATCH`, `PRESCRIPTION_REQUIREMENT_MISMATCH`, `NOT_EXACT_MATCH`, `SAME_PRODUCT`). Preserving schedule also keeps Schedule H1 register behaviour: an H1 replacement must remain H1.
+Blockers are shown on the card with stable codes (`ARCHIVED`, `CLASSIFICATION_UNVERIFIED`, `SCHEDULE_UNSUPPORTED`, `SOURCE_SCHEDULE_UNSUPPORTED`, `SCHEDULE_MISMATCH`, `PRESCRIPTION_REQUIREMENT_MISMATCH`, `BASE_UNIT_MISMATCH`, `NOT_EXACT_MATCH`, `SAME_PRODUCT`). Preserving schedule also keeps Schedule H1 register behaviour: an H1 replacement must remain H1.
 
 ## Workflow
 
@@ -58,17 +60,17 @@ Open the workspace from a prescription line (**Prescriptions → Open → “Com
 1. **Request** — pick a permitted exact match and choose **Request substitution** (optional reason). The system stores an immutable snapshot of:
    - the original request: prescription, line, original product snapshot, requester, time, reason;
    - the chosen replacement product snapshot;
-   - the exact match key and the five match reasons.
+   - the exact match key and the six match reasons.
    Only one active (`requested` / `prescriber_approved` / `verified`) request is allowed for a prescription line + replacement. A rejected request can be followed by a fresh request.
 2. **Documented prescriber approval** — record:
    - method (`phone`, `whatsapp`, `sms`, `email`, `in_person`, `written`, `other`);
    - a verifiable reference (call log / message / written note; required);
-   - when the prescriber approved (required; must be a real time, not in the future and not before the prescription date);
+   - when the prescriber approved (required; must be a real time, not more than 5 minutes in the future at capture, not before the prescription date, and **not later than the pharmacist verification time**);
    - optional notes, plus the recording pharmacist/time.
    This step does **not** authorize dispensing; it only documents the prescriber's approval. Replaying identical evidence is idempotent; changing recorded evidence after approval is refused (reject and re-request if it was wrong).
-3. **Pharmacist verification** — a separate explicit action by a holder of `rx.verify`, with an optional verification note. At verification time the system re-checks the current product composition and replacement rules; if a product changed or was archived in the meantime, verification is blocked (`COMPOSITION_NOT_EQUIVALENT` / `REPLACEMENT_NOT_PERMITTED`). The same pharmacist may perform both steps in a single-pharmacist store; both acts are separately audited. Verification is idempotent.
+3. **Pharmacist verification** — a separate explicit action by a holder of `rx.verify`, with an optional verification note. At verification time the system re-checks the current product composition, base unit and replacement rules; if a product changed or was archived in the meantime, verification is blocked (`COMPOSITION_NOT_EQUIVALENT` / `REPLACEMENT_NOT_PERMITTED`). **Approval chronology is enforced:** `approvedAt` must be a valid time not later than the verification time (a later/future approval is refused with `APPROVAL_AFTER_VERIFICATION`), and the same `approvedAt <= verifiedAt` check is repeated at the sale gate. The same pharmacist may perform both steps in a single-pharmacist store; both acts are separately audited. Verification is idempotent.
 4. **Dispense** — Counter billing may now sell the chosen replacement against the original prescription. No automatic swap occurs: the cashier selects the replacement product and the prescription as usual, and the server matches the verified substitution.
-5. **Reject / cancel** — pending requests can be rejected with a required reason. Rejected evidence is retained and immutable. A verified substitution cannot be rejected; it is evidence.
+5. **Reject / cancel** — pending requests can be rejected with a required reason. Rejected evidence is retained and immutable. A verified substitution cannot be rejected; it is evidence. There is **no cancel endpoint/action**; `cancelled` is a reserved status only (pending requests are rejected, not cancelled).
 
 ## Prescription & invoice references
 
@@ -96,7 +98,7 @@ Other protections:
 - Exact prescribed-product dispensing is unchanged (no substitution reference).
 - Missing/unverified prescription, unverified prescription line, mismatch and quantity/refill rules keep their existing codes (`RX_REQUIRED`, `RX_VERIFICATION_REQUIRED`, `RX_LINE_MISMATCH`, `RX_QUANTITY_EXCEEDED`).
 - Schedule X/NDPS remain blocked by the existing `PRODUCT_BLOCKED` gate (`SCHEDULE_X_UNSUPPORTED` / `NDPS_UNSUPPORTED`).
-- A verified substitution is re-validated at sale time: current composition must still be an exact match, both products' schedule/prescription behaviour must still match, and approval evidence must be present. If the replacement's effective rule changed so it no longer requires a prescription, the presence of a verified substitution still forces the line through the Rx gate.
+- A verified substitution is re-validated at sale time: current composition, base unit and match-key basis must still be an exact match, both products' schedule/prescription behaviour must still match, and approval evidence must be present with `approvedAt <= verifiedAt`. If the replacement's effective rule changed so it no longer requires a prescription, the presence of a verified substitution still forces the line through the Rx gate.
 - H1 lines under a verified H1 substitution create the H1 register row exactly as a normal H1 sale (chosen replacement, original Rx reference).
 
 ## Data model & evidence immutability (migration v16)
@@ -111,10 +113,13 @@ Other protections:
 
 ## Out of scope / limitations
 
+- **Operator-recorded authenticity boundary:** prescriber approval is evidence as recorded by the pharmacist (method, reference, time, notes). The system cannot independently authenticate the phone call, message or signature; a responsible pharmacist must ensure the reference is real and verifiable. The audit trail records who entered what and when, not the authenticity of the underlying conversation.
+- **Same-pharmacist gap:** the request, prescriber-approval capture and pharmacist verification may be performed by the same pharmacist (single-pharmacist store supported). There is no two-person dual-control requirement in this POC; all three acts are separately audited. This is a known limitation, not a claim of independent second-person review.
+- **No cancel action:** pending requests can be rejected with a reason; `cancelled` is a reserved status with no endpoint. Rejected evidence is retained and immutable.
 - No automatic product substitution, no automatic prescriber contact, no e-prescribing integration; approval is captured manually with evidence.
 - No substitution for Schedule X / NDPS; schedules must be preserved.
 - Strength canonicalisation handles the common mass/volume/percentage/IU tokens and `/` or `+` combinations; unusual free-text strengths (e.g. `10 units/mL` outside these units) simply compare as normalised text and are conservative.
-- Price comparison uses lot MRP, not a discounted quote or negotiated price.
-- The H1 register keeps the dispensed replacement drug + original prescription reference; it does not add a second "original drug" column (the prescription and invoice retain that link).
+- Price comparison uses lot MRP, not a discounted quote or negotiated price; checkout pricing remains authoritative.
+- The H1 register keeps the dispensed replacement drug + original prescription reference; it does **not** add a second "original drug" column. The original prescribed drug is retained on the prescription line and invoice substitution reference; H1 register rows themselves only carry the dispensed replacement drug name/strength + original `prescription_ref`.
 - Prescriber approval and pharmacist verification can be performed by the same pharmacist; there is no two-pharmacist dual-control requirement in this POC.
 - Screens and the e2e journey use synthetic fixtures only (see `tests/fixtures/md06-composition/`).

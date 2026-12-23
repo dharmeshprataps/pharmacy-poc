@@ -155,7 +155,7 @@ try {
     route: '/composition-reference',
     notes:
       syntheticNote +
-      'Deep-linked from prescription RX-MD06-CAP-001 (line for E2E MD06 Para 500): source product composition 500 mg Tablet/Oral/Immediate, exact alternative E2E MD06 Para 500 Alt with all five match reasons (active ingredients + per-ingredient strengths, overall strength, route, dosage form, release), availability 50 base units vs source 100, MRP ₹85.00 vs ₹80.00, and “Substitution permitted”. Nothing is auto-swapped — the pharmacist must choose “Request substitution”.',
+      'Deep-linked from prescription RX-MD06-CAP-001 (line for E2E MD06 Para 500): source product composition 500 mg Tablet/Oral/Immediate, exact alternative E2E MD06 Para 500 Alt with all six match reasons (active ingredients + per-ingredient strengths, overall strength, route, dosage form, release, base unit), availability 50 base units vs source 100, MRP ₹85.00 vs ₹80.00, and “Substitution permitted”. Nothing is auto-swapped — the pharmacist must choose “Request substitution”.',
   })
 
   await page.getByTestId(`composition-match-${unverified.id}`).scrollIntoViewIfNeeded()
@@ -229,7 +229,7 @@ try {
     route: '/composition-reference',
     notes:
       syntheticNote +
-      'The pharmacist explicitly requested a substitution for the selected matched prescription line: original product (kept on the Rx) and chosen replacement, the five composition match reasons, requester/time/reason, and the three-step workflow. No prescriber approval or pharmacist verification exists yet, so the sale gate blocks this replacement.',
+      'The pharmacist explicitly requested a substitution for the selected matched prescription line: original product (kept on the Rx) and chosen replacement, the six composition match reasons (including normalised base unit), requester/time/reason, and the three-step workflow. No prescriber approval or pharmacist verification exists yet, so the sale gate blocks this replacement.',
   })
 
   await page.getByLabel('Approval method').selectOption('phone')

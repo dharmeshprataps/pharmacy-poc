@@ -46,6 +46,9 @@ interface MdProductSpec {
   schedule?: 'otc' | 'h' | 'h1' | 'x' | 'ndps' | 'unverified'
   rxRequired?: boolean
   verified?: boolean
+  baseUnitLabel?: string
+  packSizeBase?: number
+  packLabel?: string
   stock?: { qty: number; mrpPaise?: number; costMicros?: number; expiry?: string; batch?: string } | null
 }
 
@@ -70,9 +73,9 @@ async function createMdProduct(h: TestHarness, owner: Session, spec: MdProductSp
     dosageForm: spec.dosageForm ?? 'Tablet',
     route: spec.route ?? 'Oral',
     releaseType: spec.releaseType ?? 'Immediate',
-    packSizeBase: 10,
-    packLabel: 'Strip of 10 tablets',
-    baseUnitLabel: 'tablet',
+    packSizeBase: spec.packSizeBase ?? 10,
+    packLabel: spec.packLabel ?? 'Strip of 10 tablets',
+    baseUnitLabel: spec.baseUnitLabel ?? 'tablet',
     category: 'MD-06 synthetic',
     defaultRack: 'M-06',
     splittable: true,
@@ -258,7 +261,7 @@ describe('MD-06 composition reference lookup', () => {
     // Exact matches: active exact alt, OTC alt (exact composition but not permitted), unverified alt, archived alt.
     const exactIds = body.exactMatches.map((m: any) => m.product.id).sort()
     expect(exactIds).toEqual([exact.id, otcAlt.id, unverifiedAlt.id, archivedAlt.id].sort())
-    expect(body.exactMatches.every((m: any) => m.match.exact && m.match.mismatches.length === 0 && m.match.matchReasons.length === 5)).toBe(true)
+    expect(body.exactMatches.every((m: any) => m.match.exact && m.match.mismatches.length === 0 && m.match.matchReasons.length === 6)).toBe(true)
     // Different strength/release/form/route are NOT exact; they appear only as near matches with the reason.
     for (const near of [stronger, extended, capsule, rectal]) {
       expect(exactIds, near.sku).not.toContain(near.id)
@@ -280,6 +283,7 @@ describe('MD-06 composition reference lookup', () => {
     expect(exactMatch.product.composition).toEqual([{ ingredient: 'Synthetic paracetamol', strength: '500 mg' }])
     expect(exactMatch.match.matchReasons.join(' ')).toMatch(/Active ingredients and per-ingredient strengths match exactly/)
     expect(exactMatch.match.matchReasons.join(' ')).toMatch(/Release characteristics match \(Immediate\)/)
+    expect(exactMatch.match.matchReasons.join(' ')).toMatch(/Base unit matches \(tablet\)/)
     // Availability/price compare against the source (source 100 @ ₹80.00 vs exact alt 50 @ ₹85.00).
     expect(exactMatch.availability.mrpFromPaise).not.toBe(body.source.availability.mrpFromPaise)
     expect(exactMatch.availability.saleableQtyBase).not.toBe(body.source.availability.saleableQtyBase)
@@ -342,6 +346,8 @@ describe('MD-06 Rx substitution requires documented prescriber approval + pharma
     const source = await createMdProduct(h, s.owner, { ...SOURCE, stock: { qty: 100, mrpPaise: 8000 } })
     const exact = await createMdProduct(h, s.owner, { ...EXACT, stock: { qty: 50, mrpPaise: 8500 } })
     const stronger = await createMdProduct(h, s.owner, { sku: 'MD06-PARA-650', name: 'MD06 Para 650', strength: '650 mg' })
+    // Reviewer-2 repro: exact composition but a different base unit (strip vs tablet) must never be substitution-eligible.
+    const unitAlt = await createMdProduct(h, s.owner, { sku: 'MD06-PARA-500-STRIP', name: 'MD06 Para 500 Strip Unit', brand: 'MD06 Strip Labs', baseUnitLabel: 'strip', packSizeBase: 1, packLabel: 'Single strip', stock: { qty: 10, mrpPaise: 8500 } })
     const rx = await createRxAndVerify(h, s, source.id)
     const before = { products: count(h, 'products'), saleLines: count(h, 'sale_lines'), sales: count(h, 'sales'), movements: count(h, 'stock_movements') }
 
@@ -373,6 +379,26 @@ describe('MD-06 Rx substitution requires documented prescriber approval + pharma
     const sameProduct = await requestSub(h, s.pharmacist, { prescriptionId: rx.rxId, prescriptionLineId: rx.lineId, replacementProductId: source.id })
     expect(sameProduct.status).toBe(400)
     expect(sameProduct.body.error.code).toBe('SAME_PRODUCT')
+    // Reviewer-2 repro: base-unit mismatch — exact composition match is reference-only and cannot be requested.
+    const unitRef = await request(h.app).get(`/api/composition-reference/search?productId=${source.id}`).set(authHeaders(s.pharmacist))
+    expect(unitRef.status).toBe(200)
+    // Base unit is part of the exact signature/match key: a strip-base exact-composition product is a NEAR miss, never exact.
+    expect(unitRef.body.exactMatches.map((m: any) => m.product.id)).not.toContain(unitAlt.id)
+    const unitMatch = unitRef.body.nearMatches.find((m: any) => m.product.id === unitAlt.id)
+    expect(unitMatch, JSON.stringify(unitRef.body.nearMatches.map((m: any) => m.product.id))).toBeTruthy()
+    expect(unitMatch.match.exact).toBe(false)
+    expect(unitMatch.product.baseUnitLabel).toBe('strip')
+    expect(unitMatch.match.mismatches.map((m: any) => m.code)).toContain('BASE_UNIT_MISMATCH')
+    expect(unitMatch.match.mismatches.find((m: any) => m.code === 'BASE_UNIT_MISMATCH')).toMatchObject({ field: 'baseUnit', label: 'Base unit', source: 'tablet', candidate: 'strip' })
+    expect(unitMatch.match.matchReasons.join(' ')).not.toMatch(/Base unit matches/)
+    expect(unitMatch.substitution.eligible).toBe(false)
+    expect(unitMatch.substitution.blockers.map((b: any) => b.code)).toEqual(expect.arrayContaining(['BASE_UNIT_MISMATCH', 'NOT_EXACT_MATCH']))
+    const unitRequest = await requestSub(h, s.pharmacist, { prescriptionId: rx.rxId, prescriptionLineId: rx.lineId, replacementProductId: unitAlt.id, reason: 'Try different base unit' })
+    expect(unitRequest.status, JSON.stringify(unitRequest.body)).toBe(409)
+    expect(unitRequest.body.error.code).toBe('COMPOSITION_NOT_EQUIVALENT')
+    expect(unitRequest.body.error.details.mismatches.map((m: any) => m.code)).toContain('BASE_UNIT_MISMATCH')
+    expect(unitRequest.body.error.details.mismatches.find((m: any) => m.code === 'BASE_UNIT_MISMATCH')).toMatchObject({ source: 'tablet', candidate: 'strip' })
+    // The diff comes from the base unit changing (unitAlt is otherwise an exact 500 mg Tablet/Oral/Immediate composition match); no row is created.
     expect(count(h, 'rx_substitutions')).toBe(0)
 
     // Request: stores the original request (source product snapshot, rationale, requester/time) and chosen replacement.
@@ -399,7 +425,7 @@ describe('MD-06 Rx substitution requires documented prescriber approval + pharma
     expect(sub.replacementProduct).toMatchObject({ id: exact.id, name: EXACT.name, strength: '500 mg', dosageForm: 'Tablet', route: 'Oral', releaseType: 'Immediate', schedule: 'h' })
     expect(sub.prescription).toMatchObject({ id: rx.rxId, prescriberName: 'Dr MD06 Synthetic', prescriberRegNo: 'REG-MD06-1' })
     expect(sub.matchKey).toMatch(/^[0-9a-f]{64}$/)
-    expect(sub.matchBasis.reasons).toHaveLength(5)
+    expect(sub.matchBasis.reasons).toHaveLength(6)
     expect(sub.prescriberApproval).toBeNull()
     expect(sub.verification).toBeNull()
     // Duplicate active request is refused with the existing id (no duplicate row).
@@ -681,5 +707,56 @@ describe('MD-06 safety boundaries: H1 register retained, Schedule X/NDPS blocked
     expect(rxAfter.substitutions.find((x: any) => x.id === firstId).dispenses).toEqual([])
     expect(rxAfter.substitutions.find((x: any) => x.id === retry.body.id).dispenses).toHaveLength(1)
     expect((h.db.prepare('SELECT status FROM rx_substitutions WHERE id = ?').get(firstId) as { status: string }).status).toBe('rejected')
+  })
+
+  it('enforces approval chronology: a future/after-verification prescriber approval cannot be verified and blocks the sale', async () => {
+    const h = setup()
+    const s = await loginRoles(h, ['owner', 'pharmacist', 'cashier'])
+    const source = await createMdProduct(h, s.owner, { ...SOURCE, stock: { qty: 100, mrpPaise: 8000 } })
+    const exact = await createMdProduct(h, s.owner, { ...EXACT, stock: { qty: 50, mrpPaise: 8500 } })
+    const pharmacistId = (h.db.prepare("SELECT id FROM users WHERE username = 'pharmacist'").get() as { id: string }).id
+
+    // (1) Verify-time gate: approval_at (09:05Z) is later than pharmacist verification time (ctx.now = 09:00Z) → verify refused.
+    const rx1 = await createRxAndVerify(h, s, source.id, { qtyBase: 10 })
+    const req1 = await requestSub(h, s.pharmacist, { prescriptionId: rx1.rxId, prescriptionLineId: rx1.lineId, replacementProductId: exact.id, reason: 'Chronology verify repro' })
+    expect(req1.status, JSON.stringify(req1.body)).toBe(200)
+    h.db
+      .prepare(
+        `UPDATE rx_substitutions SET status = 'prescriber_approved', prescriber_approval_method = 'phone', prescriber_approval_reference = 'CALL-CHRONO-FUTURE',
+           prescriber_approval_at = '2026-12-22T09:05:00.000Z', prescriber_approval_recorded_by = ?, prescriber_approval_recorded_at = '2026-12-22T09:05:00.000Z', updated_at = '2026-12-22T09:05:00.000Z'
+         WHERE id = ?`,
+      )
+      .run(pharmacistId, req1.body.id)
+    const verifyFuture = await verifySub(h, s.pharmacist, req1.body.id, { note: 'Should be refused' })
+    expect(verifyFuture.status, JSON.stringify(verifyFuture.body)).toBe(409)
+    expect(verifyFuture.body.error.code).toBe('APPROVAL_AFTER_VERIFICATION')
+    expect(verifyFuture.body.error.details).toMatchObject({ substitutionId: req1.body.id, approvedAt: '2026-12-22T09:05:00.000Z', verifiedAt: '2026-12-22T09:00:00.000Z' })
+    expect((h.db.prepare('SELECT status, verified_at FROM rx_substitutions WHERE id = ?').get(req1.body.id) as { status: string; verified_at: string | null })).toMatchObject({ status: 'prescriber_approved', verified_at: null })
+    expect(count(h, 'audit_events', "action = 'rx_substitution.verified' AND entity_id = ?", req1.body.id)).toBe(0)
+    // Correcting the pending approval time to <= verification time allows the separate pharmacist verification.
+    h.db.prepare("UPDATE rx_substitutions SET prescriber_approval_at = '2026-12-22T08:30:00.000Z' WHERE id = ?").run(req1.body.id)
+    const verified = await verifySub(h, s.pharmacist, req1.body.id)
+    expect(verified.status, JSON.stringify(verified.body)).toBe(200)
+    expect(verified.body.status).toBe('verified')
+
+    // (2) Sale-time gate: a row whose recorded approval is after its verification (simulated tampered/legacy evidence) blocks the sale.
+    const rx2 = await createRxAndVerify(h, s, source.id, { qtyBase: 10 })
+    const req2 = await requestSub(h, s.pharmacist, { prescriptionId: rx2.rxId, prescriptionLineId: rx2.lineId, replacementProductId: exact.id, reason: 'Chronology sale repro' })
+    expect(req2.status, JSON.stringify(req2.body)).toBe(200)
+    h.db
+      .prepare(
+        `UPDATE rx_substitutions SET status = 'verified', verified_by = ?, verified_at = '2026-12-22T09:00:00.000Z',
+           prescriber_approval_method = 'phone', prescriber_approval_reference = 'CALL-CHRONO-SALE', prescriber_approval_at = '2026-12-22T09:05:00.000Z',
+           prescriber_approval_recorded_by = ?, prescriber_approval_recorded_at = '2026-12-22T09:05:00.000Z', updated_at = '2026-12-22T09:05:00.000Z'
+         WHERE id = ?`,
+      )
+      .run(pharmacistId, pharmacistId, req2.body.id)
+    const blocked = await postSale(h, s.cashier, saleBody(exact.id, rx2.rxId, 'md06-chrono-sale'))
+    expect(blocked.status, JSON.stringify(blocked.body)).toBe(409)
+    expect(blocked.body.error.code).toBe('RX_SUBSTITUTION_NOT_APPROVED')
+    expect(blocked.body.error.details).toMatchObject({ reason: 'SUBSTITUTION_NO_LONGER_VALID', substitutionId: req2.body.id, originalProductId: source.id, replacementProductId: exact.id })
+    expect(blocked.body.error.details.blockers.map((b: { code: string }) => b.code)).toContain('APPROVAL_AFTER_VERIFICATION')
+    expect(count(h, 'sales')).toBe(0)
+    expect((h.db.prepare('SELECT fulfilled_qty_base FROM prescription_lines WHERE id = ?').get(rx2.lineId) as { fulfilled_qty_base: number }).fulfilled_qty_base).toBe(0)
   })
 })

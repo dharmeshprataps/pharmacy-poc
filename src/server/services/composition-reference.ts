@@ -40,18 +40,22 @@ export interface CompositionSignature {
   route: string
   dosageForm: string
   releaseType: string
+  /** Normalised base unit label (tablet, capsule, strip, …): qty_base is expressed in this unit. */
+  baseUnit: string
   key: string
 }
 
 export interface CompositionMismatch {
-  field: 'ingredients' | 'strength' | 'route' | 'dosageForm' | 'releaseType'
+  field: 'ingredients' | 'strength' | 'route' | 'dosageForm' | 'releaseType' | 'baseUnit'
   code:
     | 'COMPOSITION_MISSING'
+    | 'INGREDIENT_STRENGTH_MISSING'
     | 'INGREDIENTS_OR_STRENGTH_MISMATCH'
     | 'STRENGTH_MISMATCH'
     | 'ROUTE_MISMATCH'
     | 'DOSAGE_FORM_MISMATCH'
     | 'RELEASE_TYPE_MISMATCH'
+    | 'BASE_UNIT_MISMATCH'
   label: string
   source: string
   candidate: string
@@ -171,6 +175,8 @@ function signatureFromFields(fields: {
   route?: string | null
   release_type?: string | null
   releaseType?: string | null
+  base_unit_label?: string | null
+  baseUnitLabel?: string | null
 }): CompositionSignature {
   const ingredients = parseCompositionIngredients(fields.composition_json ?? fields.composition)
     .map((item) => ({ ingredient: normalizeCompositionText(item.ingredient), strength: canonicalStrength(item.strength) }))
@@ -180,12 +186,17 @@ function signatureFromFields(fields: {
   const route = normalizeCompositionText(fields.route)
   const dosageForm = normalizeCompositionText(fields.dosage_form ?? fields.dosageForm)
   const releaseType = normalizeCompositionText(fields.release_type ?? fields.releaseType)
-  const key = sha256Hex(stableStringify({ ingredients: ingredients.map((item) => `${item.ingredient}|${item.strength}`).sort(), strengthTokens, route, dosageForm, releaseType }))
-  return { ingredients, ingredientNames, strengthTokens, route, dosageForm, releaseType, key }
+  const baseUnit = normalizeCompositionText(fields.base_unit_label ?? fields.baseUnitLabel)
+  // match_key includes the base unit: changing tablet → strip (or omitting it) is
+  // a different equivalence class even when composition/strength/etc. match.
+  const key = sha256Hex(stableStringify({ ingredients: ingredients.map((item) => `${item.ingredient}|${item.strength}`).sort(), strengthTokens, route, dosageForm, releaseType, baseUnit }))
+  return { ingredients, ingredientNames, strengthTokens, route, dosageForm, releaseType, baseUnit, key }
 }
 
 /** Signature for a product row (the only fields used by exact-match comparison). */
-export function compositionSignature(row: Pick<ProductRow, 'composition_json' | 'strength' | 'dosage_form' | 'route' | 'release_type'>): CompositionSignature {
+export function compositionSignature(
+  row: Pick<ProductRow, 'composition_json' | 'strength' | 'dosage_form' | 'route' | 'release_type' | 'base_unit_label'>,
+): CompositionSignature {
   return signatureFromFields(row)
 }
 
@@ -200,8 +211,8 @@ function displayStrength(row: Pick<ProductRow, 'strength'>): string {
  * but differ on strength/route/form/release.
  */
 export function compareComposition(
-  source: Pick<ProductRow, 'composition_json' | 'strength' | 'dosage_form' | 'route' | 'release_type'>,
-  candidate: Pick<ProductRow, 'composition_json' | 'strength' | 'dosage_form' | 'route' | 'release_type'>,
+  source: Pick<ProductRow, 'composition_json' | 'strength' | 'dosage_form' | 'route' | 'release_type' | 'base_unit_label'>,
+  candidate: Pick<ProductRow, 'composition_json' | 'strength' | 'dosage_form' | 'route' | 'release_type' | 'base_unit_label'>,
 ): CompositionComparison {
   const a = compositionSignature(source)
   const b = compositionSignature(candidate)
@@ -218,17 +229,43 @@ export function compareComposition(
       message: 'A complete active-ingredient composition is required on both products for an exact reference match.',
     })
   } else {
+    // Reviewer-2 #131 finding: both products could omit per-ingredient strengths
+    // (e.g. composition strings without ":" strengths) while overall strength
+    // matched, producing a false "per-ingredient strengths match" reason. Exact
+    // equivalence requires a recorded strength for EVERY active ingredient on
+    // both sides; a missing per-ingredient strength is never exact.
+    const missingIngredientStrength = a.ingredients.some((i) => !i.strength) || b.ingredients.some((i) => !i.strength)
     const aTokens = a.ingredients.map((i) => `${i.ingredient}|${i.strength}`).sort()
     const bTokens = b.ingredients.map((i) => `${i.ingredient}|${i.strength}`).sort()
-    if (stableStringify(aTokens) === stableStringify(bTokens)) {
+    const describe = (list: CompositionSignature['ingredients']) => list.map((i) => `${i.ingredient}${i.strength ? ` ${i.strength}` : ' (strength missing)'}`).join(' + ')
+    if (missingIngredientStrength) {
+      mismatches.push({
+        field: 'ingredients',
+        code: 'INGREDIENT_STRENGTH_MISSING',
+        label: 'Per-ingredient strengths',
+        source: describe(a.ingredients),
+        candidate: describe(b.ingredients),
+        message: 'Every active ingredient needs a recorded strength on both products for an exact reference match; a missing per-ingredient strength is never exact.',
+      })
+      if (stableStringify(aTokens) !== stableStringify(bTokens)) {
+        mismatches.push({
+          field: 'ingredients',
+          code: 'INGREDIENTS_OR_STRENGTH_MISMATCH',
+          label: 'Active ingredients and per-ingredient strengths',
+          source: describe(a.ingredients),
+          candidate: describe(b.ingredients),
+          message: 'Active ingredients and/or their per-ingredient strengths are not equivalent.',
+        })
+      }
+    } else if (stableStringify(aTokens) === stableStringify(bTokens)) {
       matchReasons.push(`Active ingredients and per-ingredient strengths match exactly (${a.ingredients.map((i) => `${i.ingredient}${i.strength ? ` ${i.strength}` : ''}`).join(' + ')}).`)
     } else {
       mismatches.push({
         field: 'ingredients',
         code: 'INGREDIENTS_OR_STRENGTH_MISMATCH',
         label: 'Active ingredients and per-ingredient strengths',
-        source: a.ingredients.map((i) => `${i.ingredient}${i.strength ? ` ${i.strength}` : ''}`).join(' + '),
-        candidate: b.ingredients.map((i) => `${i.ingredient}${i.strength ? ` ${i.strength}` : ''}`).join(' + '),
+        source: describe(a.ingredients),
+        candidate: describe(b.ingredients),
         message: 'Active ingredients and/or their per-ingredient strengths are not equivalent.',
       })
     }
@@ -288,6 +325,18 @@ export function compareComposition(
       source: String(source.release_type ?? '').trim() || 'not recorded',
       candidate: String(candidate.release_type ?? '').trim() || 'not recorded',
       message: `Release characteristics must match (${String(source.release_type ?? '').trim() || 'not recorded'} vs ${String(candidate.release_type ?? '').trim() || 'not recorded'}).`,
+    })
+  }
+  if (a.baseUnit && b.baseUnit && a.baseUnit === b.baseUnit) {
+    matchReasons.push(`Base unit matches (${String(source.base_unit_label ?? '').trim()}).`)
+  } else {
+    mismatches.push({
+      field: 'baseUnit',
+      code: 'BASE_UNIT_MISMATCH',
+      label: 'Base unit',
+      source: String(source.base_unit_label ?? '').trim() || 'not recorded',
+      candidate: String(candidate.base_unit_label ?? '').trim() || 'not recorded',
+      message: `Base unit must match because authorised quantity is in base units (${String(source.base_unit_label ?? '').trim() || 'not recorded'} vs ${String(candidate.base_unit_label ?? '').trim() || 'not recorded'}).`,
     })
   }
   const exact = mismatches.length === 0 && a.ingredients.length > 0
@@ -459,6 +508,18 @@ export function referenceSubstitutionBlockers(
   if (sourceRule && candidateRule && Boolean(sourceRule.prescription_required) !== Boolean(candidateRule.prescription_required)) {
     blockers.push({ code: 'PRESCRIPTION_REQUIREMENT_MISMATCH', message: 'The replacement must preserve the prescription-required classification.' })
   }
+  // Reviewer-2 #131 finding: authorized quantity is in base units (qty_base).
+  // An exact composition match whose base unit differs (e.g. tablet vs strip)
+  // would let 1 strip consume 1 tablet of authorization. Require the same base
+  // unit label (both recorded, normalised) for a permitted replacement.
+  const sourceBaseUnit = normalizeCompositionText(sourceRow.base_unit_label)
+  const candidateBaseUnit = normalizeCompositionText(candidateRow.base_unit_label)
+  if (!sourceBaseUnit || !candidateBaseUnit || sourceBaseUnit !== candidateBaseUnit) {
+    blockers.push({
+      code: 'BASE_UNIT_MISMATCH',
+      message: `The replacement must preserve the base unit used for authorised quantity (${String(sourceRow.base_unit_label ?? '').trim() || 'not recorded'} → ${String(candidateRow.base_unit_label ?? '').trim() || 'not recorded'} is not permitted).`,
+    })
+  }
   if (!comparison.exact) blockers.push({ code: 'NOT_EXACT_MATCH', message: 'The replacement is not an exact composition reference match.' })
   if (candidateRow.id === sourceRow.id) blockers.push({ code: 'SAME_PRODUCT', message: 'Choose a different product for a substitution.' })
   return blockers
@@ -514,9 +575,9 @@ function evaluateCandidateSet(
 
 const REFERENCE_RULES = {
   exactMatch: [
-    'Exact reference matches require equivalent active ingredients and per-ingredient strengths, overall strength, route, dosage form and release characteristics.',
+    'Exact reference matches require equivalent active ingredients and per-ingredient strengths, overall strength, route, dosage form, release characteristics and base unit (tablet/capsule/strip/…). Every ingredient strength must be recorded on both sides; qty_base is only comparable within the same base unit.',
     'Ingredient names are compared case/punctuation-insensitively; strengths are canonicalised (e.g. 500 mg == 0.5 g) and combinations are order-insensitive.',
-    'Different strength, route, dosage form or release characteristics never appear in exactMatches — they may appear in nearMatches with the mismatch reasons.',
+    'Different strength, route, dosage form, release characteristics or base unit never appear in exactMatches — they may appear in nearMatches with the mismatch reasons.',
   ],
   substitution: [
     'Only exact matches can be requested for an Rx substitution; near matches are reference-only and are never eligible.',
@@ -1016,6 +1077,17 @@ export function verifyRxSubstitution(ctx: ServiceContext, id: string, input: Ver
     if (!row.prescriber_approval_method || !row.prescriber_approval_reference || !row.prescriber_approval_at) {
       throw conflict('RX_SUBSTITUTION_STATE', 'Documented prescriber approval is missing; record it before pharmacist verification', { substitutionId: id })
     }
+    // Approval chronology: documented prescriber approval must be at or before
+    // the pharmacist's verification (and the capture path already refuses >5min
+    // future / pre-Rx times). A stale/tampered future approval cannot be verified.
+    const approvalTime = new Date(row.prescriber_approval_at).getTime()
+    if (!Number.isFinite(approvalTime) || approvalTime > now.getTime()) {
+      throw conflict('APPROVAL_AFTER_VERIFICATION', 'Documented prescriber approval time must not be later than the pharmacist verification time', {
+        substitutionId: id,
+        approvedAt: row.prescriber_approval_at,
+        verifiedAt: nowStr,
+      })
+    }
     const rx = prescriptionMini(db, storeId, row.prescription_id)
     const line = db.prepare('SELECT * FROM prescription_lines WHERE id = ? AND prescription_id = ?').get(row.prescription_line_id, row.prescription_id) as PrescriptionLineMiniRow | undefined
     if (!line || line.product_id !== row.original_product_id) throw conflict('RX_SUBSTITUTION_STALE', 'The prescription line no longer references the original product for this substitution', { substitutionId: id })
@@ -1113,6 +1185,15 @@ export function validateSubstitutionForSale(db: Db, storeId: string, row: RxSubs
   const blockers: Array<{ code: string; message: string }> = []
   if (row.status !== 'verified' || !row.verified_at || !row.verified_by) blockers.push({ code: 'NOT_VERIFIED', message: 'The substitution is not pharmacist-verified.' })
   if (!row.prescriber_approval_method || !row.prescriber_approval_reference || !row.prescriber_approval_at) blockers.push({ code: 'PRESCRIBER_APPROVAL_MISSING', message: 'Documented prescriber approval is missing.' })
+  if (row.prescriber_approval_at && row.verified_at) {
+    const approvedMs = new Date(row.prescriber_approval_at).getTime()
+    const verifiedMs = new Date(row.verified_at).getTime()
+    if (!Number.isFinite(approvedMs) || !Number.isFinite(verifiedMs) || approvedMs > verifiedMs) {
+      blockers.push({ code: 'APPROVAL_AFTER_VERIFICATION', message: 'Documented prescriber approval time must not be later than pharmacist verification.' })
+    }
+  } else if (row.prescriber_approval_at) {
+    blockers.push({ code: 'APPROVAL_CHRONOLOGY_INVALID', message: 'Approval/verification timestamps could not be ordered.' })
+  }
   const { comparison, blockers: refBlockers } = validateReplacementNow(db, storeId, row.original_product_id, row.replacement_product_id, bd)
   if (!comparison.exact) blockers.push({ code: 'COMPOSITION_NO_LONGER_EQUIVALENT', message: 'The original and replacement products are no longer exact composition matches.' })
   for (const blocker of refBlockers) {
