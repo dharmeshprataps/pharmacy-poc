@@ -23,6 +23,7 @@ import { prescriptionsRouter } from './routes/prescriptions'
 import { financeRouter } from './routes/finance'
 import { ledgerRouter } from './routes/ledger'
 import { reportsRouter } from './routes/reports'
+import { accountingRouter } from './routes/accounting'
 
 export interface AppOptions {
   db: Db
@@ -112,6 +113,7 @@ export function createApp(options: AppOptions): express.Express {
   app.use('/api', financeRouter())
   app.use('/api', ledgerRouter())
   app.use('/api', reportsRouter())
+  app.use('/api', accountingRouter())
   app.use('/api', (req: Request, res: Response) => {
     res.status(404).json({ error: { code: 'NOT_FOUND', message: `No API route for ${req.method} ${req.originalUrl}` }, requestId: req.requestId })
   })

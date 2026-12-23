@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { DEMO, authHeaders, login, makeHarness } from '../helpers/app'
 import { TINY_PNG_BASE64, count, para80, productRow } from './sales-fixtures'
 import { openDatabase, runMigrations, type Db } from '../../src/server/db'
+import { MIGRATIONS } from '../../src/server/migrations'
 import { createApp } from '../../src/server/app'
 import { permissionsForRoles } from '../../src/shared/permissions'
 import type { ServiceContext } from '../../src/server/context'
@@ -22,6 +23,11 @@ vi.setConfig({ testTimeout: 180000, hookTimeout: 180000 })
 const PRIVATE_KEY = readFileSync(join(process.cwd(), 'tests/fixtures/updates/synthetic-vendor-private-key.pem'), 'utf8')
 const PASS = 'Synthetic-Backup-Passphrase-2026'
 const NOW = new Date('2026-12-22T09:00:00.000Z')
+// SYS-15 fixtures used hard-coded v10/v11 numbers when it was the latest migration. Derive them from the
+// real migration list so later migrations (v11 FIN-06 and beyond) do not break these tests: an update
+// package targets the NEXT schema version after the current one.
+const SCHEMA = MIGRATIONS.length
+const NEXT_SCHEMA = SCHEMA + 1
 
 const cleanups: Array<() => void> = []
 afterEach(() => {
@@ -59,11 +65,11 @@ function basePayload(overrides: Partial<UpdatePackagePayload> = {}): UpdatePacka
     kind: 'combined',
     vendor: 'Pharmacy POC Synthetic Vendor',
     createdAt: '2026-12-22T08:00:00.000Z',
-    releaseNotes: 'Synthetic update: catalogue reference product + future tax rule + operational settings + a v11 migration.',
-    compatibility: { minAppVersion: '0.1.0', minSchemaVersion: 10, targetSchemaVersion: 11 },
+    releaseNotes: `Synthetic update: catalogue reference product + future tax rule + operational settings + a v${NEXT_SCHEMA} migration.`,
+    compatibility: { minAppVersion: '0.1.0', minSchemaVersion: SCHEMA, targetSchemaVersion: NEXT_SCHEMA },
     migrations: [
       {
-        version: 11,
+        version: NEXT_SCHEMA,
         name: 'update_catalogue_notes',
         sql: "CREATE TABLE catalogue_update_notes (id TEXT PRIMARY KEY, note TEXT NOT NULL, created_at TEXT NOT NULL);\nINSERT INTO catalogue_update_notes(id, note, created_at) VALUES ('un-1', 'Synthetic catalogue update note', '2026-12-22T08:00:00.000Z');",
       },
@@ -108,7 +114,7 @@ function configOnlyPayload(overrides: Partial<UpdatePackagePayload> = {}): Updat
     packageId: 'poc-2026-12-config',
     version: '1.2.1',
     kind: 'configuration',
-    compatibility: { minAppVersion: '0.1.0', minSchemaVersion: 10, targetSchemaVersion: 10 },
+    compatibility: { minAppVersion: '0.1.0', minSchemaVersion: SCHEMA, targetSchemaVersion: SCHEMA },
     migrations: [],
     catalogue: { products: [], rules: [] },
     configuration: { settings: [{ key: 'rx.retentionMonths', value: 30 }] },
@@ -195,14 +201,14 @@ describe('SYS-15 signed offline update — happy path, pre-update backup, verifi
     expect(preflight.body.token).toMatch(/^[A-Za-z0-9_-]{20,}$/)
     const pf = preflight.body.summary
     expect(pf.package).toMatchObject({ packageId: 'poc-2026-12-catalogue', version: '1.3.0', kind: 'combined', keyId: 'poc-vendor-2026' })
-    expect(pf.current).toMatchObject({ schemaVersion: 10, baselineSchemaVersion: 10 })
-    expect(pf.plan.migrations).toEqual([{ version: 11, name: 'update_catalogue_notes' }])
+    expect(pf.current).toMatchObject({ schemaVersion: SCHEMA, baselineSchemaVersion: SCHEMA })
+    expect(pf.plan.migrations).toEqual([{ version: NEXT_SCHEMA, name: 'update_catalogue_notes' }])
     expect(pf.plan.products).toEqual(['UPD-VITD-500'])
     expect(pf.plan.rules).toEqual([{ skuCode: 'TEST-PARA-80', effectiveFrom: '2027-01-01' }])
     expect(pf.plan.settings.map((x: { key: string }) => x.key)).toEqual(['rx.retentionMonths', 'sales.blockBelowCost'])
     expect(pf.dryRun.ok).toBe(true)
     expect(pf.dryRun.historical.preserved).toBe(true)
-    expect(pf.dryRun.changes).toMatchObject({ migrationsApplied: 1, productsAdded: ['UPD-VITD-500'], rulesAdded: ['TEST-PARA-80'], schemaVersion: { from: 10, to: 11 } })
+    expect(pf.dryRun.changes).toMatchObject({ migrationsApplied: 1, productsAdded: ['UPD-VITD-500'], rulesAdded: ['TEST-PARA-80'], schemaVersion: { from: SCHEMA, to: NEXT_SCHEMA } })
     expect(pf.dryRun.checks.every((c: { ok: boolean }) => c.ok)).toBe(true)
     expect(pf.dryRun.checks.map((c: { id: string }) => c.id)).toEqual(expect.arrayContaining(['sqlite_integrity', 'foreign_keys', 'historical_records_preserved', 'expected_changes_applied']))
     // Preflight changed nothing in the live database and took no backup.
@@ -217,7 +223,7 @@ describe('SYS-15 signed offline update — happy path, pre-update backup, verifi
 
     const statusBefore = await request(h.app).get('/api/updates/status').set(authHeaders(s.owner))
     expect(statusBefore.status).toBe(200)
-    expect(statusBefore.body).toMatchObject({ appVersion: '0.1.0', schemaVersion: 10, baselineSchemaVersion: 10, canApply: true })
+    expect(statusBefore.body).toMatchObject({ appVersion: '0.1.0', schemaVersion: SCHEMA, baselineSchemaVersion: SCHEMA, canApply: true })
     expect(statusBefore.body.activeJob.id).toBe(preflight.body.jobId)
     expect(statusBefore.body.lastApplied).toBeNull()
     expect(statusBefore.body.trustAnchors[0].keyId).toBe('poc-vendor-2026')
@@ -231,7 +237,7 @@ describe('SYS-15 signed offline update — happy path, pre-update backup, verifi
     // --- apply.
     const applied = await request(h.app).post('/api/updates/apply').set(authHeaders(s.owner)).send({ packagePath: pkg, preflightToken: preflight.body.token, confirmation: 'UPDATE' })
     expect(applied.status, JSON.stringify(applied.body)).toBe(200)
-    expect(applied.body).toMatchObject({ status: 'applied', packageId: 'poc-2026-12-catalogue', packageVersion: '1.3.0', fromSchemaVersion: 10, toSchemaVersion: 11, schemaVersion: 11 })
+    expect(applied.body).toMatchObject({ status: 'applied', packageId: 'poc-2026-12-catalogue', packageVersion: '1.3.0', fromSchemaVersion: SCHEMA, toSchemaVersion: NEXT_SCHEMA, schemaVersion: NEXT_SCHEMA })
     expect(applied.body.changes).toMatchObject({ migrationsApplied: 1, productsAdded: ['UPD-VITD-500'], rulesAdded: ['TEST-PARA-80'] })
     expect(applied.body.checks.every((c: { ok: boolean }) => c.ok)).toBe(true)
     expect(applied.body.rollback.instruction).toMatch(/Backup & restore/)
@@ -242,14 +248,14 @@ describe('SYS-15 signed offline update — happy path, pre-update backup, verifi
     // Pre-update backup is a normal encrypted SYS-14 archive with kind pre-update and the pre-update schema.
     const backupArchive = openArchive(readFileSync(backupPath), { passphrase: PASS })
     expect(backupArchive.manifest.kind).toBe('pre-update')
-    expect(backupArchive.manifest.schemaVersion).toBe(10)
+    expect(backupArchive.manifest.schemaVersion).toBe(SCHEMA)
     expect(backupArchive.manifest.counts.products).toBe(11)
     const backupRun = h.db.prepare('SELECT kind, status, archive_path FROM backups ORDER BY created_at DESC, rowid DESC LIMIT 1').get() as { kind: string; status: string; archive_path: string }
     expect(backupRun).toMatchObject({ kind: 'pre-update', status: 'verified', archive_path: backupPath })
 
     // --- database effects.
-    expect((h.db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get() as { v: number }).v).toBe(11)
-    expect((h.db.prepare("SELECT name FROM schema_migrations WHERE version = 11").get() as { name: string }).name).toBe('update_catalogue_notes')
+    expect((h.db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get() as { v: number }).v).toBe(NEXT_SCHEMA)
+    expect((h.db.prepare('SELECT name FROM schema_migrations WHERE version = ?').get(NEXT_SCHEMA) as { name: string }).name).toBe('update_catalogue_notes')
     expect((h.db.prepare("SELECT note FROM catalogue_update_notes WHERE id='un-1'").get() as { note: string }).note).toMatch(/Synthetic catalogue update note/)
     // New product reached the real catalogue with a unit + rule.
     const newProduct = h.db.prepare("SELECT id, name FROM products WHERE sku_code='UPD-VITD-500'").get() as { id: string; name: string } | undefined
@@ -284,7 +290,7 @@ describe('SYS-15 signed offline update — happy path, pre-update backup, verifi
     // No pending marker remains; status reflects the applied job.
     expect(existsSync(join(h.dir, UPDATE_PENDING_FILE))).toBe(false)
     const statusAfter = await request(h.app).get('/api/updates/status').set(authHeaders(s.owner))
-    expect(statusAfter.body).toMatchObject({ schemaVersion: 11, canApply: true })
+    expect(statusAfter.body).toMatchObject({ schemaVersion: NEXT_SCHEMA, canApply: true })
     expect(statusAfter.body.lastApplied.id).toBe(preflight.body.jobId)
     expect(statusAfter.body.activeJob).toBeNull()
 
@@ -294,14 +300,14 @@ describe('SYS-15 signed offline update — happy path, pre-update backup, verifi
     expect(duplicate.body.error.code).toBe('PACKAGE_ALREADY_APPLIED')
     expect(count(h.db, 'SELECT COUNT(*) FROM backups')).toBe(backupsBefore + 1)
 
-    // --- a backup made after the update records schema v11; a fresh install rejects it until the package is applied.
+    // --- a backup made after the update records the next schema; a fresh install rejects it until the package is applied.
     const postUpdateBackup = await request(h.app).post('/api/backups').set(authHeaders(s.owner)).send({})
     expect(postUpdateBackup.status).toBe(200)
-    expect(openArchive(readFileSync(postUpdateBackup.body.archivePath), { passphrase: PASS }).manifest.schemaVersion).toBe(11)
+    expect(openArchive(readFileSync(postUpdateBackup.body.archivePath), { passphrase: PASS }).manifest.schemaVersion).toBe(NEXT_SCHEMA)
     // The updated installation accepts both a pre-update (older schema) and a post-update (current schema) archive.
     const postArchivePf = await request(h.app).post('/api/restore/preflight').set(authHeaders(s.owner)).send({ archivePath: postUpdateBackup.body.archivePath, passphrase: PASS })
     expect(postArchivePf.status, JSON.stringify(postArchivePf.body)).toBe(200)
-    expect(postArchivePf.body.summary.archive.schemaVersion).toBe(11)
+    expect(postArchivePf.body.summary.archive.schemaVersion).toBe(NEXT_SCHEMA)
     // A fresh installation at the bundled baseline (schema 10) rejects the newer-schema archive but accepts a baseline-schema archive.
     const freshDir = tempDir('pharmacy-update-fresh-')
     const fresh = makeHarness({ seed: false, dataDir: freshDir })
@@ -315,12 +321,12 @@ describe('SYS-15 signed offline update — happy path, pre-update backup, verifi
     expect(freshRejectsNewer.body.error.code).toBe('SCHEMA_VERSION_UNSUPPORTED')
     const freshAcceptsBaseline = await request(fresh.app).post('/api/setup/restore/preflight').send({ archivePath: backupPath, passphrase: PASS })
     expect(freshAcceptsBaseline.status, JSON.stringify(freshAcceptsBaseline.body)).toBe(200)
-    expect(freshAcceptsBaseline.body.summary.archive.schemaVersion).toBe(10)
+    expect(freshAcceptsBaseline.body.summary.archive.schemaVersion).toBe(SCHEMA)
 
-    // --- rollback: restore the pre-update backup (schema v10) on the updated installation.
+    // --- rollback: restore the pre-update backup (previous schema) on the updated installation.
     const restorePreflight = await request(h.app).post('/api/restore/preflight').set(authHeaders(s.owner)).send({ archivePath: backupPath, passphrase: PASS })
     expect(restorePreflight.status, JSON.stringify(restorePreflight.body)).toBe(200)
-    expect(restorePreflight.body.summary.archive.schemaVersion).toBe(10)
+    expect(restorePreflight.body.summary.archive.schemaVersion).toBe(SCHEMA)
     expect(restorePreflight.body.summary.counts.products).toBe(11)
     const restoreActivate = await request(h.app).post('/api/restore/activate').set(authHeaders(s.owner)).send({ archivePath: backupPath, passphrase: PASS, preflightToken: restorePreflight.body.token, confirmation: 'RESTORE' })
     expect(restoreActivate.status, JSON.stringify(restoreActivate.body)).toBe(200)
@@ -333,7 +339,7 @@ describe('SYS-15 signed offline update — happy path, pre-update backup, verifi
     expect(restoreApplied).toMatchObject({ applied: true, status: 'applied', reconciled: true })
 
     const rolled = openAppAt(h.dir)
-    expect((rolled.db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get() as { v: number }).v).toBe(10)
+    expect((rolled.db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get() as { v: number }).v).toBe(SCHEMA)
     expect(count(rolled.db, "SELECT COUNT(*) FROM products WHERE sku_code='UPD-VITD-500'")).toBe(0)
     expect(count(rolled.db, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='catalogue_update_notes'")).toBe(0)
     expect(rolled.db.prepare("SELECT value_json FROM store_settings WHERE key='rx.retentionMonths'").get()).toBeUndefined()
@@ -382,14 +388,14 @@ describe('SYS-15 untrusted / incompatible / already-applied packages are rejecte
     const unsupportedFormat = join(pkgDir, 'format2.phup')
     writeFileSync(unsupportedFormat, buildSignedUpdatePackage(configOnlyPayload(), PRIVATE_KEY, { formatVersion: 2 }).buffer)
 
-    const oldApp = writePackage('old-app', configOnlyPayload({ packageId: 'needs-new-app', version: '2.0.0', compatibility: { minAppVersion: '0.2.0', minSchemaVersion: 10, targetSchemaVersion: 10 } }))
+    const oldApp = writePackage('old-app', configOnlyPayload({ packageId: 'needs-new-app', version: '2.0.0', compatibility: { minAppVersion: '0.2.0', minSchemaVersion: SCHEMA, targetSchemaVersion: SCHEMA } }))
     const downgrade = writePackage('downgrade', configOnlyPayload({ packageId: 'downgrade', version: '0.9.0', compatibility: { minAppVersion: '0.1.0', minSchemaVersion: 9, targetSchemaVersion: 9 } }))
     const tooNewSchema = writePackage(
       'too-new-schema',
-      basePayload({ packageId: 'needs-v11-db', version: '2.1.0', compatibility: { minAppVersion: '0.1.0', minSchemaVersion: 11, targetSchemaVersion: 11 }, migrations: [{ version: 11, name: 'm11_probe', sql: 'CREATE TABLE probe11 (id TEXT)' }] }),
+      basePayload({ packageId: 'needs-v12-db', version: '2.1.0', compatibility: { minAppVersion: '0.1.0', minSchemaVersion: NEXT_SCHEMA, targetSchemaVersion: NEXT_SCHEMA }, migrations: [{ version: NEXT_SCHEMA, name: 'm12_probe', sql: 'CREATE TABLE probe12 (id TEXT)' }] }),
     )
-    const badPlan = writePackage('bad-plan', basePayload({ packageId: 'bad-plan', version: '1.1.0', compatibility: { minAppVersion: '0.1.0', minSchemaVersion: 10, targetSchemaVersion: 11 }, migrations: [{ version: 12, name: 'm12_wrong', sql: 'CREATE TABLE probe12 (id TEXT)' }] }))
-    const badSql = writePackage('bad-sql', basePayload({ packageId: 'bad-sql', version: '1.1.1', migrations: [{ version: 11, name: 'bad_sql_migration', sql: 'CREATE TABLE bad_sql_probe (id TEXT); INSERT INTO definitely_no_such_table VALUES (1);' }] }))
+    const badPlan = writePackage('bad-plan', basePayload({ packageId: 'bad-plan', version: '1.1.0', compatibility: { minAppVersion: '0.1.0', minSchemaVersion: SCHEMA, targetSchemaVersion: NEXT_SCHEMA }, migrations: [{ version: NEXT_SCHEMA + 1, name: 'm13_wrong', sql: 'CREATE TABLE probe13 (id TEXT)' }] }))
+    const badSql = writePackage('bad-sql', basePayload({ packageId: 'bad-sql', version: '1.1.1', migrations: [{ version: NEXT_SCHEMA, name: 'bad_sql_migration', sql: 'CREATE TABLE bad_sql_probe (id TEXT); INSERT INTO definitely_no_such_table VALUES (1);' }] }))
     const badSetting = writePackage('bad-setting', configOnlyPayload({ packageId: 'bad-setting', version: '1.1.2', configuration: { settings: [{ key: 'store.gstin', value: '27ABCDE1234F1Z5' }] } }))
     const badSettingValue = writePackage('bad-setting-value', configOnlyPayload({ packageId: 'bad-setting-value', version: '1.1.3', configuration: { settings: [{ key: 'rx.retentionMonths', value: 9999 }] } }))
     const dupSku = writePackage(
@@ -410,7 +416,7 @@ describe('SYS-15 untrusted / incompatible / already-applied packages are rejecte
     )
 
     const sqlGuard = (id: string, version: string, sql: string) =>
-      writePackage(id, basePayload({ packageId: id, version, migrations: [{ version: 11, name: `${id.replace(/-/g, '_')}_migration`, sql }] }))
+      writePackage(id, basePayload({ packageId: id, version, migrations: [{ version: NEXT_SCHEMA, name: `${id.replace(/-/g, '_')}_migration`, sql }] }))
     const sqlCommitEscape = sqlGuard('sql-guard-commit', '1.1.6', 'CREATE TABLE escape_probe (id TEXT); COMMIT; CREATE TABLE escape_after (id TEXT);')
     const sqlPragmaWrite = sqlGuard('sql-guard-pragma', '1.1.7', 'PRAGMA writable_schema=ON; CREATE TABLE escape_probe (id TEXT);')
     const sqlPragmaFk = sqlGuard('sql-guard-pragma-fk', '1.1.8', 'PRAGMA foreign_keys = OFF;')
@@ -450,8 +456,8 @@ describe('SYS-15 untrusted / incompatible / already-applied packages are rejecte
     // Nothing was applied, no pre-update backup was taken, no pending marker exists.
     expect(count(h.db, 'SELECT COUNT(*) FROM products')).toBe(productsBefore)
     expect(count(h.db, 'SELECT COUNT(*) FROM backups')).toBe(backupsBefore)
-    expect(count(h.db, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('catalogue_update_notes','bad_sql_probe','probe11','probe12','escape_probe','escape_after')")).toBe(0)
-    expect((h.db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get() as { v: number }).v).toBe(10)
+    expect(count(h.db, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('catalogue_update_notes','bad_sql_probe','probe12','probe13','escape_probe','escape_after')")).toBe(0)
+    expect((h.db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get() as { v: number }).v).toBe(SCHEMA)
     // SQLite was not put into a dangerous state by a rejected PRAGMA/ATTACH/VACUUM migration.
     expect((h.db.prepare('PRAGMA foreign_keys').get() as { foreign_keys: number }).foreign_keys).toBe(1)
     expect((h.db.prepare('PRAGMA writable_schema').get() as { writable_schema: number }).writable_schema).toBe(0)
@@ -489,7 +495,7 @@ describe('SYS-15 untrusted / incompatible / already-applied packages are rejecte
     expect(noToken.status).toBe(400)
     expect(noToken.body.error.code).toBe('UPDATE_PREFLIGHT_REQUIRED')
     expect(count(h.db, 'SELECT COUNT(*) FROM backups')).toBe(0)
-    expect((h.db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get() as { v: number }).v).toBe(10)
+    expect((h.db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get() as { v: number }).v).toBe(SCHEMA)
 
     await configureBackup(h, owner, dest)
 
@@ -532,13 +538,13 @@ describe('SYS-15 untrusted / incompatible / already-applied packages are rejecte
     // State changed after validation: another package adds the same product first; the stale token is revalidated and refused at apply.
     const raceA = writePackage('race-a', basePayload({
       packageId: 'race-a', version: '1.4.0',
-      migrations: [], compatibility: { minAppVersion: '0.1.0', minSchemaVersion: 10, targetSchemaVersion: 10 },
+      migrations: [], compatibility: { minAppVersion: '0.1.0', minSchemaVersion: SCHEMA, targetSchemaVersion: SCHEMA },
       catalogue: { products: [{ skuCode: 'UPD-RACE-1', name: 'Race Product One', packSizeBase: 10, packLabel: 'Strip of 10', baseUnitLabel: 'tablet', rule: { hsn: '30049099', gstRateBp: 1200, schedule: 'otc', classificationVerified: true, source: 'vendor update' } }], rules: [] },
       configuration: { settings: [] },
     }))
     const raceB = writePackage('race-b', basePayload({
       packageId: 'race-b', version: '1.4.1',
-      migrations: [], compatibility: { minAppVersion: '0.1.0', minSchemaVersion: 10, targetSchemaVersion: 10 },
+      migrations: [], compatibility: { minAppVersion: '0.1.0', minSchemaVersion: SCHEMA, targetSchemaVersion: SCHEMA },
       catalogue: { products: [{ skuCode: 'UPD-RACE-1', name: 'Race Product One', packSizeBase: 10, packLabel: 'Strip of 10', baseUnitLabel: 'tablet', rule: { hsn: '30049099', gstRateBp: 1200, schedule: 'otc', classificationVerified: true, source: 'vendor update' } }], rules: [] },
       configuration: { settings: [] },
     }))
@@ -587,7 +593,7 @@ describe('SYS-15 rollback on failed apply and interrupted-migration recovery', (
       expect(err.details?.backupPath, stage).toBeTruthy()
       expect(existsSync(err.details!.backupPath!), stage).toBe(true)
       // Everything was rolled back by the single SQLite transaction.
-      expect((h.db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get() as { v: number }).v, stage).toBe(10)
+      expect((h.db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get() as { v: number }).v, stage).toBe(SCHEMA)
       expect(count(h.db, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='catalogue_update_notes'"), stage).toBe(0)
       expect(count(h.db, "SELECT COUNT(*) FROM products WHERE sku_code='UPD-VITD-500'"), stage).toBe(0)
       expect(h.db.prepare("SELECT value_json FROM store_settings WHERE key='rx.retentionMonths'").get(), stage).toBeUndefined()
@@ -602,7 +608,7 @@ describe('SYS-15 rollback on failed apply and interrupted-migration recovery', (
       expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE action='update.failed' AND entity_id = ?", pf.jobId!), stage).toBe(1)
       expect(existsSync(join(h.dir, UPDATE_PENDING_FILE)), stage).toBe(false)
       // Pre-update backup is a valid encrypted archive of the previous state.
-      expect(openArchive(readFileSync(job.backup_path), { passphrase: PASS }).manifest.schemaVersion, stage).toBe(10)
+      expect(openArchive(readFileSync(job.backup_path), { passphrase: PASS }).manifest.schemaVersion, stage).toBe(SCHEMA)
       // Historic data + attachment still readable through normal API.
       const rx = await request(h.app).get(`/api/prescriptions/${data.rxId}/attachment`).set(authHeaders(pharmacist))
       expect(rx.status, stage).toBe(200)
@@ -633,7 +639,7 @@ describe('SYS-15 rollback on failed apply and interrupted-migration recovery', (
     h.db.prepare("UPDATE update_jobs SET status = 'applying', backup_run_id = ?, backup_path = ?, backup_sha256 = ?, updated_at = ? WHERE id = ?").run(backupRun.id, backupRun.archivePath, backupRun.archiveSha256, NOW.toISOString(), pf.jobId)
     writeFileSync(
       join(h.dir, UPDATE_PENDING_FILE),
-      JSON.stringify({ jobId: pf.jobId, packageId: 'interrupted-update', packageVersion: '1.6.0', packagePath: pkg, packageSha256: pf.summary.package.packageSha256, fromSchemaVersion: 10, toSchemaVersion: 11, backupRunId: backupRun.id, backupPath: backupRun.archivePath, backupSha256: backupRun.archiveSha256, startedAt: NOW.toISOString(), storeId: ctx.actor.storeId }),
+      JSON.stringify({ jobId: pf.jobId, packageId: 'interrupted-update', packageVersion: '1.6.0', packagePath: pkg, packageSha256: pf.summary.package.packageSha256, fromSchemaVersion: SCHEMA, toSchemaVersion: NEXT_SCHEMA, backupRunId: backupRun.id, backupPath: backupRun.archivePath, backupSha256: backupRun.archiveSha256, startedAt: NOW.toISOString(), storeId: ctx.actor.storeId }),
     )
     expect(getPendingUpdateInfo(h.dir)?.jobId).toBe(pf.jobId)
     // While an update marker is pending/interrupted, a backup restore is refused (no data activated).
@@ -648,10 +654,10 @@ describe('SYS-15 rollback on failed apply and interrupted-migration recovery', (
     raw.exec('BEGIN IMMEDIATE')
     raw.exec("CREATE TABLE update_crash_probe (id TEXT PRIMARY KEY, note TEXT NOT NULL)")
     raw.exec("INSERT INTO update_crash_probe(id, note) VALUES ('x', 'uncommitted')")
-    raw.prepare('INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)').run(11, 'update_catalogue_notes', NOW.toISOString())
+    raw.prepare('INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)').run(NEXT_SCHEMA, 'update_catalogue_notes', NOW.toISOString())
     raw.close() // rolls back the uncommitted transaction
     expect(count(h.db, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='update_crash_probe'")).toBe(0)
-    expect((h.db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get() as { v: number }).v).toBe(10)
+    expect((h.db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get() as { v: number }).v).toBe(SCHEMA)
 
     // Next start: reconcile (the same call index.ts makes before serving).
     h.close({ keepData: true })
@@ -665,7 +671,7 @@ describe('SYS-15 rollback on failed apply and interrupted-migration recovery', (
     expect(count(reopened.db, "SELECT COUNT(*) FROM update_log WHERE status='failed' AND backup_id = ?", backupRun.id)).toBe(1)
     expect(count(reopened.db, "SELECT COUNT(*) FROM audit_events WHERE action='update.rolled_back' AND entity_id = ?", pf.jobId)).toBe(1)
     // Old schema, no partial DDL, no product/config changes, historic records intact, attachment readable.
-    expect((reopened.db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get() as { v: number }).v).toBe(10)
+    expect((reopened.db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get() as { v: number }).v).toBe(SCHEMA)
     expect(count(reopened.db, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('catalogue_update_notes','update_crash_probe')")).toBe(0)
     expect(count(reopened.db, "SELECT COUNT(*) FROM products WHERE sku_code='UPD-VITD-500'")).toBe(0)
     expect(historicalSnapshot({ ...h, db: reopened.db } as ReturnType<typeof makeHarness>)).toEqual(before)
@@ -695,7 +701,7 @@ describe('SYS-15 rollback on failed apply and interrupted-migration recovery', (
     // Simulate a crash after the transaction committed but before the marker was removed.
     writeFileSync(
       join(h.dir, UPDATE_PENDING_FILE),
-      JSON.stringify({ jobId, packageId: 'applied-cleanup', packageVersion: '1.7.0', packagePath: pkg, packageSha256: pf.body.summary.package.packageSha256, fromSchemaVersion: 10, toSchemaVersion: 10, backupRunId: applied.body.backup.runId, backupPath: applied.body.backup.path, backupSha256: applied.body.backup.sha256, startedAt: NOW.toISOString(), storeId: serviceCtx(h).actor.storeId }),
+      JSON.stringify({ jobId, packageId: 'applied-cleanup', packageVersion: '1.7.0', packagePath: pkg, packageSha256: pf.body.summary.package.packageSha256, fromSchemaVersion: SCHEMA, toSchemaVersion: SCHEMA, backupRunId: applied.body.backup.runId, backupPath: applied.body.backup.path, backupSha256: applied.body.backup.sha256, startedAt: NOW.toISOString(), storeId: serviceCtx(h).actor.storeId }),
     )
     expect(getPendingUpdateInfo(h.dir)?.jobId).toBe(jobId)
     const recovery = recoverInterruptedUpdate(h.db, h.dir, new Date('2026-12-23T09:00:00.000Z'))
@@ -742,7 +748,7 @@ describe('SYS-15 migration SQL guard through preflight/apply and fatal startup r
       basePayload({
         packageId: 'trigger-migration',
         version: '1.8.0',
-        migrations: [{ version: 11, name: 'update_guard_trigger', sql: triggerSql }],
+        migrations: [{ version: NEXT_SCHEMA, name: 'update_guard_trigger', sql: triggerSql }],
         catalogue: { products: [], rules: [] },
         configuration: { settings: [{ key: 'rx.retentionMonths', value: 23 }] },
       }),
@@ -753,7 +759,7 @@ describe('SYS-15 migration SQL guard through preflight/apply and fatal startup r
     expect(count(h.db, "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('update_guard_probe','update_guard_trg')")).toBe(0)
     const applied = await request(h.app).post('/api/updates/apply').set(authHeaders(owner)).send({ packagePath: pkg, preflightToken: pf.body.token, confirmation: 'UPDATE' })
     expect(applied.status, JSON.stringify(applied.body)).toBe(200)
-    expect((h.db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get() as { v: number }).v).toBe(11)
+    expect((h.db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get() as { v: number }).v).toBe(NEXT_SCHEMA)
     expect(count(h.db, "SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name='update_guard_trg'")).toBe(1)
     // The trigger really runs: INSERT with defaults → val=1, note default-note; an explicit value is preserved (CASE ELSE branches).
     h.db.prepare("INSERT INTO update_guard_probe(id) VALUES ('p1')").run()
@@ -782,13 +788,13 @@ describe('SYS-15 migration SQL guard through preflight/apply and fatal startup r
       { sql: 'SAVEPOINT sp; CREATE TABLE escape_probe (id TEXT); RELEASE sp;', name: 'savepoint_escape' },
     ]
     for (const item of cases) {
-      const pkg = writePackage(`guard-${item.name}`, basePayload({ packageId: `guard-${item.name}`, version: '1.9.0', migrations: [{ version: 11, name: item.name, sql: item.sql }], catalogue: { products: [], rules: [] }, configuration: { settings: [] } }))
+      const pkg = writePackage(`guard-${item.name}`, basePayload({ packageId: `guard-${item.name}`, version: '1.9.0', migrations: [{ version: NEXT_SCHEMA, name: item.name, sql: item.sql }], catalogue: { products: [], rules: [] }, configuration: { settings: [] } }))
       const res = await request(h.app).post('/api/updates/preflight').set(authHeaders(owner)).send({ packagePath: pkg })
       expect(res.status, `${item.name} → ${JSON.stringify(res.body)}`).toBe(422)
       expect(res.body.error.code, item.name).toBe('MIGRATION_SQL_NOT_ALLOWED')
     }
     expect(count(h.db, "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('escape_probe','escape_after','escape')")).toBe(0)
-    expect((h.db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get() as { v: number }).v).toBe(10)
+    expect((h.db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get() as { v: number }).v).toBe(SCHEMA)
     expect((h.db.prepare('PRAGMA foreign_keys').get() as { foreign_keys: number }).foreign_keys).toBe(1)
     expect((h.db.prepare('PRAGMA writable_schema').get() as { writable_schema: number }).writable_schema).toBe(0)
     expect(count(h.db, 'SELECT COUNT(*) FROM backups')).toBe(0)
@@ -836,7 +842,7 @@ describe('SYS-15 migration SQL guard through preflight/apply and fatal startup r
     h.db.prepare("UPDATE update_jobs SET status = 'applying' WHERE id = ?").run(pfMismatch.body.jobId)
     writeFileSync(
       join(h.dir, UPDATE_PENDING_FILE),
-      JSON.stringify({ jobId: pfMismatch.body.jobId, packageId: 'mismatch-update', packageVersion: '1.11.0', packagePath: mismatchPkg, packageSha256: pfMismatch.body.summary.package.packageSha256, fromSchemaVersion: 8, toSchemaVersion: 10, startedAt: NOW.toISOString(), storeId: serviceCtx(h).actor.storeId }),
+      JSON.stringify({ jobId: pfMismatch.body.jobId, packageId: 'mismatch-update', packageVersion: '1.11.0', packagePath: mismatchPkg, packageSha256: pfMismatch.body.summary.package.packageSha256, fromSchemaVersion: 8, toSchemaVersion: SCHEMA, startedAt: NOW.toISOString(), storeId: serviceCtx(h).actor.storeId }),
     )
     const inconsistent = recoverInterruptedUpdate(h.db, h.dir, new Date('2026-12-23T09:00:00.000Z'))
     expect(inconsistent).toMatchObject({ status: 'inconsistent', error: 'UPDATE_INTERRUPTED_SCHEMA_MISMATCH', markerRemoved: false })
@@ -874,7 +880,7 @@ describe('SYS-15 migration SQL guard through preflight/apply and fatal startup r
     // 2. Valid marker but schema mismatch → inconsistent recovery → startup stops.
     writeFileSync(
       join(dir, UPDATE_PENDING_FILE),
-      JSON.stringify({ jobId: 'boot-mismatch', packageId: 'boot-mismatch', packageVersion: '1.0.0', packagePath: '/tmp/boot-mismatch.phup', packageSha256: 'b'.repeat(64), fromSchemaVersion: 8, toSchemaVersion: 10, startedAt: NOW.toISOString(), storeId: null }),
+      JSON.stringify({ jobId: 'boot-mismatch', packageId: 'boot-mismatch', packageVersion: '1.0.0', packagePath: '/tmp/boot-mismatch.phup', packageSha256: 'b'.repeat(64), fromSchemaVersion: 8, toSchemaVersion: SCHEMA, startedAt: NOW.toISOString(), storeId: null }),
     )
     const inconsistent = spawnIndex()
     expect(inconsistent.status, `stdout: ${inconsistent.stdout}\nstderr: ${inconsistent.stderr}`).toBe(3)

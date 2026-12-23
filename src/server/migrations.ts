@@ -1514,6 +1514,126 @@ CREATE INDEX idx_update_jobs_status ON update_jobs(status);
 CREATE UNIQUE INDEX uq_update_jobs_token_hash ON update_jobs(token_hash) WHERE token_hash IS NOT NULL;
 `
 
+const v11 = `
+-- v11: FIN-06 balanced accounting journals, expense-category mapping and accounting periods.
+-- Journals are append-only, double-entry and idempotently generated from committed operational
+-- documents: a journal entry has UNIQUE(store_id, source_type, source_id) so a retry/regeneration
+-- never duplicates it. Every entry asserts debit_total = credit_total and > 0; every line has
+-- exactly one of debit/credit > 0. Source documents (sales, purchases, returns, payments, expenses,
+-- shifts, corrections) remain the authoritative records and are never rewritten by journals.
+--
+-- FIN-06 B1/B3 accounting-date contract: every operational document that creates a journal or a cash
+-- movement carries the store business date on which it was accounted. This lets journals and the cash
+-- reconciliation use ONE accounting date per source (no UTC-vs-IST drift), clamps reversals so a void or
+-- backdated return can never be dated before the original sale, and lets cash movements sort with
+-- their GL entries. Existing rows are backfilled deterministically from the linked document date or
+-- the UTC created/closed/approved timestamp; services write the real business date from now on.
+ALTER TABLE sale_voids ADD COLUMN business_date TEXT;
+ALTER TABLE shifts ADD COLUMN business_date TEXT;
+ALTER TABLE shifts ADD COLUMN closed_business_date TEXT;
+ALTER TABLE expenses ADD COLUMN business_date TEXT;
+ALTER TABLE shift_corrections ADD COLUMN business_date TEXT;
+ALTER TABLE stock_counts ADD COLUMN approved_business_date TEXT;
+ALTER TABLE supplier_return_events ADD COLUMN business_date TEXT;
+ALTER TABLE cash_movements ADD COLUMN business_date TEXT;
+
+UPDATE sale_voids SET business_date = substr(created_at, 1, 10) WHERE business_date IS NULL;
+UPDATE shifts SET business_date = substr(opened_at, 1, 10) WHERE business_date IS NULL;
+UPDATE shifts SET closed_business_date = substr(closed_at, 1, 10) WHERE closed_at IS NOT NULL AND closed_business_date IS NULL;
+UPDATE expenses SET business_date = COALESCE((SELECT sh.business_date FROM shifts sh WHERE sh.id = expenses.shift_id), substr(created_at, 1, 10)) WHERE business_date IS NULL;
+UPDATE shift_corrections SET business_date = COALESCE((SELECT le.doc_date FROM ledger_entries le WHERE le.id = shift_corrections.ledger_entry_id), substr(created_at, 1, 10)) WHERE business_date IS NULL;
+UPDATE stock_counts SET approved_business_date = substr(approved_at, 1, 10) WHERE approved_at IS NOT NULL AND approved_business_date IS NULL;
+UPDATE supplier_return_events SET business_date = CASE WHEN type = 'credit_note' THEN COALESCE((SELECT le.doc_date FROM ledger_entries le WHERE le.doc_type = 'supplier_return' AND le.doc_id = supplier_return_events.return_id AND le.entry_type = 'credit_note' ORDER BY le.rowid LIMIT 1), substr(created_at, 1, 10)) ELSE substr(created_at, 1, 10) END WHERE business_date IS NULL;
+UPDATE cash_movements SET business_date = COALESCE(
+  CASE type
+    WHEN 'cash_sale' THEN (SELECT s.business_date FROM sales s WHERE s.id = cash_movements.reference_id)
+    WHEN 'sale_refund' THEN (SELECT r.business_date FROM sale_returns r WHERE r.id = cash_movements.reference_id)
+    WHEN 'sale_void_refund' THEN (SELECT CASE WHEN s.business_date >= v.business_date THEN s.business_date ELSE v.business_date END FROM sale_voids v JOIN sales s ON s.id = v.sale_id WHERE v.id = cash_movements.reference_id)
+    WHEN 'receipt' THEN (SELECT p.business_date FROM payments p WHERE p.id = cash_movements.reference_id)
+    WHEN 'supplier_payment' THEN (SELECT p.business_date FROM payments p WHERE p.id = cash_movements.reference_id OR p.reference = 'purchase:' || cash_movements.reference_id LIMIT 1)
+    WHEN 'expense' THEN (SELECT e.business_date FROM expenses e WHERE e.id = cash_movements.reference_id)
+    WHEN 'shift_correction' THEN (SELECT sc.business_date FROM shift_corrections sc WHERE sc.id = cash_movements.reference_id)
+    WHEN 'opening' THEN (SELECT sh.business_date FROM shifts sh WHERE sh.id = cash_movements.shift_id)
+  END,
+  substr(created_at, 1, 10)
+) WHERE business_date IS NULL;
+
+CREATE TABLE expense_category_mappings (
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  category_key TEXT NOT NULL,
+  category_label TEXT NOT NULL,
+  account_code TEXT NOT NULL,
+  updated_by TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (store_id, category_key)
+);
+
+CREATE TABLE journal_entries (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  entry_no TEXT NOT NULL,
+  entry_date TEXT NOT NULL,
+  period TEXT NOT NULL,
+  source_type TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  source_ref TEXT,
+  description TEXT NOT NULL,
+  reverses_entry_id TEXT REFERENCES journal_entries(id) ON DELETE RESTRICT,
+  debit_total_paise INTEGER NOT NULL CHECK (debit_total_paise > 0),
+  credit_total_paise INTEGER NOT NULL CHECK (credit_total_paise > 0),
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  CHECK (debit_total_paise = credit_total_paise),
+  UNIQUE (store_id, entry_no),
+  UNIQUE (store_id, source_type, source_id)
+);
+CREATE INDEX idx_journal_entries_date ON journal_entries(store_id, entry_date);
+CREATE INDEX idx_journal_entries_period ON journal_entries(store_id, period);
+CREATE INDEX idx_journal_entries_reversal ON journal_entries(store_id, reverses_entry_id);
+
+CREATE TABLE journal_lines (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  entry_id TEXT NOT NULL REFERENCES journal_entries(id) ON DELETE RESTRICT,
+  line_no INTEGER NOT NULL,
+  account_code TEXT NOT NULL,
+  account_name TEXT NOT NULL,
+  account_type TEXT NOT NULL CHECK (account_type IN ('asset','liability','equity','income','expense')),
+  debit_paise INTEGER NOT NULL DEFAULT 0 CHECK (debit_paise >= 0),
+  credit_paise INTEGER NOT NULL DEFAULT 0 CHECK (credit_paise >= 0),
+  party_type TEXT CHECK (party_type IS NULL OR party_type IN ('customer','supplier')),
+  party_id TEXT,
+  party_name TEXT,
+  description TEXT,
+  created_at TEXT NOT NULL,
+  CHECK ((debit_paise > 0 AND credit_paise = 0) OR (credit_paise > 0 AND debit_paise = 0)),
+  UNIQUE (entry_id, line_no)
+);
+CREATE INDEX idx_journal_lines_entry ON journal_lines(entry_id);
+CREATE INDEX idx_journal_lines_account ON journal_lines(store_id, account_code);
+
+CREATE TABLE accounting_periods (
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  period TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','closed')),
+  closed_by TEXT REFERENCES users(id) ON DELETE RESTRICT,
+  closed_at TEXT,
+  reopened_by TEXT REFERENCES users(id) ON DELETE RESTRICT,
+  reopened_at TEXT,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (store_id, period)
+);
+
+CREATE TRIGGER journal_entries_no_update BEFORE UPDATE ON journal_entries
+BEGIN SELECT RAISE(ABORT, 'journal_entries is append-only'); END;
+CREATE TRIGGER journal_entries_no_delete BEFORE DELETE ON journal_entries
+BEGIN SELECT RAISE(ABORT, 'journal_entries is append-only'); END;
+CREATE TRIGGER journal_lines_no_update BEFORE UPDATE ON journal_lines
+BEGIN SELECT RAISE(ABORT, 'journal_lines is append-only'); END;
+CREATE TRIGGER journal_lines_no_delete BEFORE DELETE ON journal_lines
+BEGIN SELECT RAISE(ABORT, 'journal_lines is append-only'); END;
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'initial_schema', sql: v1 },
   { version: 2, name: 'ledger_non_negative_and_single_open_shift', sql: v2 },
@@ -1525,4 +1645,5 @@ export const MIGRATIONS: Migration[] = [
   { version: 8, name: 'shift_variance_acknowledgement_and_corrections', sql: v8 },
   { version: 9, name: 'cold_storage_temperature_logs_and_excursions', sql: v9 },
   { version: 10, name: 'offline_update_jobs', sql: v10 },
+  { version: 11, name: 'accounting_journals_and_trial_balance', sql: v11 },
 ]

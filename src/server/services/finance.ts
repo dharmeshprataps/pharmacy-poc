@@ -364,6 +364,8 @@ export interface CashMovementInput {
   referenceId?: string | null
   note?: string | null
   createdBy?: string | null
+  /** Store business date on which this cash movement is accounted (same date as its journal entry; FIN-06 B3). */
+  businessDate: string
   now: Date
 }
 
@@ -381,8 +383,8 @@ export function appendCashMovement(db: Db, input: CashMovementInput): string {
   const id = newId()
   run(
     db,
-    `INSERT INTO cash_movements(id, store_id, shift_id, type, amount_paise, reference_type, reference_id, note, created_by, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO cash_movements(id, store_id, shift_id, type, amount_paise, reference_type, reference_id, note, created_by, created_at, business_date)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     input.storeId,
     input.shiftId,
@@ -393,6 +395,7 @@ export function appendCashMovement(db: Db, input: CashMovementInput): string {
     input.note ?? null,
     input.createdBy ?? null,
     input.now.toISOString(),
+    input.businessDate,
   )
   return id
 }
@@ -423,17 +426,19 @@ export function openShift(ctx: ServiceContext, input: OpenShiftInput): Record<st
     }
     const now = ctx.now()
     const nowIso = now.toISOString()
+    const bizDate = businessDate(ctx)
     const id = newId()
     run(
       ctx.db,
-      `INSERT INTO shifts(id, store_id, status, opened_by, opened_at, opening_cash_paise, notes)
-       VALUES (?, ?, 'open', ?, ?, ?, ?)`,
+      `INSERT INTO shifts(id, store_id, status, opened_by, opened_at, opening_cash_paise, notes, business_date)
+       VALUES (?, ?, 'open', ?, ?, ?, ?, ?)`,
       id,
       ctx.actor.storeId,
       ctx.actor.userId,
       nowIso,
       input.openingCashPaise,
       notes,
+      bizDate,
     )
     appendCashMovement(ctx.db, {
       storeId: ctx.actor.storeId,
@@ -444,6 +449,7 @@ export function openShift(ctx: ServiceContext, input: OpenShiftInput): Record<st
       referenceId: id,
       note: 'Opening cash',
       createdBy: ctx.actor.userId,
+      businessDate: bizDate,
       now,
     })
     writeAudit(ctx.db, {
@@ -503,7 +509,7 @@ export function closeShift(ctx: ServiceContext, shiftId: string, input: CloseShi
     const changed = run(
       ctx.db,
       `UPDATE shifts SET status = 'closed', closed_by = ?, closed_at = ?, counted_cash_paise = ?, expected_cash_paise = ?, variance_paise = ?,
-         variance_reason = ?, notes = ? WHERE id = ? AND store_id = ? AND status = 'open'`,
+         variance_reason = ?, notes = ?, closed_business_date = ? WHERE id = ? AND store_id = ? AND status = 'open'`,
       ctx.actor.userId,
       now.toISOString(),
       input.countedCashPaise,
@@ -511,6 +517,7 @@ export function closeShift(ctx: ServiceContext, shiftId: string, input: CloseShi
       variance,
       variance === 0 ? null : reason,
       notes,
+      businessDate(ctx),
       shift.id,
       ctx.actor.storeId,
     )
@@ -964,6 +971,7 @@ export function createShiftCorrection(ctx: ServiceContext, originalShiftId: stri
       }
       const now = ctx.now()
       const nowIso = now.toISOString()
+      const correctionBusinessDate = businessDate(ctx)
       const correctionId = newId()
       const existingCount = Number(one<{ c: number }>(ctx.db, 'SELECT COUNT(*) AS c FROM shift_corrections WHERE store_id = ?', storeId)?.c ?? 0)
       const correctionNo = `SC-${String(existingCount + 1).padStart(4, '0')}`
@@ -992,6 +1000,7 @@ export function createShiftCorrection(ctx: ServiceContext, originalShiftId: stri
           referenceId: correctionId,
           note: `Post-close correction ${correctionNo} for shift ${original.id.slice(0, 8)}: ${reason}`,
           createdBy: ctx.actor.userId,
+          businessDate: correctionBusinessDate,
           now,
         })
       } else {
@@ -1010,7 +1019,7 @@ export function createShiftCorrection(ctx: ServiceContext, originalShiftId: stri
           partyId as string,
           correctionId,
           reference,
-          businessDate(ctx),
+          correctionBusinessDate,
           input.amountPaise,
           `Post-close correction ${correctionNo} for shift ${original.id.slice(0, 8)}: ${reason}`,
           ctx.actor.userId,
@@ -1020,8 +1029,8 @@ export function createShiftCorrection(ctx: ServiceContext, originalShiftId: stri
 
       run(
         ctx.db,
-        `INSERT INTO shift_corrections(id, store_id, correction_no, original_shift_id, kind, amount_paise, reason, reference, effect_shift_id, cash_movement_id, ledger_entry_id, party_type, party_id, created_by, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO shift_corrections(id, store_id, correction_no, original_shift_id, kind, amount_paise, reason, reference, effect_shift_id, cash_movement_id, ledger_entry_id, party_type, party_id, created_by, created_at, business_date)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         correctionId,
         storeId,
         correctionNo,
@@ -1037,6 +1046,7 @@ export function createShiftCorrection(ctx: ServiceContext, originalShiftId: stri
         partyId,
         ctx.actor.userId,
         nowIso,
+        correctionBusinessDate,
       )
 
       writeAudit(ctx.db, {
@@ -1143,8 +1153,8 @@ export function createExpense(ctx: ServiceContext, input: CreateExpenseInput): R
     const id = newId()
     run(
       ctx.db,
-      `INSERT INTO expenses(id, store_id, shift_id, category, amount_paise, note, paid_to, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO expenses(id, store_id, shift_id, category, amount_paise, note, paid_to, created_by, created_at, business_date)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       id,
       ctx.actor.storeId,
       shift.id,
@@ -1154,6 +1164,7 @@ export function createExpense(ctx: ServiceContext, input: CreateExpenseInput): R
       paidTo,
       ctx.actor.userId,
       now.toISOString(),
+      businessDate(ctx),
     )
     appendCashMovement(ctx.db, {
       storeId: ctx.actor.storeId,
@@ -1164,6 +1175,7 @@ export function createExpense(ctx: ServiceContext, input: CreateExpenseInput): R
       referenceId: id,
       note: note ?? category,
       createdBy: ctx.actor.userId,
+      businessDate: businessDate(ctx),
       now,
     })
     writeAudit(ctx.db, {

@@ -47,6 +47,10 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
     const fin01 = MIGRATIONS.filter((migration) => migration.name === 'shift_variance_acknowledgement_and_corrections')
     expect(fin01).toHaveLength(1)
     expect(MIGRATIONS[fin01[0].version - 1]).toBe(fin01[0])
+    // FIN-06 accounting journals migration is present exactly once at its listed version position.
+    const fin06 = MIGRATIONS.filter((migration) => migration.name === 'accounting_journals_and_trial_balance')
+    expect(fin06).toHaveLength(1)
+    expect(MIGRATIONS[fin06[0].version - 1]).toBe(fin06[0])
   })
 
   it('applies each migration exactly once on a fresh database; reopening does not re-apply anything', () => {
@@ -63,7 +67,16 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
 
         // The FIN-01 follow-up schema is really present (tables + its append-only/flow triggers).
         const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name)
-        expect(tables).toEqual(expect.arrayContaining(['shift_variance_acknowledgements', 'shift_corrections']))
+        expect(tables).toEqual(expect.arrayContaining(['shift_variance_acknowledgements', 'shift_corrections', 'journal_entries', 'journal_lines', 'expense_category_mappings', 'accounting_periods']))
+        // FIN-06 B1/B3 accounting-date contract: persisted business-date columns on operational documents.
+        const columnNames = (table: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((row) => row.name)
+        expect(columnNames('sale_voids')).toEqual(expect.arrayContaining(['business_date']))
+        expect(columnNames('shifts')).toEqual(expect.arrayContaining(['business_date', 'closed_business_date']))
+        expect(columnNames('expenses')).toEqual(expect.arrayContaining(['business_date']))
+        expect(columnNames('shift_corrections')).toEqual(expect.arrayContaining(['business_date']))
+        expect(columnNames('stock_counts')).toEqual(expect.arrayContaining(['approved_business_date']))
+        expect(columnNames('supplier_return_events')).toEqual(expect.arrayContaining(['business_date']))
+        expect(columnNames('cash_movements')).toEqual(expect.arrayContaining(['business_date']))
         const triggers = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all() as Array<{ name: string }>).map((row) => row.name)
         expect(triggers).toEqual(
           expect.arrayContaining([
@@ -75,6 +88,10 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
             'shift_corrections_ledger_party',
             'shift_corrections_no_update',
             'shift_corrections_no_delete',
+            'journal_entries_no_update',
+            'journal_entries_no_delete',
+            'journal_lines_no_update',
+            'journal_lines_no_delete',
           ]),
         )
       } finally {
@@ -97,7 +114,7 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
     }
   })
 
-  it('upgrades an existing previous-version database to the FIN-01 migration without re-applying earlier migrations or losing schema', () => {
+  it('upgrades an existing previous-version database (v7) through FIN-01, INV-08, SYS-15 and FIN-06 without re-applying earlier migrations or losing schema', () => {
     const fin01 = MIGRATIONS.find((migration) => migration.name === 'shift_variance_acknowledgement_and_corrections')
     expect(fin01).toBeDefined()
     const previousVersion = (fin01 as { version: number }).version - 1
@@ -127,11 +144,13 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
           expect(recordedAfterByVersion.get(before.version)).toMatchObject({ name: before.name, applied_at: before.applied_at })
         }
         expect(recordedAfterByVersion.get(fin01!.version)).toMatchObject({ name: 'shift_variance_acknowledgement_and_corrections' })
+        const fin06 = MIGRATIONS.find((migration) => migration.name === 'accounting_journals_and_trial_balance')
+        expect(recordedAfterByVersion.get(fin06!.version)).toMatchObject({ name: 'accounting_journals_and_trial_balance' })
 
         // Nothing pre-existing disappeared, and the FIN-01 tables/triggers are live on the upgraded DB.
         const tablesAfter = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name)
         for (const table of tablesBefore) expect(tablesAfter).toContain(table)
-        expect(tablesAfter).toEqual(expect.arrayContaining(['shift_variance_acknowledgements', 'shift_corrections']))
+        expect(tablesAfter).toEqual(expect.arrayContaining(['shift_variance_acknowledgements', 'shift_corrections', 'journal_entries', 'journal_lines', 'expense_category_mappings', 'accounting_periods']))
         const triggersAfter = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all() as Array<{ name: string }>).map((row) => row.name)
         expect(triggersAfter).toEqual(expect.arrayContaining(['shift_variance_ack_requires_variance', 'shift_corrections_original_closed', 'shift_corrections_cash_effect', 'shift_corrections_ledger_party']))
 
@@ -190,6 +209,60 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
         expect(runMigrations(db)).toBe(MIGRATIONS.length)
         expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 9').get()).toMatchObject({ applied_at: afterRows.find((r) => r.version === 9)!.applied_at })
         expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(MIGRATIONS.length)
+      } finally {
+        db.close()
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('upgrades a v10 database (INV-08 + SYS-15) to FIN-06 accounting v11 in place, adding the journal tables, append-only triggers and business-date columns', () => {
+    const fin06 = MIGRATIONS.find((migration) => migration.name === 'accounting_journals_and_trial_balance')
+    expect(fin06).toBeDefined()
+    expect(fin06!.version).toBe(11)
+    expect(MIGRATIONS[10]).toBe(fin06)
+    const dir = mkdtempSync(join(tmpdir(), 'pharmacy-upgrade-v10-'))
+    const dbPath = join(dir, 'upgrade-v10.sqlite')
+    try {
+      const db = openDatabase(dbPath)
+      try {
+        // Real database at the previous schema version: v1..v10 applied (no FIN-06 yet).
+        applyMigrationsThrough(db, 10)
+        const beforeRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
+        expect(beforeRows.map((row) => row.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+        const tablesBefore = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name)
+        expect(tablesBefore).not.toContain('journal_entries')
+        expect(tablesBefore).not.toContain('expense_category_mappings')
+        expect(tablesBefore).not.toContain('accounting_periods')
+        expect(tablesBefore).toEqual(expect.arrayContaining(['update_jobs', 'temperature_logs'])) // v9/v10 intact
+        const colsBefore = (db.prepare('PRAGMA table_info(sale_voids)').all() as Array<{ name: string }>).map((c) => c.name)
+        expect(colsBefore).not.toContain('business_date')
+        expect((db.prepare('PRAGMA table_info(expenses)').all() as Array<{ name: string }>).map((c) => c.name)).not.toContain('business_date')
+
+        // Startup applies exactly v11; earlier rows/timestamps are untouched.
+        expect(runMigrations(db)).toBe(MIGRATIONS.length)
+        const afterRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
+        expect(afterRows).toHaveLength(MIGRATIONS.length)
+        for (const before of beforeRows) expect(afterRows.find((row) => row.version === before.version)).toMatchObject({ name: before.name, applied_at: before.applied_at })
+        expect(afterRows.find((row) => row.version === 11)).toMatchObject({ name: 'accounting_journals_and_trial_balance' })
+
+        const tablesAfter = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name)
+        expect(tablesAfter).toEqual(expect.arrayContaining(['journal_entries', 'journal_lines', 'expense_category_mappings', 'accounting_periods', 'update_jobs', 'temperature_logs']))
+        const triggersAfter = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all() as Array<{ name: string }>).map((row) => row.name)
+        expect(triggersAfter).toEqual(expect.arrayContaining(['journal_entries_no_update', 'journal_entries_no_delete', 'journal_lines_no_update', 'journal_lines_no_delete', 'shift_corrections_no_update', 'temperature_logs_no_delete']))
+        const colsAfter = (table: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name)
+        expect(colsAfter('sale_voids')).toContain('business_date')
+        expect(colsAfter('shifts')).toEqual(expect.arrayContaining(['business_date', 'closed_business_date']))
+        expect(colsAfter('expenses')).toContain('business_date')
+        expect(colsAfter('shift_corrections')).toContain('business_date')
+        expect(colsAfter('stock_counts')).toContain('approved_business_date')
+        expect(colsAfter('supplier_return_events')).toContain('business_date')
+        expect(colsAfter('cash_movements')).toContain('business_date')
+        expect((db.prepare('PRAGMA integrity_check').get() as Record<string, unknown>) ?? {}).toMatchObject({ integrity_check: 'ok' })
+        // Running again is a no-op; the v11 row/timestamp is stable.
+        expect(runMigrations(db)).toBe(MIGRATIONS.length)
+        expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 11').get()).toMatchObject({ applied_at: afterRows.find((row) => row.version === 11)!.applied_at })
       } finally {
         db.close()
       }

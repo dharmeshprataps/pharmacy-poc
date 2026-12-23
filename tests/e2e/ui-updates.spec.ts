@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, expect, type Page } from '@playwright/test'
 import { buildSignedUpdatePackage, type UpdatePackagePayload } from '../../src/server/services/update-package'
+import { MIGRATIONS } from '../../src/server/migrations'
 
 /**
  * UI — SYS-15 owner-only Offline updates (Settings → Offline updates).
@@ -17,6 +18,9 @@ import { buildSignedUpdatePackage, type UpdatePackagePayload } from '../../src/s
 
 const PASS = 'E2E-Update-Backup-Passphrase-2026'
 const PRIVATE_KEY = readFileSync(join(process.cwd(), 'tests/fixtures/updates/synthetic-vendor-private-key.pem'), 'utf8')
+// Current schema is derived from the migration list so later migrations (e.g. v11 FIN-06) do not break
+// these SYS-15 UI expectations. A configuration-only update targets the current schema (no schema change).
+const SCHEMA = MIGRATIONS.length
 
 async function signIn(page: Page, username: string, password: string): Promise<void> {
   await page.goto('/login')
@@ -52,7 +56,7 @@ function configPayload(overrides: Partial<UpdatePackagePayload> = {}): UpdatePac
     vendor: 'Pharmacy POC Synthetic Vendor',
     createdAt: '2026-12-22T08:00:00.000Z',
     releaseNotes: 'Synthetic UI E2E configuration update: prescription attachment retention 42 months.',
-    compatibility: { minAppVersion: '0.1.0', minSchemaVersion: 10, targetSchemaVersion: 10 },
+    compatibility: { minAppVersion: '0.1.0', minSchemaVersion: SCHEMA, targetSchemaVersion: SCHEMA },
     migrations: [],
     catalogue: { products: [], rules: [] },
     configuration: { settings: [{ key: 'rx.retentionMonths', value: 42 }] },
@@ -69,9 +73,9 @@ test.describe('SYS-15 owner offline updates UI', () => {
       await ensureBackupConfigured(page, dest)
       await openUpdatesTab(page)
 
-      // Initial healthy state: app 0.1.0 / schema v10, backup ready, no update yet.
+      // Initial healthy state: app 0.1.0 / current schema, backup ready, no update yet.
       await expect(page.getByTestId('update-status')).toContainText('Update health')
-      await expect(page.getByTestId('update-status')).toContainText('App 0.1.0 · database schema v10')
+      await expect(page.getByTestId('update-status')).toContainText(`App 0.1.0 · database schema v${SCHEMA}`)
       await expect(page.getByTestId('update-status')).toContainText('Ready for a signed offline update')
       await expect(page.getByTestId('update-status')).toContainText('poc-vendor-2026')
       await expect(page.getByTestId('update-status')).toContainText('No update applied yet')
@@ -100,7 +104,7 @@ test.describe('SYS-15 owner offline updates UI', () => {
       await expect(summary).toContainText('Package verified — ready to apply after your confirmation')
       await expect(summary).toContainText('ui-e2e-config')
       await expect(summary).toContainText('Signed by poc-vendor-2026'.replace('Signed by ', ''))
-      await expect(summary).toContainText('Database schema v10 → v10 (no schema change)')
+      await expect(summary).toContainText(`Database schema v${SCHEMA} → v${SCHEMA} (no schema change)`)
       await expect(summary).toContainText('rx.retentionMonths → 42')
       await expect(summary).toContainText('Historic sales, stock, ledger, users and attachments unchanged')
       await expect(summary).toContainText('Only the declared products, rules, settings and migrations changed')
