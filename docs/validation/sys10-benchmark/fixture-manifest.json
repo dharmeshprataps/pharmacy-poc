@@ -4,10 +4,10 @@
   "profile": "full",
   "description": "SYS-10 target workload: ~25k SKUs / 50k lots / 100k historical invoices, 10k dense 12-line B2B credit bills.",
   "seed": 20261222,
-  "generatedAt": "2026-12-23T11:11:01.274Z",
-  "dataDir": "/Users/dharmesh/Documents/deepseek-harness/default-workspace/.worktrees/pharmacy-sys10-bench/benchmark-data/full",
-  "dbPath": "/Users/dharmesh/Documents/deepseek-harness/default-workspace/.worktrees/pharmacy-sys10-bench/benchmark-data/full/pharmacy.db",
-  "dbSizeBytes": 524922880,
+  "generatedAt": "2026-12-23T12:33:52.284Z",
+  "dataDir": "benchmark-data/full",
+  "dbPath": "benchmark-data/full/pharmacy.db",
+  "dbSizeBytes": 531009536,
   "businessDate": "2026-12-22",
   "dateRange": {
     "from": "2026-09-23",
@@ -35,8 +35,8 @@
     "ledgerEntriesTotal": 22635
   },
   "contentHash": "82a4d6c47c75fb8e09d142d40e48b4bdb4028c43fbe86f8717f60acd9bedfaf9",
-  "storeId": "b346a150-d592-462f-a367-c9db5b94638f",
-  "ownerUserId": "1db7ccf6-9f7a-4215-8bd9-f1450fbf8726",
+  "storeId": "2350be6e-6eff-4a70-a0e8-83576398407c",
+  "ownerUserId": "cddc193c-14e0-45af-9c26-a12d3c1cd5bd",
   "hotProducts": [
     {
       "id": "bench-product-00001",
