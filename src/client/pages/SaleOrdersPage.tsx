@@ -746,7 +746,7 @@ export default function SaleOrdersPage({ user, navigate }: Props) {
   return (
     <div className="ops-page sale-orders-page" data-testid="sale-orders-page">
       <PageHeader
-        eyebrow={`STK-02 · Sale orders & challans · ${formatBusinessDate(todayIso())}`}
+        eyebrow="STK-02 · Sale orders & challans · outbound B2B workflow"
         title="Sale orders & challans"
         description="Take a B2B retailer order, reserve picked stock, issue an optional delivery challan, then part-invoice or complete it. The challan is a delivery document only — stock, tax and payable/receivable move once at the linked invoice; every invoice line stays linked to its order line."
         actions={
