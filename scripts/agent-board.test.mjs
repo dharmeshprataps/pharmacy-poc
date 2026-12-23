@@ -162,26 +162,34 @@ test('board: real docs/agent-ops/board.json is in sync with ISSUE_INDEX.md and r
   assert.equal(issueOf(board, 2).pr, 116);
   assert.equal(issueOf(board, 35).pr, 111);
   for (const [issue, pr] of [[76, 96], [30, 96], [32, 96], [37, 95], [40, 95]]) assert.equal(issueOf(board, issue).pr, pr);
-  assert.equal(board.issues.filter((issue) => issue.status === 'open').length, EXPECTED_ISSUE_COUNT - done.length);
-  assert.deepEqual(board.next, [145, 71, 79]);
+  assert.equal(board.issues.filter((issue) => issue.status === 'open').length, EXPECTED_ISSUE_COUNT - done.length - 3);
+  assert.equal(issueOf(board, 145).status, 'in-progress');
+  assert.equal(issueOf(board, 145).owner, 'coder-integration');
+  assert.equal(issueOf(board, 145).taskId, 'task-161');
+  assert.equal(issueOf(board, 82).status, 'in-review');
+  assert.equal(issueOf(board, 82).pr, 142);
+  assert.equal(issueOf(board, 137).status, 'in-review');
+  assert.equal(issueOf(board, 137).pr, 144);
+  assert.deepEqual(board.next, [71, 79]);
   assert.equal(board.blockers[0].id, 'BLOCK-001');
   assert.equal(board.blockers[0].status, 'resolved');
   assert.equal(board.projectSync.mode, 'github-project+labels+board.json');
   assert.equal(board.projectSync.status, 'active');
   assert.equal(board.projectSync.updated, true);
   assert.ok(board.blockers[0].evidence.some((line) => /read:project/.test(line)));
-  assert.deepEqual(board.mergeState.merged, ['#90', '#97', '#89', '#91', '#92', '#93', '#94', '#95', '#96', '#98', '#99', '#100', '#101', '#102', '#103', '#104', '#105', '#106', '#107', '#108', '#109', '#110', '#111', '#112', '#113', '#114', '#115', '#116', '#117', '#118', '#119', '#120', '#122', '#121', '#125', '#126', '#124', '#127', '#128', '#129', '#130', '#140']);
-  assert.equal(board.mergeState.mainCommit, '36f28bc188530c77b98c7da86691095c38f5c666');
-  assert.equal(board.mergeState.auditSnapshot.mainCommit, '36f28bc188530c77b98c7da86691095c38f5c666');
-  assert.equal(board.mergeState.previousAudit.mainCommit, '2a75dccf4138c0acd82dfa9995d0ea431153e8bc');
-  assert.deepEqual(board.mergeState.inReview, ['#131', '#132', '#133', '#134', '#135', '#136']);
-  assert.deepEqual(board.mergeState.notCoveredByAudit, ['#130', '#131', '#132', '#133', '#134', '#135', '#136']);
-  assert.match(board.mergeState.note, /Post-CI board sync at main 36f28bc/);
+  assert.deepEqual(board.mergeState.merged, ['#90', '#97', '#89', '#91', '#92', '#93', '#94', '#95', '#96', '#98', '#99', '#100', '#101', '#102', '#103', '#104', '#105', '#106', '#107', '#108', '#109', '#110', '#111', '#112', '#113', '#114', '#115', '#116', '#117', '#118', '#119', '#120', '#122', '#121', '#125', '#126', '#124', '#127', '#128', '#129', '#130', '#140', '#131', '#132', '#134', '#135', '#136', '#141', '#143', '#145', '#133']);
+  assert.equal(board.mergeState.mainCommit, '1f82cd1299015b5c8a689e5eefe347a26420b89a');
+  assert.equal(board.mergeState.auditSnapshot.mainCommit, '1f82cd1299015b5c8a689e5eefe347a26420b89a');
+  assert.equal(board.mergeState.previousAudit.mainCommit, '36f28bc188530c77b98c7da86691095c38f5c666');
+  assert.deepEqual(board.mergeState.inReview, ['#142', '#144']);
+  assert.deepEqual(board.mergeState.notCoveredByAudit, ['#130', '#131', '#132', '#133', '#134', '#135', '#136', '#141', '#143', '#145']);
+  assert.match(board.mergeState.note, /Post-#133 delivery-focus board sync at main 1f82cd1/);
   assert.match(board.blockers[0].title, /RESOLVED/);
   assert.deepEqual(board.projectSync.lastAudit.done, [2, 14, 30, 32, 35, 37, 40, 76]);
-  assert.deepEqual(board.projectSync.lastAudit.statusCounts, { done: 8, 'in-progress': 72, todo: 11 });
-  assert.equal(board.projectSync.lastAudit.inProgress.length, 72);
-  assert.deepEqual(board.projectSync.lastAudit.todo, [33, 42, 50, 58, 66, 78, 82, 88, 137, 138, 139]);
+  assert.deepEqual(board.projectSync.lastAudit.statusCounts, { done: 8, 'in-progress': 3, todo: 81 });
+  assert.equal(board.projectSync.lastAudit.inProgress.length, 3);
+  assert.deepEqual(board.projectSync.lastAudit.inProgress, [82, 137, 145]);
+  assert.deepEqual(board.projectSync.lastAudit.todo, [1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 31, 33, 34, 36, 38, 39, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 77, 78, 79, 80, 81, 83, 84, 85, 86, 87, 88, 138, 139]);
   assert.equal(board.projectSync.lastAudit.report, 'docs/agent-ops/audits/2026-12-23-full-wave-audit.md');
   assert.equal(board.pilotStockist.mustCount, 35);
   assert.equal(board.pilotStockist.must.length, 35);
@@ -394,8 +402,8 @@ function runBoard(args) {
 
 test('CLI: next --json and sync --check work read-only against the real board', () => {
   const next = JSON.parse(runBoard(['next', '--json']));
-  assert.deepEqual(next.next.map((entry) => entry.issue), [145, 71, 79]);
-  assert.equal(next.recommended, 145);
+  assert.deepEqual(next.next.map((entry) => entry.issue), [71, 79]);
+  assert.equal(next.recommended, 71);
   assert.equal(next.boardNextStale, false);
 
   const check = runBoard(['sync', '--check']);
@@ -413,7 +421,7 @@ test('CLI: claim → review → complete → block → unblock on a temp board w
   let board = readJson(boardPath);
   assert.equal(issueOf(board, 71).status, 'in-progress');
   assert.equal(issueOf(board, 71).taskId, 'task-7');
-  assert.deepEqual(board.next, [145, 79]);
+  assert.deepEqual(board.next, [79]);
 
   const reviewed = runBoard(['review', '--issue', '71', '--pr', '12', '--board', boardPath, '--no-github']);
   assert.match(reviewed, /in review as PR #12/);
@@ -424,13 +432,13 @@ test('CLI: claim → review → complete → block → unblock on a temp board w
   assert.match(completed, /Completed #71 SYS-01 via PR #12/);
   board = readJson(boardPath);
   assert.equal(issueOf(board, 71).status, 'done');
-  assert.deepEqual(board.next, [145, 1, 4, 34, 74, 75, 79]);
+  assert.deepEqual(board.next, [1, 4, 34, 74, 75, 79]);
 
   const blocked = runBoard(['block', '--issue', '79', '--note', 'waiting on scanner hardware', '--board', boardPath, '--no-github']);
   assert.match(blocked, /BLOCK-002/);
   board = readJson(boardPath);
   assert.equal(issueOf(board, 79).status, 'blocked');
-  assert.deepEqual(board.next, [145, 1, 4, 34, 74, 75]);
+  assert.deepEqual(board.next, [1, 4, 34, 74, 75]);
 
   const unblocked = runBoard(['unblock', '--issue', '79', '--blocker', 'BLOCK-002', '--note', 'hardware arrived', '--board', boardPath, '--no-github']);
   assert.match(unblocked, /status is now open/);
