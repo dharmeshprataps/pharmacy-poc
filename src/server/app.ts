@@ -10,6 +10,7 @@ import { backupRouter } from './routes/backup'
 import { updateRouter } from './routes/updates'
 import { inventoryRouter } from './routes/inventory'
 import { catalogRouter } from './routes/catalog'
+import { catalogueProvenanceRouter } from './routes/catalogue-provenance'
 import { coldchainRouter } from './routes/coldchain'
 import { labelsRouter } from './routes/labels'
 import { printRouter } from './routes/print'
@@ -30,8 +31,10 @@ import { ledgerRouter } from './routes/ledger'
 import { reportsRouter } from './routes/reports'
 import { staffOrdersRouter } from './routes/staff-orders'
 import { offersRouter } from './routes/offers'
+import { wholesaleRouter } from './routes/wholesale'
 import { accountingRouter } from './routes/accounting'
 import { outboxRouter } from './routes/outbox'
+import { mobileReportsRouter } from './routes/mobile-reports'
 import { UNCONFIGURED_EXTERNAL_GATEWAY, resolveOutboxPolicy, type ExternalGateway, type OutboxPolicy } from './services/outbox'
 
 export interface AppOptions {
@@ -54,7 +57,7 @@ export interface AppOptions {
   updateTrustAnchors?: readonly import('./services/update-trust').UpdateTrustAnchor[]
 }
 
-const CSRF_EXEMPT_PREFIXES = ['/api/health', '/api/setup', '/api/auth/login', '/api/auth/unlock', '/api/devices/pair']
+const CSRF_EXEMPT_PREFIXES = ['/api/health', '/api/setup', '/api/auth/login', '/api/auth/unlock', '/api/devices/pair', '/api/mobile/pair']
 
 function isCsrfExempt(req: Request): boolean {
   const path = (req.originalUrl || req.url || '').split('?')[0]
@@ -96,6 +99,7 @@ export function createApp(options: AppOptions): express.Express {
   app.use('/api', platformRouter())
   app.use('/api', backupRouter({ db, dataDir, now, freeBytes: options.backupFreeBytes }))
   app.use('/api', updateRouter({ db, dataDir, now, trustAnchors: options.updateTrustAnchors, freeBytes: options.backupFreeBytes }))
+  app.use('/api', mobileReportsRouter({ db, dataDir, now, listenHost: options.listenHost, listenPort: options.listenPort, networkInterfaces: options.networkInterfaces }))
   // purchasing + OCR are mounted before inventory/catalog/reorder/...: those
   // routers apply a blanket `router.use(requireAuth)`, while /api/devices/pair
   // is public and /api/ocr/scans authenticates a device Bearer token (no
@@ -115,6 +119,7 @@ export function createApp(options: AppOptions): express.Express {
   )
   app.use('/api', inventoryRouter())
   app.use('/api', catalogRouter())
+  app.use('/api', catalogueProvenanceRouter({ trustAnchors: options.updateTrustAnchors }))
   app.use('/api', coldchainRouter())
   app.use('/api', labelsRouter())
   app.use('/api', printRouter())
@@ -125,6 +130,7 @@ export function createApp(options: AppOptions): express.Express {
   app.use('/api', customersRouter())
   app.use('/api', staffOrdersRouter())
   app.use('/api', offersRouter())
+  app.use('/api', wholesaleRouter())
   app.use('/api', importsRouter())
   app.use('/api', migrationsRouter())
   app.use('/api', compositionReferenceRouter())

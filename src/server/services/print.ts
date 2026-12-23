@@ -683,10 +683,13 @@ function loadSaleDocument(ctx: ServiceContext, saleId: string): LoadedPrintDocum
       hsn: line.hsn,
       batchNo: line.batchNo,
       expiry: line.expiry,
-      qty: line.qtyUnits,
-      unitLabel: line.unitLabel ?? line.unitCode,
-      // STK-01 will add the paid/free quantity snapshot; until then sale lines have no free quantity.
-      freeQty: Number(rawLine.free_units ?? rawLine.free_qty_units ?? 0) || 0,
+      // STK-01: sale_lines.qty_units is the PAID (billable) quantity; free_qty_units is the
+      // trade-scheme free quantity (zero-value). buildReceiptModel snapshots both (paidQtyUnits /
+      // freeQtyUnits) from the stored sale line. Retail lines: paid = qtyUnits, free = 0.
+      qty: line.paidQtyUnits ?? line.qtyUnits,
+      // Wholesale lines print the short sale-unit code (pack/box) as the receipt does; retail keeps the historical label.
+      unitLabel: line.priceBasis || (line.freeQtyUnits ?? 0) > 0 || line.tradeSchemeCode ? line.unitCode : line.unitLabel ?? line.unitCode,
+      freeQty: (line.freeQtyUnits ?? Number(rawLine.free_qty_units ?? 0)) || 0,
       ratePaise: line.unitPricePaise,
       mrpPaise: line.unitMrpPaise,
       discountPaise: line.discountPaise,

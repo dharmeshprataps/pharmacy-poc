@@ -38,7 +38,7 @@ import type { Db } from '../db'
 import { newId, sha256Hex, withImmediate } from '../db'
 import type { ServiceContext } from '../context'
 import { assertPermission } from '../context'
-import { AppError, badRequest } from '../../shared/errors'
+import { AppError, badRequest, forbidden } from '../../shared/errors'
 import { writeAudit } from '../audit'
 import {
   APP_VERSION,
@@ -1522,8 +1522,7 @@ export function reconcileUpdateState(db: Db, dataDir: string, now: Date): { reco
 // Status
 // ---------------------------------------------------------------------------
 
-export function getUpdateStatus(ctx: ServiceContext, options: UpdateServiceOptions = {}): UpdateStatus {
-  assertPermission(ctx, 'updates.apply')
+function buildUpdateStatus(ctx: ServiceContext, options: UpdateServiceOptions = {}): UpdateStatus {
   const now = ctx.now()
   const storeId = ctx.actor.storeId
   const jobs = listJobRows(ctx.db, storeId, UPDATE_RECENT_JOBS).map(mapJob)
@@ -1575,6 +1574,32 @@ export function getUpdateStatus(ctx: ServiceContext, options: UpdateServiceOptio
     trustNote:
       'Packages must be signed with an Ed25519 key trusted by this installation. The default POC anchor is a synthetic demo key (not a production secret); replace it with the vendor public key before real deployment.',
   }
+}
+
+/**
+ * Owner-only update status (the Settings → Offline updates / `/api/updates/*`
+ * read path). Keeps requiring the mutating `updates.apply` permission — a
+ * mobile bearer token never has it and existing routes are unchanged.
+ */
+export function getUpdateStatus(ctx: ServiceContext, options: UpdateServiceOptions = {}): UpdateStatus {
+  assertPermission(ctx, 'updates.apply')
+  return buildUpdateStatus(ctx, options)
+}
+
+/**
+ * SYS-07 read-only update sync status for the mobile owner snapshot.
+ *
+ * Guarded by read-only report permissions (`report.mobile`, owner-only, or
+ * `report.dashboard`) instead of the mutating `updates.apply`, so a read-only
+ * report reader never needs an update-apply permission. This helper exposes
+ * status only; it cannot preflight/apply/recover an update. The snapshot GET is
+ * its only caller and the mobile token is never accepted by `/api/updates/*`.
+ */
+export function getUpdateStatusForReport(ctx: ServiceContext, options: UpdateServiceOptions = {}): UpdateStatus {
+  if (!ctx.actor.permissions.has('report.mobile') && !ctx.actor.permissions.has('report.dashboard')) {
+    throw forbidden('Missing permission: report.mobile or report.dashboard', { permission: 'report.mobile' })
+  }
+  return buildUpdateStatus(ctx, options)
 }
 
 // Exported for tests: verify that an update package validates against the live state without any writes.

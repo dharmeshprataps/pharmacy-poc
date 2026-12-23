@@ -3,6 +3,7 @@ import { api, errorMessage, formatBusinessDate, type User } from '../api'
 import { Icon } from '../components/Icons'
 import { Alert, Field, PageHeader, StatusPill } from '../components/Ui'
 import { ErrorPanel, formatMoney, formatNumber, formatQty, LoadingPanel, OpsEmpty, ReadOnlyNote, ResultMeta, SearchForm, SelectField, useApi } from '../components/Ops'
+import { queryValue, setQueryParams } from '../persist'
 
 interface ProductRule {
   id: string
@@ -158,8 +159,9 @@ function validateProductForm(form: FormState): Record<string, string> {
 
 export default function CataloguePage({ user }: { user: User }) {
   const canManage = user.permissions.includes('catalog.manage')
-  const [queryInput, setQueryInput] = useState('')
-  const [query, setQuery] = useState('')
+  // `?q=` deep links (e.g. from the unknown-code recovery panel) and reloads keep the search.
+  const [queryInput, setQueryInput] = useState(() => queryValue('q'))
+  const [query, setQuery] = useState(() => queryValue('q'))
   const [status, setStatus] = useState<'active' | 'all'>('active')
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [showCreate, setShowCreate] = useState(false)
@@ -188,9 +190,14 @@ export default function CataloguePage({ user }: { user: User }) {
     })
   }
 
+  const applySearch = (next: string) => {
+    setQueryInput(next)
+    setQuery(next)
+    setQueryParams({ q: next.trim() || null })
+  }
+
   const clearSearch = () => {
-    setQueryInput('')
-    setQuery('')
+    applySearch('')
   }
 
   const resetFilters = () => {
@@ -432,7 +439,7 @@ export default function CataloguePage({ user }: { user: User }) {
         )}
 
         <div className="ops-toolbar">
-          <SearchForm label="Search medicines" value={queryInput} onChange={setQueryInput} onSubmit={() => setQuery(queryInput)} onClear={clearSearch} placeholder="Name, SKU, barcode or alias…" autoFocus />
+          <SearchForm label="Search medicines" value={queryInput} onChange={setQueryInput} onSubmit={() => applySearch(queryInput)} onClear={clearSearch} placeholder="Name, SKU, barcode or alias…" autoFocus />
           <SelectField
             label="Status"
             name="status"

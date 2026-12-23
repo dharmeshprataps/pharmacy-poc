@@ -1,16 +1,19 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, errorMessage, getSession, setCsrfToken, type SessionInfo, type StoreSummary, type User } from './api'
 import Shell, { BrandMark } from './components/Shell'
 import { Icon } from './components/Icons'
 import { Spinner } from './components/Ui'
 import { MODULES, canAccess } from './routes'
+import { restoreScrollPosition, saveScrollPosition, scrollPositionFor } from './scroll'
 import BillingPage from './pages/BillingPage'
 import CataloguePage from './pages/CataloguePage'
+import CatalogueProvenancePage from './pages/CatalogueProvenancePage'
 import ClosingPage from './pages/ClosingPage'
 import ColdChainPage from './pages/ColdChainPage'
 import CustomersPage from './pages/CustomersPage'
 import OrdersPage from './pages/OrdersPage'
 import OffersQuotationsPage from './pages/OffersQuotationsPage'
+import WholesalePricingPage from './pages/WholesalePricingPage'
 import DashboardPage from './pages/DashboardPage'
 import ExpiryPage from './pages/ExpiryPage'
 import InventoryPage from './pages/InventoryPage'
@@ -29,8 +32,10 @@ import ReorderPage from './pages/ReorderPage'
 import ReportsPage from './pages/ReportsPage'
 import ScannerPage from './pages/ScannerPage'
 import SettingsPage from './pages/SettingsPage'
+import MobileOwnerPage from './pages/MobileOwnerPage'
 import SetupPage from './pages/SetupPage'
 import SuppliersPage from './pages/SuppliersPage'
+import HelpPage from './pages/HelpPage'
 
 interface AuthSession extends SessionInfo {
   authenticated: true
@@ -47,25 +52,73 @@ function normalizePath(pathname: string): string {
 
 function usePath(): [string, (to: string, replace?: boolean) => void] {
   const [path, setPath] = useState(() => normalizePath(window.location.pathname))
+  const pathRef = useRef(normalizePath(window.location.pathname))
+  const restoreCancelRef = useRef<() => void>(() => {})
+  // Read the saved position during the first render — before a reload's initial
+  // scroll event can reset it to 0 and before effects run.
+  const initialScrollTargetRef = useRef(scrollPositionFor(normalizePath(window.location.pathname)))
+
+  const scheduleRestore = useCallback((next: string) => {
+    restoreCancelRef.current()
+    restoreCancelRef.current = restoreScrollPosition(next)
+  }, [])
+
+  // Remember scroll positions while the operator scrolls (throttled to one write per frame).
   useEffect(() => {
-    const onChange = () => setPath(normalizePath(window.location.pathname))
+    let raf = 0
+    const onScroll = () => {
+      cancelAnimationFrame(raf)
+      raf = window.requestAnimationFrame(() => saveScrollPosition(pathRef.current, window.scrollY))
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      cancelAnimationFrame(raf)
+      window.removeEventListener('scroll', onScroll)
+    }
+  }, [])
+
+  // Restore scroll memory on a page reload (browser Back/Forward is covered below).
+  useEffect(() => {
+    const cancel = restoreScrollPosition(normalizePath(window.location.pathname), initialScrollTargetRef.current)
+    restoreCancelRef.current = cancel
+    return () => cancel()
+  }, [])
+
+  useEffect(() => {
+    const onChange = () => {
+      const next = normalizePath(window.location.pathname)
+      const changed = next !== pathRef.current
+      // Save the position of the route we are leaving before the URL changes state.
+      saveScrollPosition(pathRef.current, window.scrollY)
+      pathRef.current = next
+      setPath(next)
+      if (changed) scheduleRestore(next)
+    }
     window.addEventListener('popstate', onChange)
     return () => window.removeEventListener('popstate', onChange)
-  }, [])
+  }, [scheduleRestore])
+
   const navigate = useCallback((to: string, replace = false) => {
     const url = new URL(to, window.location.origin)
     const next = normalizePath(url.pathname)
     const target = `${next}${url.search}${url.hash}`
     const current = `${window.location.pathname}${window.location.search}${window.location.hash}`
+    const changed = next !== pathRef.current
+    saveScrollPosition(pathRef.current, window.scrollY)
+    restoreCancelRef.current()
+    restoreCancelRef.current = () => {}
     if (target !== current) {
       if (replace) window.history.replaceState(null, '', target)
       else window.history.pushState(null, '', target)
     }
+    pathRef.current = next
     setPath(next)
     window.scrollTo({ top: 0, behavior: 'auto' })
+    if (changed) scheduleRestore(next)
+    else saveScrollPosition(next, 0)
     // Query changes on the same pathname do not re-render this component's path state; let the page react.
     window.dispatchEvent(new CustomEvent('pharmacy:navigate', { detail: { path: next, search: url.search } }))
-  }, [])
+  }, [scheduleRestore])
   return [path, navigate]
 }
 
@@ -136,6 +189,16 @@ export default function App() {
   const [loading, setLoading] = useState(true)
   const [bootError, setBootError] = useState('')
 
+  // The SPA owns scroll restoration (per route, sessionStorage); stop the browser's
+  // own reload heuristic from fighting the restored position while content loads.
+  useEffect(() => {
+    try {
+      window.history.scrollRestoration = 'manual'
+    } catch {
+      /* older browser — the manual restore still runs */
+    }
+  }, [])
+
   const refresh = useCallback(async () => {
     try {
       const next = await getSession()
@@ -180,7 +243,7 @@ export default function App() {
 
   useEffect(() => {
     const module = MODULES.find((item) => item.path === path)
-    const title = path === '/settings' ? 'Settings' : module?.title ?? (path === '/' ? 'Overview' : null)
+    const title = path === '/settings' ? 'Settings' : path === '/m' ? 'Owner mobile reports' : path === '/help' ? 'Keyboard & scanner guide' : module?.title ?? (path === '/' ? 'Overview' : null)
     document.title = title ? `${title} · Pharmacy POC` : 'Pharmacy POC · Offline workspace'
   }, [path])
 
@@ -227,6 +290,13 @@ export default function App() {
     )
   }
 
+  // SYS-07: /m is the standalone read-only mobile owner view. It authenticates itself:
+  // a paired phone uses its bearer token (stored in this browser), a desktop owner
+  // session previews it directly, and an unpaired phone gets the pairing screen.
+  if (path === '/m' || path.startsWith('/m/')) {
+    return <MobileOwnerPage />
+  }
+
   if (!session.authenticated || !session.user || !session.store) {
     return <LoginPage onLoggedIn={async () => { await refresh() }} />
   }
@@ -241,6 +311,8 @@ export default function App() {
     page = <DashboardPage session={{ user: auth.user, store: auth.store }} navigate={navigate} />
   } else if (path === '/settings') {
     page = <SettingsPage session={{ user: auth.user }} />
+  } else if (path === '/help') {
+    page = <HelpPage user={auth.user} navigate={navigate} />
   } else if (path === '/billing') {
     page = allowed ? <BillingPage user={auth.user} store={auth.store} navigate={navigate} /> : <RestrictedPage onHome={() => navigate('/')} />
   } else if (path === '/invoices') {
@@ -267,6 +339,8 @@ export default function App() {
       page = <ScannerPage user={auth.user} navigate={navigate} businessDate={auth.store.businessDate} />
     } else if (path === '/catalogue') {
       page = <CataloguePage user={auth.user} />
+    } else if (path === '/catalogue-provenance') {
+      page = <CatalogueProvenancePage user={auth.user} />
     } else if (path === '/inventory') {
       page = <InventoryPage user={auth.user} />
     } else if (path === '/cold-chain') {
@@ -281,6 +355,8 @@ export default function App() {
       page = <OrdersPage user={auth.user} />
     } else if (path === '/offers') {
       page = <OffersQuotationsPage user={auth.user} />
+    } else if (path === '/wholesale') {
+      page = <WholesalePricingPage user={auth.user} />
     } else if (path === '/reorder') {
       page = <ReorderPage user={auth.user} />
     } else if (path === '/expiry') {

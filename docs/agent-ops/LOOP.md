@@ -25,20 +25,25 @@ node scripts/agent-board.mjs sync --check
 node scripts/agent-board.mjs show
 ```
 
-- **Board state after the 23 Dec post-CI board sync (main `36f28bc`):**
-  **91 issues**; 8 Done (ON-02 #2, INV-05 #14, SYS-06 #76, PUR-02 #35, PUR-04
-  #37, PUR-07 #40, RX-02 #30, RX-04 #32), **72 In Progress, 11 Todo**;
-  `next = [71, 79]` (SYS-01 prerequisite, SYS-09 pilot-must installer).
-  Post-audit moves: **#16 INV-07, #8 MD-05, #28 POS-11, #55 EXP-05, #77 SYS-07
-  → In Progress**; **#137–#139** (STK-01/02/03) are Todo; #9 MD-06 In
-  Progress. **Owner-directed stockist pilot overlay:** 34 pilot-must / 9
-  pilot-next in `board.json.pilotStockist` + [STOCKIST-PILOT.md](STOCKIST-PILOT.md).
-  Prefer the next eligible pilot-must issue in dependency order: **#79 SYS-09
-  installer first**, then #80 SYS-10, #82 SYS-12, #72 SYS-02 before elective
-  work; #137/#138 only after dependencies. Wave-2 PRs **#131–#136** are open
-  (rebase + migration slots + recapture + re-approval pending). Everything
-  else becomes eligible as its prerequisites become `done`; the order comes
-  from `ISSUE_INDEX.md`. See
+- **Board state after the 23 Dec delivery-focus board sync (main `1f82cd1`):**
+  **92 issues**; 8 Done (ON-02 #2, INV-05 #14, SYS-06 #76, PUR-02 #35, PUR-04
+  #37, PUR-07 #40, RX-02 #30, RX-04 #32), **3 In Progress (#82 SYS-12,
+  #137 STK-01, #145 ON-04), 81 Todo**; `next = [71, 79]` after #145 ON-04 was
+  claimed (`task-161`, coder-integration), #82 → in-review (PR #142) and
+  #137 → in-review (PR #144). **Owner-directed stockist pilot overlay
+  (23 Dec, `03e5117`):** **35 pilot-must / 9 pilot-next** in
+  `board.json.pilotStockist` + [STOCKIST-PILOT.md](STOCKIST-PILOT.md);
+  **#145 ON-04 first priority** (`pilot:stockist-first`), then three workflows
+  (A migration first, B wholesale billing/printing/collections, C Windows/
+  install/receiving/OCR/backup) with **max 3 active slices, one per workflow**.
+  Active slices: **#145 ON-04** (`task-161`, coder-integration; first safe
+  slot), **#144 STK-01 v21** (coder-sales; sync/renumber/recapture after #133)
+  and **#142 SYS-12 v22** (coder-platform; after STK-01 v21). #133 merged at
+  `1f82cd1`; #77 → Todo + `pilot:queued-partial`. Merged partials
+  (#83/#84/#85, #8/#9/#28/#55/#72 …) are Todo with `pilot:queued-partial`;
+  #80 SYS-10 paused. `mergeState` main `1f82cd1`, merged through #133,
+  `inReview ['#142', '#144']`; `projectSync.lastAudit` **8/3/81** (all 92
+  Project items re-read). The last full audit at `2a75dcc` remains in
   [audits/2026-12-23-full-wave-audit.md](audits/2026-12-23-full-wave-audit.md).
 - **BLOCK-001 is resolved** (22 Dec 2026): the user granted the `project` scope
   and the GitHub Project is readable/writable (`board.json.projectSync` is
@@ -62,6 +67,8 @@ node scripts/agent-board.mjs show
   and the conductor's local board are ahead of `main`'s `board.json`.
 
 ## 1. Pick the next eligible issue
+
+Read [STOCKIST-PILOT.md](STOCKIST-PILOT.md) from current main before picking. #145 ON-04 is first eligible. Reconcile the live shared task/PR claims and limit active slices to three total, one per workflow. Drain existing work; queue partial work without a live claim (`Todo`, `pilot:queued-partial`). Do not re-promote partials during audits. Complete or explicitly block/release the current slice before starting the next.
 
 ```bash
 node scripts/agent-board.mjs next --json

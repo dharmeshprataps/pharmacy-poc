@@ -2198,15 +2198,15 @@ BEGIN SELECT RAISE(ABORT, 'quotation_lines cannot be deleted; issue a new quotat
 CREATE TRIGGER quotations_no_delete BEFORE DELETE ON quotations
 BEGIN SELECT RAISE(ABORT, 'quotations cannot be deleted; cancel instead'); END;`
 
-const v19 = `
--- v19: SYS-12 (#82) configurable print templates, printer/paper profiles and
+const v22 = `
+-- v22: SYS-12 (#82) configurable print templates, printer/paper profiles and
 -- print-attempt history for receipts and stockist invoice/challan/order/
 -- collection-statement documents.
 --
--- BRANCH-LOCAL PLACEHOLDER: #135 took v18 (POS-11) on main. The agreed wave
--- after that is #134 v19, #133 v20, STK-01 v21, then SYS-12 next (v22). This
--- migration is therefore expected to be renumbered to v22 when the wave lands;
--- only the version number/order changes (SQL is independent).
+-- Final wave slot v22 after #134 catalogue provenance v19, #133 mobile owner
+-- reports v20 and STK-01 wholesale pricing/trade schemes v21 (EXP-05 v17,
+-- POS-11 v18 precede them). Additive only: new print_templates/print_attempts
+-- tables, indexes, and integrity triggers; no existing row is rewritten.
 --
 -- print_templates is the saved printer/paper/layout profile (paper, copies,
 -- margins, ordered columns, print options). print_attempts is the print/reprint
@@ -2315,6 +2315,291 @@ WHEN
 BEGIN SELECT RAISE(ABORT, 'print_attempts identity and snapshot columns are immutable'); END;
 `
 
+
+const v19 = `
+-- v19: MD-05 verified catalogue provenance and versioned updates (final wave slot after
+-- MD-06 v16, EXP-05 v17 and POS-11 v18 on main). Adds source/version/verification provenance
+-- per critical catalogue field, append-only product/classification version
+-- snapshots with diffs, import/package batches (rejected rows retained), and a
+-- reviewer queue for new/disputed/unverified catalogue data. Historical sales
+-- keep their own line/rule snapshots; nothing here rewrites them.
+CREATE TABLE catalogue_import_batches (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  batch_no TEXT NOT NULL,
+  source_kind TEXT NOT NULL CHECK (source_kind IN ('manual_feed','signed_package')),
+  source_label TEXT NOT NULL,
+  source_ref TEXT,
+  source_version TEXT NOT NULL,
+  package_id TEXT,
+  package_version TEXT,
+  package_sha256 TEXT,
+  content_hash TEXT NOT NULL,
+  received_by TEXT,
+  received_at TEXT NOT NULL,
+  applied_at TEXT,
+  status TEXT NOT NULL CHECK (status IN ('applied','partially_applied','awaiting_review','rejected')),
+  rows_total INTEGER NOT NULL DEFAULT 0,
+  rows_applied INTEGER NOT NULL DEFAULT 0,
+  rows_rejected INTEGER NOT NULL DEFAULT 0,
+  rows_held INTEGER NOT NULL DEFAULT 0,
+  rejected_rows_json TEXT NOT NULL DEFAULT '[]',
+  summary_json TEXT NOT NULL DEFAULT '{}',
+  UNIQUE (store_id, batch_no)
+);
+CREATE INDEX idx_catalogue_batches_store_time ON catalogue_import_batches(store_id, received_at);
+-- Duplicate package delivery is refused at the data boundary as well as in the service.
+CREATE UNIQUE INDEX uq_catalogue_batches_package_version ON catalogue_import_batches(store_id, package_id, package_version) WHERE package_id IS NOT NULL;
+CREATE UNIQUE INDEX uq_catalogue_batches_package_sha ON catalogue_import_batches(store_id, package_sha256) WHERE package_sha256 IS NOT NULL;
+
+CREATE TABLE catalogue_field_provenance (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  field TEXT NOT NULL,
+  value_json TEXT NOT NULL,
+  source_kind TEXT NOT NULL CHECK (source_kind IN ('manual','existing_record','import','signed_package','correction','rollback')),
+  source_label TEXT NOT NULL,
+  source_ref TEXT,
+  source_version TEXT,
+  verified INTEGER NOT NULL DEFAULT 0,
+  verified_by TEXT,
+  verified_at TEXT,
+  recorded_by TEXT,
+  recorded_at TEXT NOT NULL,
+  batch_id TEXT REFERENCES catalogue_import_batches(id) ON DELETE RESTRICT,
+  updated_at TEXT NOT NULL,
+  UNIQUE (product_id, field)
+);
+CREATE INDEX idx_catalogue_provenance_product ON catalogue_field_provenance(product_id, field);
+CREATE INDEX idx_catalogue_provenance_batch ON catalogue_field_provenance(batch_id);
+
+CREATE TABLE catalogue_product_versions (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,
+  change_type TEXT NOT NULL CHECK (change_type IN ('baseline','created','updated','classification_added','classification_corrected','archived','rollback')),
+  source_kind TEXT NOT NULL,
+  source_label TEXT,
+  source_ref TEXT,
+  source_version TEXT,
+  batch_id TEXT REFERENCES catalogue_import_batches(id) ON DELETE RESTRICT,
+  actor_user_id TEXT,
+  reason TEXT,
+  restored_from_version INTEGER,
+  snapshot_json TEXT NOT NULL,
+  diff_json TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL,
+  UNIQUE (product_id, version)
+);
+CREATE INDEX idx_catalogue_versions_product ON catalogue_product_versions(product_id, version);
+CREATE INDEX idx_catalogue_versions_batch ON catalogue_product_versions(batch_id);
+-- Version evidence is append-only: corrections/removals/rollbacks add a new
+-- version, never edit or delete history.
+CREATE TRIGGER catalogue_product_versions_no_update BEFORE UPDATE ON catalogue_product_versions
+BEGIN SELECT RAISE(ABORT, 'catalogue_product_versions is append-only'); END;
+CREATE TRIGGER catalogue_product_versions_no_delete BEFORE DELETE ON catalogue_product_versions
+BEGIN SELECT RAISE(ABORT, 'catalogue_product_versions is append-only'); END;
+
+CREATE TABLE catalogue_review_items (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  batch_id TEXT NOT NULL REFERENCES catalogue_import_batches(id) ON DELETE RESTRICT,
+  row_no INTEGER NOT NULL,
+  sku_code TEXT NOT NULL,
+  review_kind TEXT NOT NULL CHECK (review_kind IN ('new_variant','conflict','unverified','changed_restriction')),
+  proposed_json TEXT NOT NULL,
+  conflicts_json TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
+  decision_by TEXT,
+  decided_at TEXT,
+  decision_note TEXT,
+  applied_product_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (batch_id, row_no)
+);
+CREATE INDEX idx_catalogue_reviews_status ON catalogue_review_items(store_id, status, created_at);
+CREATE INDEX idx_catalogue_reviews_batch ON catalogue_review_items(batch_id, row_no);
+-- Reviewer decisions are evidence: after a decision the row can never be edited or deleted.
+CREATE TRIGGER catalogue_review_items_decided_no_update BEFORE UPDATE ON catalogue_review_items
+WHEN OLD.status <> 'pending'
+BEGIN SELECT RAISE(ABORT, 'catalogue review decisions are immutable'); END;
+CREATE TRIGGER catalogue_review_items_no_delete BEFORE DELETE ON catalogue_review_items
+BEGIN SELECT RAISE(ABORT, 'catalogue review items are append-only evidence'); END;
+`
+
+const v20 = `
+-- v20: SYS-07 optional mobile owner reports and sync status (branch-local placeholder,
+-- renumbered from v16 after #131/#132/#135/#134 took v16–v19; wave merge order assigned v20). Two small additive tables only: no
+-- business record is created or modified by pairing or by reading the mobile snapshot.
+--
+-- mobile_pairing_challenges: short-lived, single-use pairing codes generated by the
+-- owner on the shop PC. Only a domain-separated sha256 hash is stored; the plaintext
+-- 8-character code is shown once on the desktop and exchanged by the phone for a
+-- read-only bearer token.
+CREATE TABLE mobile_pairing_challenges (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  code_hash TEXT NOT NULL UNIQUE,
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  token_id TEXT,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_mobile_pairing_challenges_store ON mobile_pairing_challenges(store_id, created_at);
+
+-- mobile_access_tokens: store-scoped, read-only, revocable mobile report tokens.
+-- Only the token hash is stored; plaintext is returned once at pairing. Tokens expire
+-- and are revoked immediately; last_used_at / last_synced_at are the only columns
+-- updated by the mobile snapshot GET (sync telemetry, not business data).
+CREATE TABLE mobile_access_tokens (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  token_hash TEXT NOT NULL UNIQUE,
+  label TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  last_used_at TEXT,
+  last_synced_at TEXT,
+  revoked_at TEXT,
+  revoked_by TEXT,
+  pairing_challenge_id TEXT
+);
+CREATE INDEX idx_mobile_access_tokens_store ON mobile_access_tokens(store_id, created_at);
+`
+
+const v21 = `
+-- v21 (STK-01, final): wholesale PTR / party / company price-basis rules and paid+free trade schemes.
+-- Wave slots on main: v19 MD-05 catalogue provenance, v20 SYS-07 mobile owner reports, v21 STK-01
+-- (this migration). Additive only: new wholesale rule/scheme/settings tables, sale/sale-line/return
+-- snapshot columns; existing rows are backfilled with paid=full qty. No legacy purchase PTR or
+-- offer fields are reinterpreted; wholesale pricing is an explicit mode.
+
+CREATE TABLE wholesale_price_rules (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  basis TEXT NOT NULL CHECK (basis IN ('ptr','wholesale_rate','party_price')),
+  customer_id TEXT REFERENCES customers(id) ON DELETE RESTRICT,
+  customer_category TEXT,
+  product_id TEXT REFERENCES products(id) ON DELETE RESTRICT,
+  product_category TEXT,
+  company TEXT,
+  rate_paise INTEGER NOT NULL CHECK (rate_paise > 0),
+  rate_unit_code TEXT NOT NULL DEFAULT 'pack',
+  discount_bp INTEGER NOT NULL DEFAULT 0 CHECK (discount_bp >= 0 AND discount_bp <= 10000),
+  priority INTEGER NOT NULL DEFAULT 100,
+  effective_from TEXT NOT NULL,
+  effective_to TEXT,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','archived')),
+  notes TEXT,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_by TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1,
+  UNIQUE (store_id, code),
+  CHECK (customer_id IS NULL OR customer_category IS NULL),
+  CHECK (product_id IS NULL OR (product_category IS NULL AND company IS NULL)),
+  CHECK (product_category IS NULL OR company IS NULL),
+  CHECK (effective_to IS NULL OR effective_to >= effective_from)
+);
+CREATE INDEX idx_wholesale_price_rules_store_status ON wholesale_price_rules(store_id, status);
+CREATE INDEX idx_wholesale_price_rules_customer ON wholesale_price_rules(store_id, customer_id);
+CREATE INDEX idx_wholesale_price_rules_category ON wholesale_price_rules(store_id, customer_category);
+CREATE INDEX idx_wholesale_price_rules_product ON wholesale_price_rules(store_id, product_id);
+CREATE TRIGGER wholesale_price_rules_no_delete BEFORE DELETE ON wholesale_price_rules
+BEGIN SELECT RAISE(ABORT, 'wholesale_price_rules cannot be deleted; archive instead'); END;
+
+CREATE TABLE wholesale_trade_schemes (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  customer_id TEXT REFERENCES customers(id) ON DELETE RESTRICT,
+  customer_category TEXT,
+  product_id TEXT REFERENCES products(id) ON DELETE RESTRICT,
+  product_category TEXT,
+  company TEXT,
+  apply_unit_code TEXT NOT NULL,
+  paid_qty_units INTEGER NOT NULL CHECK (paid_qty_units > 0),
+  free_qty_units INTEGER NOT NULL CHECK (free_qty_units > 0),
+  priority INTEGER NOT NULL DEFAULT 100,
+  effective_from TEXT NOT NULL,
+  effective_to TEXT,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','archived')),
+  notes TEXT,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_by TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1,
+  UNIQUE (store_id, code),
+  CHECK (customer_id IS NULL OR customer_category IS NULL),
+  CHECK (product_id IS NULL OR (product_category IS NULL AND company IS NULL)),
+  CHECK (product_category IS NULL OR company IS NULL),
+  CHECK (effective_to IS NULL OR effective_to >= effective_from)
+);
+CREATE INDEX idx_wholesale_trade_schemes_store_status ON wholesale_trade_schemes(store_id, status);
+CREATE INDEX idx_wholesale_trade_schemes_customer ON wholesale_trade_schemes(store_id, customer_id);
+CREATE INDEX idx_wholesale_trade_schemes_category ON wholesale_trade_schemes(store_id, customer_category);
+CREATE INDEX idx_wholesale_trade_schemes_product ON wholesale_trade_schemes(store_id, product_id);
+CREATE TRIGGER wholesale_trade_schemes_no_delete BEFORE DELETE ON wholesale_trade_schemes
+BEGIN SELECT RAISE(ABORT, 'wholesale_trade_schemes cannot be deleted; archive instead'); END;
+
+-- Scheme GST valuation/credit-note policy is an explicit per-store setting. It is NULL by default
+-- (unconfigured) and posting free units is blocked until the owner records an accountable,
+-- synthetic policy reference. No tax rule is inferred by the application.
+CREATE TABLE wholesale_settings (
+  store_id TEXT PRIMARY KEY REFERENCES stores(id) ON DELETE RESTRICT,
+  scheme_gst_policy TEXT CHECK (scheme_gst_policy IS NULL OR scheme_gst_policy IN ('zero_value_free_supply')),
+  policy_reference TEXT,
+  policy_attested_by TEXT,
+  policy_attested_at TEXT,
+  updated_by TEXT,
+  updated_at TEXT NOT NULL
+);
+
+ALTER TABLE sales ADD COLUMN sale_mode TEXT NOT NULL DEFAULT 'retail' CHECK (sale_mode IN ('retail','wholesale'));
+ALTER TABLE sales ADD COLUMN wholesale_policy TEXT;
+ALTER TABLE sales ADD COLUMN wholesale_policy_reference TEXT;
+CREATE INDEX idx_sales_store_mode ON sales(store_id, sale_mode);
+
+ALTER TABLE sale_lines ADD COLUMN paid_qty_units INTEGER;
+ALTER TABLE sale_lines ADD COLUMN free_qty_units INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sale_lines ADD COLUMN paid_qty_base INTEGER;
+ALTER TABLE sale_lines ADD COLUMN free_qty_base INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sale_lines ADD COLUMN price_basis TEXT;
+ALTER TABLE sale_lines ADD COLUMN price_rule_id TEXT;
+ALTER TABLE sale_lines ADD COLUMN price_rule_code TEXT;
+ALTER TABLE sale_lines ADD COLUMN price_rule_name TEXT;
+ALTER TABLE sale_lines ADD COLUMN price_rule_rate_paise INTEGER;
+ALTER TABLE sale_lines ADD COLUMN price_rule_rate_unit TEXT;
+ALTER TABLE sale_lines ADD COLUMN price_rule_discount_bp INTEGER;
+ALTER TABLE sale_lines ADD COLUMN trade_scheme_id TEXT;
+ALTER TABLE sale_lines ADD COLUMN trade_scheme_code TEXT;
+ALTER TABLE sale_lines ADD COLUMN trade_scheme_name TEXT;
+ALTER TABLE sale_lines ADD COLUMN scheme_gst_policy TEXT;
+ALTER TABLE sale_lines ADD COLUMN override_reason TEXT;
+ALTER TABLE sale_lines ADD COLUMN override_by TEXT;
+UPDATE sale_lines SET paid_qty_units = qty_units, paid_qty_base = qty_base WHERE paid_qty_units IS NULL;
+
+ALTER TABLE sale_return_lines ADD COLUMN return_kind TEXT NOT NULL DEFAULT 'paid' CHECK (return_kind IN ('paid','free'));
+CREATE INDEX idx_sale_return_lines_kind ON sale_return_lines(sale_line_id, return_kind);
+-- Free-unit return kind is valid only on an explicit wholesale invoice; retail invoices can only
+-- return paid quantities (the service layer also enforces this with RETURN_KIND_NOT_APPLICABLE).
+CREATE TRIGGER sale_return_lines_free_kind_guard BEFORE INSERT ON sale_return_lines
+WHEN NEW.return_kind = 'free' AND (SELECT sale_mode FROM sales WHERE id = NEW.sale_id) IS NOT 'wholesale'
+BEGIN
+  SELECT RAISE(ABORT, 'free return kind applies only to wholesale invoices');
+END;
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'initial_schema', sql: v1 },
   { version: 2, name: 'ledger_non_negative_and_single_open_shift', sql: v2 },
@@ -2334,6 +2619,9 @@ export const MIGRATIONS: Migration[] = [
   { version: 16, name: 'composition_reference_and_rx_substitution', sql: v16 },
   { version: 17, name: 'expiry_followup_tasks', sql: v17 },
   { version: 18, name: 'pos11_offers_and_quotations', sql: v18 },
-  // SYS-12 (#82) branch-local placeholder at v19 (after #135 POS-11 v18); expected final slot v22 after #134 v19, #133 v20, STK-01 v21.
-  { version: 19, name: 'print_templates_and_attempts', sql: v19 },
+  { version: 19, name: 'catalogue_provenance_and_versions', sql: v19 },
+  { version: 20, name: 'mobile_owner_reports_access', sql: v20 },
+  { version: 21, name: 'stk01_wholesale_pricing_and_trade_schemes', sql: v21 },
+  // SYS-12 (#82) final slot v22 after #134 v19, #133 v20 and STK-01 v21.
+  { version: 22, name: 'print_templates_and_attempts', sql: v22 },
 ]

@@ -4,6 +4,7 @@ import { formatBusinessDate, roleLabel } from '../api'
 import { Icon, type IconName } from '../components/Icons'
 import { Alert, Field, PageHeader } from '../components/Ui'
 import { isoAddDays, isValidIsoDate } from '../format'
+import { queryValue, setQueryParams } from '../persist'
 import AbcReport from './reports/AbcReport'
 import AccountingReport from './reports/AccountingReport'
 import AuditReport from './reports/AuditReport'
@@ -68,6 +69,13 @@ export default function ReportsPage({ user, businessDate, fiscalYearStart, navig
       const fromQuery = tabFromSearch(window.location.search)
       if (fromQuery && visibleTabs.some((item) => item.id === fromQuery)) setTab(fromQuery)
       else if (!fromQuery) setTab(visibleTabs[0]?.id ?? 'dashboard')
+      // Dates follow the same URL round-trip as the tab (Back/Forward between report tabs).
+      const urlDate = queryValue('date')
+      const urlFrom = queryValue('from')
+      const urlTo = queryValue('to')
+      setDate(isValidIsoDate(urlDate) ? urlDate : businessDate)
+      setFrom(isValidIsoDate(urlFrom) ? urlFrom : businessDate)
+      setTo(isValidIsoDate(urlTo) ? urlTo : businessDate)
     }
     window.addEventListener('popstate', syncFromUrl)
     window.addEventListener('pharmacy:navigate', syncFromUrl)
@@ -77,10 +85,40 @@ export default function ReportsPage({ user, businessDate, fiscalYearStart, navig
     }
   }, [visibleTabs])
 
-  const [date, setDate] = useState(businessDate)
-  const [from, setFrom] = useState(businessDate)
-  const [to, setTo] = useState(businessDate)
+  // SYS-02: the report tab and date range live in the URL so a reload, a shared link or Back/Forward
+  // restores the same report view.
+  // Entering Reports with the keyboard lands on the active tab so ←/→ switch reports immediately.
+  useEffect(() => {
+    document.getElementById(`rpt-tab-${activeTab?.id ?? ''}`)?.focus({ preventScroll: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const [date, setDate] = useState(() => {
+    const fromQuery = queryValue('date')
+    return isValidIsoDate(fromQuery) ? fromQuery : businessDate
+  })
+  const [from, setFrom] = useState(() => {
+    const fromQuery = queryValue('from')
+    return isValidIsoDate(fromQuery) ? fromQuery : businessDate
+  })
+  const [to, setTo] = useState(() => {
+    const fromQuery = queryValue('to')
+    return isValidIsoDate(fromQuery) ? fromQuery : businessDate
+  })
   const [refreshKey, setRefreshKey] = useState(0)
+
+  useEffect(() => {
+    const usesSingleDate = activeTab?.singleDate === true
+    // Keep default-date URLs clean (/reports?tab=sales stays shareable and matches
+    // the Overview deep links); any date the operator changes away from the
+    // business-day default is persisted so a reload restores the same range.
+    if (usesSingleDate) {
+      setQueryParams({ date: date !== businessDate ? date : null, from: null, to: null })
+    } else {
+      setQueryParams({ date: null, from: from !== businessDate ? from : null, to: to !== businessDate ? to : null })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [date, from, to, activeTab?.singleDate])
 
   const canExport = can('report.export')
   const canOpenClose = can('shift.open') || can('shift.close') || can('report.financial')

@@ -121,6 +121,17 @@ describe('SYS-01 permission matrix', () => {
     }
     expect(hasPermission(['cashier', 'accountant'], 'inventory.label.print')).toBe(false)
   })
+  it('STK-01: wholesale rule/scheme/policy management and manual rate override are owner-only; wholesale billing rides on sale.create; reads on catalog.read', () => {
+    for (const permission of ['wholesale.rule.manage', 'wholesale.override'] as const) {
+      expect(hasPermission(['owner'], permission), permission).toBe(true)
+      for (const role of ['pharmacist', 'cashier', 'stock_clerk', 'accountant']) expect(hasPermission([role], permission), `${role}:${permission}`).toBe(false)
+    }
+    for (const role of ['owner', 'pharmacist', 'cashier']) expect(hasPermission([role], 'sale.create'), role).toBe(true)
+    for (const role of ['stock_clerk', 'accountant']) expect(hasPermission([role], 'sale.create'), role).toBe(false)
+    for (const role of ['owner', 'pharmacist', 'cashier', 'stock_clerk', 'accountant']) expect(hasPermission([role], 'catalog.read'), role).toBe(true)
+    expect(hasPermission(['cashier'], 'wholesale.override')).toBe(false)
+    expect(hasPermission(['owner'], 'sale.discount.override')).toBe(true)
+  })
   it('multiple roles union their permissions and unknown roles add none', () => {
     expect(hasPermission(['cashier', 'pharmacist'], 'rx.verify')).toBe(true)
     expect(hasPermission(['cashier', 'pharmacist'], 'inventory.adjust')).toBe(true)

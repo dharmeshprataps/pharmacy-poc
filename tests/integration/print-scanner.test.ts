@@ -1272,3 +1272,84 @@ describe('SYS-12 review hardening — DB guards, request-bound idempotency, mirr
     expect({ ...after, auditEvents: 0 }).toEqual({ ...before, auditEvents: 0 })
   })
 })
+
+describe('SYS-12 × STK-01 — wholesale paid/free snapshots in printed invoice/challan/receipt', () => {
+  it('prints paid quantity, free quantity and the wholesale basis from the STK-01 sale snapshots (invoice, challan, receipt, reprint)', async () => {
+    const h = harness()
+    const s = await sessions(h, ['owner', 'cashier'])
+    const para = para80(h.db)
+
+    // STK-01 setup: record the synthetic zero-value free-supply policy, a wholesale rate rule and a 1+1 pack scheme.
+    const put = await request(h.app).put('/api/wholesale/settings').set(authHeaders(s.owner)).send({ schemeGstPolicy: 'zero_value_free_supply', policyReference: 'SYNTH-PRINT-2026-12-23', attestation: true })
+    expect(put.status, JSON.stringify(put.body)).toBe(200)
+    const rule = await request(h.app).post('/api/wholesale/price-rules').set(authHeaders(s.owner)).send({ code: 'PRINT-WR', name: 'Print wholesale rate', basis: 'wholesale_rate', ratePaise: 5000, effectiveFrom: '2026-12-01', effectiveTo: '2026-12-31' })
+    expect(rule.status, JSON.stringify(rule.body)).toBe(200)
+    const scheme = await request(h.app).post('/api/wholesale/schemes').set(authHeaders(s.owner)).send({ code: 'PRINT1+1', name: 'Print 1 paid + 1 free pack', productId: para.productId, applyUnitCode: 'pack', paidQtyUnits: 1, freeQtyUnits: 1, effectiveFrom: '2026-12-01', effectiveTo: '2026-12-31' })
+    expect(scheme.status, JSON.stringify(scheme.body)).toBe(200)
+
+    const cust = createCustomer(h.db, { name: 'Synthetic Wholesale Print Party', creditLimitPaise: 500000, customerType: 'business' })
+    const items = [{ productId: para.productId, unitCode: 'pack', qtyUnits: 1, tradeSchemeId: scheme.body.id, freeQtyUnits: 1 }]
+    const quote = await request(h.app).post('/api/sales/quote').set(authHeaders(s.cashier)).send({ saleMode: 'wholesale', customerId: cust, items })
+    expect(quote.status, JSON.stringify(quote.body)).toBe(200)
+    expect(quote.body.wholesale.lines[0]).toMatchObject({ paidQtyUnits: 1, freeQtyUnits: 1, paidQtyBase: 10, freeQtyBase: 10 })
+    const total = quote.body.totals.totalPaise as number
+    const created = await sale(h, s.cashier, { saleMode: 'wholesale', idempotencyKey: 'wholesale-print-sale', customerId: cust, items, tenders: [{ mode: 'credit', amountPaise: total }] })
+    const saleId = created.sale.id as string
+    expect(created.sale.sale_mode).toBe('wholesale')
+
+    const invoiceTpl = templateByPaper(h, 'invoice', 'stockist_10x12')
+    const challanTpl = templateByPaper(h, 'challan', 'stockist_10x12')
+    const receiptTpl = templateByPaper(h, 'receipt', 'thermal_80')
+    const preview = (body: Record<string, unknown>) => request(h.app).post('/api/print/preview').set(authHeaders(s.cashier)).send(body)
+
+    // Invoice: paid Qty 1 pack, Free 1 (real STK-01 free quantity, no longer "—"); charged value is paid-only.
+    const inv = await preview({ documentType: 'invoice', documentId: saleId, templateId: invoiceTpl.id })
+    expect(inv.status, JSON.stringify(inv.body)).toBe(200)
+    const invHtml = inv.body.html as string
+    const invRow = invHtml.split('<tr>').find((r) => r.includes('Test Para 80') && r.includes('item-name'))
+    expect(invRow, 'invoice item row').toBeTruthy()
+    expect(invRow).toContain('<td class="num">1 <span class="unit">pack</span></td><td class="num">1</td>')
+    expect(invRow).toContain('₹50.00') // wholesale_rate 5000 paise per pack
+    expect(invHtml).toContain('Grand total')
+    expect(invHtml).not.toContain('>—</td><td class="num">1</td>') // free cell is a real quantity, not the "—" placeholder
+
+    // Delivery challan: same paid + free quantities, no amounts.
+    const ch = await preview({ documentType: 'challan', documentId: saleId, templateId: challanTpl.id })
+    expect(ch.status, JSON.stringify(ch.body)).toBe(200)
+    const chRow = (ch.body.html as string).split('<tr>').find((r) => r.includes('Test Para 80') && r.includes('item-name'))
+    expect(chRow, 'challan item row').toBeTruthy()
+    expect(chRow).toContain('<td class="num">1 <span class="unit">pack</span></td><td class="num">1</td>')
+    expect(ch.body.html).toContain('NOT A TAX INVOICE')
+
+    // Receipt: reuses the STK-01 receipt renderer, which prints “+ 1 free” and the price-basis/scheme snapshot.
+    const rc = await preview({ documentType: 'receipt', documentId: saleId, templateId: receiptTpl.id })
+    expect(rc.status, JSON.stringify(rc.body)).toBe(200)
+    const rcHtml = rc.body.html as string
+    expect(rcHtml).toContain('Test Para 80')
+    expect(rcHtml).toContain('+ 1 free')
+    expect(rcHtml).toContain('Basis Wholesale rate')
+    expect(rcHtml).toContain('Scheme PRINT1+1')
+    expect(rcHtml).toContain('zero-value free supply')
+
+    // Print job stores the paid/free snapshot and the reprint keeps it.
+    const job = await request(h.app).post('/api/print/jobs').set(authHeaders(s.cashier)).send({ documentType: 'invoice', documentId: saleId, templateId: invoiceTpl.id, idempotencyKey: 'wholesale-print-1' })
+    expect(job.status, JSON.stringify(job.body)).toBe(200)
+    const jobId = job.body.attempt.id as string
+    await request(h.app).post(`/api/print/attempts/${jobId}/status`).set(authHeaders(s.cashier)).send({ status: 'attempted' })
+    await request(h.app).post(`/api/print/attempts/${jobId}/status`).set(authHeaders(s.cashier)).send({ status: 'confirmed' })
+    const stored = h.db.prepare('SELECT document_snapshot_json, document_snapshot_sha256 FROM print_attempts WHERE id = ?').get(jobId) as { document_snapshot_json: string; document_snapshot_sha256: string }
+    const storedDoc = JSON.parse(stored.document_snapshot_json)
+    expect(storedDoc.items[0]).toMatchObject({ qty: 1, freeQty: 1, unitLabel: 'pack' })
+    expect(documentSnapshotHash(storedDoc)).toBe(stored.document_snapshot_sha256)
+    const rep = await request(h.app).post('/api/print/jobs').set(authHeaders(s.cashier)).send({ documentType: 'invoice', documentId: saleId, reprintOf: jobId, reason: 'Wholesale customer copy' })
+    expect(rep.status, JSON.stringify(rep.body)).toBe(200)
+    const repRow = (rep.body.html as string).split('<tr>').find((r) => r.includes('Test Para 80') && r.includes('item-name'))
+    expect(repRow).toContain('<td class="num">1 <span class="unit">pack</span></td><td class="num">1</td>')
+    expect(rep.body.originalSnapshotMatches).toBe(true)
+
+    // Retail path is unchanged: 0 free qty and the historical unit label (already covered by the other tests).
+    const retail = await preview({ documentType: 'invoice', documentId: (await sale(h, s.cashier, cashSaleBody(para.productId, 2, 1600, { idempotencyKey: 'retail-after-wholesale' }))).sale.id, templateId: invoiceTpl.id })
+    expect(retail.status).toBe(200)
+    expect(retail.body.html).not.toContain('+ 1 free')
+  })
+})

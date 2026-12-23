@@ -1,0 +1,196 @@
+{
+  "schemaVersion": 1,
+  "pr": 143,
+  "head": "5ae2b423653b64f31b316c3564e5bd775d67f5ab",
+  "generatedAt": "2026-12-23T10:55:24.691Z",
+  "generator": "scripts/agent-screens.mjs manifest",
+  "screens": [
+    {
+      "id": "billing-scanner-unknown-1366",
+      "title": "Counter billing — scanner wedge + unknown-code recovery",
+      "route": "/billing",
+      "viewport": "1366x768",
+      "image": "billing-scanner-unknown-1366.png",
+      "capturedAt": "2026-12-23T10:55:10.816Z",
+      "evidence": "node scripts/capture-ui-sys02-pilot.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-143 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server at capture head; synthetic demo data)",
+      "notes": "Counter billing after a keyboard-wedge scan (barcode 8900000000011 + Enter) added Demo Para 500 to the bill, then an unknown barcode 8900000000999 was scanned. The unknown code stays in the search box and the recovery panel offers Retry code / Search by name / Open catalogue search; the bill line, stock and totals are unchanged and no fabricated match is shown. Scanner-ready hint and focus ring on the search box are visible.",
+      "sha256": "2431a52c2d213c1cb01d2ad26993777837c352e500a49051a593c4ac85c8e8c6"
+    },
+    {
+      "id": "billing-scanner-unknown-1024",
+      "title": "Counter billing — scanner wedge + unknown-code recovery at 1024×768",
+      "route": "/billing",
+      "viewport": "1024x768",
+      "image": "billing-scanner-unknown-1024.png",
+      "capturedAt": "2026-12-23T10:55:12.259Z",
+      "evidence": "node scripts/capture-ui-sys02-pilot.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-143 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server at capture head; synthetic demo data)",
+      "notes": "Counter billing after a keyboard-wedge scan (barcode 8900000000011 + Enter) added Demo Para 500 to the bill, then an unknown barcode 8900000000999 was scanned. The unknown code stays in the search box and the recovery panel offers Retry code / Search by name / Open catalogue search; the bill line, stock and totals are unchanged and no fabricated match is shown. Scanner-ready hint and focus ring on the search box are visible.",
+      "sha256": "6c3d42b3f051c16e3adf7f5a004e2bf4758fd183b0209a7615b85d3fc83c527d"
+    },
+    {
+      "id": "billing-scanner-unknown-125pct-1093x614",
+      "title": "Counter billing — scanner wedge + unknown-code recovery at the 125% equivalent (1093×614)",
+      "route": "/billing",
+      "viewport": "1093x614",
+      "image": "billing-scanner-unknown-125pct-1093x614.png",
+      "capturedAt": "2026-12-23T10:55:13.679Z",
+      "evidence": "node scripts/capture-ui-sys02-pilot.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-143 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server at capture head; synthetic demo data)",
+      "notes": "Counter billing after a keyboard-wedge scan (barcode 8900000000011 + Enter) added Demo Para 500 to the bill, then an unknown barcode 8900000000999 was scanned. The unknown code stays in the search box and the recovery panel offers Retry code / Search by name / Open catalogue search; the bill line, stock and totals are unchanged and no fabricated match is shown. Scanner-ready hint and focus ring on the search box are visible.",
+      "sha256": "e74095e2f3f242abdf2d00583606bac0b05b4db3e6e4eeb45577b0e24d07f1d8"
+    },
+    {
+      "id": "invoices-detail-keyboard-1366",
+      "title": "Invoices & returns — keyboard-opened invoice detail with persisted search",
+      "route": "/invoices",
+      "viewport": "1366x768",
+      "image": "invoices-detail-keyboard-1366.png",
+      "capturedAt": "2026-12-23T10:55:15.137Z",
+      "evidence": "node scripts/capture-ui-sys02-pilot.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-143 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server at capture head; synthetic demo data)",
+      "notes": "Invoice search is persisted in the URL (invoiceNo=DEMO0001); / focuses the invoice-number box, ArrowDown moves to the matching Open button and Enter opens the immutable invoice detail. The selected invoice is in the URL (sale=…), so a reload reopens it. The linked-return form (quantity → refund mode → reason → Create return) is reachable with Tab.",
+      "sha256": "f2d0a5ae04119c860cf31734942ffd3da68eb54e044ac03d5c3e695cda21fcde"
+    },
+    {
+      "id": "invoices-detail-keyboard-1024",
+      "title": "Invoices & returns — keyboard-opened invoice detail at 1024×768",
+      "route": "/invoices",
+      "viewport": "1024x768",
+      "image": "invoices-detail-keyboard-1024.png",
+      "capturedAt": "2026-12-23T10:55:15.649Z",
+      "evidence": "node scripts/capture-ui-sys02-pilot.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-143 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server at capture head; synthetic demo data)",
+      "notes": "Invoice search is persisted in the URL (invoiceNo=DEMO0001); / focuses the invoice-number box, ArrowDown moves to the matching Open button and Enter opens the immutable invoice detail. The selected invoice is in the URL (sale=…), so a reload reopens it. The linked-return form (quantity → refund mode → reason → Create return) is reachable with Tab.",
+      "sha256": "185ab784552968f97f96eac0714be2ec171a7129b67eef6366d3ab016202f84e"
+    },
+    {
+      "id": "invoices-detail-keyboard-125pct-1093x614",
+      "title": "Invoices & returns — keyboard-opened invoice detail at the 125% equivalent (1093×614)",
+      "route": "/invoices",
+      "viewport": "1093x614",
+      "image": "invoices-detail-keyboard-125pct-1093x614.png",
+      "capturedAt": "2026-12-23T10:55:16.178Z",
+      "evidence": "node scripts/capture-ui-sys02-pilot.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-143 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server at capture head; synthetic demo data)",
+      "notes": "Invoice search is persisted in the URL (invoiceNo=DEMO0001); / focuses the invoice-number box, ArrowDown moves to the matching Open button and Enter opens the immutable invoice detail. The selected invoice is in the URL (sale=…), so a reload reopens it. The linked-return form (quantity → refund mode → reason → Create return) is reachable with Tab.",
+      "sha256": "86334da8ff8d9933af9399d14a0ead1e731dff2f0a47c93340f5a9b68fdc1e31"
+    },
+    {
+      "id": "invoices-return-keyboard-1366",
+      "title": "Invoices & returns — linked return form reached by keyboard from the invoice detail",
+      "route": "/invoices",
+      "viewport": "1366x768",
+      "image": "invoices-return-keyboard-1366.png",
+      "capturedAt": "2026-12-23T10:55:16.955Z",
+      "evidence": "node scripts/capture-ui-sys02-pilot.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-143 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server at capture head; synthetic demo data)",
+      "notes": "Tab from the focused invoice detail reaches the return-quantity field (Return quantity for Demo Para 500), then refund mode, reason and the Create return button — no pointer input. The refund is recorded through the normal form; this capture stops before submitting.",
+      "sha256": "e5760cf4288f22539cc954f60abda32d6c4f118622f333bb89879b67997f6b01"
+    },
+    {
+      "id": "reports-sales-keyboard-1366",
+      "title": "Reports — keyboard-switched Sales summary with a persisted 7-day range",
+      "route": "/reports",
+      "viewport": "1366x768",
+      "image": "reports-sales-keyboard-1366.png",
+      "capturedAt": "2026-12-23T10:55:17.800Z",
+      "evidence": "node scripts/capture-ui-sys02-pilot.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-143 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server at capture head; synthetic demo data)",
+      "notes": "Sales summary reached with Alt+Shift+P and report tabs moved with ←/→; the 7-day range was applied from the keyboard preset. The report tab and non-default From date live in the URL (?tab=sales&from=2026-12-16) and survive a reload. The created synthetic cash sale appears in the period; tax, discount and returns are stated separately.",
+      "sha256": "21a7f81dea86e721c1bb47270315ceda42369d3a4147e46c958022ef5151fced"
+    },
+    {
+      "id": "reports-sales-keyboard-125pct-1093x614",
+      "title": "Reports — Sales summary with persisted 7-day range at the 125% equivalent (1093×614)",
+      "route": "/reports",
+      "viewport": "1093x614",
+      "image": "reports-sales-keyboard-125pct-1093x614.png",
+      "capturedAt": "2026-12-23T10:55:18.291Z",
+      "evidence": "node scripts/capture-ui-sys02-pilot.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-143 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server at capture head; synthetic demo data)",
+      "notes": "Sales summary reached with Alt+Shift+P and report tabs moved with ←/→; the 7-day range was applied from the keyboard preset. The report tab and non-default From date live in the URL (?tab=sales&from=2026-12-16) and survive a reload. The created synthetic cash sale appears in the period; tax, discount and returns are stated separately.",
+      "sha256": "9a856a3c39f161b5fccf5e9ca73dbc5c23b83bb00b949612768241f49d0dc84a"
+    },
+    {
+      "id": "scanner-pairing-1366",
+      "title": "Invoice scanner — Devices & pairing with the Generate action before diagnostics",
+      "route": "/scanner",
+      "viewport": "1366x768",
+      "image": "scanner-pairing-1366.png",
+      "capturedAt": "2026-12-23T10:55:19.409Z",
+      "evidence": "node scripts/capture-ui-sys02-pilot.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-143 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server at capture head; synthetic demo data)",
+      "notes": "Scanner → Devices & pairing (persisted in the URL as ?tab=devices). The primary “Generate pairing code” action now sits above the address diagnostics, so at the 125% equivalent (1093×614) it is visible without scrolling past the loopback/LAN warning and address list; the address panel, steps and Paired devices list follow below.",
+      "sha256": "1ccbb863baf23fe2ce76c7bb4ceb829e748b476655de3165da4bb29f09430a06"
+    },
+    {
+      "id": "scanner-pairing-125pct-1093x614",
+      "title": "Invoice scanner — Generate pairing code visible above the fold at the 125% equivalent (1093×614)",
+      "route": "/scanner",
+      "viewport": "1093x614",
+      "image": "scanner-pairing-125pct-1093x614.png",
+      "capturedAt": "2026-12-23T10:55:19.889Z",
+      "evidence": "node scripts/capture-ui-sys02-pilot.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-143 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server at capture head; synthetic demo data)",
+      "notes": "Scanner → Devices & pairing (persisted in the URL as ?tab=devices). The primary “Generate pairing code” action now sits above the address diagnostics, so at the 125% equivalent (1093×614) it is visible without scrolling past the loopback/LAN warning and address list; the address panel, steps and Paired devices list follow below.",
+      "sha256": "a2944cc13bb57e5933fe6f4181b62877ed7fe768bfa0d4f8c4c925d433aac55b"
+    },
+    {
+      "id": "settings-backup-125pct-1093x614",
+      "title": "Settings → Backup & restore — backup health and the jump to manual backup at the 125% equivalent (1093×614)",
+      "route": "/settings",
+      "viewport": "1093x614",
+      "image": "settings-backup-125pct-1093x614.png",
+      "capturedAt": "2026-12-23T10:55:20.741Z",
+      "evidence": "node scripts/capture-ui-sys02-pilot.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-143 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server at capture head; synthetic demo data)",
+      "notes": "The selected settings section is in the URL (?tab=backup) and survives a reload. Backup health, the honest “No verified backup has been created yet” warning and the “Go to manual backup” action are visible at 1093×614; the jump scrolls to and focuses the manual Back up now button (disabled until a passphrase and destination are set).",
+      "sha256": "d7affb268931b0b18658523b2575d213e9c0d36525ccf3ee0e1d78b823539972"
+    },
+    {
+      "id": "help-keyboard-guide-1366",
+      "title": "Keyboard & scanner guide — in-app help at 1366×768",
+      "route": "/help",
+      "viewport": "1366x768",
+      "image": "help-keyboard-guide-1366.png",
+      "capturedAt": "2026-12-23T10:55:21.757Z",
+      "evidence": "node scripts/capture-ui-sys02-pilot.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-143 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server at capture head; synthetic demo data)",
+      "notes": "New in-app guide at /help (reachable from the sidebar footer, the account menu and the shortcut overlay): published shortcuts, keyboard-only priority journeys, scanner-wedge + unknown-code recovery, focus/Escape/Enter/modal rules, the persisted-state table and the 1024/125% layout notes. Local only; no remote fonts, images or CDN calls.",
+      "sha256": "7bf10d2b34aa3651bd7d184bcf9787354798fb3efb79c159d64b4c7f9a20b6b9"
+    },
+    {
+      "id": "help-keyboard-guide-1024",
+      "title": "Keyboard & scanner guide — in-app help at 1024×768",
+      "route": "/help",
+      "viewport": "1024x768",
+      "image": "help-keyboard-guide-1024.png",
+      "capturedAt": "2026-12-23T10:55:22.237Z",
+      "evidence": "node scripts/capture-ui-sys02-pilot.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-143 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server at capture head; synthetic demo data)",
+      "notes": "New in-app guide at /help (reachable from the sidebar footer, the account menu and the shortcut overlay): published shortcuts, keyboard-only priority journeys, scanner-wedge + unknown-code recovery, focus/Escape/Enter/modal rules, the persisted-state table and the 1024/125% layout notes. Local only; no remote fonts, images or CDN calls.",
+      "sha256": "9f5896aa794d976082a84c74cbfad2e6ae75c328159f3c4777d281a5b8c48ca5"
+    },
+    {
+      "id": "help-keyboard-guide-125pct-1093x614",
+      "title": "Keyboard & scanner guide — in-app help at the 125% equivalent (1093×614)",
+      "route": "/help",
+      "viewport": "1093x614",
+      "image": "help-keyboard-guide-125pct-1093x614.png",
+      "capturedAt": "2026-12-23T10:55:22.712Z",
+      "evidence": "node scripts/capture-ui-sys02-pilot.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-143 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server at capture head; synthetic demo data)",
+      "notes": "New in-app guide at /help (reachable from the sidebar footer, the account menu and the shortcut overlay): published shortcuts, keyboard-only priority journeys, scanner-wedge + unknown-code recovery, focus/Escape/Enter/modal rules, the persisted-state table and the 1024/125% layout notes. Local only; no remote fonts, images or CDN calls.",
+      "sha256": "ab0772efa29f9e7a8a97d3d1f05d6f7edbb5f7f542a24f1ead51ca60852b5332"
+    },
+    {
+      "id": "help-scanner-recovery-1366",
+      "title": "Keyboard & scanner guide — scanner emulation and unknown-code recovery section",
+      "route": "/help",
+      "viewport": "1366x768",
+      "image": "help-scanner-recovery-1366.png",
+      "capturedAt": "2026-12-23T10:55:23.521Z",
+      "evidence": "node scripts/capture-ui-sys02-pilot.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-143 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server at capture head; synthetic demo data)",
+      "notes": "The guide explains the keyboard-wedge flow (scan → Enter flushes the lookup before the debounce; exact barcode/SKU match adds the item; multiple matches never guess) and the unknown-code recovery options (Retry code, Search by name, Open catalogue search, Esc clear). The /billing capture above shows the same recovery panel in the live workspace.",
+      "sha256": "479f84c455a21c001cb65531aa6383f55b9e5d4d875b5676e34c16824f422fb1"
+    },
+    {
+      "id": "expiry-window-125pct-1093x614",
+      "title": "Expiry & claims — 30-day window persisted in the URL at the 125% equivalent (1093×614)",
+      "route": "/expiry",
+      "viewport": "1093x614",
+      "image": "expiry-window-125pct-1093x614.png",
+      "capturedAt": "2026-12-23T10:55:24.628Z",
+      "evidence": "node scripts/capture-ui-sys02-pilot.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-143 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server at capture head; synthetic demo data)",
+      "notes": "The expiry window chip selected from the keyboard is written to the URL (?window=30) and survives a reload, matching the other persisted filters. The window chips, queue tabs and value-at-risk cards stay above the fold at 1093×614 with no page-level horizontal scroll.",
+      "sha256": "f5397089c9fedb1d865ef73886d7d91936f4a3a52cc637f16cc0878af8b5cb6a"
+    }
+  ]
+}

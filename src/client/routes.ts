@@ -70,6 +70,23 @@ export const MODULES: ModuleDefinition[] = [
     ],
   },
   {
+    path: '/catalogue-provenance',
+    navLabel: 'Catalogue sources',
+    title: 'Catalogue sources & versions',
+    kicker: 'MD-05',
+    icon: 'shield',
+    permissions: ['catalog.read'],
+    implemented: true,
+    summary: 'Every critical medicine and classification attribute with its source, version and verification; a reviewer queue for unverified or disputed rows; immutable version history with diffs and rollback.',
+    requirements: ['MD-05'],
+    capabilities: [
+      'Per-field source, reference, version and verification date for critical catalogue attributes',
+      'Versioned authorised source feed and Ed25519-signed offline catalogue package imports with rejected rows retained',
+      'Reviewer queue: unverified restrictions are never silently approved as OTC; verified corrections are effective-dated and audited',
+      'Immutable product/classification snapshots, field-level diffs and versioned rollback without rewriting prior sales',
+    ],
+  },
+  {
     path: '/inventory',
     navLabel: 'Inventory & lots',
     title: 'Inventory & lots',
@@ -239,6 +256,24 @@ export const MODULES: ModuleDefinition[] = [
     ],
   },
   {
+    path: '/wholesale',
+    navLabel: 'Wholesale pricing',
+    title: 'Wholesale pricing & schemes',
+    kicker: 'STK-01 · P0 · pilot',
+    icon: 'offers',
+    permissions: ['catalog.read'],
+    implemented: true,
+    summary: 'Owner-managed effective-dated wholesale price-basis rules (PTR / approved wholesale rate / party price), paid+free trade schemes and the synthetic scheme GST valuation policy gate.',
+    requirements: ['STK-01'],
+    capabilities: [
+      'Price rules by party/category × product/category/company(manufacturer)/default with deterministic precedence and effective dates',
+      'Exact pack/box/base rate conversion; no silent MRP fallback (WHOLESALE_RATE_UNRESOLVED); owner-only override with audited rationale',
+      'Explicit paid+free trade schemes (e.g. 10 paid + 1 free) in whole multiples, never auto-added; archived schemes explicitly ineligible',
+      'Scheme GST policy is unconfigured by default and blocks free units until an owner records the supported synthetic zero-value policy + reference',
+      'Keyboard-first wholesale billing on /billing?mode=wholesale, paid/free FEFO posting, immutable snapshots, paid/free returns and audit trail',
+    ],
+  },
+  {
     path: '/orders',
     navLabel: 'Phone orders',
     title: 'Phone & message orders',
@@ -394,8 +429,8 @@ export function canAccess(permissions: string[], required?: string[]): boolean {
 export function visibleNav(permissions: string[]): NavSection[] {
   const sections: Array<{ label: string; paths: string[] }> = [
     { label: 'Workspace', paths: ['/', '/billing', '/invoices'] },
-    { label: 'Stock', paths: ['/catalogue', '/inventory', '/cold-chain', '/labels', '/print', '/receiving', '/imports', '/migrations', '/scanner'] },
-    { label: 'Operations', paths: ['/reorder', '/expiry', '/customers', '/orders', '/offers', '/prescriptions', '/composition-reference', '/suppliers'] },
+    { label: 'Stock', paths: ['/catalogue', '/catalogue-provenance', '/inventory', '/cold-chain', '/labels', '/print', '/receiving', '/imports', '/migrations', '/scanner'] },
+    { label: 'Operations', paths: ['/reorder', '/expiry', '/customers', '/orders', '/offers', '/wholesale', '/prescriptions', '/composition-reference', '/suppliers'] },
     { label: 'Finance', paths: ['/closing', '/reports'] },
     { label: 'Administration', paths: ['/settings'] },
   ]
