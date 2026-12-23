@@ -3,6 +3,7 @@ import { api, errorMessage, type User } from '../api'
 import { Icon } from '../components/Icons'
 import { Alert, Field, PageHeader, StatusPill } from '../components/Ui'
 import { ErrorPanel, LoadingPanel, OpsEmpty, formatMoney, formatNumber, useApi } from '../components/Ops'
+import PksBackupPreflightPanel from '../components/PksBackupPreflightPanel'
 
 /** ON-03 guided legacy ERP migration and reconciliation — a wizard over the ON-02 opening import. */
 
@@ -896,6 +897,7 @@ export default function ErpMigrationPage({ user, navigate }: { user: User; navig
       <Alert tone="info" title="Guided cutover · dry-run first · owner-approved · no undo">
         Presets are synthetic column maps only — no vendor credentials or internet connection are used. Staging, mapping, reconciliation and the draft report are a dry run computed from the ON-02 preview inside a rolled-back transaction: nothing posts until the owner approves. Approval is atomic, needs a verified pre-migration backup and an idempotency key; an approved cutover cannot be undone here.
       </Alert>
+      <PksBackupPreflightPanel canRun={canApprove} canReview={canApprove || user.permissions.includes('report.audit')} onOpenMigration={openMigration} />
       {error && <Alert tone="error" title="Legacy ERP migration could not complete" onDismiss={() => setError('')}>{error}</Alert>}
       {notice && <Alert tone="success" title="Legacy ERP migration" onDismiss={() => setNotice('')}>{notice}</Alert>}
 

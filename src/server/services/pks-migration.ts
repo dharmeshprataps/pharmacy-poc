@@ -29,6 +29,7 @@ import { AppError, badRequest, notFound } from '../../shared/errors'
 import { writeAudit } from '../audit'
 import { IMPORT_TEMPLATES } from './imports'
 import {
+  MIGRATION_REQUIRED_EXPECTED_KEYS,
   PKS_MIGRATION_PRESET_ID,
   createMigration,
   getMigration,
@@ -269,7 +270,7 @@ export function readPksSource(sourcePathInput: string): SourceReadResult {
       if (upper.endsWith('.DBF')) ignoredDbfTables.push(upper)
       return
     }
-    if (tableBytes.has(spec.file)) throw ARCHIVE_UNSAFE(`duplicate allowlisted table ${spec.file}`)
+    if (tableBytes.has(spec.file)) throw new PksError(422, 'PKS_DUPLICATE_TABLE', 'The archive contains the same allowlisted table more than once; refusing to choose silently.', { table: spec.file })
     noteTable(spec, readBytes(), entryName, modifiedDate)
   }
 
@@ -328,6 +329,7 @@ export function readPksSource(sourcePathInput: string): SourceReadResult {
       const spec = ALLOWLIST_BY_FILE.get(base.toUpperCase())
       if (!spec) {
         noteIgnored(base)
+        if (base.toUpperCase().endsWith('.DBF')) ignoredDbfTables.push(base.toUpperCase())
         continue
       }
       if (localOffset + 30 > zip.length || zip.readUInt32LE(localOffset) !== 0x04034b50) throw ARCHIVE_CORRUPT(`invalid local header for ${spec.file}`)
@@ -361,6 +363,7 @@ export function readPksSource(sourcePathInput: string): SourceReadResult {
       const spec = ALLOWLIST_BY_FILE.get(entry.name.toUpperCase())
       if (!spec) {
         noteIgnored(entry.name)
+        if (entry.name.toUpperCase().endsWith('.DBF')) ignoredDbfTables.push(entry.name.toUpperCase())
         continue
       }
       if (entry.isSymbolicLink()) throw new PksError(422, 'PKS_SOURCE_SYMLINK', 'Allowlisted backup tables must be regular files; symbolic links are not followed for read-only preflight.', { table: spec.file })
@@ -456,21 +459,65 @@ export function parseDbfFile(table: string, bytes: Buffer): ParsedDbf {
 
 const asciiSpace = (text: string): string => text.replace(/\0/g, ' ').trim()
 
-/** Parse an exact decimal string to a BigInt scaled by 10^scale (round half-up on extra digits). */
-export function parseDecimalScaled(raw: string | null | undefined, scale: number): bigint | null {
+/**
+ * Parse a DBF decimal string EXACTLY at the field's declared scale.
+ * Extra non-zero fractional digits beyond the field scale are NEVER rounded: they return
+ * `precisionExceeded` so the caller can raise an explicit source-precision exception (no silent loss).
+ */
+export interface ParsedDecimal {
+  value: bigint | null
+  precisionExceeded: boolean
+  invalid: boolean
+}
+
+export function parseDecimalScaledStrict(raw: string | null | undefined, scale: number): ParsedDecimal {
   const text = String(raw ?? '').trim()
-  if (text === '' || text.toLowerCase() === 'null') return null
+  if (text === '' || text.toLowerCase() === 'null') return { value: null, precisionExceeded: false, invalid: false }
   const match = /^([+-]?)(\d*)(?:\.(\d*))?$/.exec(text)
-  if (!match || (match[2] === '' && (match[3] ?? '') === '')) return null
+  if (!match || (match[2] === '' && (match[3] ?? '') === '')) return { value: null, precisionExceeded: false, invalid: true }
   const negative = match[1] === '-'
   const whole = match[2] || '0'
   const frac = match[3] ?? ''
-  const factor = 10n ** BigInt(scale)
-  const digits = (whole + frac.padEnd(scale + 1, '0')).slice(0, whole.length + scale)
-  const remainder = (whole + frac.padEnd(scale + 1, '0')).slice(whole.length + scale)
-  let value = BigInt(digits || '0')
-  if (remainder && remainder[0] >= '5') value += 1n
-  return negative ? -value : value
+  if (frac.length > scale) {
+    const excess = frac.slice(scale)
+    if (/[1-9]/.test(excess)) return { value: null, precisionExceeded: true, invalid: false }
+  }
+  const scaledDigits = (whole + frac.slice(0, scale).padEnd(scale, '0')) || '0'
+  let value = BigInt(scaledDigits)
+  if (value === 0n) return { value: 0n, precisionExceeded: false, invalid: false }
+  return { value: negative ? -value : value, precisionExceeded: false, invalid: false }
+}
+
+/** Exact scaled parse; returns null for invalid/excess-precision input (use parseDecimalScaledStrict to distinguish). */
+export function parseDecimalScaled(raw: string | null | undefined, scale: number): bigint | null {
+  const parsed = parseDecimalScaledStrict(raw, scale)
+  return parsed.precisionExceeded ? null : parsed.value
+}
+
+/**
+ * BigInt-safe pack compatibility: the accepted whole base-unit quantity must be an exact multiple
+ * of a positive whole-number pack size expressed with `packDecimals` declared decimals.
+ * Fractional/non-integral pack sizes and non-multiples are incompatible (no float modulo).
+ */
+export function packQtyCompatible(qtyMilli: bigint, packScaled: bigint | null, packDecimals: number): boolean {
+  if (qtyMilli % 1000n !== 0n) return false
+  if (packScaled === null || packScaled <= 0n) return false
+  const packDen = 10n ** BigInt(packDecimals)
+  if (packScaled % packDen !== 0n) return false
+  const packUnits = packScaled / packDen
+  if (packUnits <= 0n) return false
+  return (qtyMilli / 1000n) % packUnits === 0n
+}
+
+/** Integer round-half-up (away from zero) for exact BigInt rationals; denominator must be > 0. */
+export function roundDivHalfUp(numerator: bigint, denominator: bigint): bigint {
+  if (denominator <= 0n) throw new Error('roundDivHalfUp denominator must be positive')
+  const negative = numerator < 0n
+  const abs = negative ? -numerator : numerator
+  let quotient = abs / denominator
+  const remainder = abs % denominator
+  if (remainder * 2n >= denominator) quotient += 1n
+  return negative ? -quotient : quotient
 }
 
 export function scaledToNumber(value: bigint | null, scale: number): number | null {
@@ -498,27 +545,28 @@ interface DecodedRow {
   raw: Record<string, Buffer>
   nonAsciiFields: string[]
   invalidNumericFields: string[]
+  precisionIssueFields: string[]
 }
 
-function decodeField(bytes: Buffer, layout: { length: number; type: string; decimals: number }, name: string): { text: string; num: bigint | null; raw: Buffer; nonAscii: boolean; invalidNumeric: boolean } {
+function decodeField(bytes: Buffer, layout: { length: number; type: string; decimals: number }, name: string): { text: string; num: bigint | null; raw: Buffer; nonAscii: boolean; invalidNumeric: boolean; precisionIssue: boolean } {
   const raw = Buffer.from(bytes)
   const ascii = raw.every((byte) => byte < 0x80)
   if (layout.type === 'C') {
-    if (!ascii) return { text: '', num: null, raw, nonAscii: true, invalidNumeric: false }
-    return { text: asciiSpace(raw.toString('latin1')), num: null, raw, nonAscii: false, invalidNumeric: false }
+    if (!ascii) return { text: '', num: null, raw, nonAscii: true, invalidNumeric: false, precisionIssue: false }
+    return { text: asciiSpace(raw.toString('latin1')), num: null, raw, nonAscii: false, invalidNumeric: false, precisionIssue: false }
   }
   if (layout.type === 'N' || layout.type === 'F') {
-    if (!ascii) return { text: '', num: null, raw, nonAscii: true, invalidNumeric: false }
+    if (!ascii) return { text: '', num: null, raw, nonAscii: true, invalidNumeric: false, precisionIssue: false }
     const text = asciiSpace(raw.toString('latin1'))
-    const num = parseDecimalScaled(text, layout.decimals)
-    return { text, num, raw, nonAscii: false, invalidNumeric: text !== '' && num === null }
+    const parsed = parseDecimalScaledStrict(text, layout.decimals)
+    return { text, num: parsed.value, raw, nonAscii: false, invalidNumeric: parsed.invalid, precisionIssue: parsed.precisionExceeded }
   }
   if (layout.type === 'D') {
-    if (!ascii) return { text: '', num: null, raw, nonAscii: true, invalidNumeric: false }
+    if (!ascii) return { text: '', num: null, raw, nonAscii: true, invalidNumeric: false, precisionIssue: false }
     const text = asciiSpace(raw.toString('latin1'))
-    return { text, num: null, raw, nonAscii: false, invalidNumeric: false }
+    return { text, num: null, raw, nonAscii: false, invalidNumeric: false, precisionIssue: false }
   }
-  return { text: '', num: null, raw, nonAscii: false, invalidNumeric: false }
+  return { text: '', num: null, raw, nonAscii: false, invalidNumeric: false, precisionIssue: false }
 }
 
 export interface DecodedTable {
@@ -539,6 +587,7 @@ function decodeTable(spec: PksTableSpec, dbf: ParsedDbf): DecodedTable {
     const raw: Record<string, Buffer> = {}
     const nonAsciiFields: string[] = []
     const invalidNumericFields: string[] = []
+    const precisionIssueFields: string[] = []
     for (const field of spec.fields) {
       const layout = dbf.layout[field]
       if (!layout) continue
@@ -548,6 +597,7 @@ function decodeTable(spec: PksTableSpec, dbf: ParsedDbf): DecodedTable {
       nums[field] = decoded.num
       if (decoded.nonAscii) nonAsciiFields.push(field)
       if (decoded.invalidNumeric) invalidNumericFields.push(field)
+      if (decoded.precisionIssue) precisionIssueFields.push(field)
       if (layout.type === 'D') {
         const compact = decoded.text.replace(/[^0-9]/g, '')
         values[field] = compact.length === 8 ? isoDateFromParts(Number(compact.slice(0, 4)), Number(compact.slice(4, 6)), Number(compact.slice(6, 8))) : null
@@ -557,7 +607,7 @@ function decodeTable(spec: PksTableSpec, dbf: ParsedDbf): DecodedTable {
         values[field] = decoded.num === null ? null : Number(decoded.num) / 10 ** layout.decimals
       }
     }
-    const row: DecodedRow = { index: record.index + 1, values, text, nums, raw, nonAsciiFields, invalidNumericFields }
+    const row: DecodedRow = { index: record.index + 1, values, text, nums, raw, nonAsciiFields, invalidNumericFields, precisionIssueFields }
     if (record.deleted) deletedRows.push(row)
     else rows.push(row)
   }
@@ -605,6 +655,8 @@ export const PKS_MAPPING_DECISIONS: string[] = [
   'Company: FAMS0501 rows are used as the company reference map for accepted item brand/manufacturer; companies are not a separate canonical import entity in ON-02.',
   'History (FATR*): never imported as postings and never double-counted as opening stock/dues. Only aggregate coverage/link-gap counts are reported; purchase lines without headers and headers without lines remain explicit coverage gaps.',
   'Party balances: FAMS0401.BL_AMT / FAMS0601.BL_AMT (signed rupees → paise) are the only opening balance source. This snapshot has all zero; historical FATR*.BL_AMT is also zero. Opening dues must be reconciled to a fresh same-date PKS outstanding report by the owner/accountant before commit.',
+  'Precision: DBF numeric fields are parsed exactly at their declared scale. Extra non-zero fractional digits beyond the declared scale are never rounded — the row gets an explicit SOURCE_PRECISION_EXCEEDED exception. Cost/MRP/pack math uses BigInt; per-lot cost is rounded half-up to paise and any sub-paise rounding is counted and flagged for accountant review.',
+  'As-of date: opening balances and the staged ON-03 migration default to the source snapshot date (backup date). An explicit asOfDate may be supplied only within [source snapshot date, store business date]; an existing staged run for the same source fingerprint with a different as-of date conflicts instead of silently reusing.',
   'Tax/price/valuation/classification are financial interpretations: the dry run is evidence for review, not approval. Commit remains the ON-03 owner gate with pre-migration backup + source-report reconciliation (#3).',
 ]
 
@@ -650,7 +702,9 @@ export interface PksReconciliation {
     acceptedLotsMilli: string
     zeroExcludedLotsMilli: string
     exceptionLotsMilli: string
+    unmatchedItemLotsMilli: string
     itemVsLotDifferenceMilli: string
+    itemVsLotDifferenceExplainedByUnmatched: boolean
     lotPartitionDifferenceMilli: string
     equationMismatchLots: number
     acceptedItemMasterBalanceMilli: string
@@ -663,6 +717,8 @@ export interface PksReconciliation {
     mappedCostPaise: number
     mrpValuePaise: number
     costToMrpRatio: number | null
+    lotsWithRoundedPaise: number
+    netRoundingAdjustmentMilliPaise: string
     costBasis: string
   }
   exactBalanceEquation: { checkedLots: number; mismatches: number }
@@ -673,6 +729,7 @@ export interface PksReconciliation {
 export interface PksPreflightSummary {
   schemaVersion: number
   mappingVersion: string
+  openingAsOfDate: string | null
   presetId: string
   generatedAt: string
   source: {
@@ -695,8 +752,8 @@ export interface PksPreflightSummary {
   }
   tables: PksTableCount[]
   counts: {
-    items: { source: number; accepted: number; exceptions: number; deleted: number; zeroStockAccepted: number; positiveStockAccepted: number }
-    lots: { source: number; accepted: number; zeroExcluded: number; exceptions: number; deleted: number }
+    items: { source: number; accepted: number; exceptions: number; deleted: number; zeroStockAccepted: number; positiveStockAccepted: number; positiveStockSource: number; zeroStockSource: number; negativeStockSource: number }
+    lots: { source: number; accepted: number; zeroExcluded: number; exceptions: number; deleted: number; positiveStockSource: number; zeroStockSource: number; negativeStockSource: number }
     companies: { source: number; mapped: number; deleted: number; unresolvedItemCompanies: number }
     suppliers: { source: number; accepted: number; exceptions: number; deleted: number; withBalance: number }
     customers: { source: number; accepted: number; exceptions: number; deleted: number; withBalance: number }
@@ -782,7 +839,7 @@ function canonicalColumnMap(dataset: string): Record<string, string> {
   return Object.fromEntries(columns.map((column) => [column.key, column.label]))
 }
 
-export function analyzePksSource(source: SourceReadResult, now: Date, sourceLabel = 'PKS backup', existingCustomers: Array<{ name: string; phone: string | null; gstin: string | null }> = []): PksAnalysis {
+export function analyzePksSource(source: SourceReadResult, now: Date, sourceLabel = 'PKS backup', existingCustomers: Array<{ name: string; phone: string | null; gstin: string | null }> = [], openingAsOfDateOverride: string | null = null): PksAnalysis {
   const parsed = new Map<string, { spec: PksTableSpec; dbf: ParsedDbf; bytes: Buffer }>()
   const decoded = new Map<string, DecodedTable>()
   let totalRecords = 0
@@ -828,6 +885,9 @@ export function analyzePksSource(source: SourceReadResult, now: Date, sourceLabe
   }
   const metadataDate = source.backupDate
   const backupDate = [metadataDate, latestBusinessDate].filter((value): value is string => Boolean(value)).sort().at(-1) ?? null
+  // Opening balances / migration as-of date: default to the source snapshot date (archive metadata / backup date, or latest business date);
+  // an explicit requested asOfDate (validated by the service ≤ store business date and ≥ snapshot date) overrides it.
+  const openingAsOf = openingAsOfDateOverride ?? backupDate
 
   // ── companies ───────────────────────────────────────────────────────────
   const companyRows = decoded.get('FAMS0501.DBF')
@@ -878,6 +938,7 @@ export function analyzePksSource(source: SourceReadResult, now: Date, sourceLabe
       const name = String(row.values[nameField] ?? '').trim()
       const reasons: string[] = []
       if (row.nonAsciiFields.length > 0) reasons.push('UNSUPPORTED_ENCODING')
+      if (row.precisionIssueFields.length > 0) reasons.push('SOURCE_PRECISION_EXCEEDED')
       if (!code) reasons.push('MISSING_PARTY_CODE')
       else if (!CODE_RE.test(code)) reasons.push('INVALID_PARTY_CODE')
       if (code && seen.has(code)) reasons.push('DUPLICATE_PARTY_CODE')
@@ -921,9 +982,9 @@ export function analyzePksSource(source: SourceReadResult, now: Date, sourceLabe
           sourceId: `PKS-BAL-${partyType === 'customer' ? 'CUS' : 'SUP'}-${code}`,
           partyType,
           partySourceId: code,
-          balancePaise: (Number(balancePaise) / 100).toFixed(2),
-          asOfDate: backupDate ?? '',
-          reference: `PKS-OPEN-${backupDate ?? 'DATE'}`,
+          balancePaise: formatScaled(balancePaise, 2, 2),
+          asOfDate: openingAsOf ?? '',
+          reference: `PKS-OPEN-${openingAsOf ?? 'DATE'}`,
           notes: `Synthetic PKS opening ${partyType === 'customer' ? 'receivable' : 'payable'} per FAMS${isCustomer ? '0401' : '0601'}.BL_AMT`,
         })
       }
@@ -997,6 +1058,7 @@ export function analyzePksSource(source: SourceReadResult, now: Date, sourceLabe
     const unit = String(row.values.UNIT ?? '').trim()
     const company = String(row.values.COM_CD ?? '').trim()
     if (row.nonAsciiFields.length > 0) reasons.push('UNSUPPORTED_ENCODING')
+    if (row.precisionIssueFields.length > 0) reasons.push('SOURCE_PRECISION_EXCEEDED')
     if (!code) reasons.push('MISSING_ITEM_CODE')
     else {
       if (!CODE_RE.test(code)) reasons.push('INVALID_ITEM_CODE')
@@ -1013,14 +1075,14 @@ export function analyzePksSource(source: SourceReadResult, now: Date, sourceLabe
         reasons.push('FRACTIONAL_BALANCE')
         itemFractionalCount += 1
       }
-    } else reasons.push('MISSING_BALANCE')
+    } else if (!row.precisionIssueFields.includes('BL_QTY')) reasons.push('MISSING_BALANCE')
     if (!unit) reasons.push('MISSING_UNIT')
     else if (unit.length > 40) reasons.push('UNIT_LABEL_TOO_LONG')
     if (!hsn) reasons.push('MISSING_HSN')
     else if (!HSN_RE.test(hsn)) reasons.push('INVALID_HSN')
-    if (mrpScaled === null || mrpScaled <= 0n) reasons.push('NONPOSITIVE_MRP')
-    if (gst === null || gst < 0 || gst > 28) reasons.push('UNSUPPORTED_GST_PERCENT')
-    if (pack === null || !Number.isInteger(pack) || pack !== 1) reasons.push('UNSUPPORTED_PACK_SIZE')
+    if (!row.precisionIssueFields.includes('MRP') && (mrpScaled === null || mrpScaled <= 0n)) reasons.push('NONPOSITIVE_MRP')
+    if (!row.precisionIssueFields.includes('GST_PER') && (gst === null || gst < 0 || gst > 28)) reasons.push('UNSUPPORTED_GST_PERCENT')
+    if (!row.precisionIssueFields.includes('PACK') && (pack === null || !Number.isInteger(pack) || pack !== 1)) reasons.push('UNSUPPORTED_PACK_SIZE')
     if (!company || !companyNames.has(company)) {
       reasons.push('UNKNOWN_COMPANY')
       unresolvedItemCompanies += 1
@@ -1076,13 +1138,19 @@ export function analyzePksSource(source: SourceReadResult, now: Date, sourceLabe
   let lotsAccepted = 0
   let lotsZeroExcluded = 0
   let lotsExceptions = 0
+  let lotSourcePositive = 0
+  let lotSourceZero = 0
+  let lotSourceNegative = 0
   let acceptedLotsQty = 0n
   let zeroLotsQty = 0n
   let exceptionLotsQty = 0n
   let sourceLotsQty = 0n
+  let unmatchedLotQty = 0n
   let equationMismatchLots = 0
   let mappedCostPaise = 0n
   let mappedMrpValuePaise = 0n
+  let costRoundingLots = 0
+  let costRoundingAdjustmentMilliPaise = 0n
   let repeatedBatchGroups = 0
   let lotsInRepeatedGroups = 0
   let blankBatchRows = 0
@@ -1099,6 +1167,7 @@ export function analyzePksSource(source: SourceReadResult, now: Date, sourceLabe
     const item = itemState.get(itemCode)
     const reasons: string[] = []
     if (row.nonAsciiFields.length > 0) reasons.push('UNSUPPORTED_ENCODING')
+    if (row.precisionIssueFields.length > 0) reasons.push('SOURCE_PRECISION_EXCEEDED')
     if (!itemCode || !item) reasons.push('UNMATCHED_ITEM')
     else if (!item.accepted) reasons.push('ITEM_BLOCKED')
     if (!receiptId) reasons.push('MISSING_RECEIPT_ID')
@@ -1120,6 +1189,10 @@ export function analyzePksSource(source: SourceReadResult, now: Date, sourceLabe
     }
     if (qty !== null) {
       sourceLotsQty += qty
+      if (!itemCode || !item) unmatchedLotQty += qty
+      if (qty > 0n) lotSourcePositive += 1
+      else if (qty < 0n) lotSourceNegative += 1
+      else lotSourceZero += 1
       if (qty < 0n) reasons.push('NEGATIVE_BALANCE')
       else if (qty === 0n) {
         // Zero-balance receipt layers are excluded from opening posting (no positive quantity to receive); they need no review.
@@ -1131,7 +1204,7 @@ export function analyzePksSource(source: SourceReadResult, now: Date, sourceLabe
       if (qty > 0n) {
         if (!batchNo) reasons.push('MISSING_BATCH')
         const mrpScaled = row.nums.MRP ?? null
-        if (mrpScaled === null || mrpScaled <= 0n) reasons.push('NONPOSITIVE_MRP')
+        if (!row.precisionIssueFields.includes('MRP') && (mrpScaled === null || mrpScaled <= 0n)) reasons.push('NONPOSITIVE_MRP')
         const expiry = row.values.EXP_DT
         if (typeof expiry !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(expiry)) reasons.push('EXPIRY_MISSING_OR_INVALID')
         else {
@@ -1143,9 +1216,10 @@ export function analyzePksSource(source: SourceReadResult, now: Date, sourceLabe
         const lock = row.nums.LOCK ?? null
         if (lock !== null && lock > 0n) reasons.push('LOCKED_FLAG_SET')
         if (item && item.accepted && qty % 1000n === 0n) {
-          const packScaled = item.row.nums.PACK ?? null
-          const pack = packScaled === null ? null : Number(packScaled) / 10 ** (itemsTable.dbf.layout.PACK?.decimals ?? 0)
-          if (pack === null || pack <= 0 || (Number(qty) / 1000) % pack !== 0) reasons.push('INCOMPATIBLE_PACK_QTY')
+          // BigInt pack-quantity modulo (no float): PACK may have 0..N declared decimals; fractional pack sizes are incompatible.
+          const packScaledVal = item.row.nums.PACK ?? null
+          const packDec = itemsTable.dbf.layout.PACK?.decimals ?? 0
+          if (!packQtyCompatible(qty, packScaledVal, packDec)) reasons.push('INCOMPATIBLE_PACK_QTY')
         }
       }
       const uniqueReasons = [...new Set(reasons)]
@@ -1162,31 +1236,38 @@ export function analyzePksSource(source: SourceReadResult, now: Date, sourceLabe
         })
         continue
       }
-      // Accepted opening lot.
+      // Accepted opening lot. Exact BigInt math throughout (no Number/float multiplication for money or pack quantities).
       lotsAccepted += 1
       acceptedLotsQty += qty
-      const qtyUnits = Number(qty) / 1000 // PACK=1 in mapping v1
-      const mrpPaise = Number(row.nums.MRP ?? 0n)
-      const netPurcScaled = row.nums.NET_PURC ?? null
-      const netPurcPerUnit = netPurcScaled === null ? 0 : Number(netPurcScaled) / 10 ** (lotsTable.dbf.layout.NET_PURC?.decimals ?? 3)
-      const totalCostPaise = BigInt(Math.round(netPurcPerUnit * qtyUnits * 100))
+      const qtyUnitsBig = qty / 1000n // PACK=1 accepted in mapping v1 ⇒ base units are whole
+      const mrpScaled = row.nums.MRP ?? 0n // paise (DBF MRP declared 2 decimals)
+      const netPurcScaled = row.nums.NET_PURC ?? 0n // rupees × 10^netDec
+      const netDec = lotsTable.dbf.layout.NET_PURC?.decimals ?? 3
+      const netDen = 10n ** BigInt(netDec)
+      const exactCostScaled = netPurcScaled * qtyUnitsBig * 100n // in 1/netDen paise
+      const totalCostPaise = roundDivHalfUp(exactCostScaled, netDen)
+      if (exactCostScaled % netDen !== 0n) {
+        // Half-up rounding happened on a sub-paise cost: visible, counted and flagged for accountant review.
+        costRoundingLots += 1
+        costRoundingAdjustmentMilliPaise += (totalCostPaise * netDen - exactCostScaled) * 1000n / netDen
+      }
       mappedCostPaise += totalCostPaise
-      mappedMrpValuePaise += BigInt(mrpPaise) * BigInt(qtyUnits)
+      mappedMrpValuePaise += mrpScaled * qtyUnitsBig
       lotRows.push({
         lotSourceId: `${itemCode}-${receiptId}`,
         productSourceId: itemCode,
         batchNo,
         expiry: String(row.values.EXP_DT),
-        qtyUnits: String(qtyUnits),
+        qtyUnits: qtyUnitsBig.toString(),
         unitCode: '',
-        mrpPaise: (mrpPaise / 100).toFixed(2),
-        totalCostPaise: (Number(totalCostPaise) / 100).toFixed(2),
+        mrpPaise: formatScaled(mrpScaled, 2, 2),
+        totalCostPaise: formatScaled(totalCostPaise, 2, 2),
         rack: '',
         supplierSourceId: String(row.values.SUP_CD ?? '').trim(),
       })
     } else {
       lotsExceptions += 1
-      fault('lot', row.index, receiptId ? `${itemCode}/${receiptId}` : `row-${row.index}`, batchNo || null, [...new Set([...reasons, 'MISSING_BALANCE'])], {
+      fault('lot', row.index, receiptId ? `${itemCode}/${receiptId}` : `row-${row.index}`, batchNo || null, [...new Set(row.precisionIssueFields.includes('BL_QTY') ? reasons : [...reasons, 'MISSING_BALANCE'])], {
         itemCode: itemCode || null,
         receiptId: receiptId || null,
         batchNo: batchNo || null,
@@ -1248,17 +1329,20 @@ export function analyzePksSource(source: SourceReadResult, now: Date, sourceLabe
     acceptedLotsMilli: acceptedLotsQty.toString(),
     zeroExcludedLotsMilli: zeroLotsQty.toString(),
     exceptionLotsMilli: exceptionLotsQty.toString(),
+    unmatchedItemLotsMilli: unmatchedLotQty.toString(),
     itemVsLotDifferenceMilli: (itemSourceBalance - sourceLotsQty).toString(),
+    itemVsLotDifferenceExplainedByUnmatched: itemSourceBalance + unmatchedLotQty === sourceLotsQty,
     lotPartitionDifferenceMilli: (sourceLotsQty - (acceptedLotsQty + zeroLotsQty + exceptionLotsQty)).toString(),
     equationMismatchLots,
     acceptedItemMasterBalanceMilli: itemAcceptedBalance.toString(),
     exceptionItemMasterBalanceMilli: itemExceptionBalance.toString(),
     itemMasterPartitionDifferenceMilli: (itemSourceBalance - (itemAcceptedBalance + itemExceptionBalance)).toString(),
   }
-  if (itemPartition.difference !== 0 || lotPartition.difference !== 0 || quantity.itemVsLotDifferenceMilli !== '0' || quantity.lotPartitionDifferenceMilli !== '0' || quantity.itemMasterPartitionDifferenceMilli !== '0') {
+  // Unmatched-item lots are explicit exceptions; they explain a source-lot total larger than the item-master total.
+  if (itemPartition.difference !== 0 || lotPartition.difference !== 0 || !quantity.itemVsLotDifferenceExplainedByUnmatched || quantity.lotPartitionDifferenceMilli !== '0' || quantity.itemMasterPartitionDifferenceMilli !== '0') {
     throw RECON_MISMATCH({ itemPartition, lotPartition, quantity })
   }
-  const silentLoss = { items: itemPartition.difference, lots: lotPartition.difference, quantityMilli: quantity.lotPartitionDifferenceMilli, allZero: itemPartition.difference === 0 && lotPartition.difference === 0 && quantity.lotPartitionDifferenceMilli === '0' }
+  const silentLoss = { items: itemPartition.difference, lots: lotPartition.difference, quantityMilli: quantity.lotPartitionDifferenceMilli, allZero: itemPartition.difference === 0 && lotPartition.difference === 0 && quantity.lotPartitionDifferenceMilli === '0' && quantity.itemVsLotDifferenceExplainedByUnmatched }
   const costToMrpRatio = mappedMrpValuePaise > 0n ? Number(((Number(mappedCostPaise) / Number(mappedMrpValuePaise)) * 100).toFixed(2)) : null
   const reconciliation: PksReconciliation = {
     itemPartition,
@@ -1270,7 +1354,9 @@ export function analyzePksSource(source: SourceReadResult, now: Date, sourceLabe
       mappedCostPaise: Number(mappedCostPaise),
       mrpValuePaise: Number(mappedMrpValuePaise),
       costToMrpRatio,
-      costBasis: 'NET_PURC × accepted pack quantity (NET_PURC interpreted as landed purchase rate per purchased pack; PACK=1 ⇒ per base unit)',
+      lotsWithRoundedPaise: costRoundingLots,
+      netRoundingAdjustmentMilliPaise: costRoundingAdjustmentMilliPaise.toString(),
+      costBasis: 'NET_PURC × accepted pack quantity (NET_PURC interpreted as landed purchase rate per purchased pack; PACK=1 ⇒ per base unit); exact BigInt decimal math with round-half-up per lot to paise; any sub-paise rounding is counted and flagged',
     },
     exactBalanceEquation: { checkedLots: lotsTable.rows.length, mismatches: equationMismatchLots },
     repeatedBatches: { repeatedItemBatchGroups: repeatedBatchGroups, lotsInRepeatedGroups: lotsInRepeatedGroups, blankBatchRows },
@@ -1369,6 +1455,7 @@ export function analyzePksSource(source: SourceReadResult, now: Date, sourceLabe
     'HISTORICAL_TRANSACTIONS_NOT_IMPORTED',
     'PRE_MIGRATION_BACKUP_AND_ON03_OWNER_APPROVAL_REQUIRED',
   ]
+  if (costRoundingLots > 0) blockers.push('COST_ROUNDING_REVIEW_REQUIRED')
   if (files.length === 0) blockers.unshift('NO_ACCEPTED_ROWS_TO_STAGE')
   if (customers.rows.length === 0 || suppliers.rows.length === 0) blockers.push('PARTY_MASTER_COVERAGE_GAP')
   if (equationMismatchLots > 0) blockers.push('BALANCE_EQUATION_MISMATCH_ROWS')
@@ -1382,6 +1469,7 @@ export function analyzePksSource(source: SourceReadResult, now: Date, sourceLabe
   const summary: PksPreflightSummary = {
     schemaVersion: PKS_PREFLIGHT_SCHEMA_VERSION,
     mappingVersion: PKS_MAPPING_VERSION,
+    openingAsOfDate: openingAsOf ?? null,
     presetId: PKS_MIGRATION_PRESET_ID,
     generatedAt: now.toISOString(),
     source: {
@@ -1404,8 +1492,8 @@ export function analyzePksSource(source: SourceReadResult, now: Date, sourceLabe
     },
     tables,
     counts: {
-      items: { source: itemsTable.totalRecords, accepted: itemsAccepted, exceptions: itemsExceptions, deleted: itemsDeleted, zeroStockAccepted: itemZeroStockAccepted, positiveStockAccepted: itemPositiveStockAccepted },
-      lots: { source: lotsTable.totalRecords, accepted: lotsAccepted, zeroExcluded: lotsZeroExcluded, exceptions: lotsExceptions, deleted: lotsDeleted },
+      items: { source: itemsTable.totalRecords, accepted: itemsAccepted, exceptions: itemsExceptions, deleted: itemsDeleted, zeroStockAccepted: itemZeroStockAccepted, positiveStockAccepted: itemPositiveStockAccepted, positiveStockSource: itemsTable.rows.length - itemZeroCount - itemNegativeCount, zeroStockSource: itemZeroCount, negativeStockSource: itemNegativeCount },
+      lots: { source: lotsTable.totalRecords, accepted: lotsAccepted, zeroExcluded: lotsZeroExcluded, exceptions: lotsExceptions, deleted: lotsDeleted, positiveStockSource: lotSourcePositive, zeroStockSource: lotSourceZero, negativeStockSource: lotSourceNegative },
       companies: { source: companyRows?.dbf.totalRecords ?? 0, mapped: companyNames.size, deleted: companyRows?.deletedRows.length ?? 0, unresolvedItemCompanies },
       suppliers: { source: suppliers.rows.length + suppliers.exceptions + suppliers.deleted, accepted: suppliers.rows.length, exceptions: suppliers.exceptions, deleted: suppliers.deleted, withBalance: suppliers.nonzero },
       customers: { source: customers.rows.length + customers.exceptions + customers.deleted, accepted: customers.rows.length, exceptions: customers.exceptions, deleted: customers.deleted, withBalance: customers.nonzero },
@@ -1553,8 +1641,30 @@ interface MigrationViewRowLike {
   import_batch_id: string
   source_label: string | null
   notes: string | null
+  expected_json?: string | null
+  pre_backup_json?: string | null
   created_at: string
   approved_at: string | null
+}
+
+/** Both required review roles must have acknowledged before the review counts as complete. */
+function bothReviewRoles(acks: Array<{ actorRole?: string }> | null | undefined): boolean {
+  const roles = new Set((acks ?? []).map((ack) => ack?.actorRole).filter((role): role is string => typeof role === 'string'))
+  return roles.has('owner') && roles.has('accountant')
+}
+
+/** Mirror the ON-03 staged blockers that apply to a PKS run (expected controls incomplete, pre-migration backup missing, PKS review gate) for read/review responses. */
+function pksOn03BlockingCount(run: MigrationViewRowLike, acknowledgements: Array<{ actorRole?: string }> = []): number {
+  if (run.status !== 'staged') return 0
+  let count = 0
+  if (!bothReviewRoles(acknowledgements)) count += 1
+  let expected: Record<string, unknown> | null = null
+  try { expected = run.expected_json ? (JSON.parse(run.expected_json) as Record<string, unknown>) : null } catch { expected = null }
+  if (!expected || !MIGRATION_REQUIRED_EXPECTED_KEYS.every((key) => expected![key] !== null && expected![key] !== undefined)) count += 1
+  let backup: { runId?: string } | null = null
+  try { backup = run.pre_backup_json ? (JSON.parse(run.pre_backup_json) as { runId?: string }) : null } catch { backup = null }
+  if (!backup?.runId) count += 1
+  return count
 }
 
 /** Read-only preflight: never stages, posts, or writes any business row. */
@@ -1589,21 +1699,32 @@ export function dryRunPksBackup(
   const sourcePath = String(input?.sourcePath ?? '').trim()
   if (!sourcePath) throw badRequest('PKS_SOURCE_PATH_REQUIRED', 'Provide the local path of the PKS backup ZIP or extracted DBF folder.')
   const storeBd = businessDate(ctx)
-  let asOfDate = storeBd
-  if (input?.asOfDate !== undefined && input.asOfDate !== null && String(input.asOfDate).trim() !== '') {
-    const candidate = String(input.asOfDate).trim()
+  const source = readPksSource(sourcePath)
+  const sourceLabel = sanitizeSourceLabel(sourcePath)
+  const customerKeys = existingCustomerKeys(ctx)
+  let analysis = analyzePksSource(source, ctx.now(), sourceLabel, customerKeys)
+  if (analysis.summary.source.backupDate && analysis.summary.source.backupDate > storeBd) {
+    throw new PksError(422, 'PKS_BACKUP_AFTER_BUSINESS_DATE', 'The backup date is after this store business date. Use a separate trial store/date for the dry run; do not move the live business date for a preflight.', { backupDate: analysis.summary.source.backupDate, businessDate: storeBd })
+  }
+  // Default the opening/migration as-of date to the source snapshot date (backup date; latest business date fallback), NOT the store business date.
+  // An explicit asOfDate is honoured only within [source snapshot date, store business date].
+  const snapshotDate = analysis.summary.source.backupDate ?? analysis.summary.source.latestBusinessDate ?? storeBd
+  let asOfDate = snapshotDate
+  const requestedAsOf = input?.asOfDate
+  if (requestedAsOf !== undefined && requestedAsOf !== null && String(requestedAsOf).trim() !== '') {
+    const candidate = String(requestedAsOf).trim()
     if (!/^\d{4}-\d{2}-\d{2}$/.test(candidate) || Number.isNaN(Date.parse(`${candidate}T00:00:00.000Z`)) || new Date(`${candidate}T00:00:00.000Z`).toISOString().slice(0, 10) !== candidate) {
       throw badRequest('VALIDATION_ERROR', 'asOfDate must be a real YYYY-MM-DD date')
     }
     if (candidate > storeBd) throw badRequest('INVALID_AS_OF_DATE', 'asOfDate cannot be after the store business date', { asOfDate: candidate, businessDate: storeBd })
+    if (candidate < snapshotDate) throw badRequest('INVALID_AS_OF_DATE', 'asOfDate cannot be before the source snapshot date', { asOfDate: candidate, snapshotDate, businessDate: storeBd })
     asOfDate = candidate
   }
-  const source = readPksSource(sourcePath)
-  const analysis = analyzePksSource(source, ctx.now(), sanitizeSourceLabel(sourcePath), existingCustomerKeys(ctx))
-  const { summary, exceptions, files, columnMaps } = analysis
-  if (summary.source.backupDate && summary.source.backupDate > storeBd) {
-    throw new PksError(422, 'PKS_BACKUP_AFTER_BUSINESS_DATE', 'The backup date is after this store business date. Use a separate trial store/date for the dry run; do not move the live business date for a preflight.', { backupDate: summary.source.backupDate, businessDate: storeBd })
+  if ((analysis.summary.openingAsOfDate ?? null) !== asOfDate) {
+    // Recompute canonical opening-balance as-of dates for the chosen cutover date (same read-only source; deterministic).
+    analysis = analyzePksSource(source, ctx.now(), sourceLabel, customerKeys, asOfDate)
   }
+  const { summary, exceptions, files, columnMaps } = analysis
   if (files.length === 0) {
     return {
       summary,
@@ -1617,9 +1738,13 @@ export function dryRunPksBackup(
     }
   }
   const db = ctx.db
+  // Reuse only a live staged run (or an approved cutover) for this exact source; a cancelled run must not block re-staging.
   const existing = db
-    .prepare('SELECT * FROM migration_runs WHERE store_id = ? AND preset_id = ? AND source_fingerprint = ? ORDER BY created_at DESC LIMIT 1')
+    .prepare("SELECT * FROM migration_runs WHERE store_id = ? AND preset_id = ? AND source_fingerprint = ? AND status IN ('staged', 'approved') ORDER BY CASE status WHEN 'approved' THEN 0 ELSE 1 END, created_at DESC LIMIT 1")
     .get(ctx.actor.storeId, PKS_MIGRATION_PRESET_ID, summary.source.sourceFingerprint) as MigrationViewRowLike | undefined
+  if (existing && existing.as_of_date !== asOfDate) {
+    throw new PksError(409, 'PKS_AS_OF_DATE_CONFLICT', 'A staged PKS migration for this exact source already exists with a different as-of date. Re-run with the existing date or cancel that staged run before staging a different cutover date; nothing was staged or posted.', { existingMigrationId: existing.id, existingAsOfDate: existing.as_of_date, requestedAsOfDate: asOfDate })
+  }
   let migrationId: string
   let migrationStatus: string
   let importBatchId: string
@@ -1640,7 +1765,7 @@ export function dryRunPksBackup(
         contentBase64: Buffer.from(file.content, 'utf8').toString('base64'),
         columnMap: columnMaps[file.dataset] ?? {},
       })),
-      asOfDate: storeBd,
+      asOfDate,
       sourceLabel: `PKS Stockist backup preflight — ${summary.source.label}`,
       notes: `ON-04 PKS read-only dry run · mapping ${PKS_MAPPING_VERSION} · source fingerprint ${summary.source.sourceFingerprint.slice(0, 16)}… · staged only; no stock/ledger/opening posting; owner + accountant review and source-report reconciliation required before any ON-03 commit.`,
       expected: null,
@@ -1665,7 +1790,7 @@ export function dryRunPksBackup(
   // Sidecar is written after staging; an interruption before this point is recovered by retrying the same dry run (existing run is reused).
   const prior = readSidecar(ctx, migrationId)
   const acknowledgements = prior?.reviewAcknowledgements ?? []
-  const mergedSummary: PksPreflightSummary = { ...summary, review: { ...summary.review, status: acknowledgements.length > 0 ? 'acknowledged' : 'pending', acknowledgements } }
+  const mergedSummary: PksPreflightSummary = { ...summary, review: { ...summary.review, status: bothReviewRoles(acknowledgements) ? 'acknowledged' : 'pending', acknowledgements } }
   writeSidecar(ctx, {
     schemaVersion: PKS_PREFLIGHT_SCHEMA_VERSION,
     migrationId,
@@ -1708,7 +1833,7 @@ export function dryRunPksBackup(
       presetId: PKS_MIGRATION_PRESET_ID,
       presetName: 'PKS Stockist v26.03 backup (read-only preflight)',
       sourceFingerprint: summary.source.sourceFingerprint,
-      asOfDate: storeBd,
+      asOfDate: existing?.as_of_date ?? asOfDate,
       createdAt: existing?.created_at ?? ctx.now().toISOString(),
       approvedAt: existing?.approved_at ?? null,
     },
@@ -1755,7 +1880,7 @@ export function getPksPreflight(ctx: ServiceContext, migrationId: string): PksPr
   const acknowledgements = sidecar.reviewAcknowledgements ?? []
   const summary: PksPreflightSummary = {
     ...sidecar.summary,
-    review: { ...sidecar.summary.review, required: true, requiredRoles: ['owner', 'accountant'], status: acknowledgements.length > 0 ? 'acknowledged' : 'pending', acknowledgements },
+    review: { ...sidecar.summary.review, required: true, requiredRoles: ['owner', 'accountant'], status: bothReviewRoles(acknowledgements) ? 'acknowledged' : 'pending', acknowledgements },
   }
   return {
     summary,
@@ -1776,7 +1901,7 @@ export function getPksPreflight(ctx: ServiceContext, migrationId: string): PksPr
       status: run.status,
       importBatchId: run.import_batch_id,
       previewRowCount: (sidecar.files ?? []).reduce((acc, file) => acc + file.rowCount, 0),
-      blockingIssueCount: 0,
+      blockingIssueCount: pksOn03BlockingCount(run, acknowledgements),
       canApprove: false,
     },
     dryRunVerification: sidecar.dryRunVerification ?? null,
@@ -1797,7 +1922,7 @@ export function reviewPksPreflight(ctx: ServiceContext, migrationId: string, inp
   const actorRole = ctx.actor.permissions.has('store.manage') ? 'owner' : 'accountant'
   const acknowledgements = [...(sidecar.reviewAcknowledgements ?? []), { actorUserId: ctx.actor.userId, actorRole, at: ctx.now().toISOString(), note }]
   sidecar.reviewAcknowledgements = acknowledgements
-  sidecar.summary = { ...sidecar.summary, review: { ...sidecar.summary.review, status: 'acknowledged', acknowledgements } }
+  sidecar.summary = { ...sidecar.summary, review: { ...sidecar.summary.review, status: bothReviewRoles(acknowledgements) ? 'acknowledged' : 'pending', acknowledgements } }
   writeSidecar(ctx, sidecar)
   writeAudit(ctx.db, {
     storeId: ctx.actor.storeId,
@@ -1820,7 +1945,7 @@ export function getPksReportSummary(ctx: ServiceContext, migrationId: string): {
   const sidecar = readSidecar(ctx, migrationId)
   if (!sidecar) throw new PksError(409, 'PKS_PREFLIGHT_NOT_COMPLETE', 'The local PKS preflight is missing; re-run the dry run with the same source.', { migrationId })
   const acknowledgements = sidecar.reviewAcknowledgements ?? []
-  const summary: PksPreflightSummary = { ...sidecar.summary, review: { ...sidecar.summary.review, status: acknowledgements.length > 0 ? 'acknowledged' : 'pending', acknowledgements } }
+  const summary: PksPreflightSummary = { ...sidecar.summary, review: { ...sidecar.summary.review, status: bothReviewRoles(acknowledgements) ? 'acknowledged' : 'pending', acknowledgements } }
   return { summary, migration: { id: run.id, status: run.status, sourceFingerprint: run.source_fingerprint } }
 }
 
@@ -1844,6 +1969,7 @@ export function renderPksReportMarkdown(summary: PksPreflightSummary): string {
     `| Folder content SHA-256 | ${summary.source.folderSha256 ?? 'n/a'} |`,
     `| Source fingerprint (allowlisted content, mapping + DBF bytes) | ${summary.source.sourceFingerprint} |`,
     `| Backup date (source metadata / latest business date) | ${summary.source.backupDate ?? 'n/a'} / ${summary.source.latestBusinessDate ?? 'n/a'} |`,
+    `| Opening balances / migration as-of date | ${summary.openingAsOfDate ?? 'n/a'} (defaults to source snapshot date; explicit asOfDate validated ≤ store business date and ≥ snapshot date) |`,
     `| Source bytes / entries / CRC-verified allowlisted tables | ${n(summary.source.sourceBytes)} / ${n(summary.source.entriesSeen)} / ${n(summary.source.crcVerifiedEntries)} |`,
     `| Ignored non-allowlisted files / DBFs | ${n(summary.source.ignoredFileCount)} / ${n(summary.source.ignoredDbfTableCount)} (never read as data; never executed) |`,
     `| Read-only / network used | ${summary.source.readOnly ? 'YES (source opened read-only)' : 'no'} / ${summary.source.networkUsed ? 'YES' : 'NO (offline)'} |`,
@@ -1866,6 +1992,7 @@ export function renderPksReportMarkdown(summary: PksPreflightSummary): string {
     `- **Balance equation OP_QTY + PURC_QTY − SALE_QTY = BL_QTY:** ${summary.reconciliation.exactBalanceEquation.mismatches} mismatches over ${summary.reconciliation.exactBalanceEquation.checkedLots} lots.`,
     `- **Silent loss:** items ${summary.reconciliation.silentLoss.items}, lots ${summary.reconciliation.silentLoss.lots}, quantity ${summary.reconciliation.silentLoss.quantityMilli} (all zero: ${summary.reconciliation.silentLoss.allZero ? 'YES' : 'NO'}).`,
     `- **Accepted opening stock:** ${summary.reconciliation.acceptedStock.lots} lots · ${summary.reconciliation.acceptedStock.baseQtyMilli} milli-base · mapped cost ${summary.reconciliation.acceptedStock.mappedCostPaise} paise · MRP value ${summary.reconciliation.acceptedStock.mrpValuePaise} paise · cost/MRP ${summary.reconciliation.acceptedStock.costToMrpRatio ?? 'n/a'}% (basis: ${summary.reconciliation.acceptedStock.costBasis}).`,
+    `- **Cost rounding:** ${summary.reconciliation.acceptedStock.lotsWithRoundedPaise} lot(s) required half-up sub-paise rounding (net adjustment ${summary.reconciliation.acceptedStock.netRoundingAdjustmentMilliPaise} milli-paise); any such lot is flagged for accountant review.`,
     `- **Repeated batches preserved:** ${summary.reconciliation.repeatedBatches.repeatedItemBatchGroups} item+batch groups / ${summary.reconciliation.repeatedBatches.lotsInRepeatedGroups} lots; ${summary.reconciliation.repeatedBatches.blankBatchRows} blank-batch rows (explicit MISSING_BATCH exceptions where positive).`,
     '',
     '## Exceptions (counts only in this aggregate report; local-only drill-down in the app data directory)',

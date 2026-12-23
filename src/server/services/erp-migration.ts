@@ -18,6 +18,7 @@
  * audit or applied key is persisted until the owner approves the cutover.
  */
 import { existsSync, readFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Db } from '../db'
 import { fromJson, newId, pagination, sha256Hex, stableStringify, toJson, withImmediate } from '../db'
 import type { ServiceContext } from '../context'
@@ -872,6 +873,35 @@ function recordedBackupSnapshot(run: MigrationRunRow): PreMigrationBackupSnapsho
 const NO_UNDO_POLICY =
   'An approved migration cutover is immutable and cannot be undone or deleted from the migration screen. Corrections use the existing audited stock/ledger workflows (cycle counts and approved adjustments, quarantine/recall, supplier credits/claims, ledger corrections). To retry a failed cutover after an operator-level inconsistency, restore the pre-migration encrypted backup through Settings → Backup & restore first, take a fresh pre-migration backup of the restored state, then retry the staged cutover (or cancel it and stage a corrected new migration). Approval is atomic: an interrupted approval rolls back in place and can be retried with the same idempotency key.'
 
+/**
+ * ON-04 (#145): a PKS-staged migration can only be cut over after BOTH the owner and the accountant have
+ * recorded explicit review acknowledgements on the local preflight sidecar (`/pks-preflight/review`).
+ * The acknowledgement is local evidence and never posts; this gate sits on top of the normal ON-03
+ * backup + expected-control + duplicate-source checks (it does not weaken any of them).
+ */
+interface PksReviewGateState {
+  satisfied: boolean
+  missingRoles: Array<'owner' | 'accountant'>
+  sidecarPresent: boolean
+}
+
+function pksReviewGate(ctx: ServiceContext, run: { id: string; preset_id: string | null }): PksReviewGateState {
+  if (run.preset_id !== PKS_MIGRATION_PRESET_ID) return { satisfied: true, missingRoles: [], sidecarPresent: false }
+  let sidecar: { reviewAcknowledgements?: Array<{ actorRole?: string }> } | null = null
+  try {
+    if (/^[A-Za-z0-9_-]{4,80}$/.test(run.id)) {
+      const path = join(ctx.dataDir, 'pks-preflight', `${run.id}.json`)
+      if (existsSync(path)) sidecar = JSON.parse(readFileSync(path, 'utf8')) as { reviewAcknowledgements?: Array<{ actorRole?: string }> }
+    }
+  } catch {
+    sidecar = null
+  }
+  const acks = Array.isArray(sidecar?.reviewAcknowledgements) ? sidecar!.reviewAcknowledgements! : []
+  const roles = new Set(acks.map((ack) => ack?.actorRole).filter((role): role is string => typeof role === 'string'))
+  const missingRoles = (['owner', 'accountant'] as const).filter((role) => !roles.has(role))
+  return { satisfied: missingRoles.length === 0, missingRoles: [...missingRoles], sidecarPresent: Boolean(sidecar) }
+}
+
 function assessMigration(ctx: ServiceContext, run: MigrationRunRow, preview: ImportPreview | null): { reconciliation: MigrationReconciliationAssessment | null; blockingIssues: RowIssue[]; canApprove: boolean } {
   const blockingIssues: RowIssue[] = []
   const state = loadExpectedState(run)
@@ -1018,6 +1048,16 @@ function assessMigration(ctx: ServiceContext, run: MigrationRunRow, preview: Imp
       message: `${laterBillDates.length} opening balance bill(s) are dated after the migration as-of date ${run.as_of_date}; opening balances must be as of or before cutover.`,
       details: { asOfDate: run.as_of_date, bills: laterBillDates.map((bill) => ({ sourceId: bill.sourceId, partyType: bill.partyType, document: bill.document, docDate: bill.docDate })) },
     })
+  }
+  if (run.status === 'staged') {
+    const pksGate = pksReviewGate(ctx, run)
+    if (!pksGate.satisfied) {
+      blockingIssues.push({
+        code: 'PKS_REVIEW_ACK_REQUIRED',
+        message: `PKS dry run requires recorded owner AND accountant review acknowledgements before cutover (missing: ${pksGate.missingRoles.join(', ')}). Review the local exception drilldown, mapping, classification and same-date source reports, then record both acknowledgements.`,
+        details: { missingRoles: pksGate.missingRoles, sidecarPresent: pksGate.sidecarPresent, hint: 'POST /api/migrations/:id/pks-preflight/review as owner and as accountant; acknowledgements are local evidence only and never post.' },
+      })
+    }
   }
   if (run.status === 'staged' && backupState.issue) blockingIssues.push(backupState.issue)
   const canApprove = run.status === 'staged' && blockingIssues.length === 0
@@ -1514,6 +1554,15 @@ export function approveMigration(ctx: ServiceContext, migrationId: string, idemp
           migrationId,
           otherStagedMigrationId: earlierStaged.id,
           hint: 'Cancel the earlier duplicate through /api/migrations/:id/cancel to let this later run proceed.',
+        })
+      }
+      const pksGate = pksReviewGate(ctx, run)
+      if (!pksGate.satisfied) {
+        throw conflict('PKS_REVIEW_ACK_REQUIRED', 'A PKS migration needs recorded owner AND accountant review acknowledgements before cutover. Nothing was posted.', {
+          migrationId,
+          missingRoles: pksGate.missingRoles,
+          sidecarPresent: pksGate.sidecarPresent,
+          hint: 'Record both acknowledgements via POST /api/migrations/:id/pks-preflight/review after reviewing the local exception drilldown and same-date source reports.',
         })
       }
       const before = getMigration(ctx, migrationId)

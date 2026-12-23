@@ -14812,3 +14812,61 @@ kbd {
     scroll-margin-bottom: 140px;
   }
 }
+
+/* ======================= ON-04 PKS backup preflight & dry run ======================= */
+.pks-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px 22px;
+  margin-bottom: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+.pks-head { display: flex; gap: 16px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
+.pks-head h3 { font-family: var(--font-display); font-size: 24px; margin: 2px 0 4px; color: var(--ink); }
+.pks-head .panel-sub { margin: 0; max-width: 900px; }
+.pks-chip { flex: 0 0 auto; align-self: center; padding: 6px 10px; border-radius: 999px; background: var(--info-bg); color: var(--info); font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
+.pks-form { display: flex; flex-direction: column; gap: 8px; }
+.pks-form-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.pks-result { display: flex; flex-direction: column; gap: 14px; }
+.pks-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.pks-card { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); min-width: 0; }
+.pks-card-label { font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.pks-card strong { font-size: 15px; color: var(--ink); overflow-wrap: anywhere; }
+.pks-grid-2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.pks-box { padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); min-width: 0; }
+.pks-box h4 { margin: 0 0 8px; font-size: 14px; color: var(--ink); }
+.pks-kv { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border-bottom: 1px dashed var(--line); font-size: 12px; line-height: 1.45; }
+.pks-kv span { color: var(--ink-soft); }
+.pks-kv strong { text-align: right; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.pks-note { margin: 6px 0 0; font-size: 11.5px; line-height: 1.5; color: var(--muted); }
+.pks-muted { font-weight: 400; color: var(--muted); font-size: 11px; }
+.pks-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.pks-table th { text-align: left; font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); padding: 4px 6px; border-bottom: 1px solid var(--line); }
+.pks-table td { padding: 5px 6px; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+.pks-table .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pks-table code { font-family: var(--font-mono); font-size: 11px; color: var(--ink-soft); }
+.pks-reason { display: inline-block; margin: 1px 3px 1px 0; padding: 1px 5px; border-radius: 5px; background: var(--warning-bg); color: var(--warning); font-size: 10px; }
+.pks-blockers { margin: 0; padding-left: 18px; font-size: 12px; line-height: 1.55; color: var(--ink-soft); }
+.pks-blockers li { margin-bottom: 3px; }
+.pks-blockers code { font-family: var(--font-mono); font-size: 10.5px; color: var(--ink); }
+.pks-details { border: 1px dashed var(--line-strong); border-radius: var(--radius-sm); padding: 10px 12px; background: var(--surface); }
+.pks-details summary { cursor: pointer; font-weight: 600; font-size: 12.5px; color: var(--ink); }
+.pks-exceptions-scroll { max-height: 340px; overflow: auto; margin-top: 8px; border: 1px solid var(--line); border-radius: 8px; }
+.pks-staged { border-color: var(--line-strong); background: var(--info-bg); }
+.pks-staged-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.pks-review { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.pks-reviewed ul { margin: 4px 0 6px; padding-left: 18px; font-size: 12px; }
+.pks-reviewed li { margin-bottom: 2px; }
+@media (max-width: 1100px) {
+  .pks-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pks-grid-2 { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 720px) {
+  .pks-cards { grid-template-columns: minmax(0, 1fr); }
+  .pks-kv { flex-direction: column; gap: 2px; }
+  .pks-kv strong { text-align: left; }
+}
