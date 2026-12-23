@@ -131,9 +131,9 @@ test('BLOCKERS.md + board: BLOCK-001 is recorded as resolved and Project sync is
   assert.equal(board.projectSync.previousBlocker, 'BLOCK-001');
   assert.equal(board.projectSync.updated, true);
   assert.equal(board.blockers[0].status, 'resolved');
-  assert.equal(board.mergeState.auditSnapshot.mainCommit, '23a052f00230f516eaebceb0a50caf02e01b963a');
-  assert.equal(board.mergeState.mainCommit, '23a052f00230f516eaebceb0a50caf02e01b963a');
-  assert.equal(board.mergeState.previousAudit.mainCommit, 'f6ee2df506709250919fa6a79c886fc98667425a');
+  assert.equal(board.mergeState.auditSnapshot.mainCommit, '2a75dccf4138c0acd82dfa9995d0ea431153e8bc');
+  assert.equal(board.mergeState.mainCommit, '2a75dccf4138c0acd82dfa9995d0ea431153e8bc');
+  assert.equal(board.mergeState.previousAudit.mainCommit, '23a052f00230f516eaebceb0a50caf02e01b963a');
   assert.deepEqual(board.mergeState.notCoveredByAudit, []);
   assert.equal(board.ownerUxUpdate.updatedIssues.length, 17);
   assert.equal(board.ownerUxUpdate.gapsReport, 'docs/agent-ops/audits/2026-12-22-owner-ux-acceptance-update.md');
@@ -141,6 +141,8 @@ test('BLOCKERS.md + board: BLOCK-001 is recorded as resolved and Project sync is
   assert.deepEqual(board.postUxAudit.newlyDone, [35]);
   assert.equal(board.finalWaveAudit.report, 'docs/agent-ops/audits/2026-12-22-final-wave-audit.md');
   assert.deepEqual(board.finalWaveAudit.newlyDone, [2]);
+  assert.equal(board.fullWaveAudit.report, 'docs/agent-ops/audits/2026-12-23-full-wave-audit.md');
+  assert.deepEqual(board.fullWaveAudit.movedTodoToInProgress, [17, 85, 65, 59, 86, 41, 3]);
 });
 
 test('AGENTS.md: links the agent operating system and role loop', () => {

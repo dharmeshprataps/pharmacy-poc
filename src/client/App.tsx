@@ -14,6 +14,7 @@ import OrdersPage from './pages/OrdersPage'
 import DashboardPage from './pages/DashboardPage'
 import ExpiryPage from './pages/ExpiryPage'
 import InventoryPage from './pages/InventoryPage'
+import LabelsPage from './pages/LabelsPage'
 import InvoicesPage from './pages/InvoicesPage'
 import OpeningImportPage from './pages/OpeningImportPage'
 import ErpMigrationPage from './pages/ErpMigrationPage'
@@ -268,6 +269,8 @@ export default function App() {
       page = <InventoryPage user={auth.user} />
     } else if (path === '/cold-chain') {
       page = <ColdChainPage user={auth.user} />
+    } else if (path === '/labels') {
+      page = <LabelsPage user={auth.user} />
     } else if (path === '/customers') {
       page = <CustomersPage user={auth.user} />
     } else if (path === '/orders') {
