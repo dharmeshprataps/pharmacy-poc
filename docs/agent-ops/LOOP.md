@@ -25,32 +25,41 @@ node scripts/agent-board.mjs sync --check
 node scripts/agent-board.mjs show
 ```
 
-- **Board state after the 23 Dec final post-#155 fold (main `4d525ce`):**
+- **Board state after the 23 Dec final post-#157 fold (main `566f365`):**
   **92 issues**; 8 Done (ON-02 #2, INV-05 #14, SYS-06 #76, PUR-02 #35, PUR-04
   #37, PUR-07 #40, RX-02 #30, RX-04 #32), **1 In Progress (#145 ON-04,
-  task-161 + conductor task-170), 83 Todo**; `next = [71, 79]` (mechanical).
-  Merged since #153: **#154 PKS ON-04 sanitized owner+accountant review pack**
-  (`9a4262f`, comment 7995978024 on #145) and **#155 SYS-10 memory
-  optimisation** (`4d525ce`, code `8b0f991`). No open PRs (`inReview []`);
-  `mergeState` main `4d525ce`, merged += #154,#155, `notCoveredByAudit`
-  adds #154,#155; `projectSync.lastAudit` **8/1/83**. **NO ACTIVE CLAIMS /
-  WIP 0 ACTIVE slices** after fold (only #145 In Progress, blocked on owner/
-  accountant/hardware). **#80 SYS-10** merged in #155 but stays OPEN with
-  residual targets → **Todo + `pilot:queued-partial`** (`status:in-progress`
-  removed); #138/#84/#82/#137/#77 and other merged partials queued partial.
-  **#80 measured (same-host full fixture, clean baseline `9a4262f` vs
-  `8b0f991`):** steady 663.4→**552.0** MB; imports/OCR 799.0→**721.0** MB;
-  report-phase app 1,817.3→**1,264.8** MB (server 1,411.9→830.9); overall peak
-  1,817.3→**1,330.5** MB (nav); search P95 120.6 / bill P95 10.55 ms pass.
-  Targets still over: steady +152 (browser floor ~408–412 MB this host),
-  imports/OCR +121, report server 830.9; **4 GB Windows target
-  PENDING_TARGET_HARDWARE**. Next levers: chunked/streamed XLSX + lazy XLSX
-  (~34 MB), OCR buffers/worker isolation, bounded/paginated report +
-  streaming exports, browser shell (WebView2/Tauri)/page lifecycle.
-  **Next:** hold at #145 owner-review (review pack merged, no owner reply);
-  if one more local C slice is approved, recommend bounded **import/OCR
-  memory** (721→≤600) + report pagination/streaming; steady-400 needs a
-  browser-shell decision and target-PC floor, not app code alone. No new claim.
+  task-161 + conductor task-170), 83 Todo**; `next = [71, 79]` (mechanical
+  only). Merged since #155: **#156 post-#155 board fold** (`c80a1a1`) and
+  **#157 SYS-10 import/OCR memory follow-up** (`566f365`, code `0be1a40`).
+  No open PRs (`inReview []`); `mergeState` main `566f365`, merged +=
+  #156,#157, `notCoveredByAudit` adds #156,#157; `projectSync.lastAudit`
+  **8/1/83**. **NO ACTIVE CLAIMS / WIP 0 ACTIVE slices** after fold (only #145
+  In Progress, blocked on owner/accountant/hardware). **#80 SYS-10** stays
+  OPEN with residual targets → **Todo + `pilot:queued-partial`**
+  (`status:in-progress` removed; tasks 183/184/185 completed);
+  #138/#84/#82/#137/#77 and other merged partials queued partial.
+  **#157 measured result (same-host clean-head full fixture; #155 baseline
+  archived at code `8b0f991` vs after `5803b56`/`0be1a40`):** imports/OCR
+  comparator **721.0→656.3 MB** (−64.7; **residual +56.3 vs ≤600, target NOT
+  met**); import 696.4→656.3 (server 320.7→262.1; browser 382.9→402.1
+  variance); OCR 721.0→656.3 (server 345.3→262.1; browser 375.7→394.2
+  variance); import request **5,241.9→1,077.7 ms** (−79.4%); steady
+  552.0→571.3 (browser variance, not chased); report 1,264.8→1,052.6/server
+  830.9→600.9 (observed); overall 1,330.5→1,192.1; search P95 102.99, bill
+  P95 8.23 ms; CI guards pass; **PENDING_TARGET_HARDWARE**. Changes:
+  statement cache (LRU 512), preview-only `temp_store=FILE` (WAL+FULL
+  unchanged), buffer release, cached SAVEPOINTs, dryRun-only history skip
+  (approval unchanged); runner/fixture/attribution/budgets unchanged. #155
+  canonical parity folded: all 5 reports identical
+  (`canonical-parity-9a4262f-vs-4d525ce.json`); preview parity normalized
+  JSON 2,270,725 bytes old=new (sha `2cd46f19…`, reviewer-2 confirmed;
+  prose-only artifact noted non-blocking). Next levers: fast validation-only
+  preview, XLSX worker/lazy xlsx, lighter browser shell/page lifecycle.
+  **Recommendation: HOLD at #145 owner-review (no reply) and schedule the
+  4 GB Windows target; no further #80 slice unless owner wants.** #145 review
+  pack merged (#154; comment 7995978024); blockers unchanged (owner+
+  accountant acks, same-date PKS reports with BL_AMT all zero, classification/
+  cost/GST, pre-import backup, 4 GB Windows target).
 - **BLOCK-001 is resolved** (22 Dec 2026): the user granted the `project` scope
   and the GitHub Project is readable/writable (`board.json.projectSync` is
   `active`/`updated: true`). The post-merge audit updated Project Statuses via
