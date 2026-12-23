@@ -4,10 +4,10 @@
   "profile": "full",
   "description": "SYS-10 target workload: ~25k SKUs / 50k lots / 100k historical invoices, 10k dense 12-line B2B credit bills.",
   "seed": 20261222,
-  "generatedAt": "2026-12-23T12:33:52.284Z",
+  "generatedAt": "2026-12-23T14:47:20.225Z",
   "dataDir": "benchmark-data/full",
   "dbPath": "benchmark-data/full/pharmacy.db",
-  "dbSizeBytes": 531009536,
+  "dbSizeBytes": 531169280,
   "businessDate": "2026-12-22",
   "dateRange": {
     "from": "2026-09-23",
@@ -35,8 +35,8 @@
     "ledgerEntriesTotal": 22635
   },
   "contentHash": "82a4d6c47c75fb8e09d142d40e48b4bdb4028c43fbe86f8717f60acd9bedfaf9",
-  "storeId": "2350be6e-6eff-4a70-a0e8-83576398407c",
-  "ownerUserId": "cddc193c-14e0-45af-9c26-a12d3c1cd5bd",
+  "storeId": "49922b62-e0e0-4561-aa5d-39c199c731cc",
+  "ownerUserId": "87ea8009-85cc-4f15-be10-5f7b8eaaf047",
   "hotProducts": [
     {
       "id": "bench-product-00001",

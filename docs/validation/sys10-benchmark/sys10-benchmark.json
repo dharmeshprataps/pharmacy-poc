@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "tool": "scripts/benchmark-runner.ts (SYS-10 #80)",
-  "generatedAt": "2026-12-23T12:34:37.774Z",
-  "startedAt": "2026-12-23T12:33:44.057Z",
-  "finishedAt": "2026-12-23T12:34:37.774Z",
-  "durationMs": 53716.6,
+  "generatedAt": "2026-12-23T14:47:57.109Z",
+  "startedAt": "2026-12-23T14:47:09.929Z",
+  "finishedAt": "2026-12-23T14:47:57.109Z",
+  "durationMs": 47180,
   "profile": "full",
   "seed": 20261222,
   "targetAcceptance": "PENDING_TARGET_HARDWARE",
@@ -18,8 +18,8 @@
     "node": "v26.8.1",
     "playwright": "playwright 1.64.1 (chromium headless; real browser process tree)",
     "browserExecutable": "Playwright-bundled Chromium for Testing (local cache path omitted)",
-    "gitSha": "8aba92fb111061090e6604f84ed7659e61142019",
-    "gitBranch": "feat/sys10-benchmark",
+    "gitSha": "8b0f9916d698d0756763f837ac7b1933fe2e02ee",
+    "gitBranch": "feat/sys10-memory-opt",
     "gitDirty": false,
     "gitDirtyScope": "tracked files only (generated/untracked report artifacts ignored)",
     "processArch": "arm64",
@@ -33,8 +33,8 @@
     "profile": "full",
     "seed": 20261222,
     "contentHash": "82a4d6c47c75fb8e09d142d40e48b4bdb4028c43fbe86f8717f60acd9bedfaf9",
-    "dbSizeBytes": 531009536,
-    "dbSizeMb": 506.4,
+    "dbSizeBytes": 531169280,
+    "dbSizeMb": 506.6,
     "counts": {
       "skus": 25000,
       "lots": 50000,
@@ -144,7 +144,8 @@
       "sampledEveryMs": 100,
       "harnessExcludedFromAppFootprint": true,
       "steadyWindowMs": 2200,
-      "targetPeakDefinition": "max(import phase peak, OCR phase peak) per SYS-10 wording; overall peak across all phases is reported separately in results.memory.overallPeakRssMb"
+      "targetPeakDefinition": "max(import phase peak, OCR phase peak) per SYS-10 wording; overall peak across all phases is reported separately in results.memory.overallPeakRssMb",
+      "browserFloor": "observational phase: about:blank + idle server before any app JS, to attribute residual gaps to the browser floor; never used as steady/import/OCR measurement"
     },
     "nav": {
       "routes": [
@@ -168,319 +169,325 @@
   },
   "results": {
     "startup": {
-      "coldMs": 2137.5,
-      "warmMs": 898.2,
-      "healthMs": 2137.5,
+      "coldMs": 651.5,
+      "warmMs": 683.5,
+      "healthMs": 651.5,
       "script": "node dist/server.mjs → GET /api/health 200"
     },
     "memory": {
       "steady": {
-        "appRssMb": 627.2,
-        "serverRssMb": 240.7,
-        "browserRssMb": 386.4,
-        "runnerRssMb": 286.7,
+        "appRssMb": 552,
+        "serverRssMb": 161.6,
+        "browserRssMb": 390.3,
+        "runnerRssMb": 307.1,
         "samples": 21
       },
       "peak": {
-        "appRssMb": 1358.8,
-        "serverRssMb": 990.3,
-        "browserRssMb": 368.5,
-        "phase": "reports",
-        "at": "2026-12-23T12:34:37.773Z"
+        "appRssMb": 1330.5,
+        "serverRssMb": 659.2,
+        "browserRssMb": 671.3,
+        "phase": "nav",
+        "at": "2026-12-23T14:47:57.109Z"
       },
       "phases": {
         "startup": {
-          "peakAppRssMb": 117.2,
-          "peakServerRssMb": 115.6,
+          "peakAppRssMb": 120.1,
+          "peakServerRssMb": 118.5,
           "peakBrowserRssMb": 1.6,
           "samples": 1
         },
         "idle-server": {
-          "peakAppRssMb": 152.4,
-          "peakServerRssMb": 150.9,
+          "peakAppRssMb": 156.8,
+          "peakServerRssMb": 155.2,
           "peakBrowserRssMb": 1.6,
-          "samples": 9
+          "samples": 10
         },
         "browser-launch": {
-          "peakAppRssMb": 635.3,
-          "peakServerRssMb": 247.4,
-          "peakBrowserRssMb": 392.4,
-          "samples": 14
+          "peakAppRssMb": 313.9,
+          "peakServerRssMb": 155.2,
+          "peakBrowserRssMb": 158.7,
+          "samples": 1
+        },
+        "browser-floor": {
+          "peakAppRssMb": 551.9,
+          "peakServerRssMb": 161.6,
+          "peakBrowserRssMb": 390.3,
+          "samples": 20
         },
         "steady": {
-          "peakAppRssMb": 633.1,
-          "peakServerRssMb": 241,
-          "peakBrowserRssMb": 392.1,
+          "peakAppRssMb": 552,
+          "peakServerRssMb": 161.6,
+          "peakBrowserRssMb": 390.3,
           "samples": 21
         },
         "search": {
-          "peakAppRssMb": 585.9,
-          "peakServerRssMb": 229.1,
-          "peakBrowserRssMb": 361.8,
-          "samples": 32
+          "peakAppRssMb": 577.7,
+          "peakServerRssMb": 187.8,
+          "peakBrowserRssMb": 390.4,
+          "samples": 28
         },
         "bill-save": {
-          "peakAppRssMb": 542.3,
-          "peakServerRssMb": 212.3,
-          "peakBrowserRssMb": 330,
+          "peakAppRssMb": 585.8,
+          "peakServerRssMb": 203,
+          "peakBrowserRssMb": 382.9,
           "samples": 1
         },
         "import": {
-          "peakAppRssMb": 665,
-          "peakServerRssMb": 334.8,
-          "peakBrowserRssMb": 330.2,
-          "samples": 90
+          "peakAppRssMb": 696.4,
+          "peakServerRssMb": 320.7,
+          "peakBrowserRssMb": 382.9,
+          "samples": 57
         },
         "ocr": {
-          "peakAppRssMb": 559.9,
-          "peakServerRssMb": 313.4,
-          "peakBrowserRssMb": 246.6,
+          "peakAppRssMb": 721,
+          "peakServerRssMb": 345.3,
+          "peakBrowserRssMb": 375.7,
           "samples": 7
         },
         "keyboard": {
-          "peakAppRssMb": 705.5,
-          "peakServerRssMb": 313.4,
-          "peakBrowserRssMb": 397.8,
-          "samples": 19
+          "peakAppRssMb": 789.9,
+          "peakServerRssMb": 345.4,
+          "peakBrowserRssMb": 444.5,
+          "samples": 17
         },
         "reports": {
-          "peakAppRssMb": 1358.8,
-          "peakServerRssMb": 990.3,
-          "peakBrowserRssMb": 405.9,
-          "samples": 142
+          "peakAppRssMb": 1264.8,
+          "peakServerRssMb": 830.9,
+          "peakBrowserRssMb": 448,
+          "samples": 108
         },
         "nav": {
-          "peakAppRssMb": 983.3,
-          "peakServerRssMb": 445.2,
-          "peakBrowserRssMb": 621.7,
-          "samples": 75
+          "peakAppRssMb": 1330.5,
+          "peakServerRssMb": 659.8,
+          "peakBrowserRssMb": 671.3,
+          "samples": 72
         },
         "post-browser": {
-          "peakAppRssMb": 338.8,
-          "peakServerRssMb": 337.2,
+          "peakAppRssMb": 661.4,
+          "peakServerRssMb": 659.8,
           "peakBrowserRssMb": 1.6,
           "samples": 5
         }
       },
-      "overallPeakRssMb": 1358.8,
-      "importOcrPeakRssMb": 665
+      "overallPeakRssMb": 1330.5,
+      "importOcrPeakRssMb": 721
     },
     "search": {
       "summary": {
         "n": 30,
-        "min": 89.66,
-        "p50": 103.46,
-        "p95": 138.87,
-        "max": 149.68,
-        "mean": 106.22
+        "min": 69.44,
+        "p50": 91.6,
+        "p95": 120.6,
+        "max": 120.91,
+        "mean": 92.56
       },
       "samples": [
         {
           "term": "Paracetamol",
-          "ms": 149.68,
+          "ms": 101.05,
           "status": 200,
           "total": 834,
           "bytes": 28242
         },
         {
           "term": "Amoxicillin",
-          "ms": 105.83,
+          "ms": 85.6,
           "status": 200,
           "total": 834,
           "bytes": 25366
         },
         {
           "term": "Azithromycin",
-          "ms": 104.12,
+          "ms": 89.39,
           "status": 200,
           "total": 834,
           "bytes": 28421
         },
         {
           "term": "Omeprazole",
-          "ms": 108.49,
+          "ms": 87.03,
           "status": 200,
           "total": 834,
           "bytes": 25149
         },
         {
           "term": "Cetirizine",
-          "ms": 105.77,
+          "ms": 89.5,
           "status": 200,
           "total": 1667,
           "bytes": 28060
         },
         {
           "term": "Metformin",
-          "ms": 138.87,
+          "ms": 91.6,
           "status": 200,
           "total": 834,
           "bytes": 25143
         },
         {
           "term": "Synthetic",
-          "ms": 107.89,
+          "ms": 82.45,
           "status": 200,
           "total": 3135,
           "bytes": 25182
         },
         {
           "term": "SYN-00001",
-          "ms": 130.25,
+          "ms": 120.6,
           "status": 200,
           "total": 11112,
           "bytes": 25182
         },
         {
           "term": "8909000000001",
-          "ms": 104.5,
+          "ms": 69.44,
           "status": 200,
           "total": 1,
           "bytes": 1889
         },
         {
           "term": "SYN-00012",
-          "ms": 127.71,
+          "ms": 103.12,
           "status": 200,
           "total": 1111,
           "bytes": 25804
         },
         {
           "term": "8909000001234",
-          "ms": 93.28,
+          "ms": 72.53,
           "status": 200,
           "total": 1,
           "bytes": 1732
         },
         {
           "term": "SYN-00500",
-          "ms": 105.74,
+          "ms": 92.12,
           "status": 200,
           "total": 11,
           "bytes": 14364
         },
         {
           "term": "Paracetamol",
-          "ms": 93.58,
+          "ms": 92.75,
           "status": 200,
           "total": 834,
           "bytes": 28242
         },
         {
           "term": "Amoxicillin",
-          "ms": 94.13,
+          "ms": 88.71,
           "status": 200,
           "total": 834,
           "bytes": 25366
         },
         {
           "term": "Azithromycin",
-          "ms": 95.73,
+          "ms": 90.95,
           "status": 200,
           "total": 834,
           "bytes": 28421
         },
         {
           "term": "Omeprazole",
-          "ms": 98.76,
+          "ms": 101.21,
           "status": 200,
           "total": 834,
           "bytes": 25149
         },
         {
           "term": "Cetirizine",
-          "ms": 101.43,
+          "ms": 101.92,
           "status": 200,
           "total": 1667,
           "bytes": 28060
         },
         {
           "term": "Metformin",
-          "ms": 104.05,
+          "ms": 100.48,
           "status": 200,
           "total": 834,
           "bytes": 25143
         },
         {
           "term": "Synthetic",
-          "ms": 98.72,
+          "ms": 83.18,
           "status": 200,
           "total": 3135,
           "bytes": 25182
         },
         {
           "term": "SYN-00001",
-          "ms": 108.55,
+          "ms": 120.91,
           "status": 200,
           "total": 11112,
           "bytes": 25182
         },
         {
           "term": "8909000000001",
-          "ms": 94.35,
+          "ms": 72.03,
           "status": 200,
           "total": 1,
           "bytes": 1889
         },
         {
           "term": "SYN-00012",
-          "ms": 113.54,
+          "ms": 106.27,
           "status": 200,
           "total": 1111,
           "bytes": 25804
         },
         {
           "term": "8909000001234",
+          "ms": 76.04,
+          "status": 200,
+          "total": 1,
+          "bytes": 1732
+        },
+        {
+          "term": "SYN-00500",
+          "ms": 97.56,
+          "status": 200,
+          "total": 11,
+          "bytes": 14364
+        },
+        {
+          "term": "Paracetamol",
+          "ms": 92.08,
+          "status": 200,
+          "total": 834,
+          "bytes": 28242
+        },
+        {
+          "term": "Amoxicillin",
           "ms": 89.66,
           "status": 200,
-          "total": 1,
-          "bytes": 1732
-        },
-        {
-          "term": "SYN-00500",
-          "ms": 103.46,
-          "status": 200,
-          "total": 11,
-          "bytes": 14364
-        },
-        {
-          "term": "Paracetamol",
-          "ms": 99.84,
-          "status": 200,
-          "total": 834,
-          "bytes": 28242
-        },
-        {
-          "term": "Amoxicillin",
-          "ms": 102.82,
-          "status": 200,
           "total": 834,
           "bytes": 25366
         },
         {
           "term": "Azithromycin",
-          "ms": 99.49,
+          "ms": 92.5,
           "status": 200,
           "total": 834,
           "bytes": 28421
         },
         {
           "term": "Omeprazole",
-          "ms": 100.91,
+          "ms": 88.11,
           "status": 200,
           "total": 834,
           "bytes": 25149
         },
         {
           "term": "Cetirizine",
-          "ms": 104.05,
+          "ms": 96.21,
           "status": 200,
           "total": 1667,
           "bytes": 28060
         },
         {
           "term": "Metformin",
-          "ms": 101.34,
+          "ms": 101.67,
           "status": 200,
           "total": 834,
           "bytes": 25143
@@ -490,125 +497,125 @@
     "keyboard": {
       "summary": {
         "n": 5,
-        "min": 6.91,
-        "p50": 8.46,
-        "p95": 36.1,
-        "max": 36.1,
-        "mean": 18.16
+        "min": 6.11,
+        "p50": 6.69,
+        "p95": 7.77,
+        "max": 7.77,
+        "mean": 6.85
       },
-      "warmupMs": 850.35,
+      "warmupMs": 818.67,
       "samples": [
         {
           "query": "Synthetic",
-          "ms": 36.1
+          "ms": 7.77
         },
         {
           "query": "Paracetamol",
-          "ms": 8.46
+          "ms": 6.69
         },
         {
           "query": "Amoxicillin",
-          "ms": 31.54
+          "ms": 7.07
         },
         {
           "query": "SYN-00012",
-          "ms": 6.91
+          "ms": 6.11
         },
         {
           "query": "SYN-00025",
-          "ms": 7.78
+          "ms": 6.62
         }
       ]
     },
     "bills": {
       "summary": {
         "n": 12,
-        "min": 5.44,
-        "p50": 7.35,
-        "p95": 31.72,
-        "max": 31.72,
-        "mean": 9.5
+        "min": 4.47,
+        "p50": 6.62,
+        "p95": 10.55,
+        "max": 10.55,
+        "mean": 7.05
       },
       "samples": [
         {
-          "ms": 9.11,
+          "ms": 8.27,
           "status": 200,
           "invoiceNo": null,
           "totalPaise": 34934,
           "lines": 12
         },
         {
-          "ms": 7.06,
+          "ms": 7.24,
           "status": 200,
           "invoiceNo": null,
           "totalPaise": 54262,
+          "lines": 12
+        },
+        {
+          "ms": 7.21,
+          "status": 200,
+          "invoiceNo": null,
+          "totalPaise": 34934,
           "lines": 12
         },
         {
           "ms": 6.91,
           "status": 200,
           "invoiceNo": null,
+          "totalPaise": 54262,
+          "lines": 12
+        },
+        {
+          "ms": 6.47,
+          "status": 200,
+          "invoiceNo": null,
           "totalPaise": 34934,
           "lines": 12
         },
         {
-          "ms": 7.35,
+          "ms": 6.52,
           "status": 200,
           "invoiceNo": null,
           "totalPaise": 54262,
           "lines": 12
         },
         {
-          "ms": 7.19,
+          "ms": 6.62,
           "status": 200,
           "invoiceNo": null,
           "totalPaise": 34934,
           "lines": 12
         },
         {
-          "ms": 31.72,
+          "ms": 7.32,
           "status": 200,
           "invoiceNo": null,
           "totalPaise": 54262,
           "lines": 12
         },
         {
-          "ms": 7.67,
+          "ms": 6.49,
           "status": 200,
           "invoiceNo": null,
           "totalPaise": 34934,
           "lines": 12
         },
         {
-          "ms": 7.73,
+          "ms": 6.47,
           "status": 200,
           "invoiceNo": null,
           "totalPaise": 54262,
           "lines": 12
         },
         {
-          "ms": 7.02,
+          "ms": 10.55,
           "status": 200,
           "invoiceNo": null,
           "totalPaise": 34934,
           "lines": 12
         },
         {
-          "ms": 7.45,
-          "status": 200,
-          "invoiceNo": null,
-          "totalPaise": 54262,
-          "lines": 12
-        },
-        {
-          "ms": 9.32,
-          "status": 200,
-          "invoiceNo": null,
-          "totalPaise": 34934,
-          "lines": 12
-        },
-        {
-          "ms": 5.44,
+          "ms": 4.47,
           "status": 200,
           "invoiceNo": null,
           "totalPaise": 54262,
@@ -628,168 +635,168 @@
         "dashboard": {
           "summary": {
             "n": 3,
-            "min": 246.42,
-            "p50": 292.38,
-            "p95": 301.2,
-            "max": 301.2,
-            "mean": 280
+            "min": 287.27,
+            "p50": 288.27,
+            "p95": 299.64,
+            "max": 299.64,
+            "mean": 291.73
           },
           "bytes": 10627,
           "status": 200,
           "samples": [
-            292.38,
-            301.2,
-            246.42
+            299.64,
+            287.27,
+            288.27
           ]
         },
         "sales": {
           "summary": {
             "n": 3,
-            "min": 219.56,
-            "p50": 235.44,
-            "p95": 257.93,
-            "max": 257.93,
-            "mean": 237.64
+            "min": 190.78,
+            "p50": 191.06,
+            "p95": 201.6,
+            "max": 201.6,
+            "mean": 194.48
           },
           "bytes": 9444,
           "status": 200,
           "samples": [
-            257.93,
-            235.44,
-            219.56
+            190.78,
+            191.06,
+            201.6
           ]
         },
         "tax": {
           "summary": {
             "n": 3,
-            "min": 918.67,
-            "p50": 930.85,
-            "p95": 935.47,
-            "max": 935.47,
-            "mean": 928.33
+            "min": 728.07,
+            "p50": 760.84,
+            "p95": 777.93,
+            "max": 777.93,
+            "mean": 755.61
           },
           "bytes": 53768817,
           "status": 200,
           "samples": [
-            930.85,
-            935.47,
-            918.67
+            777.93,
+            760.84,
+            728.07
           ]
         },
         "profit": {
           "summary": {
             "n": 3,
-            "min": 1458.78,
-            "p50": 1564.98,
-            "p95": 1914.32,
-            "max": 1914.32,
-            "mean": 1646.03
+            "min": 1171.82,
+            "p50": 1185.02,
+            "p95": 1188.38,
+            "max": 1188.38,
+            "mean": 1181.74
           },
           "bytes": 27175048,
           "status": 200,
           "samples": [
-            1458.78,
-            1564.98,
-            1914.32
+            1188.38,
+            1171.82,
+            1185.02
           ]
         },
         "abc": {
           "summary": {
             "n": 3,
-            "min": 1607.41,
-            "p50": 1715.11,
-            "p95": 1874.86,
-            "max": 1874.86,
-            "mean": 1732.46
+            "min": 1209,
+            "p50": 1215.67,
+            "p95": 1220.54,
+            "max": 1220.54,
+            "mean": 1215.07
           },
           "bytes": 7206317,
           "status": 200,
           "samples": [
-            1715.11,
-            1874.86,
-            1607.41
+            1220.54,
+            1215.67,
+            1209
           ]
         }
       },
-      "maxMs": 1914.32
+      "maxMs": 1220.54
     },
     "import": {
       "rows": 2000,
-      "requestMs": 8594.6,
+      "requestMs": 5241.9,
       "bytes": 2342895,
       "status": 200,
       "batchStatus": "staged",
       "cancelled": true,
-      "peakDuringPhaseMb": 665
+      "peakDuringPhaseMb": 696.4
     },
     "ocr": {
       "iterations": 1,
       "elapsedMs": [
-        229.2
+        182.5
       ],
       "status": [
         "completed"
       ],
       "file": "tests/fixtures/desktop-ocr/synthetic-a.jpg",
-      "peakDuringPhaseMb": 559.9
+      "peakDuringPhaseMb": 721
     },
     "nav": {
       "summary": {
         "n": 36,
-        "min": 137.08,
-        "p50": 165.66,
-        "p95": 380.8,
-        "max": 455.92,
-        "mean": 205.6
+        "min": 136.56,
+        "p50": 153.21,
+        "p95": 318.78,
+        "max": 340.61,
+        "mean": 200.17
       },
       "byRoute": {
         "/": {
           "n": 6,
-          "min": 147.64,
-          "p50": 153.99,
-          "p95": 197.74,
-          "max": 197.74,
-          "mean": 161.92
+          "min": 138.86,
+          "p50": 141.96,
+          "p95": 153.21,
+          "max": 153.21,
+          "mean": 146.05
         },
         "/billing": {
           "n": 6,
-          "min": 263.3,
-          "p50": 265.26,
-          "p95": 455.92,
-          "max": 455.92,
-          "mean": 316.06
+          "min": 302.95,
+          "p50": 308.08,
+          "p95": 340.61,
+          "max": 340.61,
+          "mean": 314.05
         },
         "/catalogue": {
           "n": 6,
-          "min": 137.08,
-          "p50": 145.39,
-          "p95": 162.29,
-          "max": 162.29,
-          "mean": 148.52
+          "min": 136.56,
+          "p50": 136.83,
+          "p95": 159.28,
+          "max": 159.28,
+          "mean": 141.41
         },
         "/invoices": {
           "n": 6,
-          "min": 139.65,
-          "p50": 145.98,
-          "p95": 179.65,
-          "max": 179.65,
-          "mean": 156.91
+          "min": 141.34,
+          "p50": 144.38,
+          "p95": 164.27,
+          "max": 164.27,
+          "mean": 152.77
         },
         "/reports": {
           "n": 6,
-          "min": 139.36,
-          "p50": 150.59,
-          "p95": 193.29,
-          "max": 193.29,
-          "mean": 161.84
+          "min": 140.4,
+          "p50": 142.18,
+          "p95": 163.54,
+          "max": 163.54,
+          "mean": 147.3
         },
         "/customers": {
           "n": 6,
-          "min": 244.88,
-          "p50": 289.18,
-          "p95": 333.24,
-          "max": 333.24,
-          "mean": 288.36
+          "min": 296.45,
+          "p50": 297.42,
+          "p95": 304.57,
+          "max": 304.57,
+          "mean": 299.46
         }
       },
       "viewports": [
@@ -802,289 +809,289 @@
         {
           "route": "/",
           "viewport": "1366x768",
-          "ms": 197.74,
-          "domNodes": 533,
-          "jsHeapMb": 9.5,
+          "ms": 141.96,
+          "domNodes": 548,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/billing",
           "viewport": "1366x768",
-          "ms": 263.3,
-          "domNodes": 461,
-          "jsHeapMb": 9.5,
+          "ms": 302.95,
+          "domNodes": 466,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/catalogue",
           "viewport": "1366x768",
-          "ms": 145.39,
-          "domNodes": 1270,
-          "jsHeapMb": 9.5,
+          "ms": 141.25,
+          "domNodes": 1275,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/invoices",
           "viewport": "1366x768",
-          "ms": 179.65,
-          "domNodes": 972,
-          "jsHeapMb": 9.5,
+          "ms": 144.38,
+          "domNodes": 977,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/reports",
           "viewport": "1366x768",
-          "ms": 176.26,
-          "domNodes": 317,
-          "jsHeapMb": 9.5,
+          "ms": 153.59,
+          "domNodes": 322,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/customers",
           "viewport": "1366x768",
-          "ms": 333.24,
-          "domNodes": 2872,
-          "jsHeapMb": 9.5,
+          "ms": 304.57,
+          "domNodes": 2877,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/",
           "viewport": "1024x768",
-          "ms": 153.99,
-          "domNodes": 533,
-          "jsHeapMb": 9.5,
+          "ms": 138.86,
+          "domNodes": 548,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/billing",
           "viewport": "1024x768",
-          "ms": 380.8,
-          "domNodes": 461,
-          "jsHeapMb": 9.5,
+          "ms": 318.78,
+          "domNodes": 466,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/catalogue",
           "viewport": "1024x768",
-          "ms": 137.34,
-          "domNodes": 1270,
-          "jsHeapMb": 9.5,
+          "ms": 159.28,
+          "domNodes": 1275,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/invoices",
           "viewport": "1024x768",
-          "ms": 162.07,
-          "domNodes": 972,
-          "jsHeapMb": 9.5,
+          "ms": 141.44,
+          "domNodes": 977,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/reports",
           "viewport": "1024x768",
-          "ms": 145.43,
-          "domNodes": 317,
-          "jsHeapMb": 9.5,
+          "ms": 163.54,
+          "domNodes": 322,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/customers",
           "viewport": "1024x768",
-          "ms": 300.74,
-          "domNodes": 2872,
-          "jsHeapMb": 9.5,
+          "ms": 296.45,
+          "domNodes": 2877,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/",
           "viewport": "1093x614",
-          "ms": 152.42,
-          "domNodes": 533,
-          "jsHeapMb": 9.5,
+          "ms": 140.8,
+          "domNodes": 548,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/billing",
           "viewport": "1093x614",
-          "ms": 455.92,
-          "domNodes": 461,
-          "jsHeapMb": 9.5,
+          "ms": 340.61,
+          "domNodes": 466,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/catalogue",
           "viewport": "1093x614",
-          "ms": 147.82,
-          "domNodes": 1270,
-          "jsHeapMb": 9.5,
+          "ms": 136.83,
+          "domNodes": 1275,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/invoices",
           "viewport": "1093x614",
-          "ms": 145.98,
-          "domNodes": 972,
-          "jsHeapMb": 9.5,
+          "ms": 141.34,
+          "domNodes": 977,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/reports",
           "viewport": "1093x614",
-          "ms": 150.59,
-          "domNodes": 317,
-          "jsHeapMb": 9.5,
+          "ms": 141.09,
+          "domNodes": 322,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/customers",
           "viewport": "1093x614",
-          "ms": 267.68,
-          "domNodes": 2872,
-          "jsHeapMb": 9.5,
+          "ms": 296.94,
+          "domNodes": 2877,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/",
           "viewport": "1366x768",
-          "ms": 165.66,
-          "domNodes": 533,
-          "jsHeapMb": 9.5,
+          "ms": 150.52,
+          "domNodes": 548,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/billing",
           "viewport": "1366x768",
-          "ms": 265.1,
-          "domNodes": 461,
-          "jsHeapMb": 9.5,
+          "ms": 308.1,
+          "domNodes": 466,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/catalogue",
           "viewport": "1366x768",
-          "ms": 137.08,
-          "domNodes": 1270,
-          "jsHeapMb": 9.5,
+          "ms": 136.61,
+          "domNodes": 1275,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/invoices",
           "viewport": "1366x768",
-          "ms": 171.3,
-          "domNodes": 972,
-          "jsHeapMb": 9.5,
+          "ms": 164.27,
+          "domNodes": 977,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/reports",
           "viewport": "1366x768",
-          "ms": 139.36,
-          "domNodes": 317,
-          "jsHeapMb": 9.5,
+          "ms": 142.18,
+          "domNodes": 322,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/customers",
           "viewport": "1366x768",
-          "ms": 294.41,
-          "domNodes": 2872,
-          "jsHeapMb": 9.5,
+          "ms": 301.5,
+          "domNodes": 2877,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/",
           "viewport": "1024x768",
-          "ms": 154.09,
-          "domNodes": 533,
-          "jsHeapMb": 9.5,
+          "ms": 153.21,
+          "domNodes": 548,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/billing",
           "viewport": "1024x768",
-          "ms": 265.26,
-          "domNodes": 461,
-          "jsHeapMb": 9.5,
+          "ms": 308.08,
+          "domNodes": 466,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/catalogue",
           "viewport": "1024x768",
-          "ms": 162.29,
-          "domNodes": 1270,
-          "jsHeapMb": 9.5,
+          "ms": 136.56,
+          "domNodes": 1275,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/invoices",
           "viewport": "1024x768",
-          "ms": 142.82,
-          "domNodes": 972,
-          "jsHeapMb": 9.5,
+          "ms": 162.41,
+          "domNodes": 977,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/reports",
           "viewport": "1024x768",
-          "ms": 193.29,
-          "domNodes": 317,
-          "jsHeapMb": 9.5,
+          "ms": 140.4,
+          "domNodes": 322,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/customers",
           "viewport": "1024x768",
-          "ms": 289.18,
-          "domNodes": 2872,
-          "jsHeapMb": 9.5,
+          "ms": 299.9,
+          "domNodes": 2877,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/",
           "viewport": "1093x614",
-          "ms": 147.64,
-          "domNodes": 533,
-          "jsHeapMb": 9.5,
+          "ms": 150.92,
+          "domNodes": 548,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/billing",
           "viewport": "1093x614",
-          "ms": 265.96,
-          "domNodes": 461,
-          "jsHeapMb": 9.5,
+          "ms": 305.8,
+          "domNodes": 466,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/catalogue",
           "viewport": "1093x614",
-          "ms": 161.19,
-          "domNodes": 1270,
-          "jsHeapMb": 9.5,
+          "ms": 137.9,
+          "domNodes": 1275,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/invoices",
           "viewport": "1093x614",
-          "ms": 139.65,
-          "domNodes": 972,
-          "jsHeapMb": 9.5,
+          "ms": 162.76,
+          "domNodes": 977,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/reports",
           "viewport": "1093x614",
-          "ms": 166.13,
-          "domNodes": 317,
-          "jsHeapMb": 9.5,
+          "ms": 142.98,
+          "domNodes": 322,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         },
         {
           "route": "/customers",
           "viewport": "1093x614",
-          "ms": 244.88,
-          "domNodes": 2872,
-          "jsHeapMb": 9.5,
+          "ms": 297.42,
+          "domNodes": 2877,
+          "jsHeapMb": 11.3,
           "horizontalOverflow": false
         }
       ],
@@ -1098,7 +1105,7 @@
         "id": "steadyRssMb",
         "label": "Steady app working set (Node server + browser process trees)",
         "unit": "MB",
-        "observed": 627.2,
+        "observed": 552,
         "budget": 400,
         "withinBudget": false,
         "status": "over-numeric-target-on-observed-host",
@@ -1108,7 +1115,7 @@
         "id": "peakRssMb",
         "label": "Peak app working set (imports / OCR / scenarios)",
         "unit": "MB",
-        "observed": 665,
+        "observed": 721,
         "budget": 600,
         "withinBudget": false,
         "status": "over-numeric-target-on-observed-host",
@@ -1118,7 +1125,7 @@
         "id": "searchP95Ms",
         "label": "Indexed search P95 (HTTP)",
         "unit": "ms",
-        "observed": 138.87,
+        "observed": 120.6,
         "budget": 200,
         "withinBudget": true,
         "status": "within-numeric-target-on-observed-host",
@@ -1128,7 +1135,7 @@
         "id": "billSaveP95Ms",
         "label": "Durable 12-line bill save P95 (POST /api/sales, WAL+synchronous=FULL)",
         "unit": "ms",
-        "observed": 31.72,
+        "observed": 10.55,
         "budget": 1000,
         "withinBudget": true,
         "status": "within-numeric-target-on-observed-host",
@@ -1140,7 +1147,7 @@
         "id": "steadyRssMb",
         "label": "Steady app working set",
         "unit": "MB",
-        "observed": 627.2,
+        "observed": 552,
         "ceiling": 1100,
         "pass": true
       },
@@ -1148,7 +1155,7 @@
         "id": "peakRssMb",
         "label": "Peak app working set",
         "unit": "MB",
-        "observed": 665,
+        "observed": 721,
         "ceiling": 1600,
         "pass": true
       },
@@ -1156,7 +1163,7 @@
         "id": "searchP95Ms",
         "label": "Indexed search P95",
         "unit": "ms",
-        "observed": 138.87,
+        "observed": 120.6,
         "ceiling": 2500,
         "pass": true
       },
@@ -1164,7 +1171,7 @@
         "id": "billSaveP95Ms",
         "label": "Durable 12-line bill save P95",
         "unit": "ms",
-        "observed": 31.72,
+        "observed": 10.55,
         "ceiling": 8000,
         "pass": true
       },
@@ -1172,7 +1179,7 @@
         "id": "coldStartupMs",
         "label": "Cold server startup to /api/health",
         "unit": "ms",
-        "observed": 2137.5,
+        "observed": 651.5,
         "ceiling": 30000,
         "pass": true
       },
@@ -1180,7 +1187,7 @@
         "id": "warmStartupMs",
         "label": "Warm server restart to /api/health",
         "unit": "ms",
-        "observed": 898.2,
+        "observed": 683.5,
         "ceiling": 30000,
         "pass": true
       }
@@ -1190,12 +1197,12 @@
     "regressionPass": true,
     "withinAllNumericTargetsOnThisHost": false,
     "observed": {
-      "steadyRssMb": 627.2,
-      "peakRssMb": 665,
-      "searchP95Ms": 138.87,
-      "billSaveP95Ms": 31.72,
-      "coldStartupMs": 2137.5,
-      "warmStartupMs": 898.2
+      "steadyRssMb": 552,
+      "peakRssMb": 721,
+      "searchP95Ms": 120.6,
+      "billSaveP95Ms": 10.55,
+      "coldStartupMs": 651.5,
+      "warmStartupMs": 683.5
     }
   },
   "limitations": [

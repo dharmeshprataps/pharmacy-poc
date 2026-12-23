@@ -397,6 +397,11 @@ async function runBenchmark(options: CliOptions): Promise<BenchmarkReport> {
       const browserLaunchMs = performance.now() - browserStarted
       const context = await browser.newContext({ viewport: { width: 1366, height: 768 } })
       const page = await context.newPage()
+      // Empty-browser/empty-page floor: a real browser process tree on about:blank + idle server, before any app JS
+      // runs. This is an observational phase (never substituted for steady/import/OCR measurements) so residual
+      // target gaps can be attributed to the browser floor rather than to app code.
+      sampler.setPhase('browser-floor')
+      await sleep(1200)
       page.on('pageerror', (error) => pageErrors.push(String(error).slice(0, 500)))
       page.on('console', (message) => {
         if (message.type() === 'error') consoleErrors.push(message.text().slice(0, 500))
@@ -720,7 +725,7 @@ async function runBenchmark(options: CliOptions): Promise<BenchmarkReport> {
         search: { endpoint: 'GET /api/products?q=<term>&limit=20', samples: profile.searchSamples, terms: manifest.searchTerms, percentile: 'nearest-rank' },
         bills: { endpoint: 'POST /api/sales', lines: 12, quoteUntimed: true, tender: 'cash = quote total', idempotencyKey: 'unique per bill', samples: profile.billSamples },
         reports: { endpoints: reportEndpoints.map((e) => e.path), iterations: profile.reportIterations, note: 'JSON responses read in full over localhost; large tax/profit payloads are validated by status+bytes only.' },
-        memory: { server: 'Node server process tree RSS (ps rss on POSIX; Win32_Process WorkingSetSize on Windows)', browser: 'Chromium process tree (POSIX descendants of runner minus server tree; Windows Chromium-family working sets)', sampledEveryMs: process.platform === 'win32' ? 450 : 100, harnessExcludedFromAppFootprint: true, steadyWindowMs: 2200, targetPeakDefinition: 'max(import phase peak, OCR phase peak) per SYS-10 wording; overall peak across all phases is reported separately in results.memory.overallPeakRssMb' },
+        memory: { server: 'Node server process tree RSS (ps rss on POSIX; Win32_Process WorkingSetSize on Windows)', browser: 'Chromium process tree (POSIX descendants of runner minus server tree; Windows Chromium-family working sets)', sampledEveryMs: process.platform === 'win32' ? 450 : 100, harnessExcludedFromAppFootprint: true, steadyWindowMs: 2200, targetPeakDefinition: 'max(import phase peak, OCR phase peak) per SYS-10 wording; overall peak across all phases is reported separately in results.memory.overallPeakRssMb', browserFloor: 'observational phase: about:blank + idle server before any app JS, to attribute residual gaps to the browser floor; never used as steady/import/OCR measurement' },
         nav: { routes: NAV_ROUTES.map((r) => r.route), viewports: NAV_VIEWPORTS.map((v) => v.label), cycles: profile.navCycles, readySelector: '.page-head / .dashboard-page visible (+120ms settle)', note: '1093×614 approximates a 1366×768 display at 125% Windows scaling; actual 125% rendering and physical HDD/4GB PC remain pending.' },
         timestamp: 'generatedAt is wall clock; fixture rows are deterministic from seed/profile (contentHash). Timing samples are real observations, not deterministic.',
       },
@@ -889,6 +894,9 @@ export function buildMarkdown(report: BenchmarkReport): string {
     `- **Steady app working set: ${r.memory.steady.appRssMb} MB** (server ${r.memory.steady.serverRssMb} MB + browser ${r.memory.steady.browserRssMb} MB; harness ${r.memory.steady.runnerRssMb} MB excluded; median of ${r.memory.steady.samples} samples). Target ≤ 400 MB.`,
     `- **Peak app working set (overall, any phase): ${r.memory.peak.appRssMb} MB** in phase \`${r.memory.peak.phase}\` (server ${r.memory.peak.serverRssMb} MB + browser ${r.memory.peak.browserRssMb} MB).`,
     `- **Peak imports/OCR working set (budget comparator): ${r.memory.importOcrPeakRssMb ?? 'n/a'} MB** = max(import phase peak, OCR phase peak). Target ≤ 600 MB.`,
+    ...(r.memory.phases['browser-floor'] ? [
+      `- **Empty-browser floor (about:blank + idle server, no app JS):** app ${r.memory.phases['browser-floor'].peakAppRssMb} MB (server ${r.memory.phases['browser-floor'].peakServerRssMb} + browser ${r.memory.phases['browser-floor'].peakBrowserRssMb}); observational only — any residual over a target must be read against this floor, which cannot be removed by app code alone.`,
+    ] : []),
     '',
     '## Indexed search & keyboard-to-visible result',
     '',

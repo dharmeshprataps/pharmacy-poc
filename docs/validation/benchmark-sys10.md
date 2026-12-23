@@ -100,59 +100,72 @@ It publishes the generated Markdown to the job summary and uploads `sys10-benchm
 npx vitest run tests/unit/sys10-bench.test.ts tests/integration/catalog.test.ts
 ```
 
-`tests/unit/sys10-bench.test.ts` covers: full/ci/smoke profile constants; target vs CI budget separation and evaluation boundaries (including NaN/non-finite and overage-only); nearest-rank percentile boundaries; seeded PRNG determinism/uniformity bounds; date arithmetic; process-tree attribution (runner excluded, server+browser sum, root-server case); steady-median/overall-peak/import-OCR-peak math; path sanitization; deterministic fixture generation (same seed ⇒ same `contentHash`/counts across fresh DBs; different seed ⇒ different hash; exact smoke counts; 24 hot products; reproducible manifest; synthetic-only IDs). `tests/integration/catalog.test.ts` (MD-04) covers the product alias search semantics changed by the measured optimization.
+`tests/unit/sys10-bench.test.ts` covers: full/ci/smoke profile constants; target vs CI budget separation and evaluation boundaries (including NaN/non-finite and overage-only); nearest-rank percentile boundaries; seeded PRNG determinism/uniformity bounds; date arithmetic; process-tree attribution (runner excluded, server+browser sum, root-server case); steady-median/overall-peak/import-OCR-peak math; path sanitization; deterministic fixture generation (same seed ⇒ same `contentHash`/counts across fresh DBs; different seed ⇒ different hash; exact smoke counts; 24 hot products; reproducible manifest; synthetic-only IDs). `tests/integration/catalog.test.ts` (MD-04) covers the product alias search semantics changed by the measured optimization. `tests/integration/sys10-report-parity.test.ts` (2 tests) pins the SQL expiry-bucket output against independent per-lot JS bucketing and the streamed tax/profit JSON against independent SQL aggregates (row counts, totals, per-invoice/product/lot/supplier roll-ups) so memory refactors cannot silently change report values.
 
-## Latest full local run — evidence at clean code head `8aba92f` (23 Dec 2026)
+## SYS-10 memory-optimisation round — clean-head evidence at `8b0f991` (23 Dec 2026)
 
-**Host (NOT target hardware):** macOS `darwin 25.3.0` arm64, Apple M4, 10 logical CPUs, 16 GB RAM, Node v26.8.1, Playwright 1.64.1 Chromium headless (real process tree). Report `gitSha: 8aba92f`, `gitDirty: false`, fixture seed `20261222`, contentHash `82a4d6c4…`, DB **506.4 MB**, full profile. Timings are real observations on a shared development Mac; other project test suites may have been running. The evidence files in `docs/validation/sys10-benchmark/` are exactly this run.
+**Host (NOT target hardware):** macOS `darwin 25.3.0` arm64, Apple M4, 10 logical CPUs, 16 GB RAM, Node v26.8.1, Playwright 1.64.1 Chromium headless (real process tree). Full profile, seed `20261222`, contentHash `82a4d6c4…`, DB **506.6 MB**, report `gitSha: 8b0f991`, `gitDirty: false` (fixture regenerated for this run). Shared development Mac; other project test suites may have been running. **Target acceptance remains `PENDING_TARGET_HARDWARE`.**
 
-| Budget metric | Observed on this host | Target | Host result (not acceptance) |
-| --- | ---: | ---: | --- |
-| Steady app working set (server + browser) | **627.2 MB** (server 240.7 + browser 386.4; 21 samples) | ≤ 400 MB | **OVER** numeric target (627.2 / 400) |
-| Peak imports/OCR working set | **665.0 MB** = max(import 665.0, OCR 559.9) | ≤ 600 MB | **OVER** numeric target (665.0 / 600) |
-| Indexed search P95 (HTTP) | **138.87 ms** (P50 103.46 · max 149.68; n=30) | ≤ 200 ms | within numeric target |
-| Durable 12-line bill-save P95 | **31.72 ms** (P50 7.35 · max 31.72; n=12) | ≤ 1000 ms | within numeric target |
-| Cold / warm startup to `/api/health` | **2,137.5 ms / 898.2 ms** | recorded (no fixed number) | recorded |
+Evidence files: current run in `docs/validation/sys10-benchmark/`; same-host pre-optimisation baseline (clean main `9a4262f`, full run regenerated fixture) archived in `docs/validation/sys10-benchmark/before-main-9a4262f/`. The earlier pre-round run at `8aba92f` (steady 627.2 / imports-OCR 665.0 / report peak 1,358.8) is in git history and in the legacy table below; the same-host baseline was higher (663.4 / 799 / 1,817.3), so both baselines are shown honestly rather than choosing the flattering one.
 
-Hosted-CI regression guards for this run: **PASS** (steady 627.2 ≤ 1100 MB; peak 665.0 ≤ 1600 MB; search 138.87 ≤ 2500 ms; bill 31.72 ≤ 8000 ms; cold 2137.5 ≤ 30000 ms; warm 898.2 ≤ 30000 ms). **Target acceptance: `PENDING_TARGET_HARDWARE`** — a hosted/Mac pass never closes it.
+### What changed (profiled hotspots only)
 
-Whole-app working-set phases (app = server + browser; runner excluded):
+1. **Dashboard expiry buckets — SQL aggregate instead of 50k JS objects** (`reports.ts`). Profiling showed a single dashboard call grew server RSS by **+95 MB** (150→245 MB): loading all **50,011 saleable lots** with 6 fields into JS cost ~29 MB live heap / ~47 MB RSS before any response. The same buckets are now computed by one SQL aggregate; per-lot half-up paise rounding is preserved in the SQL inner query before bucket SUMs; output JSON is structurally identical (canonical hash excluding `generatedAt` matched the baseline for dashboard/tax/profit/abc/sales). Dashboard server RSS delta: **+95 MB → +4–6 MB**.
+2. **Tax register — iterate SQL rows into mapped rows** (`reports.ts`). Tax added +359–486 MB server RSS because the raw 111,227-row snapshot array (~217 MB heap) stayed live while mapped `TaxRow` objects were built. Rows are now iterated one at a time via `statement.iterate` into mapped objects; raw snapshot arrays are never retained. Response bytes/status/rows unchanged (canonical JSON hash matched exactly); tax sequential server peak **~646 → ~374–426 MB**; tax P50 884.7 → 760.8 ms.
+3. **Profit register — stream sale lines & lot groups** (`reports.ts`). `soldLines` (111k raw rows, ~142 MB heap), `soldLotRows` (100k+ rows) and per-line maps were replaced by one-pass aggregation into product/invoice maps + one-line-at-a-time lot-group buffers. Canonical JSON hash (excluding `generatedAt`) matched baseline exactly for profit/abc/sales/tax/dashboard. Profit adds ~50 MB after tax (was ~169 MB); profit P50 1,325.5 → 1,185.0 ms.
+4. **Empty-browser floor measured** (observational phase `browser-floor` after browser launch/about:blank and before app JS; never used as steady/import/OCR). Standalone blank Chromium headless (1366×768, about:blank) on this Mac: **256.6 MB** browser tree; idle server 151–156 MB ⇒ **~408–412 MB floor before any app code**. In the final run the in-benchmark floor phase recorded 390.3 MB browser / 551.9 MB app (Chromium process-tree RSS varies with host memory pressure; an earlier run measured ~257 MB); the floor is reported as a range, not a single stable number.
+5. **Rejected experiment (measured, reverted):** route-level `React.lazy` code splitting for all 28 pages reduced the initial JS bundle 1.4 MB → 314 KB, but browser steady only moved 390.7 → 386.4 MB (−4 MB) and imports/OCR 744.8 → 738.0 MB (−7 MB), while repeated-navigation P95 worsened **311.6 → 1,091.5 ms** (on-demand chunk loads; no errors). Reverted — not kept; recorded here as a measured dead end rather than an unexamined assumption.
+6. **Parity regression tests** (`tests/integration/sys10-report-parity.test.ts`): SQL expiry buckets verified against an independent per-lot JS bucketing implementation (lots, base qty, half-up paise across all 8 buckets); streamed tax/profit JSON verified against independent SQL aggregates for row counts, taxable/COGS/totals and per-invoice/product/lot/supplier roll-ups. Existing `reports.test.ts` (13) and `sys10-bench.test.ts` (8) also pass.
+
+### Before / after — same host, full fixture, same budgets
+
+| Metric | Baseline `9a4262f` | After `8b0f991` | Delta (after − before) |
+| --- | ---: | ---: | ---: |
+| Steady app working set | 663.4 MB (server 251.6 + browser 411.9) | **552.0 MB** (server 161.6 + browser 390.3) | **−111.4 MB** (−16.8%) |
+| — server steady | 251.6 MB | **161.6 MB** | **−90.0 MB** |
+| — browser steady | 411.9 MB | 390.3 MB | −21.6 MB (variance/floor) |
+| Peak imports/OCR | 799.0 MB | **721.0 MB** | **−78.0 MB** (−9.8%) |
+| — import phase | 765.8 MB (server 367.6 + browser 404.9) | **696.4 MB** (server 320.7 + browser 382.9) | −69.4 MB |
+| — OCR phase | 799.0 MB (server 400.8 + browser 398.2) | **721.0 MB** (server 345.3 + browser 375.7) | −78.0 MB |
+| Report-phase peak (reports) | 1,817.3 MB (server 1,411.9 + browser 469.5) | **1,264.8 MB** (server 830.9 + browser 448.0) | **−552.5 MB** (−30.4%) |
+| — report-phase server peak | 1,411.9 MB | **830.9 MB** | **−581.0 MB** (−41.2%) |
+| Overall peak (any phase) | 1,817.3 MB (reports) | **1,330.5 MB** (nav; at peak sample server 659.2 + browser 671.3) | **−486.8 MB** (−26.8%) |
+| Indexed search P95 | 106.7 ms | 120.6 ms (P50 91.6; max 120.9) | +13.9 ms variance; within ≤200 |
+| Durable 12-line bill-save P95 | 23.25 ms | **10.55 ms** (P50 6.62) | within ≤1000 |
+| Cold / warm startup | 692.0 / 682.3 ms | 651.5 / 683.5 ms | ~same |
+| Nav P95 / max | 263.1 / 273.1 ms | 318.8 / 340.6 ms | +55.7 ms variance; 0 errors/overflow |
+| Tax / profit / ABC P50 | 884.7 / 1,325.5 / 1,230.2 ms | **760.8 / 1,185.0 / 1,215.7 ms** | tax −123.9, profit −140.5, abc −14.5 ms |
+| Dashboard P50 | 242.5 ms | 288.3 ms | +45.8 ms (SQL aggregate vs JS loop; tradeoff for −89 MB) |
+
+An earlier clean-head run before this round (`8aba92f`) measured steady 627.2 MB, imports/OCR 665.0 MB, report peak 1,358.8 MB, search 138.87 ms, bill 31.72 ms — shared-host variance is material; use the same-host baseline above for the round comparison. Hosted-CI regression guards for the final run: **PASS** (steady 552.0 ≤1100; peak 721.0 ≤1600; search 120.6 ≤2500; bill 10.55 ≤8000; cold 651.5/warm 683.5 ≤30000 ms). **Target acceptance is still `PENDING_TARGET_HARDWARE`.**
+
+Full phases, final run (app = server + browser; runner excluded):
 
 | Phase | Peak app MB | Peak server MB | Peak browser MB | Samples |
 | --- | ---: | ---: | ---: | ---: |
-| startup | 117.2 | 115.6 | 1.6 | 1 |
-| idle-server | 152.4 | 150.9 | 1.6 | 9 |
-| browser-launch | 635.3 | 247.4 | 392.4 | 14 |
-| steady | 633.1 | 241.0 | 392.1 | 21 |
-| search | 585.9 | 229.1 | 361.8 | 32 |
-| bill-save | 542.3 | 212.3 | 330.0 | 1 |
-| import | **665.0** | 334.8 | 330.2 | 90 |
-| ocr | 559.9 | 313.4 | 246.6 | 7 |
-| keyboard | 705.5 | 313.4 | 397.8 | 19 |
-| reports | **1358.8** | 990.3 | 405.9 | 142 |
-| nav | 983.3 | 445.2 | 621.7 | 75 |
-| post-browser | 338.8 | 337.2 | 1.6 | 5 |
+| startup | 120.1 | 118.5 | 1.6 | 1 |
+| idle-server | 156.8 | 155.2 | 1.6 | 10 |
+| browser-launch | 313.9 | 155.2 | 158.7 | 1 |
+| browser-floor (about:blank, observational) | 551.9 | 161.6 | 390.3 | 20 |
+| steady | 552.0 | 161.6 | 390.3 | 21 |
+| search | 577.7 | 187.8 | 390.4 | 28 |
+| bill-save | 585.8 | 203.0 | 382.9 | 1 |
+| import | **696.4** | 320.7 | 382.9 | 57 |
+| ocr | **721.0** | 345.3 | 375.7 | 7 |
+| keyboard | 789.9 | 345.4 | 444.5 | 19 |
+| reports | 1,264.8 | 830.9 | 448.0 | 108 |
+| nav | 1,330.5 | 659.8 | 671.3 | 72 |
+| post-browser | 661.4 | 659.8 | 1.6 | 5 |
 
-- **Overall peak across every phase: 1358.8 MB in `reports`** (server 990.3 + browser 405.9). The SYS-10 ≤600 MB comparator is specifically the imports/OCR peak; overall peak is reported separately and honestly. Reports phase also dominates overall peak (full tax/profit JSON registers).
-- **Search:** P50 103.46 ms, P95 **138.87 ms**, max 149.68 ms over 30 HTTP samples across 12 terms (generic brands, broad "Synthetic", exact/partial SKU, barcode, hot products). Keyboard-to-visible in real `/billing` search: P50 8.46 ms, P95 **36.1 ms**, max 36.1 ms (n=5; untimed warm-up 850.35 ms).
-- **Durable 12-line bill saves:** P50 7.35 ms, P95 **31.72 ms**, max 31.72 ms; 12 real `POST /api/sales` calls; WAL + `synchronous=FULL` unchanged (`harnessChangedPragmas:false`); each timed request returns after durable COMMIT.
-- **Reports (HTTP, JSON read fully):** dashboard P50 292.38 / P95 301.2 ms (10.6 KB); sales 235.44 / 257.93 ms (9.4 KB); tax 930.85 / 935.47 ms (**53.77 MB**); profit 1564.98 / 1914.32 ms (**27.18 MB**); abc 1715.11 / 1874.86 ms (7.21 MB) — 30-day sales/tax/profit and 91-day ABC windows.
-- **Import peak:** 2,000-row product XLSX through `POST /api/imports` in 8.59 s (2,342,895-byte workbook, status 200, staged, then cancelled); peak 665.0 MB. **OCR peak:** repository synthetic image through real desktop job queue, 229.2 ms, completed; peak 559.9 MB.
-- **Repeated navigation:** 36 navigations = 2 cycles × 3 viewports (1366×768, 1024×768, 1093×614) × 6 routes; P50 165.66 ms, P95 **380.8 ms**, max 455.92 ms; page errors 0, console errors 0, horizontal-overflow samples 0/36. Route P50s: `/` 153.99, `/billing` 265.26, `/catalogue` 145.39, `/invoices` 145.98, `/reports` 150.59, `/customers` 289.18 ms.
-- **Run-to-run variance on the shared Mac (same fixture/code family, same day):** an earlier full run observed steady 653.8 MB, imports/OCR 777.3 MB, search P95 114.97 ms, bill P95 13.29 ms, cold/warm 1,368/726 ms, overall peak 1,412.2 MB (nav). The committed evidence is the clean-head run above; neither run is cherry-picked and neither is target-PC acceptance. Variance reinforces that target numbers must come from the controlled target-PC run.
+Other final-run observations: keyboard-to-visible P50 6.69 / P95 7.77 ms (n=5; warm-up 818.7 ms); search 30 samples (P50 91.6, P95 120.6, max 120.9); durable bill saves 12 samples (P50 6.62, P95 10.55, WAL + `synchronous=FULL` unchanged); import 2,000-row XLSX 5.24 s, peak 696.4 MB (staged, cancelled); OCR 182.5 ms, peak 721.0 MB; repeated nav 36 = 2 cycles × 3 viewports × 6 routes, P50 153.2 / P95 318.8 / max 340.6 ms, page errors 0, console errors 0, overflow 0/36; report bytes: dashboard 10.6 KB, sales 9.4 KB, tax 53.77 MB, profit 27.18 MB, ABC 7.21 MB — **no payload was shrunk or hidden**; tax/profit rows and totals are byte-equivalent (canonical hash) to the baseline.
 
-**Missed-target decision/optimisation record (per SYS-10 “document any missed target and optimization/decision”):**
-- We do **not** lower SQLite durability, shrink the fixture, exclude the browser from import/OCR, or substitute synthetic numbers to meet the 400/600 MB targets.
-- **Steady (627 MB vs 400):** browser is 386 MB (62%), server 241 MB. This is a risk for the 4 GB target PC, not proof of failure there (different browser/OS memory behaviour). Candidate actions if the target-PC run confirms a miss: reduce server idle baseline by lazy-loading heavy route/service modules; trim browser renderer retention/unbounded lists; evaluate a WebView2/Tauri shell only if a real target-PC run justifies revisiting the architecture decision (Electron/Tauri trade-offs in `ARCHITECTURE.md`). No stack change is made from a Mac-only observation.
-- **Peak imports/OCR (665 MB vs 600):** import adds ~118 MB server heap over steady (XLSX 2,000 rows staged in memory); OCR adds ~73 MB. Candidate actions: chunk/stream XLSX parsing, lower OCR fallback memory; verify on target PC first.
-- **Report-phase peak 1,358.8 MB / 53.8 MB tax JSON / 27.2 MB profit JSON:** the highest memory phase and the clearest follow-up: bounded/paginated report data for screen use and streaming CSV/XLSX export, instead of materialising full-period JSON registers in the UI/API. Not changed in this slice; reported openly.
-- **Search (within 200 ms on Mac):** the alias query rewrite in `catalog.ts` removed a ~19 s correlated-EXISTS bottleneck; measured P95 remains 115–139 ms across two full local runs. Watch on target hardware (4 GB/HDD may be slower) and consider further query/index work if it regresses.
+### Residual against targets, floor and next levers (#80 stays In Progress)
 
-## Measured bottlenecks & optimizations (from the full local run)
-
-1. **Product search alias query (fixed).** The full fixture exposed a correlated `EXISTS` over `product_aliases` evaluated per candidate product: alias-heavy searches took ~19 s. `src/server/services/catalog.ts` now uses an uncorrelated `p.id IN (SELECT a.product_id … WHERE a.store_id = ? AND lower(a.alias) LIKE ?)` subquery, allowing SQLite to materialise matching IDs once via `product_aliases(store_id, alias)` and probe by product id (~20 ms, same semantics). No schema change. Measured search P95 is reported in the latest run below; all MD-04 alias tests pass.
-2. **Report-phase memory (open, documented).** Full 30-day tax/profit JSON registers are 53.8 MB / 27.2 MB; the report phase is the highest overall working-set phase in the full run (1,358.8 MB app, server 990.3 MB). The ≤600 MB budget is specifically the imports/OCR comparator; overall peak is reported separately. Next optimisation candidate: bounded/paginated report exports and/or streaming CSV/XLSX instead of materialising full JSON registers for the UI. Not silently hidden or excluded from the report.
-3. **Steady footprint (open risk for target PC).** Node server + headless Chromium measured 627.2 MB steady (server 240.7 + browser 386.4) and exceeded the 400 MB steady target on the full Mac run, with the browser the majority; imports/OCR peak was 665.0 MB vs the 600 MB target. The architecture chose the local installed-browser + single Node process over Electron/Tauri (installer/runtime trade-offs recorded in `docs/architecture/ARCHITECTURE.md`); this measurement is a risk to verify on the real 4 GB Windows browser and revisit if the target run misses. CI or Mac values cannot decide that.
+- **Steady: 552.0 MB vs ≤400 MB → residual +152 MB.** Server is now 161.6 MB (idle 156.8; dashboard adds ~5 MB, down from +95). Browser is 390.3 MB, of which ~257 MB is the empty-Chromium floor measured standalone; **blank browser + idle server ≈ 408–412 MB already exceeds 400 MB** on this Mac/Chromium headless, before any app code. Next levers: change the desktop shell/browser runtime (WebView2/Tauri/native or a lighter installed browser, architecture decision), reduce renderer/page footprint; server-side lazy XLSX/OCR modules (~30 MB potential) cannot close this gap alone. Target-PC run must measure its actual installed browser floor.
+- **Imports/OCR: 721.0 MB vs ≤600 MB → residual +121 MB.** Import 696.4 (server 320.7 + browser 382.9; +160 MB server over idle), OCR 721.0 (server 345.3 + browser 375.7; +184 MB server over idle). Above the ~408–412 MB floor this is ~310 MB of app/import/OCR overhead. Next levers: chunked/streamed XLSX parsing (avoid loading the whole workbook/parse arrays), lazy-load XLSX (~34 MB startup cost measured via `require('xlsx')`), free OCR image/decoder buffers/worker isolation, and browser-shell/page footprint. Not attempted in this slice; exact residual recorded.
+- **Report phase: 1,264.8 MB app (server 830.9, down from 1,411.9) and overall peak 1,330.5 MB now in nav (browser 671.3 MB dominates).** Server report peak is still large because tax/profit JSON registers are 53.8/27.2 MB and their mapped row/aggregate objects remain live; next lever: bounded/paginated report screen data (`limit`/`offset`) plus streaming CSV/XLSX/full-JSON exports and lazy report tabs, then re-measure. Nav browser memory (671 MB across 36 navigations/viewports) is the new overall peak; next lever: page/module lifecycle cleanup, lighter browser shell.
+- Search P95 120.6 ms (within 200), durable bill save 10.55 ms (within 1000), cold/warm startup 651.5/683.5 ms — no regression signal attributable to this round; shared-host variance noted in the table.
+- **No target is claimed met**; the 400/600 MB targets remain open for the representative 4 GB x64/HDD Windows target PC (which may have a different browser floor), and #80 stays In Progress.
 
 ## Limitations / what this does NOT establish
 
