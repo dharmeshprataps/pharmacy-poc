@@ -1,3 +1,6 @@
+import { basename } from 'node:path'
+import { homedir } from 'node:os'
+
 /**
  * SYS-10 (#80) — shared benchmark definitions, budgets and pure helpers.
  *
@@ -335,7 +338,8 @@ function descendantsOf(processes: ProcessSample[], rootPid: number): Set<number>
  */
 export function attributeProcessTree(processes: ProcessSample[], runnerPid: number, serverPid: number): ProcessTreeMemory {
   const serverTree = descendantsOf(processes, serverPid)
-  if (serverPid !== runnerPid) serverTree.add(serverPid)
+  // The server root itself is part of the app footprint whether it is a child of the runner or the root passed in.
+  serverTree.add(serverPid)
   const runnerTree = descendantsOf(processes, runnerPid)
   const browserTree = new Set<number>()
   for (const pid of runnerTree) if (!serverTree.has(pid)) browserTree.add(pid)
@@ -399,4 +403,33 @@ export function summarizeMemory(perPhase: Record<string, ProcessTreeMemory[]>): 
 
 export function fmtNum(value: number, digits = 1): string {
   return Number.isFinite(value) ? value.toFixed(digits) : 'n/a'
+}
+
+
+// ---------------------------------------------------------------------------
+// Evidence path hygiene — committed reports/logs must not leak absolute home/worktree paths
+// ---------------------------------------------------------------------------
+
+/** Render an absolute local path as repo-relative / `~`-relative / basename for sanitized evidence. */
+export function displayPath(absPath: string, cwd: string = process.cwd(), home: string = homedir()): string {
+  if (!absPath) return ''
+  const normalized = absPath.replace(/\\/g, '/')
+  const cwdN = cwd.replace(/\\/g, '/').replace(/\/$/, '')
+  if (cwdN && (normalized === cwdN || normalized.startsWith(cwdN + '/'))) {
+    const rel = normalized.slice(cwdN.length + 1)
+    return rel || '.'
+  }
+  const homeN = home.replace(/\\/g, '/').replace(/\/$/, '')
+  if (homeN && (normalized === homeN || normalized.startsWith(homeN + '/'))) return `~${normalized.slice(homeN.length)}`
+  return basename(absPath)
+}
+
+/** Redact the current checkout root and home directory from logs/text before writing committed evidence. */
+export function redactPaths(text: string, cwd: string = process.cwd(), home: string = homedir()): string {
+  const needles: Array<[string, string]> = []
+  for (const value of [cwd, cwd.replace(/\\/g, '/')]) if (value && value.length > 1) needles.push([value, '.'])
+  for (const value of [home, home.replace(/\\/g, '/')]) if (value && value.length > 1) needles.push([value, '~'])
+  let out = text
+  for (const [needle, replacement] of needles) out = out.split(needle).join(replacement)
+  return out
 }

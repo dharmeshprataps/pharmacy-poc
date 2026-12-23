@@ -1,0 +1,118 @@
+name: Windows SYS-10 benchmark regression
+
+# SYS-10 (#80) repeatable Windows regression signal for the performance harness.
+# This runs the small `ci` fixture on a GitHub-hosted windows-latest runner and enforces
+# generous regression ceilings only. It is NOT the representative 4 GB x64/HDD Windows
+# target-PC acceptance run (which stays a manual, owner-witnessed hardware gate).
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/benchmark-*.ts'
+      - 'tests/unit/sys10-bench.test.ts'
+      - 'src/server/**'
+      - 'src/client/**'
+      - 'src/shared/**'
+      - 'tests/fixtures/desktop-ocr/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/windows-benchmark.yml'
+      - 'scripts/build-*.mjs'
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/benchmark-*.ts'
+      - 'tests/unit/sys10-bench.test.ts'
+      - 'src/server/**'
+      - 'src/client/**'
+      - 'src/shared/**'
+      - 'tests/fixtures/desktop-ocr/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/windows-benchmark.yml'
+      - 'scripts/build-*.mjs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-benchmark-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  benchmark:
+    name: Windows x64 SYS-10 benchmark (ci profile, regression guards)
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      SYS10_BENCH_PROFILE: ci
+      SYS10_BENCH_OUT: benchmark-artifacts
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          check-latest: true
+          cache: npm
+
+      - name: Install application dependencies
+        shell: pwsh
+        run: |
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
+          node --version
+          npm --version
+
+      - name: Install Playwright Chromium (real browser process tree)
+        shell: pwsh
+        run: |
+          npx playwright install chromium
+          if ($LASTEXITCODE -ne 0) { throw 'Playwright Chromium install failed.' }
+
+      - name: Build local server and UI
+        shell: pwsh
+        run: |
+          npm run build
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
+          if (-not (Test-Path -LiteralPath 'dist/server.mjs')) { throw 'Expected dist/server.mjs was not produced.' }
+
+      - name: Generate deterministic ci fixture and run benchmark regression guards
+        shell: pwsh
+        run: |
+          # Fresh fixture directory + output directory (benchmark-artifacts/ is gitignored).
+          $artifactDir = Join-Path $env:GITHUB_WORKSPACE $env:SYS10_BENCH_OUT
+          Remove-Item -LiteralPath $artifactDir -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $artifactDir | Out-Null
+          $dataDir = Join-Path $artifactDir 'ci-data'
+          npx tsx scripts/benchmark-runner.ts --profile $env:SYS10_BENCH_PROFILE --seed 20261222 --data-dir $dataDir --out-dir $artifactDir --enforce-regression
+          if ($LASTEXITCODE -ne 0) { throw "SYS-10 benchmark regression guard failed (exit $LASTEXITCODE)." }
+
+      - name: Publish benchmark summary
+        if: always()
+        shell: pwsh
+        run: |
+          $report = Join-Path $env:GITHUB_WORKSPACE (Join-Path $env:SYS10_BENCH_OUT 'sys10-benchmark.md')
+          if (Test-Path -LiteralPath $report) {
+            Get-Content -LiteralPath $report -Raw | Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding utf8
+            Write-Host 'Published SYS-10 benchmark report to job summary.'
+          } else {
+            '### SYS-10 benchmark report not produced' | Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding utf8
+          }
+
+      - name: Upload SYS-10 benchmark artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sys10-benchmark-windows-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: warn
+          retention-days: 30
+          path: |
+            benchmark-artifacts/sys10-benchmark.json
+            benchmark-artifacts/sys10-benchmark.md
+            benchmark-artifacts/fixture-manifest.json
+            benchmark-artifacts/server.log

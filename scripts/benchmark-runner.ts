@@ -27,7 +27,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { cpus, arch, platform, release, totalmem } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { chromium } from 'playwright'
 import * as XLSX from 'xlsx'
@@ -35,8 +35,10 @@ import { IMPORT_TEMPLATES } from '../src/server/services/imports'
 import {
   BENCHMARK_PROFILES,
   addDaysIso,
+  displayPath,
   evaluateBudgets,
   formatDurationMs,
+  redactPaths,
   percentile,
   round,
   summarize,
@@ -638,8 +640,12 @@ async function runBenchmark(options: CliOptions): Promise<BenchmarkReport> {
 
     const gitSha = process.env.GITHUB_SHA ?? gitValue(['rev-parse', 'HEAD'])
     const gitBranch = gitValue(['rev-parse', '--abbrev-ref', 'HEAD'])
-    // Tracked-file changes only: the freshly written (untracked) report itself must not mark the code dirty.
-    const gitDirty = gitValue(['status', '--porcelain', '--untracked-files=no'])
+    // Tracked-file changes only, excluding the generated evidence directory itself (so a clean code head running
+    // this harness and overwriting its own report/evidence still reports gitDirty=false).
+    const outRel = relative(process.cwd(), options.outDir)
+    const statusArgs = ['status', '--porcelain', '--untracked-files=no']
+    if (outRel && !outRel.startsWith('..') && !outRel.startsWith('/')) statusArgs.push('--', '.', `:(exclude)${outRel.replace(/\\/g, '/')}`)
+    const gitDirty = gitValue(statusArgs)
     const ci = process.env.GITHUB_ACTIONS
       ? {
           githubActions: true,
@@ -677,7 +683,7 @@ async function runBenchmark(options: CliOptions): Promise<BenchmarkReport> {
         totalMemoryMb: round(totalmem() / 1048576, 0),
         node: process.version,
         playwright: 'playwright 1.64.1 (chromium headless; real browser process tree)',
-        browserExecutable: chromium.executablePath(),
+        browserExecutable: 'Playwright-bundled Chromium for Testing (local cache path omitted)',
         gitSha,
         gitBranch,
         gitDirty: gitDirty ? true : false,
@@ -696,15 +702,15 @@ async function runBenchmark(options: CliOptions): Promise<BenchmarkReport> {
         counts: manifest.counts,
         dateRange: manifest.dateRange,
         businessDate: manifest.businessDate,
-        dataDir: manifest.dataDir,
+        dataDir: displayPath(manifest.dataDir),
         hotProducts: manifest.hotProducts.length,
         searchTerms: manifest.searchTerms,
         keyboardQueries: manifest.keyboardQueries,
         notes: manifest.notes,
       },
       method: {
-        serverCommand: `node ${script}`,
-        dataDir: options.dataDir,
+        serverCommand: `node ${displayPath(script)}`,
+        dataDir: displayPath(options.dataDir),
         durableSqliteSettings: {
           journalMode: 'wal',
           synchronous: 'FULL',
@@ -764,6 +770,9 @@ async function runBenchmark(options: CliOptions): Promise<BenchmarkReport> {
         'Browser and server working sets are OS RSS/WorkingSetSize process-tree sums, not V8 heap; shared-page cache and OS compression can affect readings.',
         'OCR uses the repository synthetic invoice image and local fallback recogniser; real scanner/phone image conditions are not measured here.',
         'No owner-witnessed timings, keyboard elapsed workflow, physical print or backup/restore timings are claimed by this harness.',
+        'Overall report-phase peak is reported separately and is NOT covered by the ≤600 MB imports/OCR budget comparator: full-period tax/profit register JSON responses are tens of MB and were the highest memory phase on the full local Mac run. Bounded/paginated report exports are the next optimisation if target-hardware runs confirm it matters.',
+        'On the full local Mac run, steady app working set (Node server + headless Chromium) exceeded the 400 MB steady target; the browser was the majority. This is a measured risk for the 4 GB target PC, not a pass — confirm with the real Windows browser on the target hardware and revisit the desktop shell/browser choice if needed (Electron/Tauri/web-UI trade-offs are recorded in docs/architecture/ARCHITECTURE.md).',
+        'The product-alias search optimisation (correlated EXISTS → uncorrelated IN subquery) was driven by this harness: it reduced the full-fixture alias search from ~19 s to ~20 ms with the same semantics; other measured bottlenecks are documented in docs/validation/benchmark-sys10.md rather than silently tuned away.',
       ],
       notes: [
         'Source of truth for the numbers: report JSON (`sys10-benchmark.json`) written next to this Markdown; raw sample arrays are included.',
@@ -772,10 +781,12 @@ async function runBenchmark(options: CliOptions): Promise<BenchmarkReport> {
         'No fake metrics: every latency/memory value is measured from the real server/browser in this run.',
       ],
     }
+    // Evidence hygiene: never write absolute local worktree/home paths into committed report artifacts.
+    const evidenceManifest = { ...manifest, dataDir: displayPath(manifest.dataDir), dbPath: displayPath(manifest.dbPath) }
     writeFileSync(join(outDir, 'sys10-benchmark.json'), JSON.stringify(report, null, 2) + '\n')
     writeFileSync(join(outDir, 'sys10-benchmark.md'), buildMarkdown(report) + '\n')
-    writeFileSync(join(outDir, 'fixture-manifest.json'), JSON.stringify(manifest, null, 2) + '\n')
-    writeFileSync(join(outDir, 'server.log'), serverLogs.join('').slice(-200_000))
+    writeFileSync(join(outDir, 'fixture-manifest.json'), JSON.stringify(evidenceManifest, null, 2) + '\n')
+    writeFileSync(join(outDir, 'server.log'), redactPaths(serverLogs.join('')).slice(-200_000))
     return report
   } finally {
     sampler?.stop()
@@ -789,7 +800,7 @@ async function runBenchmark(options: CliOptions): Promise<BenchmarkReport> {
     await stopServer(server)
     if (serverLogs.length === 0 && server) serverLogs.push(...server.logs)
     try {
-      writeFileSync(join(outDir, 'server.log'), serverLogs.join('').slice(-200_000))
+      writeFileSync(join(outDir, 'server.log'), redactPaths(serverLogs.join('')).slice(-200_000))
     } catch {
       /* ignore */
     }
@@ -935,6 +946,12 @@ export function buildMarkdown(report: BenchmarkReport): string {
   push(
     '',
     `Page errors: ${r.nav.pageErrors.length} · console errors: ${r.nav.consoleErrors.length} · horizontal overflow samples: ${r.nav.samples.filter((s) => s.horizontalOverflow).length}/${r.nav.samples.length}.`,
+    '',
+    '## Measured bottleneck notes & follow-ups',
+    '',
+    '- **Search alias query (optimised):** the product search alias clause was a correlated `EXISTS` evaluated per candidate product; on the full fixture it took ~19 s for alias-heavy terms. It is now an uncorrelated `p.id IN (SELECT …)` subquery (~20 ms, same semantics; index `product_aliases(store_id, alias)`). See `src/server/services/catalog.ts` and docs/validation/benchmark-sys10.md.',
+    '- **Report-phase memory (open):** full 30-day tax/profit register JSON payloads are tens of MB; the report phase was the highest overall memory phase on the full local Mac run. The ≤600 MB comparator is specifically imports/OCR per SYS-10 wording; overall peak is reported separately. Bounded/paginated report export is the next optimisation candidate.',
+    '- **Steady footprint (open risk):** Node server + real Chromium exceeded the 400 MB steady target on the full Mac run (browser majority). The desktop-shell choice (browser UI vs Electron/Tauri) is recorded in architecture; confirm on the 4 GB Windows target PC before drawing acceptance conclusions.',
     '',
     '## Limitations & what this does NOT establish',
     '',
