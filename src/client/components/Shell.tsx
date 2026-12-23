@@ -3,7 +3,7 @@ import type { User } from '../api'
 import { formatBusinessDate, initials, roleLabel } from '../api'
 import { Icon } from './Icons'
 import { MODULES, canAccess, visibleNav } from '../routes'
-import { GUIDE_COMBO, NAV_SHORTCUTS, NAV_TOGGLE_COMBO, focusPrimarySearch, isTypingTarget, moveTableRowFocus } from '../keyboard'
+import { GUIDE_COMBO, HELP_PATH, NAV_SHORTCUTS, NAV_TOGGLE_COMBO, SCREEN_SHORTCUT_GROUPS, focusPrimarySearch, isTypingTarget, moveTableRowFocus } from '../keyboard'
 import ShortcutGuide, { type ShortcutGroup } from './ShortcutGuide'
 import { POS_SHORTCUTS } from '../pages/pos-shortcuts'
 
@@ -48,6 +48,8 @@ export default function Shell({ user, storeName, businessDate, path, navigate, o
   })
   const [guideOpen, setGuideOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
+  const userChipRef = useRef<HTMLButtonElement>(null)
+  const pendingMenuFocus = useRef(false)
   const sections = visibleNav(user.permissions)
   const primaryRole = user.roles.includes('owner') ? 'owner' : user.roles[0] ?? ''
 
@@ -88,6 +90,7 @@ export default function Shell({ user, storeName, businessDate, path, navigate, o
         hint: 'Counter shortcuts from the counter billing workspace: F1/F2/F3 work while a field is focused; ↑/↓ also selects result rows.',
         items: POS_SHORTCUTS.map((shortcut) => ({ combo: shortcut.keys, label: `${shortcut.action} — ${shortcut.detail}` })),
       },
+      ...SCREEN_SHORTCUT_GROUPS,
       {
         title: 'Daily close',
         items: [
@@ -180,9 +183,47 @@ export default function Shell({ user, storeName, businessDate, path, navigate, o
     const close = (event: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) setMenuOpen(false)
     }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      setMenuOpen(false)
+      userChipRef.current?.focus()
+    }
     document.addEventListener('mousedown', close)
-    return () => document.removeEventListener('mousedown', close)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', close)
+      document.removeEventListener('keydown', onKeyDown)
+    }
   }, [menuOpen])
+
+  useEffect(() => {
+    if (!menuOpen || !pendingMenuFocus.current) return
+    pendingMenuFocus.current = false
+    const first = menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]:not([disabled])')
+    first?.focus()
+  }, [menuOpen])
+
+  const onMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      setMenuOpen(false)
+      userChipRef.current?.focus()
+      return
+    }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+    const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])') ?? [])
+    if (items.length === 0) return
+    event.preventDefault()
+    const current = items.indexOf(document.activeElement as HTMLElement)
+    let next = current
+    if (event.key === 'ArrowDown') next = current < 0 ? 0 : (current + 1) % items.length
+    else if (event.key === 'ArrowUp') next = current < 0 ? items.length - 1 : (current - 1 + items.length) % items.length
+    else if (event.key === 'Home') next = 0
+    else if (event.key === 'End') next = items.length - 1
+    items[next]?.focus()
+  }
 
   const handleLock = async () => {
     setBusy('lock')
@@ -252,6 +293,10 @@ export default function Shell({ user, storeName, businessDate, path, navigate, o
         </nav>
 
         <div className="sidebar-foot">
+          <a className="sidebar-help-link" href={HELP_PATH} onClick={link(HELP_PATH)} title="Keyboard shortcuts, scanner recovery and 1024/125% layouts">
+            <Icon name="keyboard" size={16} />
+            <span>Keyboard &amp; scanner guide</span>
+          </a>
           <div className="local-card">
             <span className="local-card-icon">
               <Icon name="shield" size={17} />
@@ -319,9 +364,20 @@ export default function Shell({ user, storeName, businessDate, path, navigate, o
               <button
                 type="button"
                 className="user-chip"
+                ref={userChipRef}
                 aria-haspopup="menu"
                 aria-expanded={menuOpen}
                 onClick={() => setMenuOpen((open) => !open)}
+                onKeyDown={(event) => {
+                  if (event.key === 'ArrowDown') {
+                    event.preventDefault()
+                    pendingMenuFocus.current = true
+                    setMenuOpen(true)
+                  } else if (event.key === 'Escape' && menuOpen) {
+                    event.preventDefault()
+                    setMenuOpen(false)
+                  }
+                }}
               >
                 <span className="avatar" aria-hidden="true">
                   {initials(user.displayName)}
@@ -333,7 +389,7 @@ export default function Shell({ user, storeName, businessDate, path, navigate, o
                 <Icon name="chevronDown" size={15} />
               </button>
               {menuOpen && (
-                <div className="user-popover" role="menu" aria-label="Account menu">
+                <div className="user-popover" role="menu" aria-label="Account menu" onKeyDown={onMenuKeyDown}>
                   <div className="user-popover-head">
                     <span className="avatar avatar-large" aria-hidden="true">
                       {initials(user.displayName)}
@@ -351,6 +407,19 @@ export default function Shell({ user, storeName, businessDate, path, navigate, o
                     ))}
                   </div>
                   <div className="popover-divider" />
+                  <button
+                    type="button"
+                    className="popover-item"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false)
+                      navigate(HELP_PATH)
+                    }}
+                  >
+                    <Icon name="keyboard" size={17} />
+                    Keyboard &amp; scanner guide
+                    <span className="popover-hint">Shortcuts, scanner &amp; 125% layouts</span>
+                  </button>
                   <button type="button" className="popover-item" onClick={handleLock} disabled={busy !== null} role="menuitem">
                     <Icon name="lock" size={17} />
                     {busy === 'lock' ? 'Locking…' : 'Lock workspace'}
@@ -375,7 +444,15 @@ export default function Shell({ user, storeName, businessDate, path, navigate, o
         </main>
       </div>
 
-      <ShortcutGuide open={guideOpen} onClose={() => setGuideOpen(false)} groups={shortcutGroups} />
+      <ShortcutGuide
+        open={guideOpen}
+        onClose={() => setGuideOpen(false)}
+        onOpenHelp={() => {
+          setGuideOpen(false)
+          navigate(HELP_PATH)
+        }}
+        groups={shortcutGroups}
+      />
     </div>
   )
 }

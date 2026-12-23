@@ -6,6 +6,7 @@ import { Alert, Field, PageHeader, Spinner } from '../components/Ui'
 import BackupRestorePanel from './BackupRestorePanel'
 import SettingsIntegrationsPanel from './SettingsIntegrationsPanel'
 import UpdatePanel from './UpdatePanel'
+import { queryValueIn, setQueryParams } from '../persist'
 
 interface StoreRow {
   id: string
@@ -148,7 +149,12 @@ export default function SettingsPage({ session }: { session: Required<Pick<Sessi
   const canViewIntegrations = can('outbox.manage') || can('payment.manage') || can('report.dashboard')
   const canManageUpdates = can('updates.apply')
 
-  const [tab, setTab] = useState<Tab>('store')
+  // SYS-02: the active settings section lives in the URL so a reload/share reopens the same tab
+  // (e.g. /settings?tab=backup for the owner backup panel, /settings?tab=users for roles).
+  const [tab, setTab] = useState<Tab>(() => {
+    const raw = queryValueIn(['store', 'series', 'users', 'audit', 'backup', 'updates', 'integrations'] as const, 'tab')
+    return (raw || 'store') as Tab
+  })
   const [storeData, setStoreData] = useState<StoreResponse | null>(null)
   const [users, setUsers] = useState<UserRow[]>([])
   const [audit, setAudit] = useState<AuditRow[]>([])
@@ -195,6 +201,10 @@ export default function SettingsPage({ session }: { session: Required<Pick<Sessi
       setLoading(false)
     }
   }, [canManageUsers, canReadAudit])
+
+  useEffect(() => {
+    setQueryParams({ tab: tab === 'store' ? null : tab })
+  }, [tab])
 
   useEffect(() => {
     void loadAll()

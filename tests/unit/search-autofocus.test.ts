@@ -66,6 +66,21 @@ describe('SearchForm non-stealing autofocus timer (SYS-02 / #72)', () => {
     cancelInput()
   })
 
+  it('does not select over text the operator already typed before the late timer fires', () => {
+    vi.useFakeTimers()
+    const input = fakeInput()
+    let active: Element | null = input
+    let typed = false
+    const cancel = scheduleSearchAutofocus({ getInput: () => input, getActiveElement: () => active, delayMs: 40, allowSelect: () => !typed })
+    vi.advanceTimersByTime(10)
+    typed = true // the operator typed inside the 40 ms window
+    vi.advanceTimersByTime(30)
+    expect(input.focus).toHaveBeenCalledTimes(1) // focusing the already-focused field is harmless
+    expect(input.select).not.toHaveBeenCalled() // selecting would replace the typed text with the next keys
+    active = fakeElement('BODY')
+    cancel()
+  })
+
   it('never steals from another input, textarea, select, link or contenteditable; cleanup cancels a pending timer', () => {
     for (const tag of ['INPUT', 'TEXTAREA', 'SELECT', 'A', 'CONTENTEDITABLE']) {
       expect(searchAutofocusEligible(fakeElement(tag), fakeInput()), tag).toBe(false)

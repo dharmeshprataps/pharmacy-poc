@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import type { StoreSummary, User } from '../api'
+import { isPlainEscape, queryValue, setQueryParams } from '../persist'
 import { ApiError, api, errorCode, errorMessage, formatBusinessDate, formatDateTime } from '../api'
 import { Icon } from '../components/Icons'
 import { Alert, Field, PageHeader, Spinner, StatusPill } from '../components/Ui'
@@ -79,9 +80,22 @@ function emptyFilters(): Filters {
   return { invoiceNo: '', from: '', to: '', status: '' }
 }
 
+function initialFilters(): Filters {
+  const invoice = queryValue('invoice')
+  const status = queryValue('status')
+  return {
+    invoiceNo: queryValue('invoiceNo') || invoice,
+    from: queryValue('from'),
+    to: queryValue('to'),
+    status: status === 'posted' || status === 'voided' ? status : '',
+  }
+}
+
 export default function InvoicesPage({ user, store, navigate }: InvoicesPageProps) {
-  const initialInvoice = useMemo(() => new URLSearchParams(window.location.search).get('invoice') ?? '', [])
-  const [filters, setFilters] = useState<Filters>(() => ({ ...emptyFilters(), invoiceNo: initialInvoice }))
+  const initialInvoice = useMemo(() => queryValue('invoice'), [])
+  const initialSaleId = useMemo(() => queryValue('sale'), [])
+  // SYS-02: filters and the selected invoice live in the URL so a reload or Back/Forward reopens the same view.
+  const [filters, setFilters] = useState<Filters>(initialFilters)
   const [items, setItems] = useState<SaleListItem[]>([])
   const [total, setTotal] = useState(0)
   const [listLoading, setListLoading] = useState(true)
@@ -115,6 +129,9 @@ export default function InvoicesPage({ user, store, navigate }: InvoicesPageProp
   const [dispBusy, setDispBusy] = useState('')
 
   const receiptFrameRef = useRef<HTMLIFrameElement>(null)
+  const detailRef = useRef<HTMLElement | null>(null)
+  const selectedIdRef = useRef('')
+  selectedIdRef.current = selectedId
   const returnIdemRef = useRef<string | null>(null)
   const voidIdemRef = useRef<string | null>(null)
 
@@ -153,6 +170,8 @@ export default function InvoicesPage({ user, store, navigate }: InvoicesPageProp
       if (res && initialInvoice) {
         const match = res.items.find((item) => item.invoice_no.toLowerCase() === initialInvoice.trim().toLowerCase())
         if (match) void openInvoice(match.id)
+      } else if (initialSaleId) {
+        void openInvoice(initialSaleId)
       }
     })()
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -182,10 +201,16 @@ export default function InvoicesPage({ user, store, navigate }: InvoicesPageProp
     setDetail(null)
     setDetailError('')
     setDetailLoading(true)
+    setQueryParams({ sale: id })
     try {
       const res = await api<SaleDetail>(`/sales/${id}`)
       setDetail(res)
-      window.setTimeout(() => document.getElementById('invoice-detail')?.scrollIntoView({ block: 'start', behavior: 'auto' }), 60)
+      window.setTimeout(() => {
+        const section = detailRef.current
+        if (!section) return
+        section.scrollIntoView({ block: 'start', behavior: 'auto' })
+        section.focus({ preventScroll: true })
+      }, 60)
     } catch (error) {
       setDetailError(errorMessage(error))
     } finally {
@@ -207,19 +232,53 @@ export default function InvoicesPage({ user, store, navigate }: InvoicesPageProp
     setDetail(null)
     setDetailError('')
     resetInvoiceState()
-    if (window.location.search) window.history.replaceState(null, '', '/invoices')
+    setQueryParams({ sale: null, invoice: null })
   }
+
+  /** SYS-02: Escape closes an open invoice detail and returns focus to the row that opened it. */
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!isPlainEscape(event)) return
+      const previous = selectedIdRef.current
+      if (!previous) return
+      event.preventDefault()
+      closeDetail()
+      window.setTimeout(() => {
+        document.querySelector<HTMLElement>(`[data-invoice-open="${previous}"]`)?.focus()
+      }, 0)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   function submitFilters(event: FormEvent) {
     event.preventDefault()
-    void runList(filters)
+    const next = { ...filters, invoiceNo: filters.invoiceNo.trim() }
+    setQueryParams({
+      invoiceNo: next.invoiceNo || null,
+      from: next.from || null,
+      to: next.to || null,
+      status: next.status || null,
+      invoice: null,
+      sale: null,
+    })
+    void runList(next)
   }
 
   function clearFilters() {
     const next = emptyFilters()
     setFilters(next)
-    if (window.location.search) window.history.replaceState(null, '', '/invoices')
+    setQueryParams({ invoiceNo: null, from: null, to: null, status: null, invoice: null, sale: null })
     void runList(next)
+  }
+
+  /** ArrowDown from the invoice-number box moves focus to the first matching invoice's Open button. */
+  function onInvoiceSearchKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (event.key !== 'ArrowDown' || event.altKey || event.ctrlKey || event.metaKey) return
+    if (items.length === 0) return
+    event.preventDefault()
+    document.querySelector<HTMLElement>('[data-invoice-open]')?.focus()
   }
 
   // ── Return helpers ────────────────────────────────────────────────────────
@@ -471,7 +530,15 @@ export default function InvoicesPage({ user, store, navigate }: InvoicesPageProp
         </div>
 
         <form className="pos-filter-grid" onSubmit={submitFilters} noValidate>
-          <Field label="Invoice number" name="invoiceNo" value={filters.invoiceNo} onChange={(value) => setFilters((prev) => ({ ...prev, invoiceNo: value }))} placeholder="e.g. DEMO0001" />
+          <Field
+            label="Invoice number"
+            name="invoiceNo"
+            value={filters.invoiceNo}
+            onChange={(value) => setFilters((prev) => ({ ...prev, invoiceNo: value }))}
+            placeholder="e.g. DEMO0001"
+            uxSearch
+            onKeyDown={onInvoiceSearchKeyDown}
+          />
           <Field label="From date" name="from" type="date" value={filters.from} onChange={(value) => setFilters((prev) => ({ ...prev, from: value }))} />
           <Field label="To date" name="to" type="date" value={filters.to} onChange={(value) => setFilters((prev) => ({ ...prev, to: value }))} />
           <div className="field">
@@ -551,6 +618,7 @@ export default function InvoicesPage({ user, store, navigate }: InvoicesPageProp
                           type="button"
                           className="btn btn-secondary btn-sm"
                           aria-label={`Open invoice ${item.invoice_no}`}
+                          data-invoice-open={item.id}
                           onClick={() => void openInvoice(item.id)}
                         >
                           Open
@@ -582,7 +650,7 @@ export default function InvoicesPage({ user, store, navigate }: InvoicesPageProp
       )}
 
       {detail && !detailLoading && (
-        <section className="panel pos-detail-panel" id="invoice-detail" data-testid="invoice-detail" aria-labelledby="invoice-detail-heading">
+        <section className="panel pos-detail-panel" id="invoice-detail" data-testid="invoice-detail" aria-labelledby="invoice-detail-heading" tabIndex={-1} ref={detailRef}>
           <div className="pos-detail-head">
             <div>
               <span className="eyebrow">Invoice detail</span>
