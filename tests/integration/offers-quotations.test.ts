@@ -886,3 +886,32 @@ describe('POS-11 offers — held sale drafts carry offerIds and revalidate at po
     expect(countRows(h, 'SELECT COUNT(*) FROM sales')).toBe(2)
   })
 })
+
+describe('POS-11 institutional quotations — prescription link precedence on conversion', () => {
+  it('a conversion prescriptionId overrides the stored quotation link for the sale; the quotation keeps its stored link', async () => {
+    const clinicId = customerIdByName('Demo Clinic (Synthetic)')
+    const storedRx = await createRx({ productId: H1(), authorizedQtyBase: 10, reference: 'RX-POS11-STORED-A' })
+    const convertRx = await createRx({ productId: H1(), authorizedQtyBase: 10, reference: 'RX-POS11-CONVERT-B' })
+
+    const created = await request(h.app)
+      .post('/api/quotations')
+      .set(authHeaders(cashier))
+      .send({ customerId: clinicId, validFrom: '2026-12-22', validUntil: '2026-12-31', prescriptionId: storedRx.rxId, items: [{ productId: H1(), unitCode: 'pack', qtyUnits: 1 }] })
+    expect(created.status).toBe(200)
+    expect(created.body).toMatchObject({ prescriptionId: storedRx.rxId, rxRequired: true, quotedTotalPaise: 6500 })
+    const quoteId = created.body.id as string
+    expect((await request(h.app).post(`/api/quotations/${quoteId}/accept`).set(authHeaders(cashier)).send({})).status).toBe(200)
+
+    // Stored Rx A is valid, but the counter explicitly supplies Rx B on conversion → B is the effective prescription.
+    const converted = await request(h.app).post(`/api/quotations/${quoteId}/convert`).set(authHeaders(cashier)).send({ idempotencyKey: 'pos11-rx-override-b', tenders: [{ mode: 'cash', amountPaise: 6500 }], prescriptionId: convertRx.rxId })
+    expect(converted.status).toBe(200)
+    expect(converted.body.sale.sale).toMatchObject({ total_paise: 6500, prescription_id: convertRx.rxId })
+    expect(converted.body.sale.lines[0]).toMatchObject({ product_id: H1(), prescription_line_id: convertRx.lineId })
+    expect(countRows(h, 'SELECT COUNT(*) FROM h1_register WHERE sale_id = ?', converted.body.sale.sale.id)).toBe(1)
+    // The sale's prescription reference is the effective (conversion) one; the frozen quotation record keeps its stored link.
+    expect(countRows(h, 'SELECT COUNT(*) FROM sales WHERE id = ? AND prescription_id = ?', converted.body.sale.sale.id, storedRx.rxId)).toBe(0)
+    const after = await request(h.app).get(`/api/quotations/${quoteId}`).set(authHeaders(cashier))
+    expect(after.body).toMatchObject({ status: 'converted', prescriptionId: storedRx.rxId })
+    expect(after.body.convertedSale.id).toBe(converted.body.sale.sale.id)
+  })
+})

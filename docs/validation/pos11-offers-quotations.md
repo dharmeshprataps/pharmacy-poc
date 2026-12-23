@@ -38,9 +38,12 @@ the PR's `docs/agent-ops/screens/pr-<N>/` manifest (conductor-approved separatel
   2. If any candidate is **exclusive**, the single best exclusive applies — **priority DESC**,
      then **larger computed discount DESC**, then **code ASC**, then id ASC. Stackables do
      not combine with an exclusive.
-  3. Otherwise every stackable candidate applies (priority DESC, then code ASC); each
-     amount is computed on the line gross (not compounded) and capped by its own per-line
-     cap and the line's remaining discountable amount (`gross − manual discount`).
+  3. Otherwise every stackable candidate applies (priority DESC, then **larger computed
+     discount DESC**, then **code ASC**, then **id ASC** — the same deterministic order as
+     exclusive candidates; when the remaining discountable amount runs out, the larger
+     discount wins before the code tie-break); each amount is computed on the line gross
+     (not compounded) and capped by its own per-line cap and the line's remaining
+     discountable amount (`gross − manual discount`).
   4. Total discount never exceeds line gross; the offer never changes unit price or MRP;
      `PRICE_ABOVE_MRP`, below-cost policy (`sales.blockBelowCost`), GST and round-off stay
      exactly the existing `priceBill` behaviour.
@@ -107,7 +110,16 @@ the PR's `docs/agent-ops/screens/pr-<N>/` manifest (conductor-approved separatel
   such a change is refused and asks for a re-quote. Current
   lot availability is checked by the same quote (e.g. `409 INSUFFICIENT_STOCK`); the normal
   Rx gate is evaluated (`RX_REQUIRED` / `RX_VERIFICATION_REQUIRED` / `RX_QUANTITY_EXCEEDED`
-  …) using the quotation's prescription link or the conversion's `prescriptionId`. On any
+  …) using the **effective prescription link**: `conversion.prescriptionId ?? quotation.prescriptionId`.
+  **Override rule (explicit):** a `prescriptionId` supplied on convert **overrides** the
+  quotation's stored link for that sale (`input.prescriptionId ?? row.prescription_id`); the
+  Rx gate validates the effective (conversion) prescription; the posted sale carries the
+  effective prescription id/line; the quotation view keeps its originally stored
+  `prescriptionId` (the frozen quote record) — it does not silently rewrite history. If
+  convert omits `prescriptionId`, the stored quotation link is used. Covered by integration
+  test “conversion prescriptionId overrides the stored quotation link for the sale; the
+  quotation keeps its stored link” (stored Rx A, conversion Rx B → sale under B, quotation
+  still shows A, H1 register links the sale once). On any
   failure **no sale, stock movement or ledger entry is written and the quotation stays
   accepted** (can be converted once the cause is fixed). On success a **normal sale** is
   posted through `createSale` (normal invoice number, GST, tender, shift, credit-limit,

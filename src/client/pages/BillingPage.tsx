@@ -1910,7 +1910,11 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
                 </div>
                 <div className="pos-offer-list">
                   {quote.offers.available.map((offer) => {
-                    const checked = quote.offers!.applied.some((a) => a.offerId === offer.offerId)
+                    const isApplied = quote.offers!.applied.some((a) => a.offerId === offer.offerId)
+                    // In explicit mode the tick reflects SELECTION (so a selected-but-suppressed eligible
+                    // offer stays ticked and can be unticked); in auto mode it reflects what was applied.
+                    const checked = selectedOfferIds !== null ? selectedOfferIds.includes(offer.offerId) : isApplied
+                    const appliedOffer = quote.offers!.applied.find((a) => a.offerId === offer.offerId)
                     return (
                       <label key={offer.offerId} className={`pos-offer-row ${checked ? 'pos-offer-row-on' : ''}`}>
                         <input
@@ -1923,9 +1927,9 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
                         />
                         <span className="pos-offer-main">
                           <strong>{offer.name}</strong> <code className="ops-code">{offer.code}</code> <span className="pos-offer-kind">{offer.kind === 'non_drug_promotion' ? 'Non-drug promotion' : 'Customer discount'}</span>
-                          {checked && <span className="pos-offer-amount">−{formatMoney(quote.offers!.applied.find((a) => a.offerId === offer.offerId)?.discountPaise ?? 0)}</span>}
+                          {isApplied && <span className="pos-offer-amount">−{formatMoney(appliedOffer?.discountPaise ?? 0)}</span>}
                           <span className="pos-offer-why">{offer.why}</span>
-                          {!checked && quote.offers!.applied.some((a) => a.exclusive) && (
+                          {!isApplied && quote.offers!.applied.some((a) => a.exclusive) && (
                             <span className="pos-offer-why">
                               Not applied — contributes ₹0 on these lines; exclusive offer “{quote.offers!.applied.find((a) => a.exclusive)?.name}” wins (priority first).
                             </span>
