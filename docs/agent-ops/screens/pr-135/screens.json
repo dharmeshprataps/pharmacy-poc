@@ -1,0 +1,134 @@
+{
+  "screens": [
+    {
+      "id": "offers-empty-1366",
+      "title": "Offers & quotations — honest empty state before any pricing rule exists",
+      "route": "/offers",
+      "viewport": "1366x768",
+      "image": "offers-empty-1366.png",
+      "capturedAt": "2026-12-23T02:19:51.703Z",
+      "evidence": "node scripts/capture-ui-pos11-offers.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-135 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Owner on a fresh seeded store: the POS-11 Offers & quotations screen opens on the Discounts & offers tab with an honest empty state, the “New offer” action and an explanation that offers are owner-authorized effective-dated rules (no seeded offers). The Institutional quotations tab is alongside."
+    },
+    {
+      "id": "offers-create-form-1366",
+      "title": "Offers — owner creating an effective-dated 15% institution/Wellness rule (priority 5, stackable, valid 22 Dec–21 Jan)",
+      "route": "/offers",
+      "viewport": "1366x768",
+      "image": "offers-create-form-1366.png",
+      "capturedAt": "2026-12-23T02:19:52.213Z",
+      "evidence": "node scripts/capture-ui-pos11-offers.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-135 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Owner-only offer form (offer.manage): code E2E-INST15, customer category “institution”, product category “Wellness”, 15% off the line gross, priority 5, stackable, valid from the store business date 2026-12-22 to 2027-01-21. The helper copy explains deterministic overlap handling (exclusive vs stackable, priority, per-line caps), that non-drug promotions only apply to OTC non-prescription lines, and that authorized offers need no cashier override. The form also supports flat per-unit discounts, caps, customer type/specific customer/product/unit/minimum quantity selectors."
+    },
+    {
+      "id": "offers-list-1366",
+      "title": "Offers — list of active, expired and non-drug promotion rules with eligibility/discount “why”, validity, priority and state",
+      "route": "/offers",
+      "viewport": "1366x768",
+      "image": "offers-list-1366.png",
+      "capturedAt": "2026-12-23T02:19:52.749Z",
+      "evidence": "node scripts/capture-ui-pos11-offers.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-135 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Offers list: E2E-INST15 Active (customer category institution · product category Wellness · 15% off · priority 5 · stackable · valid 22 Dec 2026–21 Jan 2027), WELLNESS5 Active (non-drug promotion for retail customers on Wellness lines, 5%), EXPIRED10 Expired (valid Nov 2026 — state computed against business date 2026-12-22; never applied). Each row explains eligibility and discount; owner sees Edit/Archive only for active rules. Archived offers are never deleted and never apply."
+    },
+    {
+      "id": "offers-list-1024",
+      "title": "Offers — list at 1024×768 (rules, states and actions fully visible; no horizontal overflow)",
+      "route": "/offers",
+      "viewport": "1024x768",
+      "image": "offers-list-1024.png",
+      "capturedAt": "2026-12-23T02:19:53.211Z",
+      "evidence": "node scripts/capture-ui-pos11-offers.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-135 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "The offers list at 1024×768: the eligibility/“why” column wraps, states and Edit/Archive remain usable, and the page/table have no horizontal overflow (asserted by the capture script)."
+    },
+    {
+      "id": "billing-offer-applied-1366",
+      "title": "Counter billing — eligible Institution/Wellness 15% offer applied to the eligible row with “why”, amount and discounted total",
+      "route": "/billing",
+      "viewport": "1366x768",
+      "image": "billing-offer-applied-1366.png",
+      "capturedAt": "2026-12-23T02:19:54.814Z",
+      "evidence": "node scripts/capture-ui-pos11-offers.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-135 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Cashier billing for Demo Clinic (Synthetic), category institution, with 1 pack Demo Vitamin C (₹42.00 gross). The POS-11 “Offers & discounts” panel lists the eligible E2E-INST15 rule (ticked, −₹6.30) with why: “customer category ‘institution’ · product category ‘Wellness’ · 15% off eligible lines · stackable · priority 5 · valid 22 Dec–21 Jan”. Bill total is ₹35.70 = ₹42.00 − 15% (₹6.30); no override warning is shown because the rule is owner-authorized. The inactive EXPIRED10 and the retail-only WELLNESS5 promotion do not apply. The cashier can untick or use “Use best offers”; the server remains authoritative."
+    },
+    {
+      "id": "billing-offer-applied-1024",
+      "title": "Counter billing — eligible offer panel at 1024×768 (why, amount and total visible; no horizontal overflow)",
+      "route": "/billing",
+      "viewport": "1024x768",
+      "image": "billing-offer-applied-1024.png",
+      "capturedAt": "2026-12-23T02:19:55.485Z",
+      "evidence": "node scripts/capture-ui-pos11-offers.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-135 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "The same applied-offer billing state at 1024×768: the offers panel, its why/amount and the ₹35.70 bill total remain fully inside the viewport (no horizontal overflow, asserted by the capture script)."
+    },
+    {
+      "id": "quotation-create-form-1366",
+      "title": "Institutional quotation — cashier creating a negotiated quote (Demo Clinic, 2 packs Vitamin C at negotiated ₹40/pack, 22–31 Dec 2026)",
+      "route": "/offers",
+      "viewport": "1366x768",
+      "image": "quotation-create-form-1366.png",
+      "capturedAt": "2026-12-23T02:19:56.069Z",
+      "evidence": "node scripts/capture-ui-pos11-offers.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-135 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Cashier (quotation.manage) creating an institutional quotation for Demo Clinic (Synthetic) — business, category institution. One line: Demo Vitamin C, 2 packs, negotiated unit price ₹40.00 (below MRP ₹42.00), no line discount, notes and terms, valid 22–31 Dec 2026 (from the store business date). The helper explains the shared price engine and that conversion revalidates current lot MRP/price, tax, stock and the Rx gate; offers are not auto-applied to a quotation."
+    },
+    {
+      "id": "quotation-open-detail-1366",
+      "title": "Institutional quotation QT-0001 — open, frozen ₹80.00 total, negotiated unit price and validity; accept/cancel available (convert only after acceptance)",
+      "route": "/offers",
+      "viewport": "1366x768",
+      "image": "quotation-open-detail-1366.png",
+      "capturedAt": "2026-12-23T02:19:56.777Z",
+      "evidence": "node scripts/capture-ui-pos11-offers.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-135 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Open quotation QT-0001 for Demo Clinic: line table shows Demo Vitamin C 2 packs at negotiated ₹40.00 (MRP ₹42.00) → gross ₹80.00, GST 12% inclusive, line total ₹80.00; quoted total ₹80.00; validity 22–31 Dec 2026. Lifecycle: Open; the cashier can record customer acceptance (with a note) or cancel. “Convert to invoice” is not offered until the customer has accepted."
+    },
+    {
+      "id": "quotation-accepted-detail-1366",
+      "title": "Institutional quotation QT-0001 — accepted (note/timestamp), locked, ready to convert with tender and Rx fields; revalidation explained",
+      "route": "/offers",
+      "viewport": "1366x768",
+      "image": "quotation-accepted-detail-1366.png",
+      "capturedAt": "2026-12-23T02:19:57.513Z",
+      "evidence": "node scripts/capture-ui-pos11-offers.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-135 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Quotation QT-0001 after the cashier recorded acceptance (“Synthetic clinic accepted by phone — 22 Dec 2026”): state Accepted with timestamp; the conversion panel defaults the cash tender to the quoted ₹80.00, offers cash/UPI/card, an optional payment reference and an optional prescription ID, and explains that posting revalidates lot MRP/FEFO pricing, tax/rounding, stock and the Rx gate. A wrong tender would be refused by the client and the server (TENDER_MISMATCH); any revalidation failure leaves the quotation accepted."
+    },
+    {
+      "id": "quotation-converted-detail-1366",
+      "title": "Institutional quotation QT-0001 — converted to normal invoice DEMO0001 (₹80.00), linked both ways, lifecycle locked",
+      "route": "/offers",
+      "viewport": "1366x768",
+      "image": "quotation-converted-detail-1366.png",
+      "capturedAt": "2026-12-23T02:19:58.247Z",
+      "evidence": "node scripts/capture-ui-pos11-offers.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-135 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Quotation QT-0001 after “Convert to invoice”: the quotation is Converted, linked to the normal posted invoice DEMO0001 for ₹80.00 (link opens the invoice), with no further accept/convert/cancel controls. The sale was posted through the normal pipeline with the negotiated unit price ₹40.00 × 2 packs, no auto-applied offers (its total equals the quote), and the quotation’s validity/tender/Rx were revalidated at posting."
+    },
+    {
+      "id": "quotation-expired-detail-1366",
+      "title": "Institutional quotation QT-0002 — expired (validity ended 21 Dec 2026): accept/convert controls absent, cannot alter price or post",
+      "route": "/offers",
+      "viewport": "1366x768",
+      "image": "quotation-expired-detail-1366.png",
+      "capturedAt": "2026-12-23T02:19:59.065Z",
+      "evidence": "node scripts/capture-ui-pos11-offers.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-135 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "A quotation whose validity ended before the store business date (2026-12-22): QT-0002 shows state Expired and no accept/convert/cancel controls; the server refuses accept/convert with 409 QUOTATION_EXPIRED. This is the “expired quotation does not convert / does not alter price” state, computed from the business date rather than a background job."
+    },
+    {
+      "id": "quotations-list-1366",
+      "title": "Institutional quotations — list with QT-0001 Converted (invoice DEMO0001) and QT-0002 Expired",
+      "route": "/offers",
+      "viewport": "1366x768",
+      "image": "quotations-list-1366.png",
+      "capturedAt": "2026-12-23T02:19:59.523Z",
+      "evidence": "node scripts/capture-ui-pos11-offers.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-135 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Quotations list: QT-0001 Converted (₹80.00, invoice DEMO0001, Demo Clinic/institution) and QT-0002 Expired (₹30.00, short validity window); search by quote/customer, state pills, quoted totals and line/Rx markers. Counts: 2 quotations."
+    },
+    {
+      "id": "offers-readonly-accountant-1366",
+      "title": "Offers — accountant read-only view (catalog.read; no offer.manage, no New offer / Edit / Archive controls)",
+      "route": "/offers",
+      "viewport": "1366x768",
+      "image": "offers-readonly-accountant-1366.png",
+      "capturedAt": "2026-12-23T02:20:00.385Z",
+      "evidence": "node scripts/capture-ui-pos11-offers.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-135 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Accountant (catalog.read, no offer.manage): the offers list and full eligibility/why details are visible for reconciliation, with a read-only note explaining that offer rules are owner-authorized and need offer.manage; the New offer action and row Edit/Archive controls are absent. A direct POST/PATCH is refused 403 by the API."
+    }
+  ]
+}
