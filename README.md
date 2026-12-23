@@ -1,11 +1,12 @@
 # Pharmacy POC
 
-An offline-first pharmacy operating system for independent Indian retail chemists. The planned application runs on low-end Windows PCs with local storage, keyboard-first billing, batch/strip/tablet inventory, purchases, supplier returns, reorder, account reconciliation, and an Android companion that recognizes printed distributor invoices offline and transfers drafts to the store PC.
+An offline-first pharmacy operating system for independent Indian retail chemists, with a single-site stockist pilot. The planned application runs on low-end Windows PCs with local storage, keyboard-first billing, batch/strip/tablet inventory, purchases, supplier returns, reorder, account reconciliation, and an Android companion that recognizes printed distributor invoices offline and transfers drafts to the store PC.
 
 ## Start here
 
 - [Full requirements and research](pharmacy-poc-requirements.md) — scope, workflows, source links, data invariants, acceptance scenarios and proposed benchmarks.
-- [Feature backlog](pharmacy-poc-feature-backlog.csv) — 88 stable requirement IDs and priorities.
+- [Feature backlog](pharmacy-poc-feature-backlog.csv) — 91 stable requirement IDs and priorities.
+- [Stockist pilot delivery plan](docs/agent-ops/STOCKIST-PILOT.md) — owner-approved priority waves and pilot gates.
 - [Agent guidance](AGENTS.md) — implementation and verification expectations for any coding harness.
 - [GitHub Project](https://github.com/users/dharmeshprataps/projects/1) — private, milestone-grouped delivery backlog.
 - [Implementation issue index](ISSUE_INDEX.md) — direct links and dependency-respecting sequence for any coding harness.
