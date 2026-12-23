@@ -10,6 +10,7 @@ import ClosingPage from './pages/ClosingPage'
 import ColdChainPage from './pages/ColdChainPage'
 import CustomersPage from './pages/CustomersPage'
 import OrdersPage from './pages/OrdersPage'
+import OffersQuotationsPage from './pages/OffersQuotationsPage'
 import DashboardPage from './pages/DashboardPage'
 import ExpiryPage from './pages/ExpiryPage'
 import InventoryPage from './pages/InventoryPage'
@@ -275,6 +276,8 @@ export default function App() {
       page = <CustomersPage user={auth.user} />
     } else if (path === '/orders') {
       page = <OrdersPage user={auth.user} />
+    } else if (path === '/offers') {
+      page = <OffersQuotationsPage user={auth.user} />
     } else if (path === '/reorder') {
       page = <ReorderPage user={auth.user} />
     } else if (path === '/expiry') {

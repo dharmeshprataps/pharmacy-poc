@@ -42,6 +42,7 @@ export interface CustomerRow {
   phone: string | null
   gstin: string | null
   customer_type: 'individual' | 'business'
+  customer_category: string | null
   state_code: string | null
   address: string | null
   credit_limit_paise: number
@@ -58,6 +59,7 @@ export interface CustomerSummary {
   phone: string | null
   gstin: string | null
   type: 'individual' | 'business'
+  customerCategory: string | null
   stateCode: string | null
   active: boolean
   creditLimitPaise: number
@@ -191,6 +193,7 @@ function mapCustomerSummary(row: CustomerRow, totals: CustomerLedgerTotals): Cus
     phone: row.phone,
     gstin: row.gstin,
     type: row.customer_type,
+    customerCategory: row.customer_category ?? null,
     stateCode: row.state_code,
     active: row.active === 1,
     creditLimitPaise: Number(row.credit_limit_paise),
@@ -213,6 +216,14 @@ function validatePhone(phone: string | null | undefined): string | null {
   const trimmed = phone.trim()
   if (!trimmed) return null
   if (!PHONE_RE.test(trimmed)) throw badRequest('INVALID_PHONE', 'Phone may contain digits, spaces, +, - and parentheses (6-20 characters)')
+  return trimmed
+}
+
+export function normalizeCustomerCategory(value: string | null | undefined): string | null {
+  const trimmed = (value ?? '').trim().toLowerCase()
+  if (!trimmed) return null
+  if (trimmed.length > 60) throw badRequest('VALIDATION_ERROR', 'Customer category must be at most 60 characters')
+  if (!/^[a-z0-9][a-z0-9 _-]*$/.test(trimmed)) throw badRequest('INVALID_CUSTOMER_CATEGORY', 'Customer category may contain lowercase letters, digits, spaces, dashes and underscores')
   return trimmed
 }
 
@@ -484,6 +495,8 @@ export interface CustomerInput {
   phone?: string | null
   gstin?: string | null
   type?: 'individual' | 'business'
+  /** POS-11 customer category used by offer eligibility (e.g. senior_citizen, institution, staff). */
+  customerCategory?: string | null
   state?: string | null
   address?: string | null
   creditLimitPaise?: number
@@ -502,6 +515,7 @@ export function createCustomer(ctx: ServiceContext, input: CustomerInput): Custo
   let stateCode = validateStateCode(input.state)
   if (gstin && !stateCode) stateCode = gstin.slice(0, 2)
   const type = input.type ?? 'individual'
+  const customerCategory = normalizeCustomerCategory(input.customerCategory)
   const address = input.address?.trim() || null
   const notes = input.notes?.trim() || null
   const creditLimitPaise = input.creditLimitPaise ?? 0
@@ -518,16 +532,16 @@ export function createCustomer(ctx: ServiceContext, input: CustomerInput): Custo
   const id = newId()
   const now = nowIso(ctx)
   db.prepare(
-    `INSERT INTO customers(id, store_id, name, phone, gstin, customer_type, state_code, address, credit_limit_paise, active, consent_reminders, notes, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
-  ).run(id, storeId, name, phone, gstin, type, stateCode, address, creditLimitPaise, input.consent ? 1 : 0, notes, now, now)
+    `INSERT INTO customers(id, store_id, name, phone, gstin, customer_type, customer_category, state_code, address, credit_limit_paise, active, consent_reminders, notes, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
+  ).run(id, storeId, name, phone, gstin, type, customerCategory, stateCode, address, creditLimitPaise, input.consent ? 1 : 0, notes, now, now)
   writeAudit(db, {
     storeId,
     actorUserId: ctx.actor.userId,
     action: 'customer.created',
     entityType: 'customer',
     entityId: id,
-    after: { name, phone, gstin, type, stateCode, creditLimitPaise, consent: Boolean(input.consent), allowDuplicate: Boolean(input.allowDuplicate) },
+    after: { name, phone, gstin, type, customerCategory, stateCode, creditLimitPaise, consent: Boolean(input.consent), allowDuplicate: Boolean(input.allowDuplicate) },
     now: ctx.now(),
   })
   return getCustomerDetail(ctx, id)
@@ -538,6 +552,7 @@ export interface CustomerUpdateInput {
   phone?: string | null
   gstin?: string | null
   type?: 'individual' | 'business'
+  customerCategory?: string | null
   state?: string | null
   address?: string | null
   creditLimitPaise?: number
@@ -558,6 +573,7 @@ export function updateCustomer(ctx: ServiceContext, id: string, input: CustomerU
   let stateCode = input.state === undefined ? before.state_code : validateStateCode(input.state)
   if (gstin && !stateCode) stateCode = gstin.slice(0, 2)
   const type = input.type ?? before.customer_type
+  const customerCategory = input.customerCategory === undefined ? (before.customer_category ?? null) : normalizeCustomerCategory(input.customerCategory)
   const address = input.address === undefined ? before.address : input.address?.trim() || null
   const notes = input.notes === undefined ? before.notes : input.notes?.trim() || null
   const creditLimitPaise = input.creditLimitPaise === undefined ? Number(before.credit_limit_paise) : input.creditLimitPaise
@@ -579,17 +595,17 @@ export function updateCustomer(ctx: ServiceContext, id: string, input: CustomerU
   }
   const now = nowIso(ctx)
   db.prepare(
-    `UPDATE customers SET name = ?, phone = ?, gstin = ?, customer_type = ?, state_code = ?, address = ?, credit_limit_paise = ?, active = ?, consent_reminders = ?, notes = ?, updated_at = ?
+    `UPDATE customers SET name = ?, phone = ?, gstin = ?, customer_type = ?, customer_category = ?, state_code = ?, address = ?, credit_limit_paise = ?, active = ?, consent_reminders = ?, notes = ?, updated_at = ?
      WHERE id = ? AND store_id = ?`,
-  ).run(name, phone, gstin, type, stateCode, address, creditLimitPaise, active ? 1 : 0, consent ? 1 : 0, notes, now, id, storeId)
+  ).run(name, phone, gstin, type, customerCategory, stateCode, address, creditLimitPaise, active ? 1 : 0, consent ? 1 : 0, notes, now, id, storeId)
   writeAudit(db, {
     storeId,
     actorUserId: ctx.actor.userId,
     action: active !== (before.active === 1) ? (active ? 'customer.restored' : 'customer.archived') : 'customer.updated',
     entityType: 'customer',
     entityId: id,
-    before: { name: before.name, phone: before.phone, gstin: before.gstin, type: before.customer_type, stateCode: before.state_code, address: before.address, creditLimitPaise: Number(before.credit_limit_paise), active: before.active === 1, consent: before.consent_reminders === 1 },
-    after: { name, phone, gstin, type, stateCode, address, creditLimitPaise, active, consent },
+    before: { name: before.name, phone: before.phone, gstin: before.gstin, type: before.customer_type, customerCategory: before.customer_category ?? null, stateCode: before.state_code, address: before.address, creditLimitPaise: Number(before.credit_limit_paise), active: before.active === 1, consent: before.consent_reminders === 1 },
+    after: { name, phone, gstin, type, customerCategory, stateCode, address, creditLimitPaise, active, consent },
     now: ctx.now(),
   })
   return getCustomerDetail(ctx, id)

@@ -116,6 +116,7 @@ import {
   type PricedBill,
   type DiscountViolation,
 } from './pricing'
+import { evaluateOffersForSale, type OfferEvaluation } from './offers'
 import {
   buildReceiptModel,
   renderReceiptHtml,
@@ -177,6 +178,12 @@ const saleCoreSchema = z.object({
   customerRequestId: z.string().trim().min(1).optional(),
   /** Explicit reservations to consume at sale commit (generic/manual holds or a request's holds). */
   reservationIds: z.array(z.string().trim().min(1)).max(100).optional(),
+  /**
+   * POS-11: explicit offer selection. Omit to auto-apply the deterministic best eligible offers
+   * (the normal counter default); pass `[]` for no offers; pass ids to apply exactly the chosen
+   * eligible offers. Any selected expired/ineligible offer is rejected with 409 OFFER_NOT_ELIGIBLE.
+   */
+  offerIds: z.array(z.string().trim().min(1)).max(30).optional(),
   items: z.array(saleItemSchema).min(1).max(200),
   billDiscountPaise: z.number().int().nonnegative().optional(),
   roundOff: z.boolean().optional(),
@@ -194,6 +201,7 @@ export const saleQuoteSchema = z.object({
   prescriptionId: z.string().trim().min(1).optional(),
   customerRequestId: z.string().trim().min(1).optional(),
   reservationIds: z.array(z.string().trim().min(1)).max(100).optional(),
+  offerIds: z.array(z.string().trim().min(1)).max(30).optional(),
   items: z.array(saleItemSchema).min(1).max(200),
   billDiscountPaise: z.number().int().nonnegative().optional(),
   roundOff: z.boolean().optional(),
@@ -314,6 +322,7 @@ interface SaleRow {
   idempotency_key: string | null
   source_draft_id: string | null
   customer_request_id: string | null
+  quotation_id?: string | null
 }
 
 interface SaleLineRow {
@@ -650,11 +659,13 @@ interface PreparedSale {
   thresholds: PricingThresholds
   /** Customer request linked to this sale (explicit customerRequestId or unambiguous auto-link). */
   linkedRequest: LinkedCustomerRequestInfo | null
+  /** POS-11 offer evaluation (applied/available/rejected + per-line authorized offer discounts). */
+  offerEvaluation: OfferEvaluation
 }
 
 function prepareSale(
   ctx: ServiceContext,
-  input: Pick<SaleQuoteRequest, 'customerId' | 'customer' | 'items' | 'billDiscountPaise' | 'roundOff' | 'customerRequestId' | 'reservationIds'> & {
+  input: Pick<SaleQuoteRequest, 'customerId' | 'customer' | 'items' | 'billDiscountPaise' | 'roundOff' | 'customerRequestId' | 'reservationIds' | 'offerIds'> & {
     shiftId?: string
     prescriptionId?: string
   },
@@ -797,7 +808,41 @@ function prepareSale(
     pricingInputs.push(pricingInput)
   }
   const thresholds = thresholdsFromSettings(settings)
-  const priced = priceBill({ lines: pricingInputs, billDiscountPaise: input.billDiscountPaise ?? 0, roundOff: input.roundOff ?? false, thresholds })
+  // POS-11: price once with manual discounts to obtain each line's gross, evaluate the
+  // effective-dated offer rules against that gross + the customer, then (if any offer
+  // applies) add the authorized offer discount to the line discount and re-price through
+  // the same priceBill engine. The offer portion is marked separately so cashier
+  // threshold violations only count the manual (non-offer) discount.
+  const basePriced = priceBill({ lines: pricingInputs, billDiscountPaise: input.billDiscountPaise ?? 0, roundOff: input.roundOff ?? false, thresholds })
+  const offerEvaluation = evaluateOffersForSale(ctx, {
+    bizDate,
+    customerRow: resolved.customerRow,
+    customerId: resolved.customerId,
+    offerIds: input.offerIds,
+    lines: lines.map((line, index) => ({
+      index,
+      productId: line.product.id,
+      productName: line.product.name,
+      category: (line.product as { category?: string | null }).category ?? null,
+      schedule: line.rule.schedule,
+      requiresPrescription: line.requiresPrescription,
+      unitCode: line.unit.code,
+      qtyUnits: input.items[index].qtyUnits,
+      qtyBase: line.qtyBase,
+      grossPaise: basePriced.lines[index].grossPaise,
+      manualDiscountPaise: input.items[index].discountPaise ?? 0,
+    })),
+  })
+  let priced = basePriced
+  if (offerEvaluation.totalOfferDiscountPaise > 0) {
+    lines.forEach((line, index) => {
+      const offerDisc = offerEvaluation.lineDiscounts[index] ?? 0
+      if (offerDisc <= 0) return
+      line.pricingInput.offerDiscountPaise = offerDisc
+      line.pricingInput.discountPaise = (line.pricingInput.discountPaise ?? 0) + offerDisc
+    })
+    priced = priceBill({ lines: pricingInputs, billDiscountPaise: input.billDiscountPaise ?? 0, roundOff: input.roundOff ?? false, thresholds })
+  }
   let shift: ShiftRow | null = null
   if (options.requireShift) shift = resolveOpenShift(db, storeId, ctx.actor.userId, input.shiftId)
   return {
@@ -813,6 +858,7 @@ function prepareSale(
     priced,
     thresholds,
     linkedRequest: reservationPlan.linkedRequest,
+    offerEvaluation,
   }
 }
 
@@ -1328,9 +1374,9 @@ function postSale(ctx: ServiceContext, input: SaleRequest, options: PostSaleOpti
     }
     db.prepare(
       `INSERT INTO sale_lines(id, sale_id, line_no, product_id, product_snapshot_json, unit_code, qty_units, qty_base, unit_mrp_paise, unit_price_paise,
-         gross_paise, discount_paise, taxable_paise, tax_rate_bp, tax_inclusive, cgst_paise, sgst_paise, igst_paise, line_total_paise, cogs_paise,
+         gross_paise, discount_paise, offer_discount_paise, taxable_paise, tax_rate_bp, tax_inclusive, cgst_paise, sgst_paise, igst_paise, line_total_paise, cogs_paise,
          hsn, schedule, prescription_line_id, substitution_id, substituted_for_product_id, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       saleLineId,
       saleId,
@@ -1344,6 +1390,7 @@ function postSale(ctx: ServiceContext, input: SaleRequest, options: PostSaleOpti
       pricedLine.unitPricePaise,
       pricedLine.grossPaise,
       pricedLine.discountPaise,
+      pricedLine.offerDiscountPaise,
       pricedLine.taxablePaise,
       pricedLine.taxRateBp,
       pricedLine.taxInclusive ? 1 : 0,
@@ -1398,6 +1445,14 @@ function postSale(ctx: ServiceContext, input: SaleRequest, options: PostSaleOpti
       })
     }
   })
+
+  // POS-11: persist the applied authorized offers (append-only snapshot with per-line
+  // allocation & the "why" reason) inside the same transaction as the sale.
+  for (const applied of prep.offerEvaluation.applied) {
+    db.prepare(
+      'INSERT INTO sale_offers(id, store_id, sale_id, offer_id, offer_code, offer_name, offer_kind, discount_paise, allocation_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    ).run(newId(), storeId, saleId, applied.offerId, applied.code, applied.name, applied.kind, applied.discountPaise, toJson({ why: applied.why, lines: applied.lines }), nowStr)
+  }
 
   // ── Consume the reservations matched to this sale (CRM-02) ────────────────
   // The ledger outflows above already left the `reserved` state; now mark the matched
@@ -1594,6 +1649,8 @@ function postSale(ctx: ServiceContext, input: SaleRequest, options: PostSaleOpti
       igstPaise: prep.priced.totals.igstPaise,
       roundoffPaise: prep.priced.totals.roundoffPaise,
       cogsPaise: prep.priced.totals.cogsPaise,
+      offerDiscountPaise: prep.priced.totals.offerDiscountPaise,
+      appliedOffers: prep.offerEvaluation.applied.map((a) => ({ offerId: a.offerId, code: a.code, name: a.name, discountPaise: a.discountPaise, lines: a.lines })),
       customerId: prep.customerId,
       shiftId: prep.shift?.id ?? null,
       prescriptionId: rxPlan.prescription?.id ?? null,
@@ -1672,6 +1729,7 @@ export function quoteSale(ctx: ServiceContext, input: SaleQuoteRequest): QuoteVi
     interState: prep.interState,
     customer: prep.customerSnapshot,
     customerId: prep.customerId,
+    offers: prep.offerEvaluation,
     lines: prep.priced.lines.map((line, i) => ({
       index: i,
       productId: line.productId,
@@ -1684,6 +1742,7 @@ export function quoteSale(ctx: ServiceContext, input: SaleQuoteRequest): QuoteVi
       priceOverridden: line.priceOverridden,
       grossPaise: line.grossPaise,
       discountPaise: line.discountPaise,
+      offerDiscountPaise: line.offerDiscountPaise,
       taxablePaise: line.taxablePaise,
       taxRateBp: line.taxRateBp,
       taxInclusive: line.taxInclusive,
@@ -1754,6 +1813,8 @@ export interface QuoteView {
     canOverride: boolean
   }
   rx: QuoteRxStatus
+  /** POS-11: applied/available offers with per-line amounts and "why". */
+  offers: OfferEvaluation
 }
 
 // ───────────────────────────── Sale read views ──────────────────────────────
@@ -1766,6 +1827,10 @@ export interface SaleView {
   void: Record<string, any> | null
   auditEvents: Array<Record<string, any>>
   printEvents: Array<Record<string, any>>
+  /** POS-11 applied authorized offers (append-only snapshot; empty for historical sales). */
+  offers: Array<Record<string, any>>
+  /** POS-11 institutional quotation this invoice was converted from (if any). */
+  quotation: { id: string; quoteNo: string; status: string } | null
 }
 
 function parseSaleRow(row: SaleRow): Record<string, any> {
@@ -1802,6 +1867,11 @@ function buildSaleView(db: Db, storeId: string, saleId: string): SaleView {
     .prepare("SELECT * FROM audit_events WHERE store_id = ? AND entity_type = 'sale' AND entity_id = ? ORDER BY created_at, rowid")
     .all(storeId, saleId) as Array<Record<string, any>>
   const printEvents = db.prepare('SELECT * FROM print_events WHERE store_id = ? AND sale_id = ? ORDER BY created_at, rowid').all(storeId, saleId) as Array<Record<string, any>>
+  const offerRows = db.prepare('SELECT * FROM sale_offers WHERE sale_id = ? AND store_id = ? ORDER BY rowid').all(saleId, storeId) as Array<Record<string, any>>
+  const offers = offerRows.map((o) => ({ id: o.id, offerId: o.offer_id, code: o.offer_code, name: o.offer_name, kind: o.offer_kind, discountPaise: Number(o.discount_paise), ...fromJson<Record<string, unknown>>(o.allocation_json, {}) }))
+  const quotationRow = sale.quotation_id
+    ? (db.prepare('SELECT id, quote_no, status FROM quotations WHERE id = ? AND store_id = ?').get(sale.quotation_id, storeId) as { id: string; quote_no: string; status: string } | undefined)
+    : undefined
   // Privacy boundary (reviewer note / architect question): the prescription
   // *reference* is intentionally exposed on the sale detail and printed on the
   // receipt — it is the invoice's prescription identifier and the cashier
@@ -1820,6 +1890,8 @@ function buildSaleView(db: Db, storeId: string, saleId: string): SaleView {
     void: voidRow ?? null,
     auditEvents,
     printEvents,
+    offers,
+    quotation: quotationRow ? { id: quotationRow.id, quoteNo: quotationRow.quote_no, status: quotationRow.status } : null,
   }
 }
 

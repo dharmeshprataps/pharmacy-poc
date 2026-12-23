@@ -204,6 +204,24 @@ export const MODULES: ModuleDefinition[] = [
     ],
   },
   {
+    path: '/offers',
+    navLabel: 'Offers & quotes',
+    title: 'Offers & quotations',
+    kicker: 'POS-11 · P1',
+    icon: 'offers',
+    permissions: ['catalog.read'],
+    implemented: true,
+    summary: 'Owner-managed customer discounts and non-drug promotions, plus institutional quotations with validity, acceptance and revalidated conversion to a normal invoice.',
+    requirements: ['POS-11'],
+    capabilities: [
+      'Effective-dated rules by customer/customer type/category, product/category, sale unit and minimum quantity',
+      'Deterministic overlap handling: priority, exclusive vs stackable, per-line caps, explained per eligible row',
+      'Non-drug promotions only on OTC non-prescription lines; Rx gate and MRP price limits untouched',
+      'Institutional quotations: negotiated price/discount, validity, acceptance, then conversion with price/lot/Rx revalidation',
+      'Owner-only rule management; counter roles manage quotations; all roles can view; full audit trail',
+    ],
+  },
+  {
     path: '/orders',
     navLabel: 'Phone orders',
     title: 'Phone & message orders',
@@ -360,7 +378,7 @@ export function visibleNav(permissions: string[]): NavSection[] {
   const sections: Array<{ label: string; paths: string[] }> = [
     { label: 'Workspace', paths: ['/', '/billing', '/invoices'] },
     { label: 'Stock', paths: ['/catalogue', '/inventory', '/cold-chain', '/labels', '/receiving', '/imports', '/migrations', '/scanner'] },
-    { label: 'Operations', paths: ['/reorder', '/expiry', '/customers', '/orders', '/prescriptions', '/composition-reference', '/suppliers'] },
+    { label: 'Operations', paths: ['/reorder', '/expiry', '/customers', '/orders', '/offers', '/prescriptions', '/composition-reference', '/suppliers'] },
     { label: 'Finance', paths: ['/closing', '/reports'] },
     { label: 'Administration', paths: ['/settings'] },
   ]
