@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "project": "pharmacy-poc",
   "source": "ISSUE_INDEX.md",
-  "generatedAt": "2026-12-23T11:17:32.818Z",
+  "generatedAt": "2026-12-23T11:38:30Z",
   "sourceIssueCount": 92,
   "statusModel": {
     "open": "No status label. Not claimed; may or may not have satisfied prerequisites (eligibility is computed in `next`).",
@@ -18,12 +18,12 @@
     "previousBlocker": "BLOCK-001",
     "mode": "github-project+labels+board.json",
     "updated": true,
-    "lastSyncedAt": "2026-12-23T11:18:22Z",
-    "note": "Verified owner-directed WIP reset: 8 Done, 6 In Progress, 78 Todo (92 issues). Active: #77, #82, #83, #84, #85, #137. Previously started work is queued for remaining acceptance; #145 first eligible. Historical audit retained separately.",
+    "lastSyncedAt": "2026-12-23T11:38:30Z",
+    "note": "Verified owner-directed delivery-focus WIP reset: 8 Done, 3 In Progress (#82, #137, #145), 81 Todo (92 issues). #77 merged (#133) but queued-partial (pilot follow-up residuals); #83/#84/#85 queued partials; #145 ON-04 first priority (task-161); WIP limit 3 active slices one per workflow; #145 overlay/rule retained.",
     "lastAudit": {
-      "at": "2026-12-23T09:07:50Z",
-      "mainCommit": "36f28bc188530c77b98c7da86691095c38f5c666",
-      "previousReport": "docs/agent-ops/audits/2026-12-22-final-wave-audit.md",
+      "at": "2026-12-23T11:38:30Z",
+      "mainCommit": "1f82cd1299015b5c8a689e5eefe347a26420b89a",
+      "previousReport": "docs/agent-ops/audits/2026-12-23-full-wave-audit.md",
       "report": "docs/agent-ops/audits/2026-12-23-full-wave-audit.md",
       "done": [
         2,
@@ -36,6 +36,11 @@
         76
       ],
       "inProgress": [
+        82,
+        137,
+        145
+      ],
+      "todo": [
         1,
         3,
         4,
@@ -64,11 +69,13 @@
         28,
         29,
         31,
+        33,
         34,
         36,
         38,
         39,
         41,
+        42,
         43,
         44,
         45,
@@ -76,6 +83,7 @@
         47,
         48,
         49,
+        50,
         51,
         52,
         53,
@@ -83,6 +91,7 @@
         55,
         56,
         57,
+        58,
         59,
         60,
         61,
@@ -90,6 +99,7 @@
         63,
         64,
         65,
+        66,
         67,
         68,
         69,
@@ -100,6 +110,7 @@
         74,
         75,
         77,
+        78,
         79,
         80,
         81,
@@ -107,31 +118,20 @@
         84,
         85,
         86,
-        87
-      ],
-      "todo": [
-        33,
-        42,
-        50,
-        58,
-        66,
-        78,
-        82,
+        87,
         88,
-        137,
         138,
         139
       ],
       "statusCounts": {
         "done": 8,
-        "in-progress": 72,
-        "todo": 11
+        "in-progress": 3,
+        "todo": 81
       },
-      "note": "Post-CI board sync at main 36f28bc: 91 issues; #9 MD-06, #16 INV-07, #8 MD-05, #28 POS-11, #55 EXP-05, #77 SYS-07 In Progress; #137-#139 Todo; verified 8 Done / 72 In Progress / 11 Todo after 5 Project writes (#16/#8/#28/#55/#77); pilot overlay 34 must / 9 next. Full-wave audit lists at 2a75dcc remain in fullWaveAudit."
+      "note": "Owner-directed delivery-focus reconciliation at main 1f82cd1 (WIP limit 3, one per workflow; #145 ON-04 first priority): actual Project re-read of all 92 items = 8 Done / 3 In Progress (#82 SYS-12 PR #142, #137 STK-01 PR #144, #145 ON-04 task-161) / 81 Todo. #77 SYS-07 merged in #133 but stays OPEN (pilot follow-up residuals) -> Todo + pilot:queued-partial; #83/#84/#85 -> Todo (#84 pilot:queued-partial); #145 -> In Progress; #82/#137 remain In Progress while PRs are open. Done list unchanged. Historical full-wave audit lists at 2a75dcc remain in fullWaveAudit; lastAudit counts are a snapshot."
     }
   },
   "next": [
-    145,
     71,
     79
   ],
@@ -175,17 +175,17 @@
         "ON-02"
       ],
       "prerequisiteNote": null,
-      "status": "open",
-      "owner": null,
-      "taskId": null,
+      "status": "in-progress",
+      "owner": "coder-integration",
+      "taskId": "task-161",
       "pr": null,
       "blockedBy": [],
       "blockedFrom": null,
       "blockedNote": null,
-      "startedAt": null,
+      "startedAt": "2026-12-23T11:37:11.554Z",
       "inReviewAt": null,
       "completedAt": null,
-      "updatedAt": null
+      "updatedAt": "2026-12-23T11:37:11.554Z"
     },
     {
       "issue": 71,
@@ -1277,17 +1277,17 @@
         "SYS-09"
       ],
       "prerequisiteNote": null,
-      "status": "open",
-      "owner": null,
+      "status": "in-review",
+      "owner": "coder-platform",
       "taskId": null,
-      "pr": null,
+      "pr": 142,
       "blockedBy": [],
       "blockedFrom": null,
       "blockedNote": null,
       "startedAt": null,
-      "inReviewAt": null,
+      "inReviewAt": "2026-12-23T11:37:16.285Z",
       "completedAt": null,
-      "updatedAt": null
+      "updatedAt": "2026-12-23T11:37:16.285Z"
     },
     {
       "issue": 14,
@@ -2791,17 +2791,17 @@
         "FIN-05"
       ],
       "prerequisiteNote": null,
-      "status": "open",
-      "owner": null,
+      "status": "in-review",
+      "owner": "coder-sales",
       "taskId": null,
-      "pr": null,
+      "pr": 144,
       "blockedBy": [],
       "blockedFrom": null,
       "blockedNote": null,
       "startedAt": null,
-      "inReviewAt": null,
+      "inReviewAt": "2026-12-23T11:37:21.916Z",
       "completedAt": null,
-      "updatedAt": null
+      "updatedAt": "2026-12-23T11:37:21.916Z"
     },
     {
       "issue": 138,
@@ -2893,15 +2893,15 @@
     }
   ],
   "mergeState": {
-    "recordedAt": "2026-12-23T09:07:50Z",
-    "mainCommit": "36f28bc188530c77b98c7da86691095c38f5c666",
+    "recordedAt": "2026-12-23T11:38:30Z",
+    "mainCommit": "1f82cd1299015b5c8a689e5eefe347a26420b89a",
     "auditSnapshot": {
-      "mainCommit": "36f28bc188530c77b98c7da86691095c38f5c666",
-      "recordedAt": "2026-12-23T09:07:50Z"
+      "mainCommit": "1f82cd1299015b5c8a689e5eefe347a26420b89a",
+      "recordedAt": "2026-12-23T11:38:30Z"
     },
     "previousAudit": {
-      "mainCommit": "2a75dccf4138c0acd82dfa9995d0ea431153e8bc",
-      "recordedAt": "2026-12-23T01:51:54Z"
+      "mainCommit": "36f28bc188530c77b98c7da86691095c38f5c666",
+      "recordedAt": "2026-12-23T09:07:50Z"
     },
     "merged": [
       "#90",
@@ -2945,15 +2945,20 @@
       "#128",
       "#129",
       "#130",
-      "#140"
-    ],
-    "inReview": [
+      "#140",
       "#131",
       "#132",
-      "#133",
       "#134",
       "#135",
-      "#136"
+      "#136",
+      "#141",
+      "#143",
+      "#145",
+      "#133"
+    ],
+    "inReview": [
+      "#142",
+      "#144"
     ],
     "notCoveredByAudit": [
       "#130",
@@ -2962,10 +2967,13 @@
       "#133",
       "#134",
       "#135",
-      "#136"
+      "#136",
+      "#141",
+      "#143",
+      "#145"
     ],
-    "note": "Post-CI board sync at main 36f28bc (after #129 full-wave audit 7588242, #130 INV-07 labels 3b72fb5, owner stockist-pilot directive 6bad2ef adding STK-01..03 #137-#139, and #140 agent-board dynamic counts 36f28bc): 91 issues; Project 8 Done / 72 In Progress / 11 Todo; Done list unchanged; #9 MD-06, #16 INV-07, #8 MD-05, #28 POS-11, #55 EXP-05, #77 SYS-07 In Progress; #137-#139 Todo; pilot overlay 34 must / 9 next (see pilotStockist); open wave-2 PRs #131-#136 not covered by the full-wave audit; next=[71,79], pilot must-have first (#79 installer then #80/#82/#72). See docs/agent-ops/STOCKIST-PILOT.md.",
-    "updatedAt": "2026-12-23T09:07:50Z"
+    "note": "Post-#133 delivery-focus board sync at main 1f82cd1 (after #145 ON-04 priority docs 03e5117, #133 SYS-07 v20 merge 1f82cd1, and the owner-directed WIP reset): 92 issues; Project re-read all 92 items = 8 Done / 3 In Progress (#82 SYS-12 PR #142, #137 STK-01 PR #144, #145 ON-04 task-161) / 81 Todo. WIP rule: max 3 active slices, one per workflow; #145 ON-04 is first priority. #77 SYS-07 merged (PR #133) but remains OPEN as pilot follow-up with residuals -> Todo + pilot:queued-partial; #83/#84/#85 merged partials queued (Todo; #84 pilot:queued-partial); all other merged partials Todo. Done list unchanged (8). Board state transitions recorded: #145 claimed (coder-integration, task-161), #82 in-review (PR #142), #137 in-review (PR #144); board.next = [71,79]. inReview PRs #142/#144; merged tail adds #131/#132/#134/#135/#136/#141/#143/#145/#133. Full-wave audit lists at 2a75dcc remain in fullWaveAudit; notCoveredByAudit lists merged PRs since that full audit (next audit pass).",
+    "updatedAt": "2026-12-23T11:38:30Z"
   },
   "ownerUxUpdate": {
     "recordedAt": "2026-12-22T19:31:44.722Z",

@@ -28,19 +28,24 @@ Follow [STOCKIST-PILOT.md](STOCKIST-PILOT.md) for the three end-to-end workflows
 | [labels.json](labels.json) | Machine-readable label taxonomy (`agent-labels.mjs ensure`) |
 | [screens/](screens/README.md) | Manifest/approval/registry schemas, illustrative example (not evidence), durable registry |
 
-## Current state (post-CI board sync, 23 Dec 2026)
+## Current state (delivery-focus board sync, 23 Dec 2026)
 
 - **92 issues** from [ISSUE_INDEX.md](../../ISSUE_INDEX.md) with dependency IDs;
-  `board.next = [71, 79]` (SYS-01, SYS-09; SYS-06 #76 is Done). Counts after
-  the post-CI board sync at main `36f28bc`: **8 Done (ON-02 #2, INV-05 #14,
-  SYS-06 #76, PUR-02 #35, PUR-04 #37, PUR-07 #40, RX-02 #30, RX-04 #32) ·
-  72 In Progress · 11 Todo**. The Done list is unchanged. After `6bad2ef`
-  indexed **STK-01/02/03 #137–#139** (91 issues), the Project sync moved
-  **#16 INV-07, #8 MD-05, #28 POS-11, #55 EXP-05 and #77 SYS-07 → In
-  Progress** (#9 MD-06 was already In Progress); Todo is now 33, 42, 50, 58,
-  66, 78, 82, 88, 137, 138, 139. **#57 CRM-02, #60 FIN-01, #72 SYS-02, #80
-  SYS-10, #83 SYS-13, #84 SYS-14 and #73 SYS-03** stay In Progress with
-  updated evidence. See
+  `board.next = [71, 79]` (SYS-01, SYS-09) after **#145 ON-04 was claimed**
+  (`task-161`, coder-integration), **#82 SYS-12 → in-review** (PR #142) and
+  **#137 STK-01 → in-review** (PR #144). Board sync at main `1f82cd1` (after
+  #133 merged and the owner-directed delivery-focus update `03e5117`):
+  **8 Done (ON-02 #2, INV-05 #14, SYS-06 #76, PUR-02 #35, PUR-04 #37,
+  PUR-07 #40, RX-02 #30, RX-04 #32) · 3 In Progress (#82, #137, #145) ·
+  81 Todo**. Done list unchanged. **WIP limit: max three active slices, one
+  per workflow** (A migration first, B wholesale billing/printing/collections,
+  C Windows/install/receiving/OCR/backup). Active: **#145 ON-04** (first
+  priority; `task-161`), **#144 STK-01** (v21 after #133 sync) and
+  **#142 SYS-12** (v22 after STK-01). Merged partials are queued in Todo with
+  `pilot:queued-partial` (#77 SYS-07 after PR #133, #83/#84/#85, #8/#9/#28/
+  #55/#72 …); **#80 SYS-10 is paused**. Board `mergeState` main `1f82cd1`,
+  merged through #133, `inReview = ['#142', '#144']`, `projectSync.lastAudit`
+  snapshot **8/3/81**. Historical detail:
   [audits/2026-12-23-full-wave-audit.md](audits/2026-12-23-full-wave-audit.md),
   [audits/2026-12-22-final-wave-audit.md](audits/2026-12-22-final-wave-audit.md),
   [audits/2026-12-22-post-ux-followup-audit.md](audits/2026-12-22-post-ux-followup-audit.md),
@@ -48,51 +53,37 @@ Follow [STOCKIST-PILOT.md](STOCKIST-PILOT.md) for the three end-to-end workflows
   and [audits/2026-12-22-post-merge-refresh.md](audits/2026-12-22-post-merge-refresh.md).
 - **GitHub Project sync active (BLOCK-001 resolved):** the user granted the
   `project` scope; the Project is readable/writable. `board.json.projectSync`
-  is `active`/`updated: true`; the full-wave audit read all 88 items and the
-  post-CI board sync re-read all **91** items and wrote Project Statuses
-  (#16/#8/#28/#55/#77 → In Progress; verified **8 / 72 / 11**). Issue labels
-  + `board.json` remain the durable mirror;
+  is `active`/`updated: true`; after the delivery-focus reconciliation all
+  **92** Project items were re-read and **8 / 3 / 81** verified (writes:
+  #145 → In Progress; #82/#137 stay In Progress while PRs are open;
+  #77/#83/#84/#85 → Todo, with `pilot:queued-partial` on #77/#84). Issue
+  labels + `board.json` remain the durable mirror;
   **never claim a GitHub Project update without an actual verified write**.
   See [BLOCKERS.md](BLOCKERS.md).
 - **Owner-directed stockist pilot overlay (23 Dec 2026):** see
-  [STOCKIST-PILOT.md](STOCKIST-PILOT.md) — **34 `pilot:stockist-must`** and
+  [STOCKIST-PILOT.md](STOCKIST-PILOT.md) — **35 `pilot:stockist-must`** and
   **9 `pilot:stockist-next`** issues recorded in `board.json.pilotStockist`.
-  Prefer the next eligible pilot-must issue in dependency order before
-  elective or unrelated work; do not bypass evidence gates. **Pilot must
-  first: #79 SYS-09 installer** (the only dependency-eligible pilot-must
-  today; #71 SYS-01 is the board-next prerequisite) → then **#80 SYS-10,
-  #82 SYS-12 and #72 SYS-02** before elective work; **#137 STK-01 / #138
-  STK-02** only after their dependencies, **#139 STK-03** is pilot-next.
-- **All code and UI slices are merged** on main `2a75dcc`: agent-ops
-  #90/#97/#99/#107/#114/#123, foundation #89, catalog/inventory #91, ops #92,
-  finance #93, UI phase 1 #94, purchasing/OCR #95, sales/Rx #96, platform #98,
-  demo #100, audit refresh #101, integration tests #102, UI phase 2a #103,
-  UI phase 2b #104, UI phase 2c #106, UI phase 2d #105, owner-UX follow-ups
-  #108–#113, ON-02 opening import #116, SYS-14 backup/restore #117, SYS-03
-  seven-day exercise #118, CRM-02 reservation lifecycle #115, FIN-01
-  owner-ack/corrections #119, the SearchForm autofocus-race fix #120, the
-  final post-wave audit #123, and the full wave **#122 (INV-08 cold storage,
-  v9), #121 (SYS-15 offline updates, v10), #125 (FIN-06 accounting journals,
-  v11), #126 (CRM-04 phone/message orders, v12), #124 (SYS-16 external
-  services/outbox, v13), #127 (PUR-08 desktop OCR/PDF fallback, v14) and
-  #128 (ON-03 ERP migration, v15)**, plus the follow-ups **#129 full-wave
-  audit (`7588242`), #130 INV-07 labels (`3b72fb5`) and #140 agent-board
-  dynamic issue counts (`36f28bc`, fixing the red main CI at `6bad2ef`)**.
-  Migrations **v1–v15** are contiguous. Independent runs at `2a75dcc`:
-  full vitest **50 files / 462 tests** passed; full Playwright **82/82**;
-  at `6bad2ef` full vitest **52 files / 473 tests** passed. **Wave-2 PRs
-  #131 MD-06, #132 EXP-05, #133 SYS-07, #134 MD-05, #135 POS-11 and #136
-  packaging (#79 installer, draft) are open and not covered by the full-wave
-  audit**; all need rebase on main, migration-slot ordering, recapture and
-  conductor re-approval. No open PRs from #114–#140 were left at this sync.
-- **Owner-directed chemist UX acceptance update (19:00Z 22 Dec 2026):**
+  **#145 ON-04 is first priority** (`pilot:stockist-first`), then the three
+  documented workflows; do not bypass evidence gates. Max three active slices,
+  one per workflow.
+- **Merged history and open PRs:** all earlier code/UI slices landed on
+  `2a75dcc` (v1–v15); the wave-2 PRs then merged: **#131 MD-06 (v16),
+  #132 EXP-05 (v17), #135 POS-11 (v18), #134 MD-05 (v19), #133 SYS-07 (v20),
+  #136 packaging (#79 installer, draft), #143 SYS-02 UX**; #129/#130/#140/
+  #141/#145 are docs/ops. Main `1f82cd1` is green. Open PRs: **#144 STK-01**
+  (20 screens; needs sync → v21 + architect fixes/recapture) and **#142 SYS-12**
+  (20 screens; sync → v22 after STK-01); both need conductor screen re-approval
+  at their final heads. **#138 STK-02** is queued after #137. Migrations
+  v1–v20 are contiguous. See the audits above for independent full-suite counts.
+- **Historical — owner-directed chemist UX acceptance update (19:00Z 22 Dec 2026):**
   mandatory criteria were added to **17 requirements** (#7, #13, #18, #19, #23,
   #24, #35, #43, #44, #45, #46, #48, #51, #60, #67, #72, #80; #72 is the
   cross-module contract). Follow-up tasks **50–53**, the PR109 polish
   (task-61) and the host scanner follow-up (task-60) are merged as **PRs
   #108–#113**. Done list unchanged: **#2 ON-02 and #35 PUR-02 are Done**;
   **#45, #43/#44 (real phone + real USB/NIC), #72/#67/#60 and
-  #7/#18/#19/#23/#24, #80 remain In Progress** with exact gaps in the audits.
+  #7/#18/#19/#23/#24, #80 remain open** with exact gaps in the audits (queued
+  `Todo` with `pilot:queued-partial` under the delivery-focus rule).
   Hardware/benchmark gaps remain (real Windows/phone, physical
   printer/scanner, 25k P95, low-end 4 GB/HDD).
 - Under user-delegated merge authority the **reviewer** owns merge after
