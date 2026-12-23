@@ -129,7 +129,7 @@ export function importsRouter(): Router {
     writeRoute((req) => {
       const input = parse(CreateBatchSchema, req.body ?? {})
       return createImportBatch(ctxOf(req), input)
-    }),
+    }, { fileTempStore: true }),
   )
 
   router.get(

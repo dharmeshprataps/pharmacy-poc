@@ -167,6 +167,50 @@ Other final-run observations: keyboard-to-visible P50 6.69 / P95 7.77 ms (n=5; w
 - Search P95 120.6 ms (within 200), durable bill save 10.55 ms (within 1000), cold/warm startup 651.5/683.5 ms — no regression signal attributable to this round; shared-host variance noted in the table.
 - **No target is claimed met**; the 400/600 MB targets remain open for the representative 4 GB x64/HDD Windows target PC (which may have a different browser floor), and #80 stays In Progress.
 
+## Import/OCR memory follow-up — clean-head evidence at `5803b56` (23 Dec 2026)
+
+Bounded follow-up to the Round-2 optimisation above, targeting **only** the formal imports/OCR ≤600 MB comparator (steady ≤400 was deliberately not chased: the empty-Chromium + idle-server floor already exceeds it on this Mac). **Host:** same shared macOS arm64 M4 / 16 GB / Node v26.8.1 / Playwright Chromium headless as above; full profile, seed `20261222`, contentHash `82a4d6c4…`, DB **506.6 MB**, `gitSha: 5803b56`, `gitDirty: false` (fixture regenerated for this run). **Target acceptance remains `PENDING_TARGET_HARDWARE`.**
+
+Evidence: after run in `docs/validation/sys10-benchmark/import-ocr-memory/`; #155 baseline archived in `docs/validation/sys10-benchmark/before-import-ocr-8b0f991/` (clean-head run at code `8b0f991`, merged as `4d525ce`; same host, same fixture/seed); #155 canonical parity hash record in `docs/validation/sys10-benchmark/canonical-parity-9a4262f-vs-4d525ce.json`.
+
+### What changed (profiled import path only)
+
+1. **Bounded prepared-statement cache on each DB connection** (`db.ts`). Import staging/preview executes thousands of per-row statements; `db.prepare()` used to compile and discard a fresh SQLite statement each time. A per-connection LRU cache (512 entries, cleared around migrations and on connection close) reuses identical SQL with fresh bindings. Profiling the 2,000-row dry run directly: **~70 MB lower RSS and ~20% faster** before the other changes; result sets/SQL unchanged.
+2. **File-backed temp storage for the import staging/preview transaction** (`db.ts`, `routes/helpers.ts`, `routes/imports.ts`, `imports.ts`). The preview dry run performs thousands of writes and rolls them back; `withFileTempStore` sets SQLite `temp_store=FILE` **outside** the transaction (SQLite refuses to change it inside) and restores the prior mode in `finally`; a scoped helper also supports direct non-transaction preview reads. **WAL + `synchronous=FULL` are untouched**; only temporary b-trees use disk. Combined with the cache this saved ~90 MB in the direct dry-run probe.
+3. **Release staging buffers before preview** (`imports.ts`). `rowsToInsert` / `stagedFiles` raw references are cleared once `import_rows` are staged, before `getImportBatch` builds the preview.
+4. **Fixed-name, cached SAVEPOINT/RELEASE/ROLLBACK statements** per dry-run row (`imports.ts`) instead of compiling 2,000 unique `SAVEPOINT import_row_N` strings.
+5. **Skip throwaway history writes inside the preview dry run only** (`imports.ts` + `createProduct(..., { skipCatalogueHistory: dryRun })`). For 2,000 valid product rows, `createProduct` was writing ~2,000 audits + ~20,000 per-field provenance rows + 2,000 catalogue-version snapshots that the enclosing preview transaction immediately rolls back. These writes cannot change preview outcomes; the dry run now skips them, while **real approval (`dryRun=false`) still writes all three exactly as before**. Measured effect: preview dry run **~3.2 s → ~0.7 s**; import request **5,241.9 → 1,077.7 ms (−79.4%)**. Preview parity was verified on the 2,000-row file against the pre-change build on the same DB after stripping only random `generatedAt`/batch/import-row ids: **normalized preview JSON identical (2,270,725 bytes, old = new)**; counts, summary, dataset outcomes and issues unchanged.
+6. **Regression tests:** new `tests/unit/db-statement-cache.test.ts` (3 tests: reuse with fresh bindings, LRU eviction/re-prepare, temp_store restore + in-transaction no-op). Import/catalog/provenance/purchasing-import/OCR/reports suites pass; see Tests below.
+
+### Before / after — same host, full fixture, unchanged budgets/attribution
+
+| Metric | #155 baseline `8b0f991`/`4d525ce` | After `5803b56` | Delta (after − before) |
+| --- | ---: | ---: | ---: |
+| **Imports/OCR comparator (max of import, OCR)** | **721.0 MB** | **656.3 MB** | **−64.7 MB** (−9.0%) |
+| Import phase app | 696.4 MB (server 320.7 + browser 382.9) | 656.3 MB (server 262.1 + browser 402.1) | −40.1 MB |
+| — import server peak | 320.7 MB | **262.1 MB** | **−58.6 MB** (−18.3%) |
+| — import browser | 382.9 MB | 402.1 MB | +19.2 MB host/browser variance |
+| OCR phase app | 721.0 MB (server 345.3 + browser 375.7) | 656.3 MB (server 262.1 + browser 394.2) | **−64.7 MB** |
+| — OCR server peak | 345.3 MB | **262.1 MB** | **−83.2 MB** (−24.1%; no longer above import high-water) |
+| — OCR browser | 375.7 MB | 394.2 MB | +18.5 MB host/browser variance |
+| Import request (2,000-row XLSX, same bytes 2,342,895) | 5,241.9 ms | **1,077.7 ms** | **−79.4%** |
+| Steady app | 552.0 MB (server 161.6 + browser 390.3) | 571.3 MB (server 160.8 + browser 410.6) | +19.3 MB browser variance; server −0.8 (not chased) |
+| Report-phase app / server | 1,264.8 / 830.9 MB | 1,052.6 / 600.9 MB | −212.2 / −230.0 MB (observed; not the slice target) |
+| Overall peak (any phase) | 1,330.5 MB (nav) | **1,192.1 MB** (nav) | −138.4 MB |
+| Indexed search P95 | 120.6 ms | **102.99 ms** (P50 97.70; max 103.16) | within ≤200 |
+| Durable 12-line bill-save P95 | 10.55 ms | **8.23 ms** (P50 5.00) | within ≤1000; WAL+FULL unchanged |
+| Cold / warm startup | 651.5 / 683.5 ms | 680.7 / 681.0 ms | ~same |
+| Nav P95 / max | 318.78 / 340.61 ms | 316.58 / 320.33 ms | ~same; 0 page errors, 0 console errors, overflow 0/36 |
+| Tax / profit / ABC P50 | 760.84 / 1,185.02 / 1,215.67 ms | 763.66 / 1,185.65 / 1,266.33 ms | within run-to-run noise |
+
+Hosted-CI regression guards for the final run: **PASS** (steady 571.3 ≤1100; peak 656.3 ≤1600; search 102.99 ≤2500; bill 8.23 ≤8000; cold 680.7/warm 681.0 ≤30000 ms). Fixture/size, process attribution, 400/600/200/1000 budgets and CI ceilings are unchanged; the benchmark runner was not modified in this follow-up. `pgrep`-style process exclusion and browser closing were not used.
+
+### Residual against the ≤600 MB imports/OCR target and next levers (#80 stays In Progress)
+
+- **Comparator 656.3 MB vs ≤600 → residual +56.3 MB.** Import server peak is now 262.1 MB (idle server 160.8 → **+101.3 MB** for the 2,000-row XLSX staging + preview), browser 402.1 MB. If the browser had stayed at its baseline 382.9 MB, import would read 645.0 MB; with baseline OCR browser 375.7 MB, OCR would read 637.8 MB — still above 600, so the residual is real, not only browser variance. Hosted Mac browser floor alone varies 390–423 MB across runs (`browser-floor` phase 571.2 MB app = 160.8 server + 410.5 browser in this run; standalone about:blank Chromium measured 256.6 MB earlier).
+- **Next levers (not attempted in this bounded slice):** (a) validate product rows in a fast preview path without performing 2,000 real product/unit/rule inserts (the remaining dry-run cost; would need exact error/duplicate parity); (b) parse XLSX in an exiting worker thread / release `xlsx` (~29–34 MB in-process at startup) and stream/chunk the workbook; (c) lazy-load XLSX/OCR modules for idle baseline (does not by itself lower import peak because import needs XLSX); (d) lighter browser shell/page (the 394–410 MB browser tree vs ~257 MB blank floor dominates both import and steady); (e) optional report screen pagination/streaming exports (report-phase server is 600.9 MB here).
+- The 4 GB x64/HDD Windows target PC and its real browser floor remain untested; **no target is claimed met**, and #80 stays In Progress.
+
 ## Limitations / what this does NOT establish
 
 - **Target-hardware acceptance is PENDING**: no representative 4 GB x64/HDD Windows PC run with normal background processes, real 125% scaling and owner-witnessed timings has been executed. Mac and hosted-Windows numbers are regression/trend evidence only. #80 stays In Progress; the hardware gate must be completed on the target PC before closing.

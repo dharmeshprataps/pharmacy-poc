@@ -3,7 +3,7 @@ import type { ZodTypeAny, z } from 'zod'
 import { ZodError } from 'zod'
 import type { ServiceContext } from '../context'
 import { badRequest, unauthorized } from '../../shared/errors'
-import { withImmediate } from '../db'
+import { withFileTempStore, withImmediate } from '../db'
 
 export function parse<T extends ZodTypeAny>(schema: T, data: unknown): z.infer<T> {
   const result = schema.safeParse(data)
@@ -19,12 +19,18 @@ export function ctxOf(req: Request): ServiceContext {
 }
 
 /** Wrap a mutation handler in the request DB's single immediate transaction. */
-export function writeRoute(handler: (req: Request, res: Response) => unknown): RequestHandler {
+export function writeRoute(handler: (req: Request, res: Response) => unknown, options: { fileTempStore?: boolean } = {}): RequestHandler {
   return (req: Request, res: Response, next: NextFunction) => {
     try {
       const ctx = ctxOf(req)
-      const result = withImmediate(ctx.db, () => handler(req, res))
-      if (result !== undefined && !res.headersSent) res.json(result)
+      const run = () => {
+        const result = withImmediate(ctx.db, () => handler(req, res))
+        if (result !== undefined && !res.headersSent) res.json(result)
+      }
+      // Import staging opts into file-backed temp storage for its rolled-back preview dry run.
+      // Set outside BEGIN because SQLite rejects a temp_store change inside a transaction.
+      if (options.fileTempStore) withFileTempStore(ctx.db, run)
+      else run()
     } catch (error) {
       next(error)
     }

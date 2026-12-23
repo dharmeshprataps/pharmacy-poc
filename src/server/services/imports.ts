@@ -28,7 +28,7 @@
  */
 import * as XLSX from 'xlsx'
 import type { Db } from '../db'
-import { fromJson, isInTransaction, newId, pagination, sha256Hex, stableStringify, toJson, withIdempotentOperation, withImmediate } from '../db'
+import { fromJson, isInTransaction, newId, pagination, sha256Hex, stableStringify, toJson, withFileTempStore, withIdempotentOperation, withImmediate } from '../db'
 import type { ServiceContext } from '../context'
 import { assertPermission, businessDate } from '../context'
 import { AppError, badRequest, conflict, notFound, unprocessable } from '../../shared/errors'
@@ -1389,23 +1389,26 @@ function runImportRows(ctx: ServiceContext, batch: ImportBatchRow, rows: ImportR
   const resolvedCustomers = new Map<string, { id: string; name: string; phone: string | null }>()
   const seenBalanceRefs = new Map<string, string>()
 
-  let savepointCounter = 0
+  // Reuse one fixed-name savepoint stack and cached prepared statements for every dry-run row: the
+  // previous unique-name `db.exec('SAVEPOINT import_row_N')` compiled and discarded 2,000+ statements.
+  const savepointStmt = dryRun ? db.prepare('SAVEPOINT import_row') : null
+  const releaseStmt = dryRun ? db.prepare('RELEASE import_row') : null
+  const rollbackStmt = dryRun ? db.prepare('ROLLBACK TO import_row') : null
   function runAttempt<T>(fn: () => T): T {
     if (!dryRun) return fn()
-    const savepoint = `import_row_${++savepointCounter}`
-    db.exec(`SAVEPOINT ${savepoint}`)
+    savepointStmt!.run()
     try {
       const result = fn()
-      db.exec(`RELEASE ${savepoint}`)
+      releaseStmt!.run()
       return result
     } catch (error) {
       try {
-        db.exec(`ROLLBACK TO ${savepoint}`)
+        rollbackStmt!.run()
       } catch {
         /* the statement error may already have rolled back the savepoint */
       }
       try {
-        db.exec(`RELEASE ${savepoint}`)
+        releaseStmt!.run()
       } catch {
         /* ignore */
       }
@@ -1532,7 +1535,7 @@ function runImportRows(ctx: ServiceContext, batch: ImportBatchRow, rows: ImportR
           continue
         }
         try {
-          const created = runAttempt(() => createProduct(ctx, built.input as ProductInput))
+          const created = runAttempt(() => createProduct(ctx, built.input as ProductInput, undefined, { skipCatalogueHistory: dryRun }))
           p.outcome = 'valid'
           p.action = 'create'
           p.targetId = dryRun ? null : created.product.id
@@ -2014,6 +2017,12 @@ function blockingRowsFor(preview: ImportPreview): Array<{ dataset: ImportDataset
 
 /** Compute the preview for a staged batch by dry-running apply in a rolled-back transaction. */
 export function computeImportPreview(ctx: ServiceContext, batchId: string): ImportPreview {
+  // The dry run performs all domain writes then rolls them back; using file-backed temp storage keeps
+  // thousands of temporary b-trees out of process RSS while WAL + FULL durability stay unchanged.
+  return withFileTempStore(ctx.db, () => computeImportPreviewInner(ctx, batchId))
+}
+
+function computeImportPreviewInner(ctx: ServiceContext, batchId: string): ImportPreview {
   const batch = loadImportBatchRow(ctx, batchId)
   const rows = loadImportRows(ctx.db, batch.id)
   const mapping = parseImportMapping(batch.mapping_json)
@@ -2108,7 +2117,10 @@ export interface CreateImportBatchInput {
 
 export function createImportBatch(ctx: ServiceContext, input: CreateImportBatchInput): ImportBatchResponse {
   assertPermission(ctx, 'purchase.import')
-  return withImmediate(ctx.db, () => {
+  // Own the transaction inside withFileTempStore so the 2,000-row preview dry run can use file-backed
+  // temp b-trees; WAL + FULL durability still apply to the real staging writes.
+  return withFileTempStore(ctx.db, () =>
+    withImmediate(ctx.db, () => {
     const files = Array.isArray(input.files) ? input.files : []
     if (files.length === 0) throw badRequest('VALIDATION_ERROR', 'At least one template file is required (CSV or XLSX)', { fields: ['files'] })
     if (files.length > MAX_FILES_PER_BATCH) throw unprocessable('IMPORT_TOO_MANY_FILES', `At most ${MAX_FILES_PER_BATCH} files can be staged in one batch`, { files: files.length })
@@ -2127,6 +2139,7 @@ export function createImportBatch(ctx: ServiceContext, input: CreateImportBatchI
       for (const row of parsed.rows) rowsToInsert.push({ dataset, sourceRow: row.sourceRow, sourceId: row.sourceId, raw: row.raw, filename })
     }
     if (rowsToInsert.length > MAX_ROWS_PER_BATCH) throw unprocessable('IMPORT_TOO_MANY_ROWS', `At most ${MAX_ROWS_PER_BATCH} data rows can be staged in one batch`, { rows: rowsToInsert.length })
+    const rowCount = rowsToInsert.length
     const contentHash = sha256Hex(stableStringify(stagedFiles.map((f) => ({ dataset: f.dataset, sha256: f.sha256 })).sort((a, b) => `${a.dataset}:${a.sha256}`.localeCompare(`${b.dataset}:${b.sha256}`))))
     const batchId = newId()
     ctx.db
@@ -2134,7 +2147,7 @@ export function createImportBatch(ctx: ServiceContext, input: CreateImportBatchI
         `INSERT INTO import_batches(id, store_id, status, content_hash, files_json, mapping_json, source_label, notes, row_count, created_by, created_at, updated_at)
          VALUES (?, ?, 'staged', ?, ?, '{}', ?, ?, ?, ?, ?, ?)`,
       )
-      .run(batchId, ctx.actor.storeId, contentHash, toJson(stagedFiles), cleanText(input.sourceLabel), cleanText(input.notes), rowsToInsert.length, ctx.actor.userId, nowIso, nowIso)
+      .run(batchId, ctx.actor.storeId, contentHash, toJson(stagedFiles), cleanText(input.sourceLabel), cleanText(input.notes), rowCount, ctx.actor.userId, nowIso, nowIso)
     const counters = new Map<ImportDataset, number>()
     for (const row of rowsToInsert) {
       const rowNo = (counters.get(row.dataset) ?? 0) + 1
@@ -2152,11 +2165,16 @@ export function createImportBatch(ctx: ServiceContext, input: CreateImportBatchI
       action: 'import.batch_staged',
       entityType: 'import_batch',
       entityId: batchId,
-      after: { contentHash, files: stagedFiles, rowCount: rowsToInsert.length, sourceLabel: cleanText(input.sourceLabel), notes: cleanText(input.notes) },
+      after: { contentHash, files: stagedFiles, rowCount, sourceLabel: cleanText(input.sourceLabel), notes: cleanText(input.notes) },
       now,
     })
+    // The raw row objects are no longer needed once import_rows are staged; drop references before the
+    // preview dry run so they can be collected while it is in flight (response still contains preview.raw).
+    rowsToInsert.length = 0
+    stagedFiles.length = 0
     return getImportBatch(ctx, batchId)
-  })
+  }),
+  )
 }
 
 export interface MappingUpdateInput {
