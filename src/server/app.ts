@@ -11,12 +11,14 @@ import { updateRouter } from './routes/updates'
 import { inventoryRouter } from './routes/inventory'
 import { catalogRouter } from './routes/catalog'
 import { coldchainRouter } from './routes/coldchain'
+import { labelsRouter } from './routes/labels'
 import { reorderRouter } from './routes/reorder'
 import { expiryRouter } from './routes/expiry'
 import { claimsRouter } from './routes/claims'
 import { customersRouter } from './routes/customers'
 import { importsRouter } from './routes/imports'
 import { migrationsRouter } from './routes/migrations'
+import { compositionReferenceRouter } from './routes/composition-reference'
 import { ocrRouter } from './routes/ocr'
 import { purchasingRouter } from './routes/purchasing'
 import { salesRouter } from './routes/sales'
@@ -111,6 +113,7 @@ export function createApp(options: AppOptions): express.Express {
   app.use('/api', inventoryRouter())
   app.use('/api', catalogRouter())
   app.use('/api', coldchainRouter())
+  app.use('/api', labelsRouter())
   app.use('/api', reorderRouter())
   app.use('/api', expiryRouter())
   app.use('/api', claimsRouter())
@@ -118,6 +121,7 @@ export function createApp(options: AppOptions): express.Express {
   app.use('/api', staffOrdersRouter())
   app.use('/api', importsRouter())
   app.use('/api', migrationsRouter())
+  app.use('/api', compositionReferenceRouter())
   app.use('/api', salesRouter())
   app.use('/api', prescriptionsRouter())
   app.use('/api', financeRouter())

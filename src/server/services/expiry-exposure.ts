@@ -135,7 +135,7 @@ export interface ExpiryExposureClaim {
   realizedRecoveryPaise: number
   unrealizedRecoveryPaise: number
   unrecoverableValuePaise: number
-  /** max(0, realized + unrealized - expected): legacy/direct rows that over-settled a claim; identity fails when > 0. */
+  /** max(0, rejected value + realized + written-off − expected): legacy/direct rows that over-settled a claim; identity fails when > 0. */
   overSettlementPaise: number
   outstandingClaimPaise: number
   recoveryRateBp: number | null
@@ -512,11 +512,12 @@ function claimSnapshot(ctx: ServiceContext, asOf: string, overdueAfterDays: numb
     // value is not recoverable. This is the overdue/unresolved amount; it excludes pending-review value
     // only when the whole remaining quantity was rejected.
     const unrealized = Math.max(0, recon.expectedValuePaise - rejectedValue - realized - recon.writtenOffPaise)
-    // Over-settlement guard: service writes prevent credits/replacements beyond the claimable/expected
-    // value, but direct/legacy rows can still carry realized > expected. Never show a negative
-    // "unrecoverable"; expose the excess separately and fail the recovery identity instead.
+    // Over-settlement guard (architect ruling): rejected + realized + writtenOff must never exceed the
+    // expected value. Service writes prevent over-settlement, but direct/legacy rows can carry e.g.
+    // rejected 60 + credit 70 against expected 120 (realized > accepted), or all-rejected + credit.
+    // Never show a negative "unrecoverable"; expose the excess separately and fail the recovery check.
+    const overSettlement = Math.max(0, rejectedValue + realized + recon.writtenOffPaise - recon.expectedValuePaise)
     const rawUnrecoverable = recon.expectedValuePaise - realized - unrealized
-    const overSettlement = Math.max(0, -rawUnrecoverable)
     const unrecoverable = Math.max(0, rawUnrecoverable)
     const claimable = recon.claimableValuePaise
     const ageDays = Math.max(0, daysBetween(dispatchedDate, asOf))
@@ -836,11 +837,14 @@ function buildExposureReport(ctx: ServiceContext, input: ExpiryExposureInput, op
   check('ledgerCreditNotes', 'Realized credit notes = supplier ledger credit_note entries (doc_date <= asOf)', recovery.creditedPaise as number, ledgerCreditPaise, 'Each credit_note event writes one negative supplier ledger entry for the same amount and business date; the ledger is the financial source of truth.')
   check(
     'recoveryIdentity',
-    'Expected = realized + unrealized + unrecoverable',
+    'Expected = realized + unrealized + unrecoverable (and no over-settlement)',
     recovery.expectedValuePaise as number,
     (recovery.realizedRecoveryPaise as number) + (recovery.unrealizedRecoveryPaise as number) + (recovery.unrecoverableValuePaise as number),
-    'Recovery reconciliation: realized = credits + replacements; unrealized = expected − rejected value − credits/replacements − write-offs (floored at 0); unrecoverable is the residual (rejected value / write-offs) floored at 0. Over-settlement (realized + unrealized > expected; only possible via legacy/direct rows) is exposed as overSettlementValuePaise and fails this identity check.',
+    'Recovery reconciliation: realized = credits + replacements; unrealized = expected − rejected value − credits/replacements − write-offs (floored at 0); unrecoverable is the residual (rejected value / write-offs) floored at 0. Over-settlement = max(0, rejected value + realized + written-off − expected) (architect ruling; only possible via legacy/direct rows) is exposed as overSettlementValuePaise and fails this check even when the equation residual is 0.',
   )
+  const recoveryIdentityCheck = checks[checks.length - 1]
+  recoveryIdentityCheck.overSettlementValuePaise = recovery.overSettlementValuePaise
+  recoveryIdentityCheck.reconciles = recoveryIdentityCheck.differencePaise === 0 && recovery.overSettlementValuePaise === 0
   const reconciles = checks.every((item) => item.reconciles)
   const reconciliation = {
     asOf,
@@ -949,8 +953,8 @@ function buildExposureReport(ctx: ServiceContext, input: ExpiryExposureInput, op
     claimableValuePaise: 'Accepted value once accepted/rejected quantity is recorded, otherwise the full expected value (pending review).',
     realizedRecoveryPaise: 'Actual recovered value = credit_note amounts + replacement value (replacement qty × expected / qtyBase, half-up). Write-offs are not recovery.',
     unrealizedRecoveryPaise: 'Recoverable amount still outstanding at asOf = max(0, expected − rejected value − credits/replacements − write-offs). Pending-review value is included until rejected. This is the “overdue unresolved” base.',
-    unrecoverableValuePaise: 'Expected value not realized and not still recoverable: rejected value + write-offs (floored at 0). Identity: expected = realized + unrealized + unrecoverable. Over-settlement is never shown as negative unrecoverable; it is exposed separately as overSettlementValuePaise and fails the identity check.',
-    overSettlementValuePaise: 'max(0, realized + unrealized − expected). Service writes prevent credits/replacements beyond the claimable/expected value; this is only possible for legacy/direct rows and makes recovery.identity.reconciles false so the anomaly is visible rather than hidden as negative unrecoverable.',
+    unrecoverableValuePaise: 'Expected value not realized and not still recoverable: expected − realized − unrealized, floored at 0 (never negative). Identity: expected = realized + unrealized + unrecoverable. Over-settlement is exposed separately as overSettlementValuePaise and fails the identity/recovery check even when the equation residual is 0.',
+    overSettlementValuePaise: 'max(0, rejectedValuePaise + realizedRecoveryPaise + writtenOffPaise − expectedValuePaise), per architect ruling. Service writes prevent over-settlement; this is only possible for legacy/direct rows (e.g. accepted 10/rejected 10 with a credit above accepted value, or all-rejected plus a credit) and makes recovery.identity.reconciles and the recoveryIdentity check false so the excess is never silently absorbed in unrecoverable.',
     outstandingClaimPaise: 'The supplier-return header convention expected − settled (credits + replacements + write-offs); includes rejected value and is not the overdue basis. Prefer unrealizedRecoveryPaise for collectible exposure.',
     recoveryRateBp: 'Realized recovery ÷ claimable value at asOf, basis points, half-up (null when claimable = 0).',
     approvedRecoveryRateBp: 'Realized recovery ÷ accepted value (approved claims), basis points, half-up (null when nothing accepted).',

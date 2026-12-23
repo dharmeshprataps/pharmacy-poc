@@ -104,6 +104,23 @@ export const MODULES: ModuleDefinition[] = [
     ],
   },
   {
+    path: '/labels',
+    navLabel: 'Labels & barcodes',
+    title: 'Labels & barcodes',
+    kicker: 'INV-07',
+    icon: 'barcode',
+    permissions: ['inventory.read'],
+    implemented: true,
+    summary: 'Generate internal SKU and batch/lot labels with QR or Code 39 codes, preview label sheets, print or reprint locally, and resolve a scanned label back to the correct product or exact lot.',
+    requirements: ['INV-07'],
+    capabilities: [
+      'Internal PSKU-/PLOT- label codes and canonical QR payloads, separate from manufacturer barcodes',
+      'SKU shelf labels (name, pack, SKU, rack) and lot labels (batch, expiry, MRP, rack, SKU)',
+      'Four templates and sizes, single-label/roll or A4 sheet grids with live preview',
+      'Local browser printing, audited print/reprint history and safe scan resolution with lot confirmation',
+    ],
+  },
+  {
     path: '/receiving',
     navLabel: 'Receive stock',
     title: 'Receive stock',
@@ -221,6 +238,23 @@ export const MODULES: ModuleDefinition[] = [
     ],
   },
   {
+    path: '/composition-reference',
+    navLabel: 'Composition lookup',
+    title: 'Composition reference & Rx substitution',
+    kicker: 'MD-06 · P1 · RX-02',
+    icon: 'shield',
+    permissions: ['rx.verify'],
+    implemented: true,
+    summary: 'Pharmacist-only composition reference lookup with exact/near match reasons, stock and price comparison, and a documented prescriber-approved + pharmacist-verified Rx substitution workflow.',
+    requirements: ['MD-06'],
+    capabilities: [
+      'Exact reference search requires equivalent active ingredients and per-ingredient strengths, overall strength, route, dosage form and release characteristics',
+      'Different strength, route, form or release formulation is a near miss with the mismatch reason — never an exact match or permitted replacement',
+      'Availability and price comparison without automatically swapping the prescription product; lookup writes nothing',
+      'Documented prescriber approval plus separate pharmacist verification before a replacement can be billed, with original request + chosen product retained on the prescription and invoice',
+    ],
+  },
+  {
     path: '/suppliers',
     navLabel: 'Suppliers & payables',
     title: 'Suppliers & payables',
@@ -325,8 +359,8 @@ export function canAccess(permissions: string[], required?: string[]): boolean {
 export function visibleNav(permissions: string[]): NavSection[] {
   const sections: Array<{ label: string; paths: string[] }> = [
     { label: 'Workspace', paths: ['/', '/billing', '/invoices'] },
-    { label: 'Stock', paths: ['/catalogue', '/inventory', '/cold-chain', '/receiving', '/imports', '/migrations', '/scanner'] },
-    { label: 'Operations', paths: ['/reorder', '/expiry', '/customers', '/orders', '/prescriptions', '/suppliers'] },
+    { label: 'Stock', paths: ['/catalogue', '/inventory', '/cold-chain', '/labels', '/receiving', '/imports', '/migrations', '/scanner'] },
+    { label: 'Operations', paths: ['/reorder', '/expiry', '/customers', '/orders', '/prescriptions', '/composition-reference', '/suppliers'] },
     { label: 'Finance', paths: ['/closing', '/reports'] },
     { label: 'Administration', paths: ['/settings'] },
   ]

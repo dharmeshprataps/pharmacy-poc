@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "project": "pharmacy-poc",
   "source": "ISSUE_INDEX.md",
-  "generatedAt": "2026-12-22T22:45:32.265Z",
-  "sourceIssueCount": 88,
+  "generatedAt": "2026-12-23T05:57:14.980Z",
+  "sourceIssueCount": 91,
   "statusModel": {
     "open": "No status label. Not claimed; may or may not have satisfied prerequisites (eligibility is computed in `next`).",
     "in-progress": "status:in-progress — claimed by a coder; DSH task active.",
@@ -18,13 +18,13 @@
     "previousBlocker": "BLOCK-001",
     "mode": "github-project+labels+board.json",
     "updated": true,
-    "lastSyncedAt": "2026-12-22T22:45:32.265Z",
-    "note": "GitHub Project V2 sync active (BLOCK-001 resolved). Final post-wave audit at main 23a052f: #2 ON-02 -> Done, #84/#83/#73/#80 -> In Progress, verified 8 Done / 59 In Progress / 21 Todo; see docs/agent-ops/audits/2026-12-22-final-wave-audit.md. Never claim a Project change without an actual verified write.",
+    "lastSyncedAt": "2026-12-23T01:51:54Z",
+    "note": "GitHub Project V2 sync active (BLOCK-001 resolved). Full-wave audit at main 2a75dcc: #17/#85/#65/#59/#86/#41/#3 -> In Progress, verified 8 Done / 66 In Progress / 14 Todo; see docs/agent-ops/audits/2026-12-23-full-wave-audit.md. Never claim a Project change without an actual verified write.",
     "lastAudit": {
-      "at": "2026-12-22T22:45:32.265Z",
-      "mainCommit": "23a052f00230f516eaebceb0a50caf02e01b963a",
-      "previousReport": "docs/agent-ops/audits/2026-12-22-post-ux-followup-audit.md",
-      "report": "docs/agent-ops/audits/2026-12-22-final-wave-audit.md",
+      "at": "2026-12-23T01:51:54Z",
+      "mainCommit": "2a75dccf4138c0acd82dfa9995d0ea431153e8bc",
+      "previousReport": "docs/agent-ops/audits/2026-12-22-final-wave-audit.md",
+      "report": "docs/agent-ops/audits/2026-12-23-full-wave-audit.md",
       "done": [
         2,
         14,
@@ -37,6 +37,7 @@
       ],
       "inProgress": [
         1,
+        3,
         4,
         5,
         6,
@@ -46,6 +47,7 @@
         12,
         13,
         15,
+        17,
         18,
         19,
         20,
@@ -62,6 +64,7 @@
         36,
         38,
         39,
+        41,
         43,
         44,
         45,
@@ -75,11 +78,13 @@
         54,
         56,
         57,
+        59,
         60,
         61,
         62,
         63,
         64,
+        65,
         67,
         68,
         69,
@@ -94,37 +99,32 @@
         81,
         83,
         84,
+        85,
+        86,
         87
       ],
       "todo": [
-        3,
         8,
         9,
         16,
-        17,
         28,
         33,
-        41,
         42,
         50,
         55,
         58,
-        59,
-        65,
         66,
         77,
         78,
         82,
-        85,
-        86,
         88
       ],
       "statusCounts": {
         "done": 8,
-        "in-progress": 59,
-        "todo": 21
+        "in-progress": 66,
+        "todo": 14
       },
-      "note": "Final post-wave audit (main 23a052f): #2 ON-02 newly Done; #84/#83/#73/#80 moved Todo -> In Progress; #57/#60/#72 and others stay In Progress; 8 Done / 59 In Progress / 21 Todo; Project Statuses re-read and verified. Playwright autofocus race fixed by #120. Physical Windows/hardware/25k benchmark remains open."
+      "note": "Full-wave audit (main 2a75dcc): Done list unchanged (8); #17/#85/#65/#59/#86/#41/#3 moved Todo -> In Progress with delivered evidence and recorded gaps; verified 8 Done / 66 In Progress / 14 Todo; Project Statuses re-read after the 7 writes. Migrations v1-v15; full vitest 50 files/462 tests; Playwright 82/82."
     }
   },
   "next": [
@@ -2726,18 +2726,152 @@
       "inReviewAt": null,
       "completedAt": null,
       "updatedAt": null
+    },
+    {
+      "issue": 137,
+      "requirementId": "STK-01",
+      "title": "Wholesale PTR pricing, party/company price rules and paid/free trade schemes",
+      "priority": "P0",
+      "milestone": "B — Stock to cash and Android OCR",
+      "order": 89,
+      "dependsOn": [
+        6,
+        18,
+        20,
+        21,
+        22,
+        23,
+        24,
+        28,
+        61,
+        63,
+        64
+      ],
+      "prerequisiteIds": [
+        "MD-03",
+        "POS-01",
+        "POS-03",
+        "POS-04",
+        "POS-05",
+        "POS-06",
+        "POS-07",
+        "POS-11",
+        "FIN-02",
+        "FIN-04",
+        "FIN-05"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 138,
+      "requirementId": "STK-02",
+      "title": "Stockist B2B sale orders, delivery challans and partial invoicing",
+      "priority": "P0",
+      "milestone": "B — Stock to cash and Android OCR",
+      "order": 90,
+      "dependsOn": [
+        18,
+        19,
+        22,
+        24,
+        26,
+        57,
+        59,
+        61,
+        63,
+        72,
+        76,
+        137
+      ],
+      "prerequisiteIds": [
+        "POS-01",
+        "POS-02",
+        "POS-05",
+        "POS-07",
+        "POS-09",
+        "CRM-02",
+        "CRM-04",
+        "FIN-02",
+        "FIN-04",
+        "SYS-02",
+        "SYS-06",
+        "STK-01"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
+    },
+    {
+      "issue": 139,
+      "requirementId": "STK-03",
+      "title": "Single-shop godown stock, location balances and internal transfers",
+      "priority": "P1",
+      "milestone": "E — Pilot extensions",
+      "order": 91,
+      "dependsOn": [
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        71,
+        76
+      ],
+      "prerequisiteIds": [
+        "INV-01",
+        "INV-02",
+        "INV-03",
+        "INV-04",
+        "INV-05",
+        "INV-06",
+        "SYS-01",
+        "SYS-06"
+      ],
+      "prerequisiteNote": null,
+      "status": "open",
+      "owner": null,
+      "taskId": null,
+      "pr": null,
+      "blockedBy": [],
+      "blockedFrom": null,
+      "blockedNote": null,
+      "startedAt": null,
+      "inReviewAt": null,
+      "completedAt": null,
+      "updatedAt": null
     }
   ],
   "mergeState": {
-    "recordedAt": "2026-12-22T22:45:32.265Z",
-    "mainCommit": "23a052f00230f516eaebceb0a50caf02e01b963a",
+    "recordedAt": "2026-12-23T01:51:54Z",
+    "mainCommit": "2a75dccf4138c0acd82dfa9995d0ea431153e8bc",
     "auditSnapshot": {
-      "mainCommit": "23a052f00230f516eaebceb0a50caf02e01b963a",
-      "recordedAt": "2026-12-22T22:45:32.265Z"
+      "mainCommit": "2a75dccf4138c0acd82dfa9995d0ea431153e8bc",
+      "recordedAt": "2026-12-23T01:51:54Z"
     },
     "previousAudit": {
-      "mainCommit": "f6ee2df506709250919fa6a79c886fc98667425a",
-      "recordedAt": "2026-12-22T20:53:50.719Z"
+      "mainCommit": "23a052f00230f516eaebceb0a50caf02e01b963a",
+      "recordedAt": "2026-12-22T22:45:32.265Z"
     },
     "merged": [
       "#90",
@@ -2771,12 +2905,19 @@
       "#117",
       "#118",
       "#119",
-      "#120"
+      "#120",
+      "#122",
+      "#121",
+      "#125",
+      "#126",
+      "#124",
+      "#127",
+      "#128"
     ],
     "inReview": [],
     "notCoveredByAudit": [],
-    "note": "Final post-wave audit at main 23a052f: after the post-UX follow-up audit (f6ee2df) merged #114 audit record, #116 ON-02 opening import (2683edb), #117 SYS-14 backup/restore + crash-safe recovery (1d90ff9), #118 SYS-03 seven-day test exercise (2ef6cd6), #115 CRM-02 reservation lifecycle (2124203), #119 FIN-01 owner-ack + post-close corrections (9a838b4), and #120 SearchForm autofocus race fix (23a052f). All conductor screens approved at frozen heads; architecture signoffs where required; reviewer gate; no open PRs. Final audit: #2 ON-02 newly Done (8 Done / 59 In Progress / 21 Todo); #84/#83/#73/#80 moved Todo -> In Progress with gaps; #57/#60/#72 and others stay In Progress. See docs/agent-ops/audits/2026-12-22-final-wave-audit.md.",
-    "updatedAt": "2026-12-22T22:45:32.265Z"
+    "note": "Full-wave audit at main 2a75dcc: after the final post-wave audit (23a052f) merged #123 audit record and the wave #122 INV-08 cold storage v9 (aa27795), #121 SYS-15 signed offline updates v10 (17fcfcf), #125 FIN-06 accounting journals v11 (6f314bd), #126 CRM-04 phone/message orders v12 (a2b6a17), #124 SYS-16 external services/outbox v13 (1fcc9e7), #127 PUR-08 desktop OCR/PDF fallback v14 (fdb3488) and #128 ON-03 ERP migration v15 (2a75dcc). All conductor screens approved at final frozen heads; architecture signoffs at exact heads; reviewer gate; migrations v1-v15; no open PRs. Final audit: Done list unchanged (8); #17/#85/#65/#59/#86/#41/#3 moved Todo -> In Progress with recorded gaps; 8 Done / 66 In Progress / 14 Todo. Independent runs at main: full vitest 50 files / 462 tests, Playwright 82/82. See docs/agent-ops/audits/2026-12-23-full-wave-audit.md.",
+    "updatedAt": "2026-12-23T01:51:54Z"
   },
   "ownerUxUpdate": {
     "recordedAt": "2026-12-22T19:31:44.722Z",
@@ -2862,5 +3003,41 @@
       "#120"
     ],
     "note": "Final post-wave audit at main 23a052f (after #116/#117/#118/#115/#119/#120): #2 ON-02 newly Done (functional scope + acceptance + 9/9 screens + architecture; cross-cutting hardware/benchmark caveat remains #72/#80). #84 SYS-14, #83 SYS-13, #73 SYS-03, #80 SYS-10 moved Todo -> In Progress with recorded gaps; #57 CRM-02, #60 FIN-01, #72 SYS-02 and other updated requirements stay In Progress. Playwright SearchForm autofocus race fixed by #120 (production race, not a flaky test)."
+  },
+  "fullWaveAudit": {
+    "recordedAt": "2026-12-23T01:51:54Z",
+    "mainCommit": "2a75dccf4138c0acd82dfa9995d0ea431153e8bc",
+    "report": "docs/agent-ops/audits/2026-12-23-full-wave-audit.md",
+    "newlyDone": [],
+    "movedTodoToInProgress": [
+      17,
+      85,
+      65,
+      59,
+      86,
+      41,
+      3
+    ],
+    "counts": {
+      "done": 8,
+      "in-progress": 66,
+      "todo": 14
+    },
+    "mergedPrs": [
+      "#122",
+      "#121",
+      "#125",
+      "#126",
+      "#124",
+      "#127",
+      "#128"
+    ],
+    "migrations": "v1-v15",
+    "testCounts": {
+      "vitestFiles": 50,
+      "vitestTests": 462,
+      "playwright": 82
+    },
+    "note": "Full-wave audit at main 2a75dcc (after #122/#121/#125/#126/#124/#127/#128): Done list unchanged (8); #17 INV-08, #85 SYS-15, #65 FIN-06, #59 CRM-04, #86 SYS-16, #41 PUR-08 and #3 ON-03 moved Todo -> In Progress with delivered evidence and recorded gaps (hardware/benchmark residuals; no Done claim); #57/#60/#72/#80/#83/#84/#73 and others stay In Progress. Migrations v1-v15; independent runs at main: vitest 50 files/462 tests, Playwright 82/82."
   }
 }

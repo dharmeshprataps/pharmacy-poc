@@ -7,6 +7,46 @@ import { shortId, statusTone, titleCase } from '../pos'
 
 interface PrescriptionsPageProps {
   user: User
+  navigate?: (to: string) => void
+}
+
+interface RxSubstitutionRef {
+  id: string
+  status: string
+  prescriptionLineId: string
+  originalProductId: string
+  replacementProductId: string
+  originalProduct?: { name?: string; strength?: string | null; skuCode?: string } | null
+  replacementProduct?: { name?: string; strength?: string | null; skuCode?: string } | null
+  reason?: string | null
+  requestedByName?: string | null
+  requestedAt?: string
+  prescriberApproval?: { method: string; reference: string; approvedAt: string; notes?: string | null; recordedByName?: string | null; recordedAt?: string | null } | null
+  verification?: { verifiedByName?: string | null; verifiedAt?: string | null; note?: string | null } | null
+  rejection?: { rejectedByName?: string | null; rejectedAt?: string | null; reason?: string | null } | null
+  dispenses?: Array<{ saleId: string; saleLineId: string; invoiceNo: string; qtyBase: number; businessDate?: string | null; createdAt?: string }>
+}
+
+const RX_SUB_METHOD_LABELS: Record<string, string> = {
+  phone: 'phone call',
+  whatsapp: 'WhatsApp message',
+  sms: 'SMS',
+  email: 'email',
+  in_person: 'in person',
+  written: 'written note',
+  other: 'other documented method',
+}
+
+function rxSubMethodLabel(value: string | null | undefined): string {
+  return value ? RX_SUB_METHOD_LABELS[value] ?? value : '—'
+}
+
+function rxSubTone(status: string): 'neutral' | 'good' | 'warn' | 'bad' | 'info' {
+  if (status === 'verified') return 'good'
+  if (status === 'prescriber_approved') return 'info'
+  if (status === 'requested') return 'warn'
+  if (status === 'rejected') return 'bad'
+  return 'neutral'
 }
 
 interface ProductRef {
@@ -32,6 +72,7 @@ interface RxLine {
   verified_at?: string | null
   verified_by?: string | null
   total_authorized_qty_base?: number
+  substitutions?: RxSubstitutionRef[]
 }
 
 interface RxAttachment {
@@ -65,6 +106,7 @@ interface RxRecord {
   created_by?: string
   attachment?: RxAttachment | null
   line_count?: number
+  substitutions?: RxSubstitutionRef[]
   lines: RxLine[]
 }
 
@@ -131,7 +173,7 @@ function initialVerifySelection(rx: RxRecord): Record<string, boolean> {
   return out
 }
 
-export default function PrescriptionsPage({ user }: PrescriptionsPageProps) {
+export default function PrescriptionsPage({ user, navigate }: PrescriptionsPageProps) {
   const canFull = user.permissions.includes('rx.read')
   const canVerify = user.permissions.includes('rx.verify')
   const canAttachment = user.permissions.includes('rx.attachment.read')
@@ -690,6 +732,27 @@ export default function PrescriptionsPage({ user }: PrescriptionsPageProps) {
                         <td>
                           <strong>{productName(line)}</strong>
                           {line.prescribed_text ? <div className="pos-muted">Prescribed: {line.prescribed_text}</div> : null}
+                          {line.substitutions && line.substitutions.length > 0 && (
+                            <div className="comp-rx-line-subs">
+                              {line.substitutions.map((sub) => (
+                                <div key={sub.id} className="pos-muted">
+                                  <StatusPill tone={rxSubTone(sub.status)}>{titleCase(sub.status.replace('_', ' '))}</StatusPill>{' '}
+                                  {sub.originalProduct?.name ?? 'Original'} → {sub.replacementProduct?.name ?? 'Replacement'}
+                                  {sub.dispenses && sub.dispenses.length > 0 ? ` · ${sub.dispenses.length} dispense${sub.dispenses.length === 1 ? '' : 's'}` : ''}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          {canVerify && selected.access === 'full' && line.match_status === 'matched' && selected.status !== 'fulfilled' && navigate && (
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm comp-rx-link"
+                              data-testid={`rx-composition-link-${line.id}`}
+                              onClick={() => navigate(`/composition-reference?productId=${encodeURIComponent(line.product_id)}&prescriptionId=${encodeURIComponent(selected.id)}&lineId=${encodeURIComponent(line.id)}`)}
+                            >
+                              <Icon name="shield" size={13} /> Composition reference &amp; substitution
+                            </button>
+                          )}
                         </td>
                         <td>
                           <StatusPill tone={line.match_status === 'matched' ? 'good' : 'bad'}>{titleCase(line.match_status ?? 'unverified')}</StatusPill>
@@ -778,6 +841,107 @@ export default function PrescriptionsPage({ user }: PrescriptionsPageProps) {
             </p>
           )}
 
+          {selected.access === 'full' && (
+            <section className="pos-detail-section" data-testid="rx-substitutions" aria-labelledby="rx-subs-heading">
+              <h3 className="pos-mini-heading" id="rx-subs-heading">
+                MD-06 composition substitutions
+              </h3>
+              {selected.substitutions && selected.substitutions.length > 0 ? (
+                <>
+                  <p className="pos-hint">
+                    Original request + chosen replacement + prescriber approval + pharmacist verification + dispense references are retained here. The original prescribed product stays on the line; invoices keep the substitution reference.
+                  </p>
+                  <div className="comp-sub-list">
+                    {selected.substitutions.map((sub) => (
+                      <article key={sub.id} className="comp-sub-card" data-testid={`rx-substitution-${sub.id}`}>
+                        <div className="comp-sub-head">
+                          <div>
+                            <span className="eyebrow">Rx substitution · {shortId(sub.id)} · requested {sub.requestedAt ? formatDateTime(sub.requestedAt) : '—'}{sub.requestedByName ? ` by ${sub.requestedByName}` : ''}</span>
+                            <h4>
+                              {sub.originalProduct?.name ?? 'Original product'} {sub.originalProduct?.strength ? `· ${sub.originalProduct.strength}` : ''} <span className="comp-arrow">→</span> {sub.replacementProduct?.name ?? 'Chosen replacement'} {sub.replacementProduct?.strength ? `· ${sub.replacementProduct.strength}` : ''}{' '}
+                              <StatusPill tone={rxSubTone(sub.status)}>{titleCase(sub.status.replace('_', ' '))}</StatusPill>
+                            </h4>
+                            {sub.reason ? <div className="pos-muted">Reason: {sub.reason}</div> : null}
+                          </div>
+                        </div>
+                        <div className="comp-sub-compare">
+                          <div>
+                            <span className="comp-avail-label">Original request (prescribed)</span>
+                            <strong>{sub.originalProduct?.name ?? '—'} {sub.originalProduct?.strength ?? ''}</strong>
+                            <div className="pos-muted">SKU {sub.originalProduct?.skuCode ?? '—'} · retained on the prescription line</div>
+                          </div>
+                          <div>
+                            <span className="comp-avail-label">Chosen product (dispensed if fulfilled)</span>
+                            <strong>{sub.replacementProduct?.name ?? '—'} {sub.replacementProduct?.strength ?? ''}</strong>
+                            <div className="pos-muted">SKU {sub.replacementProduct?.skuCode ?? '—'} · linked via substitution reference</div>
+                          </div>
+                        </div>
+                        <div className="comp-sub-evidence">
+                          <div>
+                            <strong>Documented prescriber approval</strong>
+                            {sub.prescriberApproval ? (
+                              <div className="pos-muted">
+                                {rxSubMethodLabel(sub.prescriberApproval.method)} · ref {sub.prescriberApproval.reference} · approved {formatDateTime(sub.prescriberApproval.approvedAt)}
+                                {sub.prescriberApproval.notes ? ` · ${sub.prescriberApproval.notes}` : ''} · recorded {sub.prescriberApproval.recordedAt ? formatDateTime(sub.prescriberApproval.recordedAt) : '—'}{sub.prescriberApproval.recordedByName ? ` by ${sub.prescriberApproval.recordedByName}` : ''}
+                              </div>
+                            ) : (
+                              <div className="pos-muted">Not yet documented.</div>
+                            )}
+                          </div>
+                          <div>
+                            <strong>Pharmacist verification</strong>
+                            {sub.verification ? (
+                              <div className="pos-muted">
+                                Verified {sub.verification.verifiedAt ? formatDateTime(sub.verification.verifiedAt) : '—'}{sub.verification.verifiedByName ? ` by ${sub.verification.verifiedByName}` : ''}
+                                {sub.verification.note ? ` · ${sub.verification.note}` : ''}
+                              </div>
+                            ) : (
+                              <div className="pos-muted">Not yet verified.</div>
+                            )}
+                          </div>
+                          <div>
+                            <strong>Retained dispense references</strong>
+                            {sub.dispenses && sub.dispenses.length > 0 ? (
+                              <div className="pos-muted">
+                                {sub.dispenses.map((d) => (
+                                  <div key={d.saleLineId}>
+                                    Invoice {d.invoiceNo} · {d.qtyBase} base · {d.createdAt ? formatDateTime(d.createdAt) : ''}
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="pos-muted">No dispense against this substitution yet.</div>
+                            )}
+                          </div>
+                        </div>
+                        {sub.rejection && (
+                          <Alert tone="warning" title="Substitution rejected">
+                            {sub.rejection.reason} · {sub.rejection.rejectedAt ? formatDateTime(sub.rejection.rejectedAt) : ''}{sub.rejection.rejectedByName ? ` by ${sub.rejection.rejectedByName}` : ''}
+                          </Alert>
+                        )}
+                        {canVerify && navigate && selected.status !== 'fulfilled' && (
+                          <div className="form-actions">
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              data-testid={`rx-open-substitution-${sub.id}`}
+                              onClick={() => navigate(`/composition-reference?productId=${encodeURIComponent(sub.replacementProductId)}&prescriptionId=${encodeURIComponent(selected.id)}&lineId=${encodeURIComponent(sub.prescriptionLineId)}`)}
+                            >
+                              <Icon name="shield" size={14} /> Open substitution in composition reference
+                            </button>
+                          </div>
+                        )}
+                      </article>
+                    ))}
+                  </div>
+                </>
+              ) : (
+                <p className="pos-hint">
+                  <Icon name="info" size={14} /> No substitution requests for this prescription. The prescribed product dispenses normally. To compare same-composition alternatives (not an automatic swap), use “Composition reference &amp; substitution” on a matched line: a replacement requires documented prescriber approval and separate pharmacist verification before billing.
+                </p>
+              )}
+            </section>
+          )}
           {selected.access === 'full' && (
             <section className="pos-detail-section" data-testid="rx-attachment">
               <h3 className="pos-mini-heading">Protected attachment</h3>

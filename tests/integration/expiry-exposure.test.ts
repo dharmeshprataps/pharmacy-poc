@@ -527,4 +527,73 @@ describe('EXP-05 expiry exposure, aging and realized recovery', () => {
     expect(clean.reconciliation.reconciles).toBe(true)
   })
 
+
+  it('over-settlement ruling (rejected + realized + writtenOff − expected): accepted+rejected with credit over accepted value and all-rejected with credit both flag over-settlement and fail recoveryIdentity', async () => {
+    const nowIso = '2026-12-22T09:00:00.000Z'
+    async function scenario(tag: string, events: Array<{ id: string; type: string; qty?: number; amount?: number }>) {
+      const h = setup()
+      const ids = seedLookup(h.db)
+      const { owner, accountant } = await sessions(h, ['owner', 'accountant'])
+      await createPurchase(h, owner, { invoiceNo: `EXP05/OVS2/${tag}`, sku: 'DEMO-PARA-500', batchNo: `OVS2-${tag}`, expiryDate: '2027-02-20', qtyUnits: 10, ptrPaise: 6000, invoiceDate: BD })
+      const lotId = (h.db.prepare('SELECT id FROM lots WHERE store_id = ? AND batch_no = ?').get(ids.storeId, `OVS2-${tag}`) as { id: string }).id
+      const created = await request(h.app).post('/api/supplier-returns').set(authHeaders(owner)).send({ lotId, qtyBase: 20, reason: 'expiry' })
+      expect(created.status, JSON.stringify(created.body)).toBe(200)
+      expect(created.body.expectedValuePaise).toBe(12000)
+      const returnId = created.body.id as string
+      expect((await request(h.app).post(`/api/supplier-returns/${returnId}/dispatch`).set(authHeaders(owner))).status).toBe(200)
+      let creditTotal = 0
+      for (const event of events) {
+        h.db
+          .prepare('INSERT INTO supplier_return_events(id, return_id, type, qty_base, amount_paise, reference, note, created_by, created_at, business_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(event.id, returnId, event.type, event.qty ?? 0, event.amount ?? 0, `LEGACY-${event.id}`, 'Direct/legacy probe', ids.ownerId, nowIso, BD)
+        if (event.type === 'credit_note') creditTotal += event.amount ?? 0
+      }
+      if (creditTotal > 0) {
+        h.db
+          .prepare("INSERT INTO ledger_entries(id, store_id, party_type, party_id, entry_type, doc_type, doc_id, doc_no, doc_date, amount_paise, description, created_by, created_at) VALUES (?, ?, 'supplier', ?, 'credit_note', 'supplier_return', ?, ?, ?, ?, 'Over-settlement probe credit', ?, ?)")
+          .run(`ledger-${tag}`, ids.storeId, ids.supplier1Id, returnId, created.body.returnNo, BD, -creditTotal, ids.ownerId, nowIso)
+      }
+      const res = await request(h.app).get(`/api/reports/expiry-exposure?asOf=${BD}&supplierId=${ids.supplier1Id}&productId=${ids.productIds['DEMO-PARA-500']}`).set(authHeaders(accountant))
+      expect(res.status, JSON.stringify(res.body)).toBe(200)
+      return { h, data: res.body, returnId }
+    }
+
+    // A. accepted 10 / rejected 10 of 20 (expected ₹120, accepted value ₹60) + credit note ₹70 → claimable ₹60, realized ₹70.
+    //    rejected + realized + writtenOff − expected = 60 + 70 + 0 − 120 = ₹10 over-settled (realized ≤ expected, so the old
+    //    realized+unrealized−expected formula wrongly returned 0 and the identity difference was 0).
+    const a = await scenario('A', [
+      { id: 'ovs2-a-accept', type: 'accepted', qty: 10 },
+      { id: 'ovs2-a-reject', type: 'rejected', qty: 10 },
+      { id: 'ovs2-a-credit', type: 'credit_note', amount: 7000 },
+    ])
+    expect(a.data.claims[0]).toMatchObject({ expectedValuePaise: 12000, acceptedQty: 10, rejectedQty: 10, acceptedValuePaise: 6000, rejectedValuePaise: 6000, claimableValuePaise: 6000, creditedPaise: 7000, realizedRecoveryPaise: 7000, unrealizedRecoveryPaise: 0, unrecoverableValuePaise: 5000, overSettlementPaise: 1000 })
+    expect(a.data.claims[0].unrecoverableValuePaise).toBeGreaterThanOrEqual(0)
+    expect(a.data.recovery).toMatchObject({ expectedValuePaise: 12000, realizedRecoveryPaise: 7000, unrealizedRecoveryPaise: 0, unrecoverableValuePaise: 5000, overSettlementValuePaise: 1000, overdueUnrealizedPaise: 0 })
+    expect(a.data.recovery.identity).toMatchObject({ expectedValuePaise: 12000, realizedRecoveryPaise: 7000, unrealizedRecoveryPaise: 0, unrecoverableValuePaise: 5000, overSettlementValuePaise: 1000, differencePaise: 0, reconciles: false })
+    let checks = checksByKey(a.data)
+    expect(checks.recoveryIdentity).toMatchObject({ reportValuePaise: 12000, sourceValuePaise: 12000, differencePaise: 0, overSettlementValuePaise: 1000, reconciles: false })
+    expect(checks.ledgerCreditNotes).toMatchObject({ reportValuePaise: 7000, sourceValuePaise: 7000, reconciles: true })
+    expect(a.data.reconciliation.reconciles).toBe(false)
+    expect(a.data.alerts.overdueClaims.count).toBe(0)
+
+    // B. all rejected (expected ₹120, rejected value ₹120, accepted 0, claimable 0) + credit note ₹50 → over-settled ₹50.
+    const b = await scenario('B', [
+      { id: 'ovs2-b-reject', type: 'rejected', qty: 20 },
+      { id: 'ovs2-b-credit', type: 'credit_note', amount: 5000 },
+    ])
+    expect(b.data.claims[0]).toMatchObject({ expectedValuePaise: 12000, acceptedQty: 0, rejectedQty: 20, acceptedValuePaise: 0, rejectedValuePaise: 12000, claimableValuePaise: 0, creditedPaise: 5000, realizedRecoveryPaise: 5000, unrealizedRecoveryPaise: 0, unrecoverableValuePaise: 7000, overSettlementPaise: 5000 })
+    expect(b.data.claims[0].unrecoverableValuePaise).toBeGreaterThanOrEqual(0)
+    expect(b.data.recovery).toMatchObject({ expectedValuePaise: 12000, acceptedValuePaise: 0, rejectedValuePaise: 12000, claimableValuePaise: 0, realizedRecoveryPaise: 5000, unrealizedRecoveryPaise: 0, unrecoverableValuePaise: 7000, overSettlementValuePaise: 5000 })
+    expect(b.data.recovery.identity).toMatchObject({ differencePaise: 0, overSettlementValuePaise: 5000, reconciles: false })
+    expect(b.data.recovery.recoveryRateBp).toBeNull() // no claimable/accepted value
+    checks = checksByKey(b.data)
+    expect(checks.recoveryIdentity).toMatchObject({ differencePaise: 0, overSettlementValuePaise: 5000, reconciles: false })
+    expect(checks.ledgerCreditNotes.reconciles).toBe(true)
+    expect(b.data.reconciliation.reconciles).toBe(false)
+    // The claims CSV carries the ruled overSettlementPaise for the accepted/rejected+credit case.
+    const csv = await request(a.h.app).get(`/api/reports/expiry-exposure?asOf=${BD}&format=csv&view=claims`).set(authHeaders((await sessions(a.h, ['owner'])).owner))
+    expect(csv.status).toBe(200)
+    expect(csv.text).toContain(',7000,0,5000,1000,')
+  })
+
 })

@@ -8,7 +8,7 @@
  * due-date / note updates. Tasks are workflow records, not financial documents.
  */
 import type { Db } from '../db'
-import { newId } from '../db'
+import { newId, withImmediate } from '../db'
 import type { ServiceContext } from '../context'
 import { assertPermission, businessDate } from '../context'
 import { badRequest, conflict, notFound } from '../../shared/errors'
@@ -304,20 +304,23 @@ export function createExpiryFollowup(ctx: ServiceContext, input: CreateExpiryFol
   const title = input.title?.trim() || `Expiry follow-up: ${lot.product_name} · ${lot.batch_no}`
   if (title.length > 160) throw badRequest('VALIDATION_ERROR', 'title must be at most 160 characters')
   const id = newId()
-  db.prepare(
-    `INSERT INTO expiry_followup_tasks(id, store_id, lot_id, supplier_return_id, title, note, assignee_user_id, status, due_date, created_by, created_at, updated_by, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)`,
-  ).run(id, storeId, input.lotId, input.supplierReturnId ?? null, title, note, input.assigneeUserId, input.dueDate ?? null, ctx.actor.userId, nowStr, ctx.actor.userId, nowStr)
-  writeAudit(db, {
-    storeId,
-    actorUserId: ctx.actor.userId,
-    action: 'expiry.followup.created',
-    entityType: 'expiry_followup',
-    entityId: id,
-    after: { lotId: input.lotId, supplierReturnId: input.supplierReturnId ?? null, assigneeUserId: input.assigneeUserId, dueDate: input.dueDate ?? null, note, title },
-    now,
+  // Task row + audit event are committed atomically in one BEGIN IMMEDIATE transaction.
+  return withImmediate(db, () => {
+    db.prepare(
+      `INSERT INTO expiry_followup_tasks(id, store_id, lot_id, supplier_return_id, title, note, assignee_user_id, status, due_date, created_by, created_at, updated_by, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)`,
+    ).run(id, storeId, input.lotId, input.supplierReturnId ?? null, title, note, input.assigneeUserId, input.dueDate ?? null, ctx.actor.userId, nowStr, ctx.actor.userId, nowStr)
+    writeAudit(db, {
+      storeId,
+      actorUserId: ctx.actor.userId,
+      action: 'expiry.followup.created',
+      entityType: 'expiry_followup',
+      entityId: id,
+      after: { lotId: input.lotId, supplierReturnId: input.supplierReturnId ?? null, assigneeUserId: input.assigneeUserId, dueDate: input.dueDate ?? null, note, title },
+      now,
+    })
+    return taskView(db, readTaskRow(db, storeId, id), bd)
   })
-  return taskView(db, readTaskRow(db, storeId, id), bd)
 }
 
 export function updateExpiryFollowup(ctx: ServiceContext, id: string, input: UpdateExpiryFollowupInput): ExpiryFollowupView {
@@ -357,9 +360,6 @@ export function updateExpiryFollowup(ctx: ServiceContext, id: string, input: Upd
   const reopening = to !== from && to === 'open'
   const closedBy = closing ? ctx.actor.userId : reopening ? null : row.closed_by
   const closedAt = closing ? nowStr : reopening ? null : row.closed_at
-  db.prepare(
-    `UPDATE expiry_followup_tasks SET assignee_user_id = ?, title = ?, note = ?, due_date = ?, status = ?, updated_by = ?, updated_at = ?, closed_by = ?, closed_at = ? WHERE id = ? AND store_id = ?`,
-  ).run(assignee, title, note, dueDate, to, ctx.actor.userId, nowStr, closedBy, closedAt, id, storeId)
   const action =
     to === from
       ? 'expiry.followup.updated'
@@ -368,15 +368,21 @@ export function updateExpiryFollowup(ctx: ServiceContext, id: string, input: Upd
         : to === 'cancelled'
           ? 'expiry.followup.cancelled'
           : 'expiry.followup.reopened'
-  writeAudit(db, {
-    storeId,
-    actorUserId: ctx.actor.userId,
-    action,
-    entityType: 'expiry_followup',
-    entityId: id,
-    before: { status: from, assigneeUserId: row.assignee_user_id, dueDate: row.due_date, note: row.note, title: row.title },
-    after: { status: to, assigneeUserId: assignee, dueDate, note, title, closedAt },
-    now,
+  // Update + audit event are committed atomically in one BEGIN IMMEDIATE transaction.
+  return withImmediate(db, () => {
+    db.prepare(
+      `UPDATE expiry_followup_tasks SET assignee_user_id = ?, title = ?, note = ?, due_date = ?, status = ?, updated_by = ?, updated_at = ?, closed_by = ?, closed_at = ? WHERE id = ? AND store_id = ?`,
+    ).run(assignee, title, note, dueDate, to, ctx.actor.userId, nowStr, closedBy, closedAt, id, storeId)
+    writeAudit(db, {
+      storeId,
+      actorUserId: ctx.actor.userId,
+      action,
+      entityType: 'expiry_followup',
+      entityId: id,
+      before: { status: from, assigneeUserId: row.assignee_user_id, dueDate: row.due_date, note: row.note, title: row.title },
+      after: { status: to, assigneeUserId: assignee, dueDate, note, title, closedAt },
+      now,
+    })
+    return taskView(db, readTaskRow(db, storeId, id), bd)
   })
-  return taskView(db, readTaskRow(db, storeId, id), bd)
 }

@@ -339,6 +339,13 @@ export default function ExpiryExposureReport({
         <MetricCard label="Follow-up tasks" value={formatCount(data.followups?.openCount ?? 0)} detail={`${formatCount(data.followups?.overdueCount ?? 0)} overdue · ${formatCount(totals.unassignedLotCount)} unassigned lot(s) worth ${formatPaise(totals.unassignedValuePaise)}`} icon="user" tone={(data.followups?.overdueCount ?? 0) > 0 ? 'warn' : 'neutral'} />
       </div>
 
+      {Number(recovery.overSettlementValuePaise ?? 0) > 0 && (
+        <Alert tone="error" title={`Over-settlement detected: ${formatPaise(recovery.overSettlementValuePaise)}`}>
+          <span data-testid="expiry-over-settlement">
+            Actual credits/replacements + rejected value + write-offs exceed the expected claim value. The excess is exposed as overSettlementValuePaise and fails the recovery identity/reconciliation; it is not shown as negative unrecoverable. Review the legacy/direct claim rows (claims CSV column overSettlementPaise).
+          </span>
+        </Alert>
+      )}
       {!reconciliation.reconciles && (
         <Alert tone="error" title="Reconciliation differences — review before exporting">
           {failedChecks.map((check) => `${check.label}: report ${formatPaise(check.reportValuePaise)} vs source ${formatPaise(check.sourceValuePaise)} (difference ${formatPaise(check.differencePaise)})`).join(' · ')}
@@ -474,7 +481,11 @@ export default function ExpiryExposureReport({
             <h3>Claim recovery &amp; aging</h3>
             <p className="panel-sub">Actual credits and replacements recovered against approved claims, and unresolved amounts aged from dispatch. Expected = realized + unrealized + unrecoverable (identity below).</p>
           </div>
-          <StatusPill tone={recovery.identity?.reconciles ? 'good' : 'warn'}>Identity difference {formatPaise(recovery.identity?.differencePaise ?? 0)}</StatusPill>
+          <StatusPill tone={recovery.identity?.reconciles ? 'good' : 'bad'}>
+            {Number(recovery.overSettlementValuePaise ?? 0) > 0
+              ? `Over-settlement ${formatPaise(recovery.overSettlementValuePaise)}`
+              : `Identity difference ${formatPaise(recovery.identity?.differencePaise ?? 0)}`}
+          </StatusPill>
         </div>
         <div className="exp-recovery-grid">
           <div className="exp-kv"><span>Expected claim value</span><strong>{formatPaise(recovery.expectedValuePaise)}</strong><small>{formatCount(recovery.claimCount)} dispatched claim(s)</small></div>
