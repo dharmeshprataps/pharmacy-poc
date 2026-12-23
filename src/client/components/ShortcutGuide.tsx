@@ -31,11 +31,23 @@ function Keys({ combo }: { combo: string }) {
  * the `?` key or Alt+Shift+K. Focus moves into the dialog, Tab cycles inside
  * it, Escape closes it and focus returns to the element that opened it.
  */
-export default function ShortcutGuide({ open, onClose, groups }: { open: boolean; onClose: () => void; groups: ShortcutGroup[] }) {
+export default function ShortcutGuide({
+  open,
+  onClose,
+  onOpenHelp,
+  groups,
+}: {
+  open: boolean
+  onClose: () => void
+  onOpenHelp?: () => void
+  groups: ShortcutGroup[]
+}) {
   const dialogRef = useRef<HTMLDivElement>(null)
   const previousFocus = useRef<HTMLElement | null>(null)
   const closeRef = useRef(onClose)
   closeRef.current = onClose
+  const helpRef = useRef(onOpenHelp)
+  helpRef.current = onOpenHelp
 
   useEffect(() => {
     if (!open) return
@@ -133,9 +145,16 @@ export default function ShortcutGuide({ open, onClose, groups }: { open: boolean
           <span>
             <Icon name="info" size={14} /> Press <kbd>Esc</kbd> to close this guide. Selection, drafts and scroll position stay where you left them while a dialog is open.
           </span>
-          <button type="button" className="btn btn-primary btn-sm" onClick={() => closeRef.current()}>
-            <Icon name="check" size={15} /> Got it
-          </button>
+          <span className="shortcut-dialog-actions">
+            {helpRef.current && (
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => helpRef.current?.()}>
+                <Icon name="info" size={15} /> Full keyboard &amp; scanner guide
+              </button>
+            )}
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => closeRef.current()}>
+              <Icon name="check" size={15} /> Got it
+            </button>
+          </span>
         </div>
       </div>
     </div>

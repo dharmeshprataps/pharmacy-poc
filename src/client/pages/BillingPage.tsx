@@ -286,6 +286,20 @@ function fefoFill(line: CartLine): Record<string, string> {
   return out
 }
 
+/** True when a scanned/typed code is an exact barcode or SKU for a result row. */
+function isExactCodeMatch(item: ProductSearchItem, code: string): boolean {
+  const wanted = code.trim().toLowerCase()
+  if (!wanted) return false
+  if (item.barcode && item.barcode.trim().toLowerCase() === wanted) return true
+  if (item.skuCode && item.skuCode.trim().toLowerCase() === wanted) return true
+  return false
+}
+
+/** True when a result row looks like the medicine described by a numeric barcode. */
+function isBarcodeLike(code: string): boolean {
+  return /^[0-9]{6,18}$/.test(code.trim())
+}
+
 function manualAllocations(line: CartLine): Array<{ lotId: string; qtyBase: number }> {
   return line.lots
     .map((lot) => ({ lotId: lot.id, qtyBase: Number((line.lotQty[lot.id] ?? '').trim() || 0) }))
@@ -312,8 +326,18 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
   const [searchError, setSearchError] = useState('')
   const [searchNote, setSearchNote] = useState('')
   const [addingId, setAddingId] = useState('')
+  const addingIdRef = useRef('')
+  addingIdRef.current = addingId
   const searchRef = useRef<HTMLInputElement>(null)
+  const unknownCodeRef = useRef<HTMLDivElement>(null)
   const searchSeq = useRef(0)
+  // SYS-02 scanner wedge: a scanner sends the barcode and Enter before the 250 ms
+  // debounce fires. `pendingScanRef` remembers that Enter so the flushed lookup can
+  // add an exact match (or show the unknown-code recovery panel) in one keystroke.
+  const pendingScanRef = useRef<string | null>(null)
+  const searchedQueryRef = useRef('')
+  const queryRef = useRef('')
+  const addProductRef = useRef<(item: ProductSearchItem) => Promise<void>>(async () => {})
 
   const [cart, setCart] = useState<CartLine[]>([])
   const [customers, setCustomers] = useState<CustomerOption[]>([])
@@ -369,6 +393,7 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
 
   const canOverrideDiscount = user.permissions.includes('sale.discount.override')
   const canManagePayments = user.permissions.includes('payment.manage')
+  const canReadCatalogue = user.permissions.includes('catalog.read')
 
   const runSearch = useCallback(async (text: string) => {
     const q = text.trim()
@@ -384,12 +409,32 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
     setSearchError('')
     try {
       const res = await api<ProductSearchResponse>(`/products?status=active&limit=20&q=${encodeURIComponent(q)}`)
-      if (seq !== searchSeq.current) return
+      if (seq !== searchSeq.current || queryRef.current.trim() !== q) return
       setResults(res.items)
       setSearchState('done')
-      setSearchNote(res.fuzzyFallback ? 'No direct match — showing the closest product names.' : '')
+      searchedQueryRef.current = q
+      setSearchNote(res.fuzzyFallback && res.items.length > 0 ? 'No direct match — showing the closest product names.' : '')
+      // A scanner's Enter arrived before the debounced lookup: resolve it now.
+      if (pendingScanRef.current === q) {
+        pendingScanRef.current = null
+        const exact = res.items.filter((item) => isExactCodeMatch(item, q))
+        const target = exact.length === 1 ? exact[0] : res.items.length === 1 ? res.items[0] : null
+        if (target) {
+          const blocked = productBlockReason(target)
+          if (blocked) {
+            setSearchError(`"${target.name}" cannot be added: ${blocked}`)
+          } else if (addingIdRef.current !== target.id) {
+            // Add through the latest render's handler (never the stale first-render cart closure).
+            await addProductRef.current(target)
+          }
+        } else if (res.items.length > 1) {
+          // Several variants match: never guess. Highlight the first row for ↑/↓ + Enter.
+          setActiveResult(0)
+        }
+      }
     } catch (error) {
       if (seq !== searchSeq.current) return
+      pendingScanRef.current = null
       setSearchState('error')
       setSearchError(errorMessage(error))
       setResults([])
@@ -400,6 +445,15 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
     const timer = window.setTimeout(() => void runSearch(query), 250)
     return () => window.clearTimeout(timer)
   }, [query, runSearch])
+
+  // At the 125% equivalent (1093×614) the fixed bill bar can cover the lower part of
+  // the lookup panel. When an unknown code shows the recovery panel, scroll just
+  // enough (respecting scroll-margin-bottom) that Retry / Search by name are visible.
+  useEffect(() => {
+    if (searchState !== 'done' || results.length > 0 || query.trim() === '') return
+    const timer = window.setTimeout(() => unknownCodeRef.current?.scrollIntoView({ block: 'nearest', behavior: 'auto' }), 60)
+    return () => window.clearTimeout(timer)
+  }, [searchState, results.length, query])
 
   const loadHeldDrafts = useCallback(async () => {
     setHeldLoading(true)
@@ -421,6 +475,24 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
     setSearchError('')
     setSearchNote('')
     setActiveResult(0)
+    pendingScanRef.current = null
+    searchedQueryRef.current = ''
+    queryRef.current = ''
+  }
+
+  /** Retry the same unknown code from the recovery panel or with Enter. */
+  function retryUnknownSearch() {
+    const code = query.trim()
+    if (!code) return
+    pendingScanRef.current = code
+    void runSearch(code)
+  }
+
+  /** Leave the unknown code behind and give the search box a clean start for a name lookup. */
+  function clearForNameSearch() {
+    resetSearch()
+    searchRef.current?.focus()
+    window.setTimeout(() => searchRef.current?.focus(), 0)
   }
 
   function closeHeld() {
@@ -1211,6 +1283,8 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
     }
   }
 
+  queryRef.current = query
+  addProductRef.current = addProduct
   uiFlagsRef.current = { heldOpen, query }
   postSaleRef.current = () => {
     void postSale()
@@ -1240,6 +1314,21 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
     }
     if (event.key === 'Enter') {
       event.preventDefault()
+      const code = query.trim()
+      if (!code) return
+      // Scanner wedge: the barcode + Enter can arrive before the 250 ms debounce lookup.
+      // Flush the lookup now; `runSearch` consumes `pendingScanRef` when it resolves.
+      if (searchState !== 'done' || searchedQueryRef.current !== code) {
+        pendingScanRef.current = code
+        void runSearch(code)
+        return
+      }
+      // Unknown code: Enter retries the same lookup from the recovery panel.
+      if (results.length === 0) {
+        pendingScanRef.current = code
+        void runSearch(code)
+        return
+      }
       const item = results[activeResult]
       if (!item) return
       const blocked = productBlockReason(item)
@@ -1393,7 +1482,10 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
               <div>
                 <span className="eyebrow">Medicine lookup</span>
                 <h3 id="billing-search-heading">Find a product variant</h3>
-                <p className="panel-sub">Name, strength, SKU, barcode or rack. Press <kbd>/</kbd> to jump to search, <kbd>↑</kbd>/<kbd>↓</kbd> to choose a variant, <kbd>Enter</kbd> to add it and <kbd>Esc</kbd> to clear.</p>
+                <p className="panel-sub">
+                  Name, strength, SKU, barcode or rack. Press <kbd>/</kbd> to jump to search, <kbd>↑</kbd>/<kbd>↓</kbd> to choose a variant, <kbd>Enter</kbd> to add it and <kbd>Esc</kbd> to clear.
+                  A keyboard-wedge scanner can type a barcode here and press Enter — the lookup flushes immediately.
+                </p>
               </div>
               {query.trim() && (
                 <button type="button" className="text-button" onClick={() => setQuery('')}>
@@ -1419,6 +1511,7 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
                 placeholder="Search by name, strength, SKU or barcode…"
                 value={query}
                 onChange={(event) => {
+                  pendingScanRef.current = null
                   setQuery(event.target.value)
                   setActiveResult(0)
                 }}
@@ -1427,6 +1520,9 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
               />
               {searchState === 'loading' && <Spinner size={18} />}
             </div>
+            <p className="pos-scan-hint" data-testid="pos-scan-hint">
+              <Icon name="barcode" size={14} /> Scanner ready — scan a barcode and press Enter. An unknown code stays in the box with recovery options; nothing is added or posted.
+            </p>
 
             {searchError && (
               <div className="pos-search-message">
@@ -1439,8 +1535,41 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
             {searchState === 'idle' && !query.trim() && (
               <p className="pos-empty-note">Start typing to search the active catalogue. Results show pack, stock, rack, expiry and schedule before you add anything.</p>
             )}
-            {searchState === 'done' && results.length === 0 && (
-              <p className="pos-empty-note">No active product matches “{query.trim()}”. Check the spelling or search by SKU/barcode.</p>
+            {searchState === 'done' && results.length === 0 && query.trim() !== '' && (
+              <div className="pos-unknown-code" role="alert" data-testid="pos-unknown-code" aria-label={`No medicine found for ${query.trim()}`} ref={unknownCodeRef}>
+                <div className="pos-unknown-head">
+                  <span className="pos-unknown-icon" aria-hidden="true">
+                    <Icon name="barcode" size={20} />
+                  </span>
+                  <div>
+                    <strong>No medicine found for “{query.trim()}”</strong>
+                    <p>
+                      {isBarcodeLike(query)
+                        ? 'If you scanned a barcode, re-scan the pack or check it for a stray character. '
+                        : 'Check the spelling, or try a shorter name. '}
+                      Search by name, strength, SKU or rack — the bill, stock and ledger are unchanged.
+                    </p>
+                  </div>
+                </div>
+                <div className="pos-unknown-actions">
+                  <button type="button" className="btn btn-primary btn-sm" onClick={retryUnknownSearch}>
+                    <Icon name="refresh" size={14} /> Retry code
+                  </button>
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={clearForNameSearch}>
+                    <Icon name="search" size={14} /> Search by name
+                  </button>
+                  {canReadCatalogue && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => navigate(`/catalogue?q=${encodeURIComponent(query.trim())}`)}
+                    >
+                      <Icon name="catalogue" size={14} /> Open catalogue search
+                    </button>
+                  )}
+                  <span className="pos-unknown-hint">The code stays in the search box so it can be corrected.</span>
+                </div>
+              </div>
             )}
             {searchNote && <p className="pos-search-note">{searchNote}</p>}
 
