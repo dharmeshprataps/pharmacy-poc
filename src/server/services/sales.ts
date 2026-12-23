@@ -88,6 +88,7 @@ import {
   getProduct,
   getProductUnit,
   getRuleForDate,
+  listEligibleLots,
   planSaleAllocations,
   appendStockMovement,
   moveStockState,
@@ -723,7 +724,7 @@ function prepareSale(
     shiftId?: string
     prescriptionId?: string
   },
-  options: { requireShift: boolean },
+  options: { requireShift: boolean; allowShortage?: boolean },
 ): PreparedSale {
   const db = ctx.db
   const storeId = ctx.actor.storeId
@@ -860,10 +861,43 @@ function prepareSale(
         unitCostMicros: candidate.lot.landed_cost_micros,
       })
     }
-    const saleableAllocations =
-      remainingToAllocate > 0
-        ? planSaleAllocations(db, { storeId, productId: product.id, qtyBase: remainingToAllocate, businessDate: bizDate, explicit: item.lots })
-        : []
+    let saleableAllocations: SaleAllocation[] = []
+    if (remainingToAllocate > 0) {
+      if (options.allowShortage) {
+        // STK-02 order quoting: pricing snapshot may be prepared while some/all stock is short
+        // (backorder). Allocate what is eligible, then pad the remaining base with a pricing-only
+        // slice using an eligible lot's MRP/pack/cost (or any lot of the product). No stock is
+        // reserved or moved here; the real FEFO allocation, MRP cap and stock gate run at invoice.
+        const eligible = listEligibleLots(db, storeId, product.id, bizDate)
+        let need = remainingToAllocate
+        const padded: SaleAllocation[] = []
+        for (const lot of eligible) {
+          if (need <= 0) break
+          const take = Math.min(need, lot.saleable)
+          if (take <= 0) continue
+          padded.push({ lot, qtyBase: take, mrpPaise: lot.mrp_paise, packSizeBase: lot.pack_size_base, unitCostMicros: lot.landed_cost_micros })
+          need -= take
+        }
+        if (need > 0) {
+          const fallback =
+            (eligible[0] as unknown as Record<string, any>) ??
+            (db.prepare('SELECT * FROM lots WHERE store_id = ? AND product_id = ? ORDER BY expiry_date DESC, rowid DESC LIMIT 1').get(storeId, product.id) as Record<string, any> | undefined)
+          const fallbackLot = fallback
+            ? { ...(fallback as any), id: String(fallback.id), rack: fallback.rack ?? '', saleable: 0, rack_display: '', active_recall_id: null }
+            : { id: '__price_only__', mrp_paise: 1000000000, pack_size_base: product.pack_size_base }
+          padded.push({
+            lot: fallbackLot as never,
+            qtyBase: need,
+            mrpPaise: Number(fallback?.mrp_paise ?? 1000000000),
+            packSizeBase: Number(fallback?.pack_size_base ?? product.pack_size_base),
+            unitCostMicros: Number(fallback?.landed_cost_micros ?? 0),
+          })
+        }
+        saleableAllocations = padded
+      } else {
+        saleableAllocations = planSaleAllocations(db, { storeId, productId: product.id, qtyBase: remainingToAllocate, businessDate: bizDate, explicit: item.lots })
+      }
+    }
     const allocations: SaleAllocation[] = [...reservationAllocations, ...saleableAllocations]
     const allocationSources: Array<'saleable' | 'reserved'> = [
       ...reservationAllocations.map(() => 'reserved' as const),
@@ -1906,9 +1940,9 @@ export function createSale(
 }
 
 /** POST /api/sales/quote — read-only preview of pricing, tax, stock and Rx gate. */
-export function quoteSale(ctx: ServiceContext, input: SaleQuoteRequest): QuoteView {
+export function quoteSale(ctx: ServiceContext, input: SaleQuoteRequest, options: { allowShortage?: boolean } = {}): QuoteView {
   assertPermission(ctx, 'sale.create')
-  const prep = prepareSale(ctx, input, { requireShift: false })
+  const prep = prepareSale(ctx, input, { requireShift: false, allowShortage: options.allowShortage === true })
   let rx: QuoteRxStatus
   try {
     const plan = planPrescriptionConsumption(ctx.db, ctx.actor.storeId, input.prescriptionId, prep.lines)
