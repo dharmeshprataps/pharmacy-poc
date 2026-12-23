@@ -1136,7 +1136,7 @@ export default function SaleOrdersPage({ user, navigate }: Props) {
                 </div>
                 <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setChallanDetail(null); setSelectedChallanId(null) }}>Close</button>
               </div>
-              <div className="so-not-tax" role="note"><strong>DELIVERY CHALLAN — NOT A TAX INVOICE.</strong> Delivery document only: no stock movement, taxable supply, payable or receivable arises here. Stock, COGS, GST and credit arise once at the linked invoice. {challanDetail.challan.stockEffect}</div>
+              <div className="so-not-tax" role="note"><strong>DELIVERY CHALLAN — NOT A TAX INVOICE.</strong> Delivery document only: no stock movement, taxable supply, payable or receivable arises here. Stock, COGS, GST and credit arise once at the linked invoice.</div>
               {challanDetail.challan.status === 'cancelled' && (
                 <Alert tone="warning" title="Challan cancelled">{challanDetail.challan.cancelReason ?? 'Cancelled'}{challanDetail.challan.cancelledAt ? ` · ${challanDetail.challan.cancelledAt}` : ''} — it cannot be invoiced; the order remains outstanding.</Alert>
               )}
