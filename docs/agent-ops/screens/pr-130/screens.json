@@ -1,0 +1,74 @@
+{
+  "screens": [
+    {
+      "id": "labels-lot-builder-1366",
+      "title": "Labels & barcodes — lot label builder with two lots of one SKU, copies and template/sheet selection",
+      "route": "/labels",
+      "viewport": "1366x768",
+      "image": "labels-lot-builder-1366.png",
+      "capturedAt": "2026-12-23T01:57:45.787Z",
+      "evidence": "node scripts/capture-ui-labels.mjs --base-url http://127.0.0.1:4326 --out /tmp/labels-screens (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_DATA_DIR=.data-labels-screens server at capture head; synthetic demo data, UI print/reprint + scan flow)",
+      "notes": "Stock clerk view: Lot / batch labels tab; search Demo Para 500 shows both lots (DP500-A exp 2027-02-28 MRP ₹30.00 rack A-01; DP500-B exp 2027-06-30 MRP ₹32.00 rack A-02); each has 2 copies; template lot-qr-50x35 (50×35 mm QR) and A4 sheet grid; selection bar shows 2 items → 4 labels with Preview labels / Print labels. Internal label identity is separate from manufacturer barcodes."
+    },
+    {
+      "id": "labels-lot-preview-1366",
+      "title": "Labels & barcodes — A4 preview of four QR lot labels for two batches of the same SKU",
+      "route": "/labels",
+      "viewport": "1366x768",
+      "image": "labels-lot-preview-1366.png",
+      "capturedAt": "2026-12-23T01:57:46.916Z",
+      "evidence": "node scripts/capture-ui-labels.mjs --base-url http://127.0.0.1:4326 --out /tmp/labels-screens (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_DATA_DIR=.data-labels-screens server at capture head; synthetic demo data, UI print/reprint + scan flow)",
+      "notes": "Real preview rendered by the same local service as the print job: 4 labels (2× DP500-A, 2× DP500-B) on an A4 grid (3×7 labels/page). Each label shows product Demo Para 500, strength 500 mg · Tablet, internal LOT-… ref, BATCH, EXP, MRP, SKU DEMO-PARA-500, RACK, \"Verify BATCH + EXP on physical pack\", and a locally generated QR whose payload is the canonical lot URI pharmapoc://label/v1/lot/…; no external image/label service is used."
+    },
+    {
+      "id": "labels-sku-code39-preview-1366",
+      "title": "Labels & barcodes — A4 preview of Code 39 SKU shelf labels (product-level, never selects a lot)",
+      "route": "/labels",
+      "viewport": "1366x768",
+      "image": "labels-sku-code39-preview-1366.png",
+      "capturedAt": "2026-12-23T01:57:48.382Z",
+      "evidence": "node scripts/capture-ui-labels.mjs --base-url http://127.0.0.1:4326 --out /tmp/labels-screens (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_DATA_DIR=.data-labels-screens server at capture head; synthetic demo data, UI print/reprint + scan flow)",
+      "notes": "SKU shelf label template sku-code39-70x30: two labels for Demo Para 500 (SKU DEMO-PARA-500, pack Strip of 10 tablets, rack A-01, internal SKU-… ref) with locally generated Code 39 bars encoding PSKU-<12 hex> — NOT the manufacturer barcode. Footer says \"Product-level · confirm pack + lot\". Preview also shows the print-ready A4 sheet stage; no external assets."
+    },
+    {
+      "id": "labels-reprint-1366",
+      "title": "Labels & barcodes — reprint mode: original batch loaded, same selection, reason required and audited",
+      "route": "/labels",
+      "viewport": "1366x768",
+      "image": "labels-reprint-1366.png",
+      "capturedAt": "2026-12-23T01:57:49.670Z",
+      "evidence": "node scripts/capture-ui-labels.mjs --base-url http://127.0.0.1:4326 --out /tmp/labels-screens (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_DATA_DIR=.data-labels-screens server at capture head; synthetic demo data, UI print/reprint + scan flow)",
+      "notes": "Load for reprint loaded the original DP500-A/DP500-B batch (same template, sheet, items and copies) and switched the builder into audited reprint mode. A reprint reason is required; the reprint is recorded as inventory.label.reprinted with reprintOf the original job, separately from the first print. Changing template/sheet/items or omitting the reason is rejected; no stock is moved."
+    },
+    {
+      "id": "labels-scan-lot-1366",
+      "title": "Labels & barcodes — scan resolver: a lot label resolves the exact batch, expiry, MRP, rack and saleable quantity",
+      "route": "/labels",
+      "viewport": "1366x768",
+      "image": "labels-scan-lot-1366.png",
+      "capturedAt": "2026-12-23T01:57:50.969Z",
+      "evidence": "node scripts/capture-ui-labels.mjs --base-url http://127.0.0.1:4326 --out /tmp/labels-screens (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_DATA_DIR=.data-labels-screens server at capture head; synthetic demo data, UI print/reprint + scan flow)",
+      "notes": "Pasting the QR payload from a DP500-A lot label resolves the exact canonical lot DP500-A (expiry 2027-02-28, MRP ₹30.00, rack A-01, saleable 120/120) on Demo Para 500 — not merely the SKU. The result still requires physical pack verification (batch/expiry/MRP against the pack); warnings are shown for recalled/expired/zero-saleable lots."
+    },
+    {
+      "id": "labels-scan-sku-1366",
+      "title": "Labels & barcodes — scan resolver: a SKU label resolves product-level only and lists candidate lots for physical confirmation",
+      "route": "/labels",
+      "viewport": "1366x768",
+      "image": "labels-scan-sku-1366.png",
+      "capturedAt": "2026-12-23T01:57:52.172Z",
+      "evidence": "node scripts/capture-ui-labels.mjs --base-url http://127.0.0.1:4326 --out /tmp/labels-screens (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_DATA_DIR=.data-labels-screens server at capture head; synthetic demo data, UI print/reprint + scan flow)",
+      "notes": "The Code 39 token PSKU-… on a SKU shelf label resolves the product Demo Para 500 only: \"Product-level SKU label resolved. No lot was selected — confirm the physical pack and batch/lot before use.\" Both lots (DP500-A, DP500-B) are listed as candidates in FEFO order with batch/expiry/MRP/rack/status; nothing is auto-selected, and badge says Confirm physical pack / lot. Manufacturer barcode identity is untouched and is not an internal label code."
+    },
+    {
+      "id": "labels-history-1366",
+      "title": "Labels & barcodes — audited print/reprint history with template, labels, shelf/lot selection, actor and reprint reason",
+      "route": "/labels",
+      "viewport": "1366x768",
+      "image": "labels-history-1366.png",
+      "capturedAt": "2026-12-23T01:57:53.337Z",
+      "evidence": "node scripts/capture-ui-labels.mjs --base-url http://127.0.0.1:4326 --out /tmp/labels-screens (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_DATA_DIR=.data-labels-screens server at capture head; synthetic demo data, UI print/reprint + scan flow)",
+      "notes": "Three audit-backed jobs: reprint of the 4-label DP500-A/DP500-B lot batch (reason \"Printer jam — reprint batch\", reprint of job …), the 2-label Code 39 SKU shelf batch, and the original 4-label lot batch. Each row shows job id, timestamp/actor (Demo Stock Clerk), template/sheet, label count, item selection and print/reprint reason; Load for reprint can re-run any batch. History comes from append-only audit_events; no migration and no stock/catalog write."
+    }
+  ]
+}
