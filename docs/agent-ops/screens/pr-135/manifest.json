@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "pr": 135,
-  "head": "ca468347c3cc026afe168fec3ba9605f7c012f7e",
-  "generatedAt": "2026-12-23T02:20:00.510Z",
+  "head": "adc573a11b3f77b81ca0560397d59bf424e899a0",
+  "generatedAt": "2026-12-23T09:54:32.134Z",
   "generator": "scripts/agent-screens.mjs manifest",
   "screens": [
     {
@@ -11,10 +11,10 @@
       "route": "/offers",
       "viewport": "1366x768",
       "image": "offers-empty-1366.png",
-      "capturedAt": "2026-12-23T02:19:51.703Z",
+      "capturedAt": "2026-12-23T09:54:23.900Z",
       "evidence": "node scripts/capture-ui-pos11-offers.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-135 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
       "notes": "Owner on a fresh seeded store: the POS-11 Offers & quotations screen opens on the Discounts & offers tab with an honest empty state, the “New offer” action and an explanation that offers are owner-authorized effective-dated rules (no seeded offers). The Institutional quotations tab is alongside.",
-      "sha256": "30f38bcc8aed77fc56e47dcc50edfb7f91963e1f6a4c65ff43e2f205a3ead11b"
+      "sha256": "bbf38b2fd521920aae89294f0839b8557b075bd831ea280fa54d88158d8b5b95"
     },
     {
       "id": "offers-create-form-1366",
@@ -22,10 +22,10 @@
       "route": "/offers",
       "viewport": "1366x768",
       "image": "offers-create-form-1366.png",
-      "capturedAt": "2026-12-23T02:19:52.213Z",
+      "capturedAt": "2026-12-23T09:54:24.364Z",
       "evidence": "node scripts/capture-ui-pos11-offers.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-135 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
       "notes": "Owner-only offer form (offer.manage): code E2E-INST15, customer category “institution”, product category “Wellness”, 15% off the line gross, priority 5, stackable, valid from the store business date 2026-12-22 to 2027-01-21. The helper copy explains deterministic overlap handling (exclusive vs stackable, priority, per-line caps), that non-drug promotions only apply to OTC non-prescription lines, and that authorized offers need no cashier override. The form also supports flat per-unit discounts, caps, customer type/specific customer/product/unit/minimum quantity selectors.",
-      "sha256": "219776ff567c6e4f01870e54e790a0c00466568d2b2e355632ea6fa27cdb2cf5"
+      "sha256": "53f97ebe5743d6d871eecb298d08486ed597a0bcb99fc1a7dac6f32b6f75b730"
     },
     {
       "id": "offers-list-1366",
@@ -33,10 +33,10 @@
       "route": "/offers",
       "viewport": "1366x768",
       "image": "offers-list-1366.png",
-      "capturedAt": "2026-12-23T02:19:52.749Z",
+      "capturedAt": "2026-12-23T09:54:24.864Z",
       "evidence": "node scripts/capture-ui-pos11-offers.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-135 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
       "notes": "Offers list: E2E-INST15 Active (customer category institution · product category Wellness · 15% off · priority 5 · stackable · valid 22 Dec 2026–21 Jan 2027), WELLNESS5 Active (non-drug promotion for retail customers on Wellness lines, 5%), EXPIRED10 Expired (valid Nov 2026 — state computed against business date 2026-12-22; never applied). Each row explains eligibility and discount; owner sees Edit/Archive only for active rules. Archived offers are never deleted and never apply.",
-      "sha256": "1ec6ae7177c36c980e6929a90609356c69f8c857e1a3a0ebe9d88f2c8f11d8eb"
+      "sha256": "23d4f32db3669bba3e0056b381b5beac296956e9411aff915e3889ced9513d20"
     },
     {
       "id": "offers-list-1024",
@@ -44,10 +44,10 @@
       "route": "/offers",
       "viewport": "1024x768",
       "image": "offers-list-1024.png",
-      "capturedAt": "2026-12-23T02:19:53.211Z",
+      "capturedAt": "2026-12-23T09:54:25.274Z",
       "evidence": "node scripts/capture-ui-pos11-offers.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-135 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
       "notes": "The offers list at 1024×768: the eligibility/“why” column wraps, states and Edit/Archive remain usable, and the page/table have no horizontal overflow (asserted by the capture script).",
-      "sha256": "1a5093129ffd38a57267fe4faa1d995f8f64ab9ba075d1ec46eeb204efc7fe0d"
+      "sha256": "3725d440430837d97f1d22365b321b319446ead4d7a4e41150715ac6b583863c"
     },
     {
       "id": "billing-offer-applied-1366",
@@ -55,10 +55,10 @@
       "route": "/billing",
       "viewport": "1366x768",
       "image": "billing-offer-applied-1366.png",
-      "capturedAt": "2026-12-23T02:19:54.814Z",
+      "capturedAt": "2026-12-23T09:54:26.813Z",
       "evidence": "node scripts/capture-ui-pos11-offers.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-135 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
       "notes": "Cashier billing for Demo Clinic (Synthetic), category institution, with 1 pack Demo Vitamin C (₹42.00 gross). The POS-11 “Offers & discounts” panel lists the eligible E2E-INST15 rule (ticked, −₹6.30) with why: “customer category ‘institution’ · product category ‘Wellness’ · 15% off eligible lines · stackable · priority 5 · valid 22 Dec–21 Jan”. Bill total is ₹35.70 = ₹42.00 − 15% (₹6.30); no override warning is shown because the rule is owner-authorized. The inactive EXPIRED10 and the retail-only WELLNESS5 promotion do not apply. The cashier can untick or use “Use best offers”; the server remains authoritative.",
-      "sha256": "2084671553c191488b0e9732675d57750142d456b8544b654a7f000ca3e7c260"
+      "sha256": "3ec69ec0e88ba55c0794522e66a731ab291038a2a1fd95314c1346759d639f35"
     },
     {
       "id": "billing-offer-applied-1024",
@@ -66,10 +66,10 @@
       "route": "/billing",
       "viewport": "1024x768",
       "image": "billing-offer-applied-1024.png",
-      "capturedAt": "2026-12-23T02:19:55.485Z",
+      "capturedAt": "2026-12-23T09:54:27.487Z",
       "evidence": "node scripts/capture-ui-pos11-offers.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-135 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
       "notes": "The same applied-offer billing state at 1024×768: the offers panel, its why/amount and the ₹35.70 bill total remain fully inside the viewport (no horizontal overflow, asserted by the capture script).",
-      "sha256": "f280d9967496362383d98d010ea783ba06bbffb2e93530dac9cb26f902c24c32"
+      "sha256": "c0b8dc485ccb8409a52768e7da68d4e4650158bcad2c6208732a4987259e8833"
     },
     {
       "id": "quotation-create-form-1366",
@@ -77,10 +77,10 @@
       "route": "/offers",
       "viewport": "1366x768",
       "image": "quotation-create-form-1366.png",
-      "capturedAt": "2026-12-23T02:19:56.069Z",
+      "capturedAt": "2026-12-23T09:54:28.026Z",
       "evidence": "node scripts/capture-ui-pos11-offers.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-135 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
       "notes": "Cashier (quotation.manage) creating an institutional quotation for Demo Clinic (Synthetic) — business, category institution. One line: Demo Vitamin C, 2 packs, negotiated unit price ₹40.00 (below MRP ₹42.00), no line discount, notes and terms, valid 22–31 Dec 2026 (from the store business date). The helper explains the shared price engine and that conversion revalidates current lot MRP/price, tax, stock and the Rx gate; offers are not auto-applied to a quotation.",
-      "sha256": "88fd62b87cfdde1122dd06cf591a7adea931b86d81890da301855ced931b1d84"
+      "sha256": "20c20c947613785e3b4540ac996f834335ab674b2c8dd523951a94196fd59c39"
     },
     {
       "id": "quotation-open-detail-1366",
@@ -88,10 +88,10 @@
       "route": "/offers",
       "viewport": "1366x768",
       "image": "quotation-open-detail-1366.png",
-      "capturedAt": "2026-12-23T02:19:56.777Z",
+      "capturedAt": "2026-12-23T09:54:28.730Z",
       "evidence": "node scripts/capture-ui-pos11-offers.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-135 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
       "notes": "Open quotation QT-0001 for Demo Clinic: line table shows Demo Vitamin C 2 packs at negotiated ₹40.00 (MRP ₹42.00) → gross ₹80.00, GST 12% inclusive, line total ₹80.00; quoted total ₹80.00; validity 22–31 Dec 2026. Lifecycle: Open; the cashier can record customer acceptance (with a note) or cancel. “Convert to invoice” is not offered until the customer has accepted.",
-      "sha256": "f7bffce1c1144b206875061e0adbc16a2d202ea447c81a142828acec44616551"
+      "sha256": "192b4e4d05663fb4668b8a4697c85e1ed21c94d768b482134d276d6c9593fd02"
     },
     {
       "id": "quotation-accepted-detail-1366",
@@ -99,10 +99,10 @@
       "route": "/offers",
       "viewport": "1366x768",
       "image": "quotation-accepted-detail-1366.png",
-      "capturedAt": "2026-12-23T02:19:57.513Z",
+      "capturedAt": "2026-12-23T09:54:29.468Z",
       "evidence": "node scripts/capture-ui-pos11-offers.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-135 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
       "notes": "Quotation QT-0001 after the cashier recorded acceptance (“Synthetic clinic accepted by phone — 22 Dec 2026”): state Accepted with timestamp; the conversion panel defaults the cash tender to the quoted ₹80.00, offers cash/UPI/card, an optional payment reference and an optional prescription ID, and explains that posting revalidates lot MRP/FEFO pricing, tax/rounding, stock and the Rx gate. A wrong tender would be refused by the client and the server (TENDER_MISMATCH); any revalidation failure leaves the quotation accepted.",
-      "sha256": "18aa58439c5a4e3014f3ed6cff0b3c4060412cded4e115680396b0d975238593"
+      "sha256": "5a0878da24b6a26a407b9a20428ccb0482d4047d8a0c97da73e058556037a94b"
     },
     {
       "id": "quotation-converted-detail-1366",
@@ -110,10 +110,10 @@
       "route": "/offers",
       "viewport": "1366x768",
       "image": "quotation-converted-detail-1366.png",
-      "capturedAt": "2026-12-23T02:19:58.247Z",
+      "capturedAt": "2026-12-23T09:54:30.182Z",
       "evidence": "node scripts/capture-ui-pos11-offers.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-135 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
       "notes": "Quotation QT-0001 after “Convert to invoice”: the quotation is Converted, linked to the normal posted invoice DEMO0001 for ₹80.00 (link opens the invoice), with no further accept/convert/cancel controls. The sale was posted through the normal pipeline with the negotiated unit price ₹40.00 × 2 packs, no auto-applied offers (its total equals the quote), and the quotation’s validity/tender/Rx were revalidated at posting.",
-      "sha256": "514e32987537ab05e49b4787a5967146c66e10a8a2b1a245682913b847347064"
+      "sha256": "96b75b681d07d5acd5f8b1e87c0bbbfa6d39cda1294428bdb200beb297188434"
     },
     {
       "id": "quotation-expired-detail-1366",
@@ -121,10 +121,10 @@
       "route": "/offers",
       "viewport": "1366x768",
       "image": "quotation-expired-detail-1366.png",
-      "capturedAt": "2026-12-23T02:19:59.065Z",
+      "capturedAt": "2026-12-23T09:54:30.958Z",
       "evidence": "node scripts/capture-ui-pos11-offers.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-135 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
       "notes": "A quotation whose validity ended before the store business date (2026-12-22): QT-0002 shows state Expired and no accept/convert/cancel controls; the server refuses accept/convert with 409 QUOTATION_EXPIRED. This is the “expired quotation does not convert / does not alter price” state, computed from the business date rather than a background job.",
-      "sha256": "f9f6a418ac6e05c877ea07c6a26b25ac5067a782d8913e4ac382a71a1fecc0f6"
+      "sha256": "53fe0759deab9f6fac0cb6623e6a2a5bf371b181e3f76e1c303dad8781ba4eb8"
     },
     {
       "id": "quotations-list-1366",
@@ -132,10 +132,10 @@
       "route": "/offers",
       "viewport": "1366x768",
       "image": "quotations-list-1366.png",
-      "capturedAt": "2026-12-23T02:19:59.523Z",
+      "capturedAt": "2026-12-23T09:54:31.414Z",
       "evidence": "node scripts/capture-ui-pos11-offers.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-135 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
       "notes": "Quotations list: QT-0001 Converted (₹80.00, invoice DEMO0001, Demo Clinic/institution) and QT-0002 Expired (₹30.00, short validity window); search by quote/customer, state pills, quoted totals and line/Rx markers. Counts: 2 quotations.",
-      "sha256": "e1334f7082f702f8c033227d8cb49cdf8f5abfb4cf526a5c5a571165eddf81bc"
+      "sha256": "aa52524d4cd74d262f28eca174757ebb7e3096b71085d2cfe00ec249b3a9ae3c"
     },
     {
       "id": "offers-readonly-accountant-1366",
@@ -143,10 +143,10 @@
       "route": "/offers",
       "viewport": "1366x768",
       "image": "offers-readonly-accountant-1366.png",
-      "capturedAt": "2026-12-23T02:20:00.385Z",
+      "capturedAt": "2026-12-23T09:54:32.065Z",
       "evidence": "node scripts/capture-ui-pos11-offers.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-135 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
       "notes": "Accountant (catalog.read, no offer.manage): the offers list and full eligibility/why details are visible for reconciliation, with a read-only note explaining that offer rules are owner-authorized and need offer.manage; the New offer action and row Edit/Archive controls are absent. A direct POST/PATCH is refused 403 by the API.",
-      "sha256": "5161692907d9c8ed0a24273501d72980f531b92e093a2246901f6d9c4106b53c"
+      "sha256": "cadaff1da035cdacc7c1d8cd07d6093ad9c9093eb6b64179c3053025c28613e1"
     }
   ]
 }
