@@ -109,6 +109,7 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
             'journal_entries_no_delete',
             'journal_lines_no_update',
             'journal_lines_no_delete',
+            'expiry_followup_tasks_no_delete',
           ]),
         )
       } finally {
@@ -385,6 +386,7 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
         for (const index of ['idx_expiry_followups_store_status', 'idx_expiry_followups_lot', 'idx_expiry_followups_return']) {
           expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?").get(index), index).toBeTruthy()
         }
+        expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'expiry_followup_tasks_no_delete'").get()).toBeTruthy()
         const cols = (table: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name)
         expect(cols('expiry_followup_tasks')).toEqual(expect.arrayContaining(['store_id', 'lot_id', 'supplier_return_id', 'title', 'note', 'assignee_user_id', 'status', 'due_date', 'created_by', 'created_at', 'updated_by', 'updated_at', 'closed_by', 'closed_at']))
         expect((db.prepare('PRAGMA integrity_check').get() as Record<string, unknown>) ?? {}).toMatchObject({ integrity_check: 'ok' })

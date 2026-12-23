@@ -15,6 +15,7 @@ import { badRequest, conflict, notFound } from '../../shared/errors'
 import { isIsoDate } from '../../shared/dates'
 import { writeAudit } from '../audit'
 import { assertAnyPermission } from './finance'
+import { permissionsForRole, type Role } from '../../shared/permissions'
 
 export const EXPIRY_FOLLOWUP_STATUSES = ['open', 'done', 'cancelled'] as const
 export type ExpiryFollowupStatus = (typeof EXPIRY_FOLLOWUP_STATUSES)[number]
@@ -95,17 +96,27 @@ function userDisplayName(db: Db, userId: string | null | undefined): string {
   return row?.display_name || row?.username || userId
 }
 
-/** Active staff users in the store, for assignment pickers and validation. */
+function rolesWithExpiryManage(roles: string[]): boolean {
+  return roles.some((role) => (permissionsForRole(role as Role) as readonly string[]).includes('expiry.manage'))
+}
+
+/**
+ * Active staff users in the store who can actually act on an expiry follow-up (hold `expiry.manage`:
+ * owner, pharmacist or stock clerk). Cashier/accountant are deliberately not assignable — an assignment
+ * must go to someone who can manage the expiry/claim workflow.
+ */
 export function listExpiryAssignees(db: Db, storeId: string): StaffUser[] {
   const users = db
     .prepare(
       `SELECT u.id, u.username, u.display_name FROM users u JOIN user_stores us ON us.user_id = u.id AND us.store_id = ? WHERE u.active = 1 ORDER BY u.display_name COLLATE NOCASE, u.username`,
     )
     .all(storeId) as Array<{ id: string; username: string; display_name: string }>
-  return users.map((user) => {
-    const roles = db.prepare('SELECT role FROM user_roles WHERE user_id = ? AND store_id = ? ORDER BY role').all(user.id, storeId) as Array<{ role: string }>
-    return { id: user.id, displayName: user.display_name || user.username, username: user.username, roles: roles.map((r) => r.role) }
-  })
+  return users
+    .map((user) => {
+      const roles = db.prepare('SELECT role FROM user_roles WHERE user_id = ? AND store_id = ? ORDER BY role').all(user.id, storeId) as Array<{ role: string }>
+      return { id: user.id, displayName: user.display_name || user.username, username: user.username, roles: roles.map((r) => r.role) }
+    })
+    .filter((user) => rolesWithExpiryManage(user.roles))
 }
 
 function validateAssignee(db: Db, storeId: string, userId: string): void {
@@ -113,6 +124,10 @@ function validateAssignee(db: Db, storeId: string, userId: string): void {
     .prepare('SELECT u.id FROM users u JOIN user_stores us ON us.user_id = u.id AND us.store_id = ? WHERE u.id = ? AND u.active = 1')
     .get(storeId, userId)
   if (!row) throw badRequest('INVALID_ASSIGNEE', 'Assignee must be an active staff user belonging to this store', { assigneeUserId: userId })
+  const roles = (db.prepare('SELECT role FROM user_roles WHERE user_id = ? AND store_id = ?').all(userId, storeId) as Array<{ role: string }>).map((r) => r.role)
+  if (!rolesWithExpiryManage(roles)) {
+    throw badRequest('INVALID_ASSIGNEE', 'Assignee must hold expiry.manage (owner, pharmacist or stock clerk) to act on an expiry follow-up', { assigneeUserId: userId, roles })
+  }
 }
 
 function readTaskRow(db: Db, storeId: string, id: string): ExpiryFollowupRow {

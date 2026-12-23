@@ -158,7 +158,8 @@ describe('EXP-05 expiry exposure, aging and realized recovery', () => {
     await recordEvent(h, owner, returned.id, { type: 'credit_note', amountPaise: 4000, reference: 'CN-EXP05-1', note: 'Partial credit note' })
     data = (await report(h, owner, `supplierId=${ids.supplier1Id}&productId=${ids.productIds['DEMO-PARA-500']}`)).body
     expect(data.recovery).toMatchObject({ creditedPaise: 4000, realizedRecoveryPaise: 4000, unrealizedRecoveryPaise: 2000, overdueUnrealizedPaise: 2000, unrecoverableValuePaise: 6000, recoveryRateBp: 6667, approvedRecoveryRateBp: 6667 })
-    expect(data.recovery.identity).toMatchObject({ expectedValuePaise: 12000, realizedRecoveryPaise: 4000, unrealizedRecoveryPaise: 2000, unrecoverableValuePaise: 6000, differencePaise: 0, reconciles: true })
+    expect(data.recovery.identity).toMatchObject({ expectedValuePaise: 12000, realizedRecoveryPaise: 4000, unrealizedRecoveryPaise: 2000, unrecoverableValuePaise: 6000, overSettlementValuePaise: 0, differencePaise: 0, reconciles: true })
+    expect(data.claims[0].overSettlementPaise).toBe(0)
     checks = checksByKey(data)
     expect(checks.ledgerCreditNotes).toMatchObject({ reportValuePaise: 4000, sourceValuePaise: 4000, reconciles: true })
     // Stock is unchanged by a credit note: returned units remain in claim state; no recovered inventory is double-counted.
@@ -353,6 +354,20 @@ describe('EXP-05 expiry exposure, aging and realized recovery', () => {
     const { owner, pharmacist, stock, cashier, accountant } = await sessions(h, ['owner', 'pharmacist', 'stock', 'cashier', 'accountant'])
     const expLot = ids.lotIds['EXP-30']
 
+    // Assignees are active staff who can act on expiry follow-ups (expiry.manage): owner, pharmacist, stock clerk.
+    // Cashier and accountant are not assignable even though they can read the report/tasks.
+    let baseline = (await report(h, owner)).body
+    const assigneeIds = (baseline.assignees as Array<{ id: string }>).map((user) => user.id)
+    expect(assigneeIds).toEqual(expect.arrayContaining([ids.ownerId, ids.pharmacistId, ids.stockClerkId]))
+    expect(assigneeIds).not.toContain(ids.cashierId)
+    expect(assigneeIds).not.toContain(ids.accountantId)
+    const badCashierAssignee = await request(h.app).post('/api/expiry/followups').set(authHeaders(owner)).send({ lotId: expLot, assigneeUserId: ids.cashierId })
+    expect(badCashierAssignee.status).toBe(400)
+    expect(badCashierAssignee.body.error.code).toBe('INVALID_ASSIGNEE')
+    const badAccountantAssignee = await request(h.app).post('/api/expiry/followups').set(authHeaders(owner)).send({ lotId: expLot, assigneeUserId: ids.accountantId })
+    expect(badAccountantAssignee.status).toBe(400)
+    expect(badAccountantAssignee.body.error.code).toBe('INVALID_ASSIGNEE')
+
     // Baseline: no tasks, no expired stock at the 22 Dec business date.
     let data = (await report(h, owner)).body
     expect(data.alerts.openTasks.count).toBe(0)
@@ -369,6 +384,9 @@ describe('EXP-05 expiry exposure, aging and realized recovery', () => {
     expect(created.status, JSON.stringify(created.body)).toBe(200)
     expect(created.body).toMatchObject({ lotId: expLot, assigneeUserId: ids.stockClerkId, assigneeName: 'Demo Stock Clerk', status: 'open', dueDate: '2026-12-20', overdue: true })
     expect(created.body.title).toContain('Demo Short Expiry 30')
+    // Workflow history is retained at DB level: a direct DELETE is rejected; the row remains until completed/cancelled.
+    expect(() => h.db.prepare('DELETE FROM expiry_followup_tasks WHERE id = ?').run(created.body.id)).toThrow(/history is retained/i)
+    expect((h.db.prepare('SELECT status FROM expiry_followup_tasks WHERE id = ?').get(created.body.id) as { status: string }).status).toBe('open')
     data = (await report(h, owner, `productId=${ids.productIds['DEMO-EXPIRING-30']}`)).body
     expect(data.lots[0]).toMatchObject({ lotId: expLot, ownerUserId: ids.stockClerkId, ownerName: 'Demo Stock Clerk', openTaskCount: 1 })
     expect(data.byOwner.find((row: any) => row.key === ids.stockClerkId)).toMatchObject({ lotCount: 1, atRiskStockValuePaise: 38, openTasks: 1, overdueTasks: 1 })
@@ -446,6 +464,67 @@ describe('EXP-05 expiry exposure, aging and realized recovery', () => {
     const lotDetail = await request(h.app).get(`/api/reports/expiry-exposure/lots/${expLot}?asOf=${BD}`).set(authHeaders(owner))
     expect(lotDetail.status).toBe(200)
     expect(lotDetail.body.followups).toHaveLength(2)
+  })
+
+
+  it('over-settlement guard: direct/legacy credit rows never show negative unrecoverable; excess is exposed and fails the recovery identity and reconciliation', async () => {
+    const h = setup()
+    const ids = seedLookup(h.db)
+    const { owner, accountant } = await sessions(h, ['owner', 'accountant'])
+    // A posted purchase lot is required for a supplier return (opening stock cannot be returned through EXP-02).
+    await createPurchase(h, owner, { invoiceNo: 'EXP05/OVS/PUR', sku: 'DEMO-PARA-500', batchNo: 'OVS-PUR', expiryDate: '2027-01-10', qtyUnits: 1, ptrPaise: 6000, invoiceDate: BD })
+    const lotId = (h.db.prepare("SELECT id FROM lots WHERE store_id = ? AND batch_no = 'OVS-PUR'").get(ids.storeId) as { id: string }).id
+    // A legitimate dispatched return (expected = 5 base × ₹6 = ₹30)...
+    const created = await request(h.app).post('/api/supplier-returns').set(authHeaders(owner)).send({ lotId, qtyBase: 5, reason: 'expiry', overrideDeadline: true })
+    expect(created.status, JSON.stringify(created.body)).toBe(200)
+    const returnId = created.body.id as string
+    expect((await request(h.app).post(`/api/supplier-returns/${returnId}/dispatch`).set(authHeaders(owner))).status).toBe(200)
+    expect(created.body.expectedValuePaise).toBe(3000)
+    const nowIso = '2026-12-22T09:00:00.000Z'
+    // ...then simulate a legacy/direct row that over-settled the claim (a credit note of ₹50 against a ₹30 expected claim)
+    // plus the matching supplier ledger credit entry. Service writes prevent this; the report must surface it, not hide it.
+    h.db
+      .prepare("INSERT INTO supplier_return_events(id, return_id, type, qty_base, amount_paise, reference, note, created_by, created_at, business_date) VALUES ('ovs-event-1', ?, 'credit_note', 0, 5000, 'OVS-CN-1', 'Legacy direct over-settlement', ?, ?, ?)")
+      .run(returnId, ids.ownerId, nowIso, BD)
+    h.db
+      .prepare("INSERT INTO ledger_entries(id, store_id, party_type, party_id, entry_type, doc_type, doc_id, doc_no, doc_date, amount_paise, description, created_by, created_at) VALUES ('ovs-ledger-1', ?, 'supplier', ?, 'credit_note', 'supplier_return', ?, ?, ?, -5000, 'Over-settled supplier credit', ?, ?)")
+      .run(ids.storeId, ids.supplier1Id, returnId, created.body.returnNo, BD, ids.ownerId, nowIso)
+
+    const res = await report(h, owner, `supplierId=${ids.supplier1Id}&productId=${ids.productIds['DEMO-PARA-500']}`)
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    const data = res.body
+    const claim = data.claims[0]
+    expect(claim).toMatchObject({ returnId, expectedValuePaise: 3000, creditedPaise: 5000, realizedRecoveryPaise: 5000, unrealizedRecoveryPaise: 0, unrecoverableValuePaise: 0, overSettlementPaise: 2000 })
+    expect(claim.unrecoverableValuePaise).toBeGreaterThanOrEqual(0)
+    expect(data.recovery).toMatchObject({ expectedValuePaise: 3000, realizedRecoveryPaise: 5000, unrealizedRecoveryPaise: 0, unrecoverableValuePaise: 0, overSettlementValuePaise: 2000, overdueUnrealizedPaise: 0 })
+    expect(data.recovery.identity).toMatchObject({ expectedValuePaise: 3000, realizedRecoveryPaise: 5000, unrealizedRecoveryPaise: 0, unrecoverableValuePaise: 0, overSettlementValuePaise: 2000, differencePaise: -2000, reconciles: false })
+    expect(data.recovery.unrecoverableValuePaise).toBeGreaterThanOrEqual(0)
+    const checks = checksByKey(data)
+    expect(checks.recoveryIdentity).toMatchObject({ reportValuePaise: 3000, sourceValuePaise: 5000, differencePaise: -2000, reconciles: false })
+    expect(checks.ledgerCreditNotes).toMatchObject({ reportValuePaise: 5000, sourceValuePaise: 5000, reconciles: true })
+    expect(checks.claimExpectedFromReturns).toMatchObject({ reportValuePaise: 3000, sourceValuePaise: 3000, reconciles: true })
+    expect(data.reconciliation.reconciles).toBe(false)
+    expect(data.alerts.overdueClaims.count).toBe(0) // unresolved is 0; the anomaly is the over-settlement identity, not an overdue claim
+    expect(data.claims[0].overdue).toBe(false)
+    // The claims CSV exposes the excess in its own column so the anomaly survives export.
+    const csv = await request(h.app).get(`/api/reports/expiry-exposure?asOf=${BD}&format=csv&view=claims&supplierId=${ids.supplier1Id}&productId=${ids.productIds['DEMO-PARA-500']}`).set(authHeaders(accountant))
+    expect(csv.status, JSON.stringify(csv.body)).toBe(200)
+    expect(csv.text.split('\n')[0]).toContain('unrecoverableValuePaise,overSettlementPaise,outstandingClaimPaise')
+    expect(csv.text).toContain(',5000,0,0,0,5000,0,0,2000,')
+    // A normal (non-over-settled) claim still reconciles with overSettlement 0.
+    const clean = await (async () => {
+      const h2 = setup()
+      const s2 = await sessions(h2, ['owner'])
+      const ids2 = seedLookup(h2.db)
+      await createPurchase(h2, s2.owner, { invoiceNo: 'EXP05/OVS/CLEAN', sku: 'DEMO-PARA-500', batchNo: 'OVS-CLEAN', expiryDate: '2027-01-10', qtyUnits: 1, ptrPaise: 6000, invoiceDate: BD })
+      const cleanLot = (h2.db.prepare("SELECT id FROM lots WHERE store_id = ? AND batch_no = 'OVS-CLEAN'").get(ids2.storeId) as { id: string }).id
+      const r = await request(h2.app).post('/api/supplier-returns').set(authHeaders(s2.owner)).send({ lotId: cleanLot, qtyBase: 5, reason: 'expiry', overrideDeadline: true })
+      await request(h2.app).post(`/api/supplier-returns/${r.body.id}/dispatch`).set(authHeaders(s2.owner))
+      return (await request(h2.app).get(`/api/reports/expiry-exposure?asOf=${BD}`).set(authHeaders(s2.owner))).body
+    })()
+    expect(clean.recovery.identity).toMatchObject({ differencePaise: 0, reconciles: true, overSettlementValuePaise: 0 })
+    expect(clean.recovery.unrecoverableValuePaise).toBe(0)
+    expect(clean.reconciliation.reconciles).toBe(true)
   })
 
 })

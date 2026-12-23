@@ -135,6 +135,8 @@ export interface ExpiryExposureClaim {
   realizedRecoveryPaise: number
   unrealizedRecoveryPaise: number
   unrecoverableValuePaise: number
+  /** max(0, realized + unrealized - expected): legacy/direct rows that over-settled a claim; identity fails when > 0. */
+  overSettlementPaise: number
   outstandingClaimPaise: number
   recoveryRateBp: number | null
   approvedRecoveryRateBp: number | null
@@ -510,7 +512,12 @@ function claimSnapshot(ctx: ServiceContext, asOf: string, overdueAfterDays: numb
     // value is not recoverable. This is the overdue/unresolved amount; it excludes pending-review value
     // only when the whole remaining quantity was rejected.
     const unrealized = Math.max(0, recon.expectedValuePaise - rejectedValue - realized - recon.writtenOffPaise)
-    const unrecoverable = recon.expectedValuePaise - realized - unrealized
+    // Over-settlement guard: service writes prevent credits/replacements beyond the claimable/expected
+    // value, but direct/legacy rows can still carry realized > expected. Never show a negative
+    // "unrecoverable"; expose the excess separately and fail the recovery identity instead.
+    const rawUnrecoverable = recon.expectedValuePaise - realized - unrealized
+    const overSettlement = Math.max(0, -rawUnrecoverable)
+    const unrecoverable = Math.max(0, rawUnrecoverable)
     const claimable = recon.claimableValuePaise
     const ageDays = Math.max(0, daysBetween(dispatchedDate, asOf))
     const agingBucket = agingBucketFor(ageDays, overdueAfterDays)
@@ -519,11 +526,6 @@ function claimSnapshot(ctx: ServiceContext, asOf: string, overdueAfterDays: numb
     const ownerUserId = claimTask?.assigneeUserId ?? null
     const rack = row.lot_rack || row.product_default_rack || 'Unassigned'
     if (filters.rack && rack !== filters.rack) continue
-    if (filters.ownerId) {
-      if (filters.ownerId === 'unassigned') {
-        if (ownerUserId !== null) continue
-      } else if (ownerUserId !== filters.ownerId) continue
-    }
     if (filters.ownerId) {
       if (filters.ownerId === 'unassigned') {
         if (ownerUserId !== null) continue
@@ -562,6 +564,7 @@ function claimSnapshot(ctx: ServiceContext, asOf: string, overdueAfterDays: numb
       realizedRecoveryPaise: realized,
       unrealizedRecoveryPaise: unrealized,
       unrecoverableValuePaise: unrecoverable,
+      overSettlementPaise: overSettlement,
       outstandingClaimPaise: recon.outstandingClaimPaise,
       recoveryRateBp,
       approvedRecoveryRateBp,
@@ -599,6 +602,7 @@ function claimSnapshot(ctx: ServiceContext, asOf: string, overdueAfterDays: numb
   const realizedRecoveryPaise = claims.reduce((s, c) => s + c.realizedRecoveryPaise, 0)
   const unrealizedRecoveryPaise = claims.reduce((s, c) => s + c.unrealizedRecoveryPaise, 0)
   const unrecoverableValuePaise = claims.reduce((s, c) => s + c.unrecoverableValuePaise, 0)
+  const overSettlementValuePaise = claims.reduce((s, c) => s + c.overSettlementPaise, 0)
   const outstandingClaimPaise = claims.reduce((s, c) => s + c.outstandingClaimPaise, 0)
   const overdueUnrealizedPaise = overdueClaims.reduce((s, c) => s + c.unrealizedRecoveryPaise, 0)
   const identityDifferencePaise = expectedValuePaise - (realizedRecoveryPaise + unrealizedRecoveryPaise + unrecoverableValuePaise)
@@ -617,6 +621,7 @@ function claimSnapshot(ctx: ServiceContext, asOf: string, overdueAfterDays: numb
     realizedRecoveryPaise,
     unrealizedRecoveryPaise,
     unrecoverableValuePaise,
+    overSettlementValuePaise,
     overdueUnrealizedPaise,
     outstandingClaimPaise,
     recoveryRateBp: claimableValuePaise > 0 ? roundHalfUp(BigInt(realizedRecoveryPaise) * 10000n, BigInt(claimableValuePaise)) : null,
@@ -627,8 +632,9 @@ function claimSnapshot(ctx: ServiceContext, asOf: string, overdueAfterDays: numb
       realizedRecoveryPaise,
       unrealizedRecoveryPaise,
       unrecoverableValuePaise,
+      overSettlementValuePaise,
       differencePaise: identityDifferencePaise,
-      reconciles: identityDifferencePaise === 0,
+      reconciles: identityDifferencePaise === 0 && overSettlementValuePaise === 0,
     },
   }
 
@@ -833,7 +839,7 @@ function buildExposureReport(ctx: ServiceContext, input: ExpiryExposureInput, op
     'Expected = realized + unrealized + unrecoverable',
     recovery.expectedValuePaise as number,
     (recovery.realizedRecoveryPaise as number) + (recovery.unrealizedRecoveryPaise as number) + (recovery.unrecoverableValuePaise as number),
-    'Recovery reconciliation: realized = credits + replacements; unrealized = expected − rejected value − credits/replacements − write-offs (floored at 0); unrecoverable is the residual (rejected value, write-offs, over-settlement).',
+    'Recovery reconciliation: realized = credits + replacements; unrealized = expected − rejected value − credits/replacements − write-offs (floored at 0); unrecoverable is the residual (rejected value / write-offs) floored at 0. Over-settlement (realized + unrealized > expected; only possible via legacy/direct rows) is exposed as overSettlementValuePaise and fails this identity check.',
   )
   const reconciles = checks.every((item) => item.reconciles)
   const reconciliation = {
@@ -935,7 +941,7 @@ function buildExposureReport(ctx: ServiceContext, input: ExpiryExposureInput, op
     returnWindowOpenValuePaise: 'At-risk stock value on lots whose supplier return terms are verified and asOf <= returnDeadline (expiry_date − supplier.return_window_days).',
     deadlineStatus: 'open = verified supplier terms and deadline not passed; passed = verified but asOf > returnDeadline; unknown = supplier terms unverified / no supplier (no recoverable value is assumed).',
     returnDeadline: 'expiry_date − supplier.return_window_days, only when supplier return terms are verified.',
-    expiryBucket: 'Days to expiry: expired (<0), <=30, <=60, <=90, >90. The window filter keeps lots with daysToExpiry <= window (expired always included); all disables the window cap.',
+    expiryBucket: 'Days to expiry: expired (<0), <=30, <=60, <=90, >90. The window filter keeps lots with daysToExpiry <= window (expired always included); all disables the window cap. window and expiryBucket filter STOCK rows only (claims are not expiry-window-filtered).',
     owner: 'Latest OPEN expiry_followup_tasks row for the lot (or the claim-specific task first for a claim). Unassigned = no open task. Closing/reopening/reassigning a task changes ownership immediately.',
     expectedValuePaise: 'Supplier return expected_value_paise header (what the supplier is expected to credit/replace for the dispatched quantity).',
     acceptedValuePaise: 'Proportional value of accepted quantity: round_half_up(expected × acceptedQty / qtyBase). Until accepted/rejected quantity is recorded it is 0 and the full expected value is claimable (pending review).',
@@ -943,11 +949,12 @@ function buildExposureReport(ctx: ServiceContext, input: ExpiryExposureInput, op
     claimableValuePaise: 'Accepted value once accepted/rejected quantity is recorded, otherwise the full expected value (pending review).',
     realizedRecoveryPaise: 'Actual recovered value = credit_note amounts + replacement value (replacement qty × expected / qtyBase, half-up). Write-offs are not recovery.',
     unrealizedRecoveryPaise: 'Recoverable amount still outstanding at asOf = max(0, expected − rejected value − credits/replacements − write-offs). Pending-review value is included until rejected. This is the “overdue unresolved” base.',
-    unrecoverableValuePaise: 'Expected value not realized and not still recoverable: rejected value + write-offs + any over-settlement residual. Identity: expected = realized + unrealized + unrecoverable.',
+    unrecoverableValuePaise: 'Expected value not realized and not still recoverable: rejected value + write-offs (floored at 0). Identity: expected = realized + unrealized + unrecoverable. Over-settlement is never shown as negative unrecoverable; it is exposed separately as overSettlementValuePaise and fails the identity check.',
+    overSettlementValuePaise: 'max(0, realized + unrealized − expected). Service writes prevent credits/replacements beyond the claimable/expected value; this is only possible for legacy/direct rows and makes recovery.identity.reconciles false so the anomaly is visible rather than hidden as negative unrecoverable.',
     outstandingClaimPaise: 'The supplier-return header convention expected − settled (credits + replacements + write-offs); includes rejected value and is not the overdue basis. Prefer unrealizedRecoveryPaise for collectible exposure.',
     recoveryRateBp: 'Realized recovery ÷ claimable value at asOf, basis points, half-up (null when claimable = 0).',
     approvedRecoveryRateBp: 'Realized recovery ÷ accepted value (approved claims), basis points, half-up (null when nothing accepted).',
-    claimAgeDays: 'Calendar days from the dispatch business date (stock movement business_date for supplier_return_dispatch) to asOf; floored at 0.',
+    claimAgeDays: 'Calendar days from the dispatch business date (stock movement business_date for supplier_return_dispatch) to asOf; floored at 0. Legacy rows without the dispatch movement fall back to the UTC dispatched_at date (documented caveat).',
     overdueAfterDays: 'A claim with unrealizedRecoveryPaise > 0 and claimAgeDays > overdueAfterDays is overdue unresolved. Default 30.',
     claimAgingBuckets: 'Unresolved claims (unrealized > 0) by age: current (<= overdueAfterDays), overdue 1–30, overdue 31–60, overdue 61+ days beyond the threshold.',
     creditNoteReconciliation: 'Realized credit notes must equal supplier ledger credit_note entries (doc_type supplier_return, doc_date <= asOf) for the same returns; each credit_note event writes one ledger entry for the same amount/date.',
@@ -962,7 +969,7 @@ function buildExposureReport(ctx: ServiceContext, input: ExpiryExposureInput, op
     'At-risk stock includes saleable, quarantined/blocked and returned claim-state stock; disposed stock is excluded. Claim expected values are a separate claim view and are never added to stock cost — do not sum atRiskStockValuePaise and unrealizedRecoveryPaise as one asset.',
     'Only supplier_return_events (credit_note, replacement, write_off, accepted, rejected) settle claims; supplier acknowledgements are informational. Replacement receipts are counted in stock through their own purchase lot, not as recovered stock again.',
     'Claim age is measured from the dispatch business date to asOf; there is no separate contractual due date — overdue uses the configurable overdueAfterDays threshold. Historic asOf snapshots re-derive status from events dated on/before asOf; they do not reconstruct historic owner assignments (current open tasks are used).',
-    'Filters are applied to both stock and claim rows where meaningful (supplier, product, rack, owner); claim expected/realized aggregation is over the in-scope claims only. Inventory reconciliation is intentionally unfiltered to compare with the unfiltered INV-05 report.',
+    'window and expiryBucket filter stock exposure rows only (they do not filter claims). supplierId, productId, rack and ownerId apply to both stock and claim rows (claim rack/owner are derived from its lot/task). Claim expected/realized aggregation is over the in-scope claims only. Inventory checks are intentionally unfiltered to compare with the unfiltered INV-05 report; lot-sum checks cover the filtered scope.',
   ]
 
   return {
@@ -1024,7 +1031,7 @@ export const EXPOSURE_CLAIM_CSV_COLUMNS = [
   'ownerUserId', 'ownerName', 'dispatchedDate', 'claimAgeDays', 'agingBucket', 'overdue', 'status',
   'qtyBase', 'acceptedQty', 'rejectedQty', 'pendingQty', 'expectedValuePaise', 'acceptedValuePaise', 'rejectedValuePaise',
   'pendingValuePaise', 'claimableValuePaise', 'creditedPaise', 'replacementQty', 'replacementValuePaise', 'writtenOffPaise',
-  'realizedRecoveryPaise', 'unrealizedRecoveryPaise', 'unrecoverableValuePaise', 'outstandingClaimPaise',
+  'realizedRecoveryPaise', 'unrealizedRecoveryPaise', 'unrecoverableValuePaise', 'overSettlementPaise', 'outstandingClaimPaise',
   'recoveryRateBp', 'approvedRecoveryRateBp', 'eventCount',
 ] as const
 
@@ -1156,6 +1163,7 @@ function claimCsvRows(claims: ExpiryExposureClaim[], recovery?: Record<string, a
     realizedRecoveryPaise: claim.realizedRecoveryPaise,
     unrealizedRecoveryPaise: claim.unrealizedRecoveryPaise,
     unrecoverableValuePaise: claim.unrecoverableValuePaise,
+    overSettlementPaise: claim.overSettlementPaise,
     outstandingClaimPaise: claim.outstandingClaimPaise,
     recoveryRateBp: claim.recoveryRateBp ?? '',
     approvedRecoveryRateBp: claim.approvedRecoveryRateBp ?? '',
@@ -1196,6 +1204,7 @@ function claimCsvRows(claims: ExpiryExposureClaim[], recovery?: Record<string, a
       realizedRecoveryPaise: recovery.realizedRecoveryPaise,
       unrealizedRecoveryPaise: recovery.unrealizedRecoveryPaise,
       unrecoverableValuePaise: recovery.unrecoverableValuePaise,
+      overSettlementPaise: recovery.overSettlementValuePaise,
       outstandingClaimPaise: recovery.outstandingClaimPaise,
       recoveryRateBp: recovery.recoveryRateBp ?? '',
       approvedRecoveryRateBp: recovery.approvedRecoveryRateBp ?? '',
@@ -1277,6 +1286,7 @@ function buildXlsx(core: Record<string, any>, lotsRows: Array<Record<string, any
     { metric: 'Claim unrealized recovery (paise)', value: r.unrealizedRecoveryPaise },
     { metric: 'Overdue unrealized recovery (paise)', value: r.overdueUnrealizedPaise },
     { metric: 'Claim unrecoverable value (paise)', value: r.unrecoverableValuePaise },
+    { metric: 'Claim over-settlement (paise; should be 0)', value: r.overSettlementValuePaise ?? 0 },
     { metric: 'Recovery rate (bp)', value: r.recoveryRateBp ?? '' },
     { metric: 'Approved recovery rate (bp)', value: r.approvedRecoveryRateBp ?? '' },
     { metric: 'Open follow-up tasks', value: core.alerts?.openTasks?.count ?? 0 },

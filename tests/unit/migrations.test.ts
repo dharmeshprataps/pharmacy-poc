@@ -163,6 +163,7 @@ describe('database migration list', () => {
     for (const index of ['idx_expiry_followups_store_status', 'idx_expiry_followups_lot', 'idx_expiry_followups_return']) {
       expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?").get(index), index).toBeTruthy()
     }
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'expiry_followup_tasks_no_delete'").get()).toBeTruthy()
     // v8 added the FIN-01 follow-up tables + their append-only/flow triggers on the upgraded database.
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'shift_variance_acknowledgements'").get()).toBeTruthy()
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'shift_corrections'").get()).toBeTruthy()
@@ -311,6 +312,7 @@ describe('database migration list', () => {
     // v16 adds only EXP-05's expiry follow-up task table and indexes; no v12–v15 object is edited.
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'expiry_followup_tasks'").get()).toBeTruthy()
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_expiry_followups_return'").get()).toBeTruthy()
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'expiry_followup_tasks_no_delete'").get()).toBeTruthy()
     // Running again is a no-op.
     expect(runMigrations(db)).toBe(MIGRATIONS.length)
     expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(MIGRATIONS.length)
@@ -381,6 +383,7 @@ describe('database migration list', () => {
     // EXP-05 expiry exposure follow-up tasks take the next free v16 slot after ON-03 v15.
     expect(MIGRATIONS.find((migration) => migration.version === 16)?.name).toBe('expiry_followup_tasks')
     expect(MIGRATIONS.find((migration) => migration.version === 16)?.sql).toContain('CREATE TABLE expiry_followup_tasks')
+    expect(MIGRATIONS.find((migration) => migration.version === 16)?.sql).toContain('CREATE TRIGGER expiry_followup_tasks_no_delete')
     expect(MIGRATIONS).toHaveLength(16)
   })
 
@@ -535,6 +538,7 @@ describe('database migration list', () => {
     for (const index of ['idx_expiry_followups_store_status', 'idx_expiry_followups_lot', 'idx_expiry_followups_return']) {
       expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?").get(index), index).toBeTruthy()
     }
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'expiry_followup_tasks_no_delete'").get()).toBeTruthy()
     expect(db.prepare('SELECT COUNT(*) AS c FROM expiry_followup_tasks').get()).toMatchObject({ c: 0 })
     expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 16').get()).toMatchObject({ applied_at: afterRows[15].applied_at })
   })
@@ -563,6 +567,7 @@ describe('database migration list', () => {
     for (const index of ['idx_expiry_followups_store_status', 'idx_expiry_followups_lot', 'idx_expiry_followups_return']) {
       expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?").get(index), index).toBeTruthy()
     }
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'expiry_followup_tasks_no_delete'").get()).toBeTruthy()
     expect((db.prepare('PRAGMA integrity_check').get() as Record<string, unknown>) ?? {}).toMatchObject({ integrity_check: 'ok' })
     expect(runMigrations(db)).toBe(MIGRATIONS.length)
     expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(MIGRATIONS.length)

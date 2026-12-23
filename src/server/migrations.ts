@@ -1967,6 +1967,13 @@ CREATE TABLE expiry_followup_tasks (
 CREATE INDEX idx_expiry_followups_store_status ON expiry_followup_tasks(store_id, status);
 CREATE INDEX idx_expiry_followups_lot ON expiry_followup_tasks(store_id, lot_id);
 CREATE INDEX idx_expiry_followups_return ON expiry_followup_tasks(store_id, supplier_return_id);
+
+-- Workflow history is retained: tasks are mutable (status, assignee, due date, note) but rows are never
+-- deleted; complete/cancel instead. Reopen is a status transition, not a new row.
+CREATE TRIGGER expiry_followup_tasks_no_delete BEFORE DELETE ON expiry_followup_tasks
+BEGIN
+  SELECT RAISE(ABORT, 'expiry_followup_tasks history is retained; complete or cancel the task instead of deleting it');
+END;
 `
 
 export const MIGRATIONS: Migration[] = [
