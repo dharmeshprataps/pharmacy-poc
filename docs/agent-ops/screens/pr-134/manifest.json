@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "pr": 134,
   "head": "cb58eefcd53c3953de5c9d2907dd3ffbdde90006",
-  "generatedAt": "2026-12-23T10:31:13.502Z",
+  "generatedAt": "2026-12-23T10:35:11.648Z",
   "generator": "scripts/agent-screens.mjs manifest",
   "screens": [
     {
@@ -121,10 +121,10 @@
       "route": "/catalogue-provenance",
       "viewport": "1366x768",
       "image": "catalogue-provenance-cashier-readonly-1366.png",
-      "capturedAt": "2026-12-23T10:31:13.414Z",
-      "evidence": "node scripts/capture-ui-catalogue-provenance.mjs --base-url http://127.0.0.1:4562 --out docs/agent-ops/screens/pr-134 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server at the capture head; synthetic fixtures)",
+      "capturedAt": "2026-12-23T10:35:05.433Z",
+      "evidence": "node scripts/capture-ui-catalogue-provenance.mjs --base-url http://127.0.0.1:4562 --out /tmp/md05-cashier-fix-out (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server at the capture head; synthetic fixtures)",
       "notes": "Cashier (catalog.read only for catalogue provenance): the page, stats, batch history, per-field provenance and version history are readable, with the Read-only catalogue provenance notice. No import forms, no reviewer queue and no Rollback buttons are rendered; the authoritative API returns 403 for import/review/rollback (covered by the Playwright test). Stock clerk has the same read-only view via the Catalogue sources nav entry.",
-      "sha256": "5425ddf3eb820b095dc349f4782720c0b217cd8a8f3bf876ce5c3f95f6bfbb1d"
+      "sha256": "c01ff8bea344e1cd61f890cb211795496af5379626cb4521e6f5e048135be1ee"
     }
   ]
 }
