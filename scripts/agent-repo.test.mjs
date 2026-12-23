@@ -131,10 +131,10 @@ test('BLOCKERS.md + board: BLOCK-001 is recorded as resolved and Project sync is
   assert.equal(board.projectSync.previousBlocker, 'BLOCK-001');
   assert.equal(board.projectSync.updated, true);
   assert.equal(board.blockers[0].status, 'resolved');
-  assert.equal(board.mergeState.auditSnapshot.mainCommit, '1f82cd1299015b5c8a689e5eefe347a26420b89a');
-  assert.equal(board.mergeState.mainCommit, '1f82cd1299015b5c8a689e5eefe347a26420b89a');
-  assert.equal(board.mergeState.previousAudit.mainCommit, '36f28bc188530c77b98c7da86691095c38f5c666');
-  assert.deepEqual(board.mergeState.notCoveredByAudit, ['#130', '#131', '#132', '#133', '#134', '#135', '#136', '#141', '#143', '#145']);
+  assert.equal(board.mergeState.auditSnapshot.mainCommit, '69f8c178b7f290945762048cd6205228e7036f4e');
+  assert.equal(board.mergeState.mainCommit, '69f8c178b7f290945762048cd6205228e7036f4e');
+  assert.equal(board.mergeState.previousAudit.mainCommit, '1f82cd1299015b5c8a689e5eefe347a26420b89a');
+  assert.deepEqual(board.mergeState.notCoveredByAudit, ['#130', '#131', '#132', '#133', '#134', '#135', '#136', '#141', '#142', '#143', '#144', '#145', '#147']);
   assert.equal(board.pilotStockist.mustCount, 35);
   assert.equal(board.pilotStockist.nextCount, 9);
   assert.equal(board.pilotStockist.source, 'docs/agent-ops/STOCKIST-PILOT.md');
