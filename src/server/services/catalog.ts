@@ -33,6 +33,15 @@ import {
   type ProductUnitRow,
   type StockState,
 } from './inventory-core'
+import {
+  CATALOGUE_PRODUCT_FIELDS,
+  CLASSIFICATION_FIELD_KEYS,
+  PRODUCT_FIELD_KEYS,
+  ensureProductHistory,
+  recordCatalogueVersion,
+  recordProductProvenance,
+  type CatalogueChangeOrigin,
+} from './catalogue-history'
 
 export const SCHEDULES = ['otc', 'h', 'h1', 'x', 'ndps', 'unverified'] as const
 export type Schedule = (typeof SCHEDULES)[number]
@@ -722,7 +731,11 @@ function validateRuleInput(input: RuleInput, now: Date): {
   let verifiedAt: string | null = null
   if (verified) {
     if (input.verifiedAt !== undefined && input.verifiedAt !== null && input.verifiedAt !== '') {
-      verifiedAt = new Date(assertIsoDate(input.verifiedAt, 'verifiedAt')).toISOString()
+      // A verification date may be a plain YYYY-MM-DD or an ISO timestamp (reviewer attestation).
+      const rawVerifiedAt = String(input.verifiedAt).trim()
+      const parsedVerifiedAt = /^\d{4}-\d{2}-\d{2}$/.test(rawVerifiedAt) ? new Date(`${rawVerifiedAt}T00:00:00.000Z`) : new Date(rawVerifiedAt)
+      if (Number.isNaN(parsedVerifiedAt.getTime())) throw badRequest('VALIDATION_ERROR', 'verifiedAt must be a real ISO date or timestamp')
+      verifiedAt = parsedVerifiedAt.toISOString()
     } else {
       verifiedAt = now.toISOString()
     }
@@ -810,7 +823,7 @@ function assertSkuAvailable(ctx: ServiceContext, skuCode: string, excludeProduct
   if (existing) throw conflict('SKU_EXISTS', `SKU ${skuCode} is already assigned to another product`, { skuCode, productId: existing.id, name: existing.name })
 }
 
-function assertProductReferenced(db: Db, productId: string): { referenced: boolean; refs: Record<string, number> } {
+export function assertProductReferenced(db: Db, productId: string): { referenced: boolean; refs: Record<string, number> } {
   const one = (sql: string) => Number((db.prepare(sql).get(productId) as { c: number }).c)
   const refs = {
     lots: one('SELECT COUNT(*) AS c FROM lots WHERE product_id = ?'),
@@ -1129,7 +1142,29 @@ function buildStockSummary(db: Db, storeId: string, product: ProductRow): Produc
 // Create / update / archive
 // ---------------------------------------------------------------------------
 
-export function createProduct(ctx: ServiceContext, input: ProductInput): ProductDetail {
+
+/** MD-05: origin for a manual product write (optionally carrying a legacy provenance.source/version). */
+function manualOriginFor(actorUserId: string, provenance: Record<string, unknown> | undefined, origin?: CatalogueChangeOrigin): CatalogueChangeOrigin {
+  if (origin) return { actorUserId, ...origin }
+  const source = provenance && typeof provenance.source === 'string' && provenance.source.trim() ? provenance.source.trim() : 'Manual entry'
+  const version = provenance && typeof provenance.version === 'string' && provenance.version.trim() ? provenance.version.trim() : null
+  const ref = provenance && typeof provenance.sourceRef === 'string' && provenance.sourceRef.trim() ? provenance.sourceRef.trim() : null
+  return { sourceKind: 'manual', sourceLabel: source, sourceVersion: version, sourceRef: ref, actorUserId }
+}
+
+/** MD-05: origin for a classification rule write; a rule's own `source` is the clinical source label. */
+function ruleOriginFor(actorUserId: string, ruleSource: string | null, origin?: CatalogueChangeOrigin): CatalogueChangeOrigin {
+  if (origin) return { actorUserId, ...origin }
+  return { sourceKind: 'manual', sourceLabel: ruleSource ?? 'Manual entry', actorUserId }
+}
+
+function productFieldSnapshot(row: ProductRow): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const { field, column } of CATALOGUE_PRODUCT_FIELDS) out[field] = row[column as keyof ProductRow] ?? null
+  return out
+}
+
+export function createProduct(ctx: ServiceContext, input: ProductInput, origin?: CatalogueChangeOrigin): ProductDetail {
   assertPermission(ctx, 'catalog.manage')
   return withImmediate(ctx.db, () => {
     const now = ctx.now()
@@ -1228,16 +1263,34 @@ export function createProduct(ctx: ServiceContext, input: ProductInput): Product
       after: { skuCode, name, packSizeBase, units, initialRule: ruleFields },
       now,
     })
+    // MD-05: per-critical-field provenance + immutable version 1 snapshot.
+    const resolvedOrigin = manualOriginFor(ctx.actor.userId, provenance, origin)
+    recordProductProvenance(ctx.db, {
+      storeId: ctx.actor.storeId,
+      productId: id,
+      origin: resolvedOrigin,
+      fields: [...PRODUCT_FIELD_KEYS, ...CLASSIFICATION_FIELD_KEYS],
+      now,
+    })
+    recordCatalogueVersion(ctx.db, {
+      storeId: ctx.actor.storeId,
+      productId: id,
+      changeType: resolvedOrigin.changeType ?? 'created',
+      origin: resolvedOrigin,
+      now,
+    })
     return getProductDetail(ctx, id)
   })
 }
 
-export function updateProduct(ctx: ServiceContext, productId: string, patch: ProductPatchInput): ProductDetail {
+export function updateProduct(ctx: ServiceContext, productId: string, patch: ProductPatchInput, origin?: CatalogueChangeOrigin): ProductDetail {
   assertPermission(ctx, 'catalog.manage')
   return withImmediate(ctx.db, () => {
     const before = getProduct(ctx.db, ctx.actor.storeId, productId)
     const now = ctx.now()
     const iso = now.toISOString()
+    // MD-05: make sure a baseline snapshot/provenance exists before changing the record.
+    ensureProductHistory(ctx.db, ctx.actor.storeId, productId, now)
     const nextSku = patch.skuCode === undefined ? before.sku_code : String(patch.skuCode).trim().toUpperCase()
     const nextPackSize = patch.packSizeBase === undefined ? before.pack_size_base : patch.packSizeBase
     const nextSplittable = patch.splittable === undefined ? Boolean(before.splittable) : patch.splittable
@@ -1344,16 +1397,34 @@ export function updateProduct(ctx: ServiceContext, productId: string, patch: Pro
       after: { skuCode: nextSku, name: nextName, packSizeBase: nextPackSize, splittable: nextSplittable, defaultRack: nextDefaultRack, barcode: nextBarcode, units: nextUnits },
       now,
     })
+    // MD-05: record which critical fields changed against the stored record, with the
+    // origin of this edit, then append the new version snapshot + diff.
+    const afterRow = getProduct(ctx.db, ctx.actor.storeId, productId)
+    const beforeFields = productFieldSnapshot(before)
+    const afterFields = productFieldSnapshot(afterRow)
+    const changedProductFields = PRODUCT_FIELD_KEYS.filter((field) => JSON.stringify(beforeFields[field] ?? null) !== JSON.stringify(afterFields[field] ?? null))
+    const resolvedOrigin = manualOriginFor(ctx.actor.userId, nextProvenance, origin)
+    if (changedProductFields.length > 0) {
+      recordProductProvenance(ctx.db, { storeId: ctx.actor.storeId, productId, origin: resolvedOrigin, fields: changedProductFields, now })
+    }
+    recordCatalogueVersion(ctx.db, {
+      storeId: ctx.actor.storeId,
+      productId,
+      changeType: resolvedOrigin.changeType ?? 'updated',
+      origin: resolvedOrigin,
+      now,
+    })
     return getProductDetail(ctx, productId)
   })
 }
 
-export function archiveProduct(ctx: ServiceContext, productId: string, reason?: string): ProductDetail {
+export function archiveProduct(ctx: ServiceContext, productId: string, reason?: string, origin?: CatalogueChangeOrigin): ProductDetail {
   assertPermission(ctx, 'catalog.manage')
   return withImmediate(ctx.db, () => {
     const before = getProduct(ctx.db, ctx.actor.storeId, productId)
     if (before.status === 'archived') return getProductDetail(ctx, productId)
     const now = ctx.now()
+    ensureProductHistory(ctx.db, ctx.actor.storeId, productId, now)
     ctx.db.prepare("UPDATE products SET status = 'archived', version = version + 1, updated_at = ? WHERE id = ? AND store_id = ?").run(now.toISOString(), productId, ctx.actor.storeId)
     writeAudit(ctx.db, {
       storeId: ctx.actor.storeId,
@@ -1366,6 +1437,14 @@ export function archiveProduct(ctx: ServiceContext, productId: string, reason?: 
       after: { status: 'archived' },
       now,
     })
+    // MD-05: the removal (archive) is a versioned event too; history is never deleted.
+    const resolvedOrigin = manualOriginFor(ctx.actor.userId, fromJson<Record<string, unknown>>(before.provenance_json, {}), {
+      sourceKind: 'manual',
+      sourceLabel: 'Catalogue removal (archive)',
+      reason: cleanOptional(reason),
+      ...(origin ?? {}),
+    })
+    recordCatalogueVersion(ctx.db, { storeId: ctx.actor.storeId, productId, changeType: resolvedOrigin.changeType ?? 'archived', origin: resolvedOrigin, now })
     return getProductDetail(ctx, productId)
   })
 }
@@ -1424,11 +1503,13 @@ export function createProductRule(
   ctx: ServiceContext,
   productId: string,
   input: RuleInput,
+  origin?: CatalogueChangeOrigin,
 ): { rule: ProductRuleView; effective: ProductRuleView | null; businessDate: string; closedPreviousRule: ProductRuleView | null } {
   assertPermission(ctx, 'catalog.classification.manage')
   return withImmediate(ctx.db, () => {
     getProduct(ctx.db, ctx.actor.storeId, productId)
     const now = ctx.now()
+    ensureProductHistory(ctx.db, ctx.actor.storeId, productId, now)
     const effectiveFrom = input.effectiveFrom ?? businessDate(ctx)
     const fields = validateRuleInput({ ...input, effectiveFrom }, now)
     const existing = getRuleRows(ctx.db, productId)
@@ -1471,10 +1552,156 @@ export function createProductRule(
       after: { rule: mapRuleRow(row), closedPreviousRule },
       now,
     })
+    // MD-05: a classification change bumps the product version and appends provenance + snapshot.
+    ctx.db.prepare('UPDATE products SET version = version + 1, updated_at = ? WHERE id = ? AND store_id = ?').run(now.toISOString(), productId, ctx.actor.storeId)
+    const resolvedOrigin = ruleOriginFor(ctx.actor.userId, fields.source, origin)
+    // Field provenance describes the CURRENTLY effective classification. A future-dated rule is
+    // recorded on the rule row + version snapshot, so today's classification provenance stays on the
+    // still-effective rule until the new rule becomes current (no false "verified" claim on today's value).
+    const effectiveRuleNow = getRuleForDate(ctx.db, ctx.actor.storeId, productId, businessDate(ctx))
+    if (effectiveRuleNow && effectiveRuleNow.id === row.id) {
+      recordProductProvenance(ctx.db, { storeId: ctx.actor.storeId, productId, origin: resolvedOrigin, fields: CLASSIFICATION_FIELD_KEYS, now })
+    }
+    recordCatalogueVersion(ctx.db, {
+      storeId: ctx.actor.storeId,
+      productId,
+      changeType: resolvedOrigin.changeType ?? 'classification_added',
+      origin: resolvedOrigin,
+      now,
+    })
     const bd = businessDate(ctx)
     const current = getRuleForDate(ctx.db, ctx.actor.storeId, productId, bd)
     return { rule: mapRuleRow(row), effective: current ? mapRuleRow(current) : null, businessDate: bd, closedPreviousRule }
   })
+}
+
+/**
+ * MD-05 — approved effective-dated correction/supersede of a classification rule.
+ *
+ * Unlike `createProductRule` (which only fills an uncovered window / closes a
+ * preceding open-ended rule), this path is for a verified source correction:
+ *  - new effectiveFrom == an existing rule's start → the old rule row is replaced
+ *    (the previous rule remains in the version snapshot + audit before/after);
+ *  - new effectiveFrom later than the current rule's start → the previous rule is
+ *    closed the day before and the new rule starts on the effective date;
+ *  - any other/multiple overlap is refused with RULE_OVERLAP;
+ *  - the rule is appended, the product version is bumped and provenance + an
+ *    append-only version snapshot ('classification_corrected') are recorded in
+ *    the same transaction. Historical sale line snapshots are untouched.
+ */
+export function correctProductRule(
+  ctx: ServiceContext,
+  productId: string,
+  input: RuleInput,
+  origin?: CatalogueChangeOrigin,
+): {
+  rule: ProductRuleView
+  effective: ProductRuleView | null
+  businessDate: string
+  closedPreviousRule: ProductRuleView | null
+  replacedRule: ProductRuleView | null
+  changeType: 'classification_added' | 'classification_corrected'
+  version: number
+} {
+  assertPermission(ctx, 'catalog.classification.manage')
+  return withImmediate(ctx.db, () => {
+    getProduct(ctx.db, ctx.actor.storeId, productId)
+    const now = ctx.now()
+    const bd = businessDate(ctx)
+    const fields = validateRuleInput({ ...input, effectiveFrom: input.effectiveFrom ?? bd }, now)
+    ensureProductHistory(ctx.db, ctx.actor.storeId, productId, now)
+    const existing = getRuleRows(ctx.db, productId)
+    const overlaps = existing.filter((r) => windowsOverlap(fields.effectiveFrom, fields.effectiveTo, r.effective_from, r.effective_to))
+    let closedPreviousRule: ProductRuleView | null = null
+    let replacedRule: ProductRuleView | null = null
+    // Every call through this path is an approved correction/supersede (future-dated additions use createProductRule).
+    let changeType: 'classification_added' | 'classification_corrected' = 'classification_corrected'
+    if (overlaps.length > 0) {
+      if (overlaps.length > 1) {
+        throw conflict('RULE_OVERLAP', 'This correction overlaps more than one existing classification rule; resolve the windows explicitly first', {
+          productId,
+          proposed: { effectiveFrom: fields.effectiveFrom, effectiveTo: fields.effectiveTo },
+          conflictingRules: overlaps.map(mapRuleRow),
+        })
+      }
+      const only = overlaps[0]
+      if (only.effective_from === fields.effectiveFrom) {
+        // Same-start correction: replace the rule row. The old rule stays in the
+        // version snapshot + audit before/after; sale line snapshots are untouched.
+        ctx.db.prepare('DELETE FROM product_rules WHERE id = ? AND product_id = ? AND store_id = ?').run(only.id, productId, ctx.actor.storeId)
+        replacedRule = mapRuleRow(only)
+        changeType = 'classification_corrected'
+      } else if (only.effective_from < fields.effectiveFrom) {
+        const newEnd = dayBefore(fields.effectiveFrom)
+        if (newEnd < only.effective_from) {
+          throw conflict('RULE_OVERLAP', 'The proposed effectiveFrom is too close to the existing rule start to close the previous window', { productId, proposed: { effectiveFrom: fields.effectiveFrom }, conflictingRule: mapRuleRow(only) })
+        }
+        // Do not truncate a later rule that the new window would not cover.
+        if (fields.effectiveTo !== null && (only.effective_to === null || fields.effectiveTo < only.effective_to)) {
+          throw conflict('RULE_OVERLAP', 'The correction would truncate an existing later rule; adjust the effective window explicitly first', {
+            productId,
+            proposed: { effectiveFrom: fields.effectiveFrom, effectiveTo: fields.effectiveTo },
+            conflictingRule: mapRuleRow(only),
+          })
+        }
+        ctx.db.prepare('UPDATE product_rules SET effective_to = ? WHERE id = ? AND product_id = ? AND store_id = ?').run(newEnd, only.id, productId, ctx.actor.storeId)
+        closedPreviousRule = mapRuleRow({ ...only, effective_to: newEnd })
+      } else {
+        throw conflict('RULE_OVERLAP', 'The correction starts before an existing later rule and would overlap it; adjust the effective window explicitly first', {
+          productId,
+          proposed: { effectiveFrom: fields.effectiveFrom, effectiveTo: fields.effectiveTo },
+          conflictingRule: mapRuleRow(only),
+        })
+      }
+    }
+    const row = insertRule(ctx, productId, { ...input, effectiveFrom: fields.effectiveFrom }, now)
+    ctx.db.prepare('UPDATE products SET version = version + 1, updated_at = ? WHERE id = ? AND store_id = ?').run(now.toISOString(), productId, ctx.actor.storeId)
+    const resolvedOrigin = ruleOriginFor(ctx.actor.userId, fields.source, origin)
+    recordProductProvenance(ctx.db, { storeId: ctx.actor.storeId, productId, origin: resolvedOrigin, fields: CLASSIFICATION_FIELD_KEYS, now })
+    const recorded = recordCatalogueVersion(ctx.db, {
+      storeId: ctx.actor.storeId,
+      productId,
+      changeType: resolvedOrigin.changeType ?? changeType,
+      origin: resolvedOrigin,
+      now,
+    })
+    writeAudit(ctx.db, {
+      storeId: ctx.actor.storeId,
+      actorUserId: ctx.actor.userId,
+      action: changeType === 'classification_corrected' ? 'catalog.rule.corrected' : 'catalog.rule.created',
+      entityType: 'product',
+      entityId: productId,
+      before: { ...(replacedRule ? { replacedRule } : {}), ...(closedPreviousRule ? { closedPreviousRule } : {}) },
+      after: { rule: mapRuleRow(row), effectiveFrom: fields.effectiveFrom, version: recorded.version },
+      reason: origin?.reason ?? (changeType === 'classification_corrected' ? 'Approved catalogue classification correction' : undefined),
+      metadata: { source: fields.source, sourceKind: resolvedOrigin.sourceKind, batchId: resolvedOrigin.batchId, version: recorded.version, changeType },
+      now,
+    })
+    const current = getRuleForDate(ctx.db, ctx.actor.storeId, productId, bd)
+    return { rule: mapRuleRow(row), effective: current ? mapRuleRow(current) : null, businessDate: bd, closedPreviousRule, replacedRule, changeType, version: recorded.version }
+  })
+}
+
+/**
+ * MD-05 import/review helper: future-dated changes use the normal effective-dated
+ * rule path; a change effective today or earlier is an approved correction (same-
+ * start replacement / close-and-append) so a verified update can take effect
+ * without losing the audit trail or historical sale snapshots.
+ */
+export function applyCatalogueRuleUpdate(
+  ctx: ServiceContext,
+  productId: string,
+  input: RuleInput,
+  origin?: CatalogueChangeOrigin,
+): { rule: ProductRuleView; effective: ProductRuleView | null; businessDate: string; closedPreviousRule: ProductRuleView | null; replacedRule: ProductRuleView | null; changeType: 'classification_added' | 'classification_corrected'; version: number } {
+  const bd = businessDate(ctx)
+  const effectiveFrom = input.effectiveFrom ?? bd
+  if (effectiveFrom > bd) {
+    const result = createProductRule(ctx, productId, input, origin)
+    const product = getProduct(ctx.db, ctx.actor.storeId, productId)
+    return { ...result, replacedRule: null, changeType: origin?.changeType === 'classification_corrected' ? 'classification_corrected' : 'classification_added', version: Number(product.version) }
+  }
+  return correctProductRule(ctx, productId, input, origin)
 }
 
 // ---------------------------------------------------------------------------

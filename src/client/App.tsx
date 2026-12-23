@@ -6,6 +6,7 @@ import { Spinner } from './components/Ui'
 import { MODULES, canAccess } from './routes'
 import BillingPage from './pages/BillingPage'
 import CataloguePage from './pages/CataloguePage'
+import CatalogueProvenancePage from './pages/CatalogueProvenancePage'
 import ClosingPage from './pages/ClosingPage'
 import ColdChainPage from './pages/ColdChainPage'
 import CustomersPage from './pages/CustomersPage'
@@ -261,6 +262,8 @@ export default function App() {
       page = <ScannerPage user={auth.user} navigate={navigate} businessDate={auth.store.businessDate} />
     } else if (path === '/catalogue') {
       page = <CataloguePage user={auth.user} />
+    } else if (path === '/catalogue-provenance') {
+      page = <CatalogueProvenancePage user={auth.user} />
     } else if (path === '/inventory') {
       page = <InventoryPage user={auth.user} />
     } else if (path === '/cold-chain') {
