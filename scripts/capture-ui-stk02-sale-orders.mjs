@@ -14,7 +14,7 @@
 // part-invoices from the challan, invoices the balance, prints order/challan previews, shows a
 // shortage/backorder order and an accountant read-only view. Synthetic fixtures only.
 import { chromium } from 'playwright'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const args = process.argv.slice(2)
@@ -289,6 +289,7 @@ try {
   await shot('sale-orders-readonly-accountant-1366', 'Accountant read-only — sees sale orders/challans queue and detail but no New order / reserve / challan / invoice / cancel actions', '/sale-orders', '1366x768', 'Accountant (read via catalog.read) sees the Sale orders & challans queue with B2B-0001 Completed and B2B-0002 Cancelled but no “New sale order” button; opening B2B-0001 shows the full read-only detail (lines, linked invoices/challans, print preview) without reserve/challan/invoice/cancel controls. Write actions need sale_order.manage (owner/pharmacist/cashier); invoicing also sale.create; challan cancellation is owner-only (sale.void).')
 
   if (unexpectedErrors.length > 0) throw new Error(`Unexpected browser errors:\n${unexpectedErrors.join('\n')}`)
+  writeFileSync(join(outDir, 'screens.json'), JSON.stringify({ screens }, null, 2) + '\n')
   console.log(`captured ${screens.length} screens`)
 } catch (error) {
   console.error('CAPTURE FAILED:', error?.message ?? error)
