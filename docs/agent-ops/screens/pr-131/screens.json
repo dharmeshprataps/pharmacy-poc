@@ -6,7 +6,7 @@
       "route": "/composition-reference",
       "viewport": "1366x768",
       "image": "md06-reference-exact-1366.png",
-      "capturedAt": "2026-12-23T02:09:55.554Z",
+      "capturedAt": "2026-12-23T02:15:46.714Z",
       "evidence": "node scripts/capture-ui-md06-composition.mjs --base-url http://127.0.0.1:4555 --out docs/agent-ops/screens/pr-131",
       "notes": "Synthetic MD-06 fixtures + synthetic patient/prescriber only (E2E MD06 Para … invented products; no real medicine data), local SQLite, no remote assets/network. Deep-linked from prescription RX-MD06-CAP-001 (line for E2E MD06 Para 500): source product composition 500 mg Tablet/Oral/Immediate, exact alternative E2E MD06 Para 500 Alt with all five match reasons (active ingredients + per-ingredient strengths, overall strength, route, dosage form, release), availability 50 base units vs source 100, MRP ₹85.00 vs ₹80.00, and “Substitution permitted”. Nothing is auto-swapped — the pharmacist must choose “Request substitution”."
     },
@@ -16,7 +16,7 @@
       "route": "/composition-reference",
       "viewport": "1366x768",
       "image": "md06-reference-near-1366.png",
-      "capturedAt": "2026-12-23T02:09:56.542Z",
+      "capturedAt": "2026-12-23T02:15:47.701Z",
       "evidence": "node scripts/capture-ui-md06-composition.mjs --base-url http://127.0.0.1:4555 --out docs/agent-ops/screens/pr-131",
       "notes": "Synthetic MD-06 fixtures + synthetic patient/prescriber only (E2E MD06 Para … invented products; no real medicine data), local SQLite, no remote assets/network. The same lookup lists near misses separately from exact matches: E2E MD06 Para 650 (STRENGTH_MISMATCH), E2E MD06 Para 500 XR (RELEASE_TYPE_MISMATCH), and E2E MD06 Para 500 Capsule (DOSAGE_FORM_MISMATCH), each with source → candidate values, stock and price. Near matches are never eligible for substitution. The exact-but-unverified alternative above is shown as “Reference only” with CLASSIFICATION_UNVERIFIED."
     },
@@ -26,7 +26,7 @@
       "route": "/composition-reference",
       "viewport": "1024x768",
       "image": "md06-reference-exact-1024.png",
-      "capturedAt": "2026-12-23T02:09:57.602Z",
+      "capturedAt": "2026-12-23T02:15:48.757Z",
       "evidence": "node scripts/capture-ui-md06-composition.mjs --base-url http://127.0.0.1:4555 --out docs/agent-ops/screens/pr-131",
       "notes": "Synthetic MD-06 fixtures + synthetic patient/prescriber only (E2E MD06 Para … invented products; no real medicine data), local SQLite, no remote assets/network. Same real page at 1024×768: no horizontal overflow; match cards stack and availability/price remains visible."
     },
@@ -36,7 +36,7 @@
       "route": "/composition-reference",
       "viewport": "1366x768",
       "image": "md06-reference-no-exact-release-1366.png",
-      "capturedAt": "2026-12-23T02:09:58.826Z",
+      "capturedAt": "2026-12-23T02:15:49.983Z",
       "evidence": "node scripts/capture-ui-md06-composition.mjs --base-url http://127.0.0.1:4555 --out docs/agent-ops/screens/pr-131",
       "notes": "Synthetic MD-06 fixtures + synthetic patient/prescriber only (E2E MD06 Para … invented products; no real medicine data), local SQLite, no remote assets/network. Acceptance 1 (release): searching the Extended Release product shows “No exact composition reference match” and 0 exact; E2E MD06 Para 500 Alt (same ingredient/strength/route/form but Immediate release) appears only in the near-miss table with RELEASE_TYPE_MISMATCH and source → candidate values. No “Request substitution” action is offered."
     },
@@ -46,7 +46,7 @@
       "route": "/composition-reference",
       "viewport": "1366x768",
       "image": "md06-reference-no-exact-strength-1366.png",
-      "capturedAt": "2026-12-23T02:09:59.727Z",
+      "capturedAt": "2026-12-23T02:15:50.866Z",
       "evidence": "node scripts/capture-ui-md06-composition.mjs --base-url http://127.0.0.1:4555 --out docs/agent-ops/screens/pr-131",
       "notes": "Synthetic MD-06 fixtures + synthetic patient/prescriber only (E2E MD06 Para … invented products; no real medicine data), local SQLite, no remote assets/network. Acceptance 1 (strength): searching the 650 mg product shows “No exact composition reference match” and 0 exact; E2E MD06 Para 500 and its exact alt appear only in the near-miss table with STRENGTH_MISMATCH (500 mg → 650 mg). A near match is never eligible for substitution."
     },
@@ -56,7 +56,7 @@
       "route": "/composition-reference",
       "viewport": "1366x768",
       "image": "md06-substitution-requested-1366.png",
-      "capturedAt": "2026-12-23T02:10:00.609Z",
+      "capturedAt": "2026-12-23T02:15:51.722Z",
       "evidence": "node scripts/capture-ui-md06-composition.mjs --base-url http://127.0.0.1:4555 --out docs/agent-ops/screens/pr-131",
       "notes": "Synthetic MD-06 fixtures + synthetic patient/prescriber only (E2E MD06 Para … invented products; no real medicine data), local SQLite, no remote assets/network. The pharmacist explicitly requested a substitution for the selected matched prescription line: original product (kept on the Rx) and chosen replacement, the five composition match reasons, requester/time/reason, and the three-step workflow. No prescriber approval or pharmacist verification exists yet, so the sale gate blocks this replacement."
     },
@@ -66,7 +66,7 @@
       "route": "/composition-reference",
       "viewport": "1366x768",
       "image": "md06-substitution-approval-form-1366.png",
-      "capturedAt": "2026-12-23T02:10:01.387Z",
+      "capturedAt": "2026-12-23T02:15:52.489Z",
       "evidence": "node scripts/capture-ui-md06-composition.mjs --base-url http://127.0.0.1:4555 --out docs/agent-ops/screens/pr-131",
       "notes": "Synthetic MD-06 fixtures + synthetic patient/prescriber only (E2E MD06 Para … invented products; no real medicine data), local SQLite, no remote assets/network. Approval form filled with synthetic documented evidence (phone, call reference CALL-MD06-CAP-001, approved 2026-12-22 08:30, notes). The action is explicitly “Record prescriber approval”; it does not verify the substitution — the next step is a separate pharmacist verification."
     },
@@ -76,7 +76,7 @@
       "route": "/composition-reference",
       "viewport": "1366x768",
       "image": "md06-substitution-prescriber-approved-1366.png",
-      "capturedAt": "2026-12-23T02:10:02.287Z",
+      "capturedAt": "2026-12-23T02:15:53.303Z",
       "evidence": "node scripts/capture-ui-md06-composition.mjs --base-url http://127.0.0.1:4555 --out docs/agent-ops/screens/pr-131",
       "notes": "Synthetic MD-06 fixtures + synthetic patient/prescriber only (E2E MD06 Para … invented products; no real medicine data), local SQLite, no remote assets/network. After recording prescriber approval, the card shows the documented evidence (phone call, reference, approved time, notes, recorded by Demo Pharmacist) and status “Prescriber approved”. The sale gate still blocks the replacement; a separate pharmacist must use “Verify & authorize substitution” with an optional verification note."
     },
@@ -86,7 +86,7 @@
       "route": "/composition-reference",
       "viewport": "1366x768",
       "image": "md06-substitution-verified-1366.png",
-      "capturedAt": "2026-12-23T02:10:03.123Z",
+      "capturedAt": "2026-12-23T02:15:54.124Z",
       "evidence": "node scripts/capture-ui-md06-composition.mjs --base-url http://127.0.0.1:4555 --out docs/agent-ops/screens/pr-131",
       "notes": "Synthetic MD-06 fixtures + synthetic patient/prescriber only (E2E MD06 Para … invented products; no real medicine data), local SQLite, no remote assets/network. After separate pharmacist verification (rx.verify): status Verified, the approval evidence and verification note/name/time are visible, and the dispense step explains that counter billing may now bill the chosen replacement against this prescription while the original Rx line stays and invoice/Rx references are retained. No dispense has happened yet; the original request and chosen product are immutable snapshots."
     },
@@ -96,7 +96,7 @@
       "route": "/invoices?invoice=DEMO0001",
       "viewport": "1366x768",
       "image": "md06-invoice-substitution-reference-1366.png",
-      "capturedAt": "2026-12-23T02:10:04.680Z",
+      "capturedAt": "2026-12-23T02:15:55.353Z",
       "evidence": "node scripts/capture-ui-md06-composition.mjs --base-url http://127.0.0.1:4555 --out docs/agent-ops/screens/pr-131",
       "notes": "Synthetic MD-06 fixtures + synthetic patient/prescriber only (E2E MD06 Para … invented products; no real medicine data), local SQLite, no remote assets/network. Invoice DEMO0001 (cashier-readable) for 1 base unit of the chosen replacement. The line keeps its substitution_id and shows “Rx substitution”: originally E2E MD06 Para 500, prescriber approval phone call / CALL-MD06-CAP-001, pharmacist verification timestamp/name, substitution reference, plus the invoice’s original prescription reference RX-MD06-CAP-001. No patient/prescriber PII is added to the invoice substitution block."
     },
@@ -106,7 +106,7 @@
       "route": "/prescriptions",
       "viewport": "1366x768",
       "image": "md06-prescription-substitution-evidence-1366.png",
-      "capturedAt": "2026-12-23T02:10:06.284Z",
+      "capturedAt": "2026-12-23T02:15:56.635Z",
       "evidence": "node scripts/capture-ui-md06-composition.mjs --base-url http://127.0.0.1:4555 --out docs/agent-ops/screens/pr-131",
       "notes": "Synthetic MD-06 fixtures + synthetic patient/prescriber only (E2E MD06 Para … invented products; no real medicine data), local SQLite, no remote assets/network. Prescription RX-MD06-CAP-001 after dispensing 1 of 10 base units: status Partially fulfilled, original line for E2E MD06 Para 500 with 9 remaining, and the MD-06 composition substitutions section showing the requested original → chosen replacement, reason, documented prescriber approval (phone / CALL-MD06-CAP-001 / approved time / notes), pharmacist verification, retained invoice DEMO0001, and an action to reopen the substitution. The line also keeps a “Composition reference & substitution” link."
     },
@@ -116,7 +116,7 @@
       "route": "/prescriptions",
       "viewport": "1366x768",
       "image": "md06-prescription-substitution-card-1366.png",
-      "capturedAt": "2026-12-23T02:10:07.090Z",
+      "capturedAt": "2026-12-23T02:15:57.385Z",
       "evidence": "node scripts/capture-ui-md06-composition.mjs --base-url http://127.0.0.1:4555 --out docs/agent-ops/screens/pr-131",
       "notes": "Synthetic MD-06 fixtures + synthetic patient/prescriber only (E2E MD06 Para … invented products; no real medicine data), local SQLite, no remote assets/network. The full substitution evidence card on RX-MD06-CAP-001: original request (E2E MD06 Para 500 retained on the Rx line), chosen replacement (E2E MD06 Para 500 Alt), documented prescriber approval (phone call / CALL-MD06-CAP-001 / 22 Dec 2026 08:30 / notes / recorded-by), pharmacist verification (name/time/note), retained dispense invoice DEMO0001 (1 base), and the action to reopen the substitution in the composition reference workspace."
     },
@@ -126,7 +126,7 @@
       "route": "/prescriptions",
       "viewport": "1024x768",
       "image": "md06-prescription-substitution-evidence-1024.png",
-      "capturedAt": "2026-12-23T02:10:08.164Z",
+      "capturedAt": "2026-12-23T02:15:58.430Z",
       "evidence": "node scripts/capture-ui-md06-composition.mjs --base-url http://127.0.0.1:4555 --out docs/agent-ops/screens/pr-131",
       "notes": "Synthetic MD-06 fixtures + synthetic patient/prescriber only (E2E MD06 Para … invented products; no real medicine data), local SQLite, no remote assets/network. Same real prescription detail at 1024×768: no horizontal overflow; evidence cards stack and remain readable."
     },
@@ -136,7 +136,7 @@
       "route": "/composition-reference",
       "viewport": "1366x768",
       "image": "md06-cashier-restricted-1366.png",
-      "capturedAt": "2026-12-23T02:10:10.040Z",
+      "capturedAt": "2026-12-23T02:15:59.559Z",
       "evidence": "node scripts/capture-ui-md06-composition.mjs --base-url http://127.0.0.1:4555 --out docs/agent-ops/screens/pr-131",
       "notes": "Synthetic MD-06 fixtures + synthetic patient/prescriber only (E2E MD06 Para … invented products; no real medicine data), local SQLite, no remote assets/network. Cashier session (sale.create only) opening the composition reference route sees the permission-required state; the composition lookup nav link is absent. The API independently returns 403 for rx.verify-only lookup/substitution routes."
     }
