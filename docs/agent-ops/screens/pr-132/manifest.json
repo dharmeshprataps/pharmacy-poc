@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "pr": 132,
-  "head": "7690e258528ab88b1236bc1b0726775a7e4c8f8d",
-  "generatedAt": "2026-12-23T02:11:24.251Z",
+  "head": "c03025552c6f68928b9d4ed9b4122837ef077878",
+  "generatedAt": "2026-12-23T09:22:03.486Z",
   "generator": "scripts/agent-screens.mjs manifest",
   "screens": [
     {
@@ -11,10 +11,10 @@
       "route": "/reports?tab=expiry",
       "viewport": "1366x768",
       "image": "expiry-overview-owner-1366.png",
-      "capturedAt": "2026-12-23T02:11:08.273Z",
+      "capturedAt": "2026-12-23T09:21:48.093Z",
       "evidence": "node scripts/capture-ui-exp05-expiry.mjs --base-url http://127.0.0.1:4321 --out docs/agent-ops/screens/pr-132 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head)",
       "notes": "A short-expiry purchase (CAP-EXPA, ₹600 at landed cost) was dispatched as a supplier return on 10 Nov and partially credited on 22 Dec (₹40 of ₹120); claim age 42d → overdue unresolved ₹80; lot task due 20 Dec is overdue. The new Reports tab, alert banners, six metric cards and filters (window/supplier/rack/owner) render from GET /api/reports/expiry-exposure. Read-only; synthetic demo only.",
-      "sha256": "d42eb2bee9d3a3b50cda50bf304da7a7e8c42ee02c6aef8002af68fa8bee3073"
+      "sha256": "d6d28defd1b9bacd08d58a012f82e98e4d90082bec09a129490706408880ea66"
     },
     {
       "id": "expiry-alerts-metrics-1366",
@@ -22,10 +22,10 @@
       "route": "/reports?tab=expiry",
       "viewport": "1366x768",
       "image": "expiry-alerts-metrics-1366.png",
-      "capturedAt": "2026-12-23T02:11:09.334Z",
+      "capturedAt": "2026-12-23T09:21:49.186Z",
       "evidence": "node scripts/capture-ui-exp05-expiry.mjs --base-url http://127.0.0.1:4321 --out docs/agent-ops/screens/pr-132 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head)",
       "notes": "Alert banners for the 42-day overdue unresolved claim (₹80.00) and the overdue lot follow-up task, plus the six metric cards: at-risk stock value, expired at-risk stock, unresolved claim recovery, overdue unresolved, realized recovery (credits + replacements, recovery rate) and follow-up tasks/open-unassigned. Registered below the tab bar/heading and before the expiry-window table.",
-      "sha256": "e13e1d0185b680a5e6ef9572f7c9f97541c27f93e871bc72ddf82d75e03f2938"
+      "sha256": "8409d12fc89b2963b0c429493f779967fe1da77080af7e0055b9bf33e81953a2"
     },
     {
       "id": "expiry-buckets-1366",
@@ -33,10 +33,10 @@
       "route": "/reports?tab=expiry",
       "viewport": "1366x768",
       "image": "expiry-buckets-1366.png",
-      "capturedAt": "2026-12-23T02:11:10.385Z",
+      "capturedAt": "2026-12-23T09:21:50.264Z",
       "evidence": "node scripts/capture-ui-exp05-expiry.mjs --base-url http://127.0.0.1:4321 --out docs/agent-ops/screens/pr-132 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head)",
       "notes": "Aging · expiry window table: expired, ≤30, 31–60, 61–90 and >90 days with lot count, at-risk quantity, at-risk cost, saleable, quarantined, blocked (expired/recalled), claim state (returned), expired value and return-window-open value; sums to TOTAL. At-risk excludes only disposed stock; claim state is shown separately (no double count).",
-      "sha256": "962dc9eedbe57b8792eefc44420d1d42eb6e52205b32af78de634152c55677ff"
+      "sha256": "0ddfb664f7917aea045436bef8bade99a23e8acce064d8d3fe4e59aee8d7c334"
     },
     {
       "id": "expiry-groups-owner-1366",
@@ -44,10 +44,10 @@
       "route": "/reports?tab=expiry",
       "viewport": "1366x768",
       "image": "expiry-groups-owner-1366.png",
-      "capturedAt": "2026-12-23T02:11:11.896Z",
+      "capturedAt": "2026-12-23T09:21:51.768Z",
       "evidence": "node scripts/capture-ui-exp05-expiry.mjs --base-url http://127.0.0.1:4321 --out docs/agent-ops/screens/pr-132 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head)",
       "notes": "The dimension switch shows Supplier / Rack / Owner (task) / Return deadline. Owner groups show Demo Stock Clerk (lot task: CAP-EXPA, overdue due 20 Dec), Demo Pharmacist (claim task: overdue claim unresolved ₹80) and Unassigned seed lots, with at-risk cost, expiry/claim-state split, task counts and claim unresolved values.",
-      "sha256": "ac813b2571782236930b6a6cb100cd621d582795e4c66d1c070c927ea3657264"
+      "sha256": "179c184e426c4badbb7a23b845bbfb054caf3460e814433f5a3766e3c96a5b95"
     },
     {
       "id": "expiry-recovery-aging-1366",
@@ -55,10 +55,10 @@
       "route": "/reports?tab=expiry",
       "viewport": "1366x768",
       "image": "expiry-recovery-aging-1366.png",
-      "capturedAt": "2026-12-23T02:11:12.998Z",
+      "capturedAt": "2026-12-23T09:21:52.815Z",
       "evidence": "node scripts/capture-ui-exp05-expiry.mjs --base-url http://127.0.0.1:4321 --out docs/agent-ops/screens/pr-132 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head)",
       "notes": "Claim recovery metrics: expected ₹120, approved ₹120, realized ₹40 (credit note), unresolved ₹80, unrecoverable ₹0, recovery rate 33.33%, approved rate 33.33%; recovery identity difference ₹0.00. Claim aging puts the 42-day claim in overdue 1–30 (₹80 unresolved); return-deadline table separates open/passed/unknown stock with CAP-EXPA past deadline and seed DP500-A open.",
-      "sha256": "19b24cd5eed384a3527918c05716b0fdc368cb7e60dff03939b66c06d838df93"
+      "sha256": "84d459b65fd3ea20888534ec4fd0f6a43bafd7d5e3025effa6f9c4c461274fdd"
     },
     {
       "id": "expiry-overdue-claims-1366",
@@ -66,10 +66,10 @@
       "route": "/reports?tab=expiry",
       "viewport": "1366x768",
       "image": "expiry-overdue-claims-1366.png",
-      "capturedAt": "2026-12-23T02:11:14.092Z",
+      "capturedAt": "2026-12-23T09:21:53.868Z",
       "evidence": "node scripts/capture-ui-exp05-expiry.mjs --base-url http://127.0.0.1:4321 --out docs/agent-ops/screens/pr-132 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head)",
       "notes": "Owner can see overdue uncollected claims: return SR-0001 from Demo Distributors for CAP-EXPA, dispatched 10 Nov, age 42d, expected ₹120, realized ₹40, unresolved ₹80 (overdue), owner Demo Pharmacist. Toggle shows all dispatched claims; View claim opens the document drill-down.",
-      "sha256": "66411fa669ae615d7f16e8f948f0f398c6931fd68374e0bd85497a69cc84c109"
+      "sha256": "a3fb3e1c8f00e1bdbb6758c94b0596d229025f73f26776cb6ecbff49001fd1a3"
     },
     {
       "id": "expiry-claim-drilldown-1366",
@@ -77,10 +77,10 @@
       "route": "/reports?tab=expiry",
       "viewport": "1366x768",
       "image": "expiry-claim-drilldown-1366.png",
-      "capturedAt": "2026-12-23T02:11:15.894Z",
+      "capturedAt": "2026-12-23T09:21:55.663Z",
       "evidence": "node scripts/capture-ui-exp05-expiry.mjs --base-url http://127.0.0.1:4321 --out docs/agent-ops/screens/pr-132 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head)",
       "notes": "Claim SR-0001 at 22 Dec: expected/claimable ₹120, accepted/rejected 0 (pending review), realized credit ₹40, unresolved ₹80; credit note CN-CAP-EXP05, supplier ledger credit entry −₹40, supplier_return_dispatch 20 units → returned on 10 Nov, link to the supplier return slip, and the Demo Pharmacist claim follow-up task (due 30 Dec) with reassign/complete controls.",
-      "sha256": "d626fa2e9f8dc67f772e61201510c4dac3147ca0052a8c03630f570aea81d5fb"
+      "sha256": "e6e7bc79b1bb179a5f0b0af330fcab79a277f493c706fd26de429a250026478e"
     },
     {
       "id": "expiry-lot-drilldown-1366",
@@ -88,10 +88,10 @@
       "route": "/reports?tab=expiry",
       "viewport": "1366x768",
       "image": "expiry-lot-drilldown-1366.png",
-      "capturedAt": "2026-12-23T02:11:17.770Z",
+      "capturedAt": "2026-12-23T09:21:57.497Z",
       "evidence": "node scripts/capture-ui-exp05-expiry.mjs --base-url http://127.0.0.1:4321 --out docs/agent-ops/screens/pr-132 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head)",
       "notes": "Lot CAP-EXPA at 22 Dec: at-risk ₹600 (80 saleable + 20 claim state), expiry 10 Jan 2027 (19d), return deadline 26 Nov passed (45-day supplier window), owner Demo Stock Clerk with the overdue lot task and the Demo Pharmacist claim task; movements on/before as-of (purchase receipt, draft quarantine, dispatch to returned), supplier return document and the Assign lot follow-up form.",
-      "sha256": "f20d20d5d569d2c38873840e20842056308036c7f5ab60bdd361108dbd744007"
+      "sha256": "b11c3ca7b0bdf07f4ab9f060a83ebbabad210b84c59a31f18d0f259a2541e3ca"
     },
     {
       "id": "expiry-trends-1366",
@@ -99,10 +99,10 @@
       "route": "/reports?tab=expiry",
       "viewport": "1366x768",
       "image": "expiry-trends-1366.png",
-      "capturedAt": "2026-12-23T02:11:18.885Z",
+      "capturedAt": "2026-12-23T09:21:58.580Z",
       "evidence": "node scripts/capture-ui-exp05-expiry.mjs --base-url http://127.0.0.1:4321 --out docs/agent-ops/screens/pr-132 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head)",
       "notes": "8 weekly snapshots recomputed with the same filters/as-of rules: at-risk stock, expired, claim state, claim expected, realized recovery, unresolved and overdue unresolved. The 22 Dec point shows the ₹40 credit realized and ₹80 unresolved/overdue; earlier points show the claim expected ₹120 before the credit note.",
-      "sha256": "62bd85248054150b017bf21da4671eb1fa6aed06901dee3723d5c48854623966"
+      "sha256": "c97cbeac9323fbdadd2ede206b081087119a14974b0955ab8d00f88d41727f49"
     },
     {
       "id": "expiry-reconciliation-1366",
@@ -110,10 +110,10 @@
       "route": "/reports?tab=expiry",
       "viewport": "1366x768",
       "image": "expiry-reconciliation-1366.png",
-      "capturedAt": "2026-12-23T02:11:19.969Z",
+      "capturedAt": "2026-12-23T09:21:59.636Z",
       "evidence": "node scripts/capture-ui-exp05-expiry.mjs --base-url http://127.0.0.1:4321 --out docs/agent-ops/screens/pr-132 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head)",
       "notes": "All reconciliation checks pass: inventory total = all-state stock cost, at-risk + disposed = cost, saleable/quarantined/other states match the inventory report, filtered lots sum, claim expected = supplier_returns, realized credit notes = supplier ledger credit_note entries (₹40), recovery identity difference ₹0.00. Bases are stated for every check.",
-      "sha256": "66e19e24706f0626928c3504c79efc342b37c6d293690ed231bf477991f6f833"
+      "sha256": "f10e29d457d5f81d5c7bef2aa37e72fee22dcce6085ceae9f690b18bd36a6a10"
     },
     {
       "id": "expiry-overview-1024",
@@ -121,10 +121,10 @@
       "route": "/reports?tab=expiry",
       "viewport": "1024x768",
       "image": "expiry-overview-1024.png",
-      "capturedAt": "2026-12-23T02:11:20.880Z",
+      "capturedAt": "2026-12-23T09:22:00.558Z",
       "evidence": "node scripts/capture-ui-exp05-expiry.mjs --base-url http://127.0.0.1:4321 --out docs/agent-ops/screens/pr-132 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head)",
       "notes": "The reports tab, alerts, metric cards and filters hold 1024×768 without page-level horizontal scrolling; wide tables scroll inside their table-wrap. The capture script asserts no horizontal overflow.",
-      "sha256": "6e963073ff6aecd25c122cb059a027f6fd0bbf4f3c6030dd151ecdec67e643e6"
+      "sha256": "481a29117b1fb56dec117e8de5e823239ecfc05ed50e72cae23c8365715d6e41"
     },
     {
       "id": "expiry-lot-assign-stock-clerk-1366",
@@ -132,10 +132,10 @@
       "route": "/reports?tab=expiry",
       "viewport": "1366x768",
       "image": "expiry-lot-assign-stock-clerk-1366.png",
-      "capturedAt": "2026-12-23T02:11:24.028Z",
+      "capturedAt": "2026-12-23T09:22:03.387Z",
       "evidence": "node scripts/capture-ui-exp05-expiry.mjs --base-url http://127.0.0.1:4321 --out docs/agent-ops/screens/pr-132 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head)",
       "notes": "Stock clerk can open Reports → Expiry & recovery (report.inventory) and the lot drill-down shows the Assign lot follow-up form plus task reassign/complete controls (expiry.manage). Cashier has no tab and gets 403. Accountant can read/export but has no expiry.manage assignment controls.",
-      "sha256": "6e644ba63906b2d9857a93e83153ab4388969cbcf3a7eebd5aa07a0d346886c6"
+      "sha256": "f9f0e7d38133d670559f7075f501ccb90a91432cdf5679aaedd3834ebfa343ed"
     }
   ]
 }
