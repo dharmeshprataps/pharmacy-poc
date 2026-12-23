@@ -122,7 +122,7 @@ from source rows).
 - [ ] **H. Pre-import backup** — before any approved ON-03 trial opening commit, create and verify an encrypted pre-migration backup; keep the original PKS backup untouched (read-only) and preserve both locally.
 - [ ] **I. Written acknowledgements (owner + accountant — both roles required)** — owner and accountant record their review acknowledgement (local review form) and post a sanitised decision comment on #145 stating: mapping/scope accepted, exception decisions, expected controls/dues/valuation figures confirmed (aggregate only), and any conditions.
 - [ ] **J. ON-03 approved trial opening commit gate** — approve only in a **separate trial store**, after ON-03 owner approval + verified pre-migration backup + expected controls matched/resolved + accountant-confirmed dues/cost/valuation; no production cutover; PKS remains authoritative until owner-approved cutover. None of this is performed by the dry run.
-- [ ] **K. 4 GB Windows target** — acknowledge target-PC acceptance is still pending: the local Mac dry run (6.6 s, RSS ~457 MB) is not 4 GB Windows/HDD evidence; Windows target install/review/restore/timing remains open.
+- [ ] **K. 4 GB Windows target** — acknowledge target-PC acceptance is still pending. The committed actual-backup `run-manifest.json` records dry-run staging **8,797 ms** and server peak RSS **599.5 MB** (Node server process; browser/UI is not part of that API dry-run evidence). The later kept-trial re-run recorded in `docs/agent-ops/LOOP.md` is ~6.6 s / ~457 MB. Neither is 4 GB Windows/HDD target evidence; Windows target install/review/restore/timing remains open.
 
 ## 7. Blockers before an approved opening import (current)
 
