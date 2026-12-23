@@ -66,11 +66,16 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
     expect(md06).toHaveLength(1)
     expect(md06[0].version).toBe(16)
     expect(MIGRATIONS[md06[0].version - 1]).toBe(md06[0])
-    expect(MIGRATIONS).toHaveLength(17)
-    // MD-05 catalogue provenance/versioning is present exactly once at branch-local v17 (after MD-06 v16).
+    // EXP-05 expiry follow-up tasks are present exactly once at final slot v17 (after MD-06 v16).
+    const exp05 = MIGRATIONS.filter((migration) => migration.name === 'expiry_followup_tasks')
+    expect(exp05).toHaveLength(1)
+    expect(exp05[0].version).toBe(17)
+    expect(MIGRATIONS[exp05[0].version - 1]).toBe(exp05[0])
+    expect(MIGRATIONS).toHaveLength(18)
+    // MD-05 catalogue provenance/versioning is present exactly once at branch-local v18 (after EXP-05 v17).
     const md05 = MIGRATIONS.filter((migration) => migration.name === 'catalogue_provenance_and_versions')
     expect(md05).toHaveLength(1)
-    expect(md05[0].version).toBe(17)
+    expect(md05[0].version).toBe(18)
     expect(MIGRATIONS[md05[0].version - 1]).toBe(md05[0])
   })
 
@@ -88,7 +93,7 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
 
         // The FIN-01 follow-up schema is really present (tables + its append-only/flow triggers).
         const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name)
-        expect(tables).toEqual(expect.arrayContaining(['shift_variance_acknowledgements', 'shift_corrections', 'journal_entries', 'journal_lines', 'expense_category_mappings', 'accounting_periods']))
+        expect(tables).toEqual(expect.arrayContaining(['shift_variance_acknowledgements', 'shift_corrections', 'journal_entries', 'journal_lines', 'expense_category_mappings', 'accounting_periods', 'expiry_followup_tasks']))
         // FIN-06 B1/B3 accounting-date contract: persisted business-date columns on operational documents.
         const columnNames = (table: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((row) => row.name)
         expect(columnNames('sale_voids')).toEqual(expect.arrayContaining(['business_date']))
@@ -98,6 +103,7 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
         expect(columnNames('stock_counts')).toEqual(expect.arrayContaining(['approved_business_date']))
         expect(columnNames('supplier_return_events')).toEqual(expect.arrayContaining(['business_date']))
         expect(columnNames('cash_movements')).toEqual(expect.arrayContaining(['business_date']))
+        expect(columnNames('expiry_followup_tasks')).toEqual(expect.arrayContaining(['id', 'store_id', 'lot_id', 'supplier_return_id', 'assignee_user_id', 'status', 'due_date', 'created_by', 'closed_by']))
         const triggers = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all() as Array<{ name: string }>).map((row) => row.name)
         expect(triggers).toEqual(
           expect.arrayContaining([
@@ -113,6 +119,7 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
             'journal_entries_no_delete',
             'journal_lines_no_update',
             'journal_lines_no_delete',
+            'expiry_followup_tasks_no_delete',
           ]),
         )
       } finally {
@@ -316,20 +323,21 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
         ).run()
 
         expect(runMigrations(db)).toBe(MIGRATIONS.length)
-        expect(MIGRATIONS.length).toBe(17)
+        expect(MIGRATIONS.length).toBe(18)
         const afterRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
         expect(afterRows).toHaveLength(MIGRATIONS.length)
-        // v1–v13 rows/timestamps were not rewritten; v14, v15, v16 and v17 are newly stamped.
+        // v1–v13 rows/timestamps were not rewritten; v14–v18 are newly stamped.
         for (const before of beforeRows) expect(afterRows.find((row) => row.version === before.version)).toMatchObject({ name: before.name, applied_at: before.applied_at })
         expect(afterRows.find((row) => row.version === 14)).toMatchObject({ name: 'desktop_extraction_jobs' })
         expect(afterRows.find((row) => row.version === 15)).toMatchObject({ name: 'on03_erp_migration' })
         expect(afterRows.find((row) => row.version === 16)).toMatchObject({ name: 'composition_reference_and_rx_substitution' })
-        expect(afterRows.find((row) => row.version === 17)).toMatchObject({ name: 'catalogue_provenance_and_versions' })
+        expect(afterRows.find((row) => row.version === 17)).toMatchObject({ name: 'expiry_followup_tasks' })
+        expect(afterRows.find((row) => row.version === 18)).toMatchObject({ name: 'catalogue_provenance_and_versions' })
 
         const tablesAfter = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name)
         for (const table of tablesBefore) expect(tablesAfter).toContain(table)
         expect(tablesAfter).toContain('desktop_extract_jobs')
-        expect(tablesAfter).toEqual(expect.arrayContaining(['outbox_attempts', 'staff_orders', 'journal_entries', 'update_jobs', 'temperature_logs', 'migration_runs', 'rx_substitutions', 'catalogue_import_batches', 'catalogue_field_provenance', 'catalogue_product_versions', 'catalogue_review_items']))
+        expect(tablesAfter).toEqual(expect.arrayContaining(['outbox_attempts', 'staff_orders', 'journal_entries', 'update_jobs', 'temperature_logs', 'migration_runs', 'rx_substitutions', 'expiry_followup_tasks', 'catalogue_import_batches', 'catalogue_field_provenance', 'catalogue_product_versions', 'catalogue_review_items']))
         for (const index of ['idx_desktop_extract_jobs_store', 'idx_desktop_extract_jobs_status']) {
           expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?").get(index), index).toBeTruthy()
         }
@@ -340,18 +348,24 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
           expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(trigger), trigger).toBeTruthy()
         }
         expect(db.prepare('SELECT COUNT(*) AS c FROM migration_runs').get()).toMatchObject({ c: 0 })
-        // MD-06 v16 adds rx_substitutions + sale-line reference columns + evidence triggers on top; MD-05 v17 adds provenance/version/review tables + append-only triggers.
-        for (const trigger of ['catalogue_product_versions_no_update', 'catalogue_product_versions_no_delete', 'catalogue_review_items_decided_no_update', 'catalogue_review_items_no_delete']) {
-          expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(trigger), trigger).toBeTruthy()
-        }
-        expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'uq_catalogue_batches_package_version'").get()).toBeTruthy()
-        expect(db.prepare('SELECT COUNT(*) AS c FROM catalogue_product_versions').get()).toMatchObject({ c: 0 })
+        // MD-06 v16 adds rx_substitutions + sale-line reference columns + evidence triggers on top.
         for (const index of ['uq_rx_substitutions_active', 'idx_rx_substitutions_store_status', 'idx_rx_substitutions_prescription', 'idx_rx_substitutions_line', 'idx_rx_substitutions_replacement', 'idx_sale_lines_substitution']) {
           expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?").get(index), index).toBeTruthy()
         }
         for (const trigger of ['rx_substitutions_terminal_no_update', 'rx_substitutions_identity_no_update', 'rx_substitutions_no_delete']) {
           expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(trigger), trigger).toBeTruthy()
         }
+        // EXP-05 v17 adds expiry_followup_tasks + indexes and the no-delete history trigger on top; MD-05 v18 adds provenance/version/review tables + append-only triggers.
+        for (const trigger of ['catalogue_product_versions_no_update', 'catalogue_product_versions_no_delete', 'catalogue_review_items_decided_no_update', 'catalogue_review_items_no_delete']) {
+          expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(trigger), trigger).toBeTruthy()
+        }
+        expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'uq_catalogue_batches_package_version'").get()).toBeTruthy()
+        expect(db.prepare('SELECT COUNT(*) AS c FROM catalogue_product_versions').get()).toMatchObject({ c: 0 })
+        for (const index of ['idx_expiry_followups_store_status', 'idx_expiry_followups_lot', 'idx_expiry_followups_return']) {
+          expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?").get(index), index).toBeTruthy()
+        }
+        expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'expiry_followup_tasks_no_delete'").get()).toBeTruthy()
+        expect(db.prepare('SELECT COUNT(*) AS c FROM expiry_followup_tasks').get()).toMatchObject({ c: 0 })
         const saleLineCols = (db.prepare('PRAGMA table_info(sale_lines)').all() as Array<{ name: string }>).map((c) => c.name)
         expect(saleLineCols).toEqual(expect.arrayContaining(['substitution_id', 'substituted_for_product_id']))
         const desktopColumns = (db.prepare('PRAGMA table_info(desktop_extract_jobs)').all() as Array<{ name: string }>).map((c) => c.name)
@@ -368,6 +382,8 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
         expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 15').get()).toMatchObject({ applied_at: afterRows.find((row) => row.version === 15)!.applied_at })
         expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 16').get()).toMatchObject({ applied_at: afterRows.find((row) => row.version === 16)!.applied_at })
         expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 17').get()).toMatchObject({ applied_at: afterRows.find((row) => row.version === 17)!.applied_at })
+        expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 18').get()).toMatchObject({ applied_at: afterRows.find((row) => row.version === 18)!.applied_at })
+        expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 18').get()).toMatchObject({ applied_at: afterRows.find((row) => row.version === 18)!.applied_at })
         expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(MIGRATIONS.length)
       } finally {
         db.close()
@@ -376,4 +392,45 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  it('upgrades a v16 database (MD-06) through EXP-05 v17 to latest v18 (MD-05 catalogue provenance), preserving v1–v16 rows and timestamps', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pharmacy-upgrade-v16-'))
+    const dbPath = join(dir, 'upgrade-v16.sqlite')
+    try {
+      const db = openDatabase(dbPath)
+      try {
+        applyMigrationsThrough(db, 16)
+        const beforeRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
+        expect(beforeRows.map((row) => row.version)).toEqual(Array.from({ length: 16 }, (_, index) => index + 1))
+        const tablesBefore = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name)
+        expect(tablesBefore).not.toContain('expiry_followup_tasks')
+        expect(tablesBefore).toEqual(expect.arrayContaining(['rx_substitutions', 'migration_runs', 'journal_entries']))
+
+        expect(runMigrations(db)).toBe(MIGRATIONS.length)
+        expect(MIGRATIONS.length).toBe(18)
+        const afterRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
+        expect(afterRows).toHaveLength(18)
+        for (const before of beforeRows) expect(afterRows.find((row) => row.version === before.version)).toMatchObject({ name: before.name, applied_at: before.applied_at })
+        expect(afterRows.find((row) => row.version === 17)).toMatchObject({ name: 'expiry_followup_tasks' })
+        expect(afterRows.find((row) => row.version === 18)).toMatchObject({ name: 'catalogue_provenance_and_versions' })
+        const tablesAfter = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name)
+        expect(tablesAfter).toEqual(expect.arrayContaining(['rx_substitutions', 'migration_runs', 'expiry_followup_tasks', 'catalogue_import_batches', 'catalogue_field_provenance', 'catalogue_product_versions', 'catalogue_review_items']))
+        for (const index of ['idx_expiry_followups_store_status', 'idx_expiry_followups_lot', 'idx_expiry_followups_return']) {
+          expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?").get(index), index).toBeTruthy()
+        }
+        const triggersAfter = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all() as Array<{ name: string }>).map((row) => row.name)
+        expect(triggersAfter).toEqual(expect.arrayContaining(['rx_substitutions_no_delete', 'expiry_followup_tasks_no_delete', 'catalogue_product_versions_no_update', 'catalogue_product_versions_no_delete', 'catalogue_review_items_decided_no_update', 'catalogue_review_items_no_delete']))
+        const cols = (table: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name)
+        expect(cols('expiry_followup_tasks')).toEqual(expect.arrayContaining(['store_id', 'lot_id', 'supplier_return_id', 'title', 'note', 'assignee_user_id', 'status', 'due_date', 'created_by', 'created_at', 'updated_by', 'updated_at', 'closed_by', 'closed_at']))
+        expect((db.prepare('PRAGMA integrity_check').get() as Record<string, unknown>) ?? {}).toMatchObject({ integrity_check: 'ok' })
+        expect(runMigrations(db)).toBe(MIGRATIONS.length)
+        expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 17').get()).toMatchObject({ applied_at: afterRows.find((row) => row.version === 17)!.applied_at })
+      } finally {
+        db.close()
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
 })
