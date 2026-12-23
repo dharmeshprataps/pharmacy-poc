@@ -15,6 +15,12 @@ import {
   type ExpiryQueueFilters,
   type SupplierReturnSlipFormat,
 } from '../services/expiry'
+import {
+  createExpiryFollowup,
+  listExpiryFollowups,
+  updateExpiryFollowup,
+  type ExpiryFollowupStatus,
+} from '../services/expiry-followups'
 
 const SupplierReturnCreate = z.object({
   lotId: z.string().min(1),
@@ -35,6 +41,23 @@ const SupplierReturnUpdate = z.object({
 
 const SupplierReturnCancel = z.object({ reason: z.string().max(500).optional().nullable() })
 
+const FollowupCreate = z.object({
+  lotId: z.string().min(1),
+  supplierReturnId: z.string().min(1).optional().nullable(),
+  assigneeUserId: z.string().min(1),
+  dueDate: z.string().max(10).optional().nullable(),
+  note: z.string().max(500).optional().nullable(),
+  title: z.string().max(160).optional().nullable(),
+})
+
+const FollowupUpdate = z.object({
+  assigneeUserId: z.string().min(1).optional(),
+  dueDate: z.string().max(10).optional().nullable(),
+  note: z.string().max(500).optional().nullable(),
+  title: z.string().max(160).optional(),
+  status: z.enum(['open', 'done', 'cancelled']).optional(),
+})
+
 function num(value: unknown): number | undefined {
   if (value === undefined || value === null || value === '') return undefined
   const n = Number(value)
@@ -43,6 +66,41 @@ function num(value: unknown): number | undefined {
 
 export function expiryRouter(): Router {
   const router = Router()
+
+  // ---- EXP-05 expiry exposure follow-up tasks (staff assignment) ----
+  router.get(
+    '/expiry/followups',
+    requireAuth,
+    route((req) => {
+      const q = req.query as Record<string, unknown>
+      return listExpiryFollowups(ctxOf(req), {
+        status: queryString(q.status),
+        lotId: queryString(q.lotId),
+        supplierReturnId: queryString(q.supplierReturnId),
+        assigneeUserId: queryString(q.assigneeUserId),
+        limit: num(q.limit),
+        offset: num(q.offset),
+      })
+    }),
+  )
+
+  router.post(
+    '/expiry/followups',
+    requireAuth,
+    writeRoute((req) => {
+      const input = parse(FollowupCreate, req.body)
+      return createExpiryFollowup(ctxOf(req), input)
+    }),
+  )
+
+  router.patch(
+    '/expiry/followups/:id',
+    requireAuth,
+    writeRoute((req) => {
+      const input = parse(FollowupUpdate, req.body)
+      return updateExpiryFollowup(ctxOf(req), param(req, 'id'), { ...input, status: input.status as ExpiryFollowupStatus | undefined })
+    }),
+  )
 
   // ---- Expiry action queue (EXP-01) ----
   router.get(

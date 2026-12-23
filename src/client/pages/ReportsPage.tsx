@@ -8,6 +8,7 @@ import AbcReport from './reports/AbcReport'
 import AccountingReport from './reports/AccountingReport'
 import AuditReport from './reports/AuditReport'
 import DashboardReport from './reports/DashboardReport'
+import ExpiryExposureReport from './reports/ExpiryExposureReport'
 import InventoryReport from './reports/InventoryReport'
 import ProfitReport from './reports/ProfitReport'
 import SalesReport from './reports/SalesReport'
@@ -20,7 +21,7 @@ interface ReportsPageProps {
   navigate: (to: string) => void
 }
 
-type TabId = 'dashboard' | 'inventory' | 'tax' | 'profit' | 'abc' | 'sales' | 'audit' | 'accounting'
+type TabId = 'dashboard' | 'inventory' | 'tax' | 'profit' | 'abc' | 'sales' | 'audit' | 'accounting' | 'expiry'
 
 interface TabDef {
   id: TabId
@@ -40,6 +41,7 @@ const TABS: TabDef[] = [
   { id: 'sales', label: 'Sales summary', req: 'RPT-01', icon: 'billing', permissions: ['report.financial'] },
   { id: 'audit', label: 'Operator audit', req: 'RPT-03', icon: 'shield', permissions: ['report.audit', 'audit.read'] },
   { id: 'accounting', label: 'Accounting & journals', req: 'FIN-06', icon: 'reports', permissions: ['report.financial'], singleDate: true },
+  { id: 'expiry', label: 'Expiry & recovery', req: 'EXP-05', icon: 'expiry', permissions: ['report.inventory'], singleDate: true },
 ]
 
 function tabFromSearch(search: string): TabId | null {
@@ -179,7 +181,7 @@ export default function ReportsPage({ user, businessDate, fiscalYearStart, navig
           <div className="rpt-date-fields">
             {singleDate ? (
               <Field
-                label={activeTab?.id === 'inventory' ? 'Valuation as of' : activeTab?.id === 'accounting' ? 'Books as of' : 'Business date'}
+                label={activeTab?.id === 'inventory' ? 'Valuation as of' : activeTab?.id === 'accounting' ? 'Books as of' : activeTab?.id === 'expiry' ? 'Exposure as of' : 'Business date'}
                 name="reportDate"
                 type="date"
                 value={date}
@@ -249,6 +251,8 @@ export default function ReportsPage({ user, businessDate, fiscalYearStart, navig
           <SalesReport from={from} to={to} refreshKey={refreshKey} />
         ) : activeTab.id === 'accounting' ? (
           <AccountingReport date={date} refreshKey={refreshKey} canExport={canExport} canManage={can('accounting.manage')} canReopen={can('store.manage')} />
+        ) : activeTab.id === 'expiry' ? (
+          <ExpiryExposureReport date={date} refreshKey={refreshKey} canExport={canExport} canManage={can('expiry.manage')} />
         ) : (
           <AuditReport from={from} to={to} refreshKey={refreshKey} canExport={canExport} />
         )}

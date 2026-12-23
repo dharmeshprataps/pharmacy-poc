@@ -2016,6 +2016,41 @@ ALTER TABLE sale_lines ADD COLUMN substituted_for_product_id TEXT REFERENCES pro
 CREATE INDEX idx_sale_lines_substitution ON sale_lines(substitution_id) WHERE substitution_id IS NOT NULL;
 `
 
+const v17 = `
+-- v17: EXP-05 expiry exposure, aging and realized-recovery reporting — staff follow-up tasks.
+-- A follow-up task assigns accountability for a lot (and optionally a specific supplier return/claim)
+-- to an active staff user. The report derives its "owner" dimension from the latest OPEN task for a lot
+-- (or claim), while closed tasks remain as history. Tasks are mutable workflow records (unlike stock
+-- or ledger documents): status transitions open -> done/cancelled and reopen to open are audited.
+CREATE TABLE expiry_followup_tasks (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  lot_id TEXT NOT NULL REFERENCES lots(id) ON DELETE RESTRICT,
+  supplier_return_id TEXT REFERENCES supplier_returns(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  note TEXT,
+  assignee_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','done','cancelled')),
+  due_date TEXT,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_by TEXT,
+  updated_at TEXT NOT NULL,
+  closed_by TEXT,
+  closed_at TEXT
+);
+CREATE INDEX idx_expiry_followups_store_status ON expiry_followup_tasks(store_id, status);
+CREATE INDEX idx_expiry_followups_lot ON expiry_followup_tasks(store_id, lot_id);
+CREATE INDEX idx_expiry_followups_return ON expiry_followup_tasks(store_id, supplier_return_id);
+
+-- Workflow history is retained: tasks are mutable (status, assignee, due date, note) but rows are never
+-- deleted; complete/cancel instead. Reopen is a status transition, not a new row.
+CREATE TRIGGER expiry_followup_tasks_no_delete BEFORE DELETE ON expiry_followup_tasks
+BEGIN
+  SELECT RAISE(ABORT, 'expiry_followup_tasks history is retained; complete or cancel the task instead of deleting it');
+END;
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'initial_schema', sql: v1 },
   { version: 2, name: 'ledger_non_negative_and_single_open_shift', sql: v2 },
@@ -2033,4 +2068,5 @@ export const MIGRATIONS: Migration[] = [
   { version: 14, name: 'desktop_extraction_jobs', sql: v14 },
   { version: 15, name: 'on03_erp_migration', sql: v15 },
   { version: 16, name: 'composition_reference_and_rx_substitution', sql: v16 },
+  { version: 17, name: 'expiry_followup_tasks', sql: v17 },
 ]
