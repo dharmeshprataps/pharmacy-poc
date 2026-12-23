@@ -98,6 +98,19 @@ describe('SYS-01 permission matrix', () => {
     // Recording a reading never confers review authority, even if a user holds both roles additively.
     expect(hasPermission(['stock_clerk', 'cashier'], 'inventory.temperature.review')).toBe(false)
   })
+  it('POS-11: offer rules are owner-only; quotation lifecycle is owner/pharmacist/cashier; all roles can view via catalog.read', () => {
+    expect(hasPermission(['owner'], 'offer.manage')).toBe(true)
+    for (const role of ['pharmacist', 'cashier', 'stock_clerk', 'accountant']) expect(hasPermission([role], 'offer.manage'), role).toBe(false)
+    for (const role of ['owner', 'pharmacist', 'cashier']) expect(hasPermission([role], 'quotation.manage'), role).toBe(true)
+    for (const role of ['stock_clerk', 'accountant']) expect(hasPermission([role], 'quotation.manage'), role).toBe(false)
+    // Quotation conversion still needs sale.create (all quotation-managing roles hold it).
+    for (const role of ['owner', 'pharmacist', 'cashier']) expect(hasPermission([role], 'sale.create'), role).toBe(true)
+    // Read-only visibility of offers/quotations rides on catalog.read (held by every role).
+    for (const role of ['owner', 'pharmacist', 'cashier', 'stock_clerk', 'accountant']) expect(hasPermission([role], 'catalog.read'), role).toBe(true)
+    // Owner-only discount override is unchanged: offers are pre-authorized, manual overrides are not.
+    expect(hasPermission(['owner'], 'sale.discount.override')).toBe(true)
+    expect(hasPermission(['cashier'], 'sale.discount.override')).toBe(false)
+  })
   it('INV-07 label printing: owner/pharmacist/stock clerk can print labels; cashier/accountant can only read and resolve', () => {
     for (const role of ['owner', 'pharmacist', 'stock_clerk']) {
       expect(hasPermission([role], 'inventory.label.print'), role).toBe(true)
