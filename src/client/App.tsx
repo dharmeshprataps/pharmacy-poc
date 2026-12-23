@@ -6,10 +6,12 @@ import { Spinner } from './components/Ui'
 import { MODULES, canAccess } from './routes'
 import BillingPage from './pages/BillingPage'
 import CataloguePage from './pages/CataloguePage'
+import CatalogueProvenancePage from './pages/CatalogueProvenancePage'
 import ClosingPage from './pages/ClosingPage'
 import ColdChainPage from './pages/ColdChainPage'
 import CustomersPage from './pages/CustomersPage'
 import OrdersPage from './pages/OrdersPage'
+import OffersQuotationsPage from './pages/OffersQuotationsPage'
 import DashboardPage from './pages/DashboardPage'
 import ExpiryPage from './pages/ExpiryPage'
 import InventoryPage from './pages/InventoryPage'
@@ -21,6 +23,7 @@ import LockPage from './pages/LockPage'
 import LoginPage from './pages/LoginPage'
 import ModulePage from './pages/ModulePage'
 import PrescriptionsPage from './pages/PrescriptionsPage'
+import CompositionReferencePage from './pages/CompositionReferencePage'
 import ReceivingPage from './pages/ReceivingPage'
 import ReorderPage from './pages/ReorderPage'
 import ReportsPage from './pages/ReportsPage'
@@ -251,7 +254,9 @@ export default function App() {
   } else if (path === '/invoices') {
     page = allowed ? <InvoicesPage user={auth.user} store={auth.store} navigate={navigate} /> : <RestrictedPage onHome={() => navigate('/')} />
   } else if (path === '/prescriptions') {
-    page = allowed ? <PrescriptionsPage user={auth.user} /> : <RestrictedPage onHome={() => navigate('/')} />
+    page = allowed ? <PrescriptionsPage user={auth.user} navigate={navigate} /> : <RestrictedPage onHome={() => navigate('/')} />
+  } else if (path === '/composition-reference') {
+    page = allowed ? <CompositionReferencePage user={auth.user} navigate={navigate} /> : <RestrictedPage onHome={() => navigate('/')} />
   } else if (path === '/closing' || path === '/reports') {
     const required = module?.permissions ?? []
     if (!module || !canAccess(auth.user.permissions, required)) {
@@ -270,6 +275,8 @@ export default function App() {
       page = <ScannerPage user={auth.user} navigate={navigate} businessDate={auth.store.businessDate} />
     } else if (path === '/catalogue') {
       page = <CataloguePage user={auth.user} />
+    } else if (path === '/catalogue-provenance') {
+      page = <CatalogueProvenancePage user={auth.user} />
     } else if (path === '/inventory') {
       page = <InventoryPage user={auth.user} />
     } else if (path === '/cold-chain') {
@@ -280,6 +287,8 @@ export default function App() {
       page = <CustomersPage user={auth.user} />
     } else if (path === '/orders') {
       page = <OrdersPage user={auth.user} />
+    } else if (path === '/offers') {
+      page = <OffersQuotationsPage user={auth.user} />
     } else if (path === '/reorder') {
       page = <ReorderPage user={auth.user} />
     } else if (path === '/expiry') {

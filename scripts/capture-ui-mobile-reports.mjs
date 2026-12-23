@@ -92,7 +92,7 @@ try {
       vendor: 'Pharmacy POC Synthetic Vendor',
       createdAt: '2026-12-22T08:00:00.000Z',
       releaseNotes: 'Synthetic configuration package used to show the last applied update in the mobile sync card.',
-      compatibility: { minAppVersion: '0.1.0', minSchemaVersion: 16, targetSchemaVersion: 16 },
+      compatibility: { minAppVersion: '0.1.0', minSchemaVersion: 20, targetSchemaVersion: 20 },
       migrations: [],
       catalogue: { products: [], rules: [] },
       configuration: { settings: [{ key: 'rx.retentionMonths', value: 24 }] },
@@ -187,7 +187,7 @@ try {
     title: 'Phone sync status — last successful backup (verified), last applied update, app/schema version, data-through time and pending restore/update warnings',
     route: '/m',
     viewport: '390x844',
-    notes: ' Scrolled to the sync card: last successful backup (verified, external “One Touch” archive), last applied offline update (poc-2026-12-mobile-sync-config v1.0.0), app 0.1.0 / schema v16, latest local record time, backup readiness/warnings and restore/update pending flags. These reuse the SYS-14 backup status and SYS-15 update status — the same evidence as the desktop.',
+    notes: ' Scrolled to the sync card: last successful backup (verified, external “One Touch” archive), last applied offline update (poc-2026-12-mobile-sync-config v1.0.0), app 0.1.0 / schema v20, latest local record time, backup readiness/warnings and restore/update pending flags. These reuse the SYS-14 backup status and SYS-15 update status — the same evidence as the desktop.',
   })
 
   // ---- Desktop shows the paired phone + last successful sync.

@@ -240,17 +240,17 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/mobile/reports/snapshot?dat
 | Path / table | Purpose |
 | --- | --- |
 | `mobile_pairing_challenges` (migration **v16**) | Short-lived pairing codes: store, `code_hash` unique, `expires_at`, `used_at`, `token_id`, `created_by`, `created_at`. No plaintext. |
-| `mobile_access_tokens` (v16) | Read-only phone pairings: store, `token_hash` unique, label, creator, timestamps, `expires_at`, `last_used_at`, `last_synced_at` (only sync telemetry), `revoked_at`, `revoked_by`, `pairing_challenge_id`. |
+| `mobile_access_tokens` (v20) | Read-only phone pairings: store, `token_hash` unique, label, creator, timestamps, `expires_at`, `last_used_at`, `last_synced_at` (only sync telemetry), `revoked_at`, `revoked_by`, `pairing_challenge_id`. |
 | `audit_events` | `mobile.pairing.created`, `mobile.paired`, `mobile.revoked` (actor = owner; metadata label/expiry/challenge; no token/code). Snapshot GET does not write audit/business rows. |
 | `src/server/services/mobile-reports.ts` | Pairing/token lifecycle, revocation, `mobileContextFromToken` (read-only context = read-only allow-list ∩ owner's current effective permissions via `mobilePermissionsForOwner`), `getMobileSnapshot` reusing dashboard/inventory/backup/`getUpdateStatusForReport`, `recordMobileSync`. |
 | `src/server/routes/mobile-reports.ts` | `/api/mobile/*` routes; GET snapshot bearer-or-owner-session; `Cache-Control: no-store`. |
 | `src/server/app.ts` | Mounts mobile router; `/api/mobile/pair` CSRF-exempt like `/api/devices/pair`. |
 | `src/shared/permissions.ts` | Adds owner-only `report.mobile` and the canonical `READ_ONLY_PERMISSIONS` / `isReadOnlyPermission` classification used by the mobile bearer contract and tests. |
-| `src/server/migrations.ts` | **v16 `mobile_owner_reports_access`** — branch-local placeholder (v1–v15 untouched; final slot assigned by wave merge order). |
+| `src/server/migrations.ts` | **v20 `mobile_owner_reports_access`** — final wave-2 slot after MD-05 v19 (renumbered from branch-local v16; v1–v19 untouched; #131 v16, #132 v17, #135 v18, #134 v19). |
 | `src/client/pages/MobileOwnerPage.tsx` | Standalone `/m` page (no shell): pair, snapshot, date, sync card, stale/offline/unavailable/revoked states, forget; localStorage cache key `pharmacy.mobile.owner.v1`. |
 | `src/client/pages/MobileReportsPanel.tsx`, `SettingsPage.tsx`, `App.tsx`, `styles.css` | Settings → Mobile reports (owner tab, code/URL, paired phones/revoke); `/m` route handling; mobile-first CSS. |
 | `scripts/capture-ui-mobile-reports.mjs` | Real capture script for the 12 SYS-07 screens. |
-| `tests/unit/mobile-reports.test.ts`, `tests/integration/mobile-reports.test.ts`, `tests/e2e/ui-mobile-reports.spec.ts`, migration/permission tests | Permission/contract guards; pairing/token/RBAC/expiry/revocation/deactivation/demotion; snapshot = desktop reports; sync status after backup + applied update; read-only/no duplicates; offline stale/unavailable; UI + 390×844/1024; v16 migration upgrades. |
+| `tests/unit/mobile-reports.test.ts`, `tests/integration/mobile-reports.test.ts`, `tests/e2e/ui-mobile-reports.spec.ts`, migration/permission tests | Permission/contract guards; pairing/token/RBAC/expiry/revocation/deactivation/demotion; snapshot = desktop reports; sync status after backup + applied update; read-only/no duplicates; offline stale/unavailable; UI + 390×844/1024; v20 migration upgrades (fresh, v5→v20, v19→v20). |
 
 ## 8. Honest limits and pending acceptance (#77 stays In Progress)
 
@@ -290,5 +290,5 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/mobile/reports/snapshot?dat
   or a pending/interrupted update, the phone shows warnings/pending flags from the reused status —
   it cannot repair them. A stale cached snapshot may show older status until refreshed.
 - **#77 remains In Progress** until the owner accepts the pending real-phone/LAN/hardware checks;
-  the synthetic demo fixtures and the migration v16 placeholder are not a production migration
-  commitment until the wave merge order assigns the final slot.
+  the synthetic demo fixtures do not make this a production migration commitment; the migration is
+  **v20** (final wave-2 slot after v19, renumbered from the branch-local v16 placeholder).

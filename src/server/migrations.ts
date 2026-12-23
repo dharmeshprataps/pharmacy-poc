@@ -1942,8 +1942,380 @@ END;
 
 
 const v16 = `
--- v16: SYS-07 optional mobile owner reports and sync status (branch-local placeholder;
--- renumber if another branch takes v16 first). Two small additive tables only: no
+-- v16: MD-06 composition reference lookup with prescriber authorization.
+-- BRANCH-LOCAL PLACEHOLDER version (main ends at v15); wave merge order assigns
+-- the final slot. Adds the Rx substitution workflow/evidence and sale-line
+-- references; composition matching itself is derived from the existing
+-- products.composition_json + strength/route/form/release fields (no duplicate
+-- ingredient master).
+CREATE TABLE rx_substitutions (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  prescription_id TEXT NOT NULL REFERENCES prescriptions(id) ON DELETE RESTRICT,
+  prescription_line_id TEXT NOT NULL REFERENCES prescription_lines(id) ON DELETE RESTRICT,
+  original_product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  replacement_product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  status TEXT NOT NULL DEFAULT 'requested' CHECK (status IN ('requested','prescriber_approved','verified','rejected','cancelled')),
+  reason TEXT,
+  match_key TEXT NOT NULL,
+  match_basis_json TEXT NOT NULL DEFAULT '[]',
+  original_product_snapshot_json TEXT NOT NULL,
+  replacement_product_snapshot_json TEXT NOT NULL,
+  requested_by TEXT NOT NULL,
+  requested_at TEXT NOT NULL,
+  prescriber_approval_method TEXT,
+  prescriber_approval_reference TEXT,
+  prescriber_approval_at TEXT,
+  prescriber_approval_notes TEXT,
+  prescriber_approval_recorded_by TEXT,
+  prescriber_approval_recorded_at TEXT,
+  verified_by TEXT,
+  verified_at TEXT,
+  verification_note TEXT,
+  rejected_by TEXT,
+  rejected_at TEXT,
+  rejection_reason TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+-- Only one active substitution request per prescription line + replacement.
+CREATE UNIQUE INDEX uq_rx_substitutions_active ON rx_substitutions(store_id, prescription_line_id, replacement_product_id) WHERE status IN ('requested','prescriber_approved','verified');
+CREATE INDEX idx_rx_substitutions_store_status ON rx_substitutions(store_id, status, created_at);
+CREATE INDEX idx_rx_substitutions_prescription ON rx_substitutions(prescription_id, created_at);
+CREATE INDEX idx_rx_substitutions_line ON rx_substitutions(prescription_line_id);
+CREATE INDEX idx_rx_substitutions_replacement ON rx_substitutions(store_id, replacement_product_id, status);
+-- A verified/rejected substitution is evidence: no further edits; no row may be
+-- deleted (invoice/prescription references must remain resolvable).
+CREATE TRIGGER rx_substitutions_terminal_no_update BEFORE UPDATE ON rx_substitutions
+WHEN OLD.status IN ('verified','rejected','cancelled')
+BEGIN
+  SELECT RAISE(ABORT, 'RX_SUBSTITUTION_IMMUTABLE: a verified, rejected or cancelled substitution cannot be changed');
+END;
+CREATE TRIGGER rx_substitutions_identity_no_update BEFORE UPDATE ON rx_substitutions
+WHEN NEW.prescription_id <> OLD.prescription_id
+  OR NEW.prescription_line_id <> OLD.prescription_line_id
+  OR NEW.original_product_id <> OLD.original_product_id
+  OR NEW.replacement_product_id <> OLD.replacement_product_id
+  OR NEW.match_key <> OLD.match_key
+  OR NEW.match_basis_json <> OLD.match_basis_json
+  OR NEW.original_product_snapshot_json <> OLD.original_product_snapshot_json
+  OR NEW.replacement_product_snapshot_json <> OLD.replacement_product_snapshot_json
+  OR NEW.requested_by <> OLD.requested_by
+  OR NEW.requested_at <> OLD.requested_at
+BEGIN
+  SELECT RAISE(ABORT, 'RX_SUBSTITUTION_IDENTITY_IMMUTABLE: the original request and chosen product cannot be rewritten');
+END;
+CREATE TRIGGER rx_substitutions_no_delete BEFORE DELETE ON rx_substitutions
+BEGIN
+  SELECT RAISE(ABORT, 'RX_SUBSTITUTION_IMMUTABLE: substitution evidence cannot be deleted');
+END;
+-- Sale-line references retain the original request + chosen product on the invoice.
+-- No ON DELETE action: referenced substitution evidence is never deleted.
+ALTER TABLE sale_lines ADD COLUMN substitution_id TEXT REFERENCES rx_substitutions(id);
+ALTER TABLE sale_lines ADD COLUMN substituted_for_product_id TEXT REFERENCES products(id);
+CREATE INDEX idx_sale_lines_substitution ON sale_lines(substitution_id) WHERE substitution_id IS NOT NULL;
+`
+
+const v17 = `
+-- v17: EXP-05 expiry exposure, aging and realized-recovery reporting — staff follow-up tasks.
+-- A follow-up task assigns accountability for a lot (and optionally a specific supplier return/claim)
+-- to an active staff user. The report derives its "owner" dimension from the latest OPEN task for a lot
+-- (or claim), while closed tasks remain as history. Tasks are mutable workflow records (unlike stock
+-- or ledger documents): status transitions open -> done/cancelled and reopen to open are audited.
+CREATE TABLE expiry_followup_tasks (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  lot_id TEXT NOT NULL REFERENCES lots(id) ON DELETE RESTRICT,
+  supplier_return_id TEXT REFERENCES supplier_returns(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  note TEXT,
+  assignee_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','done','cancelled')),
+  due_date TEXT,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_by TEXT,
+  updated_at TEXT NOT NULL,
+  closed_by TEXT,
+  closed_at TEXT
+);
+CREATE INDEX idx_expiry_followups_store_status ON expiry_followup_tasks(store_id, status);
+CREATE INDEX idx_expiry_followups_lot ON expiry_followup_tasks(store_id, lot_id);
+CREATE INDEX idx_expiry_followups_return ON expiry_followup_tasks(store_id, supplier_return_id);
+
+-- Workflow history is retained: tasks are mutable (status, assignee, due date, note) but rows are never
+-- deleted; complete/cancel instead. Reopen is a status transition, not a new row.
+CREATE TRIGGER expiry_followup_tasks_no_delete BEFORE DELETE ON expiry_followup_tasks
+BEGIN
+  SELECT RAISE(ABORT, 'expiry_followup_tasks history is retained; complete or cancel the task instead of deleting it');
+END;
+`
+
+const v18 = `
+-- v18 (POS-11): customer discounts, non-drug offers and institutional quotations.
+-- Wave-2 merge order: v16 MD-06, v17 EXP-05, v18 POS-11 (final slot after #131/#132).
+-- Additive only:
+-- new offer/quotation/sale-offer tables, one nullable customer category column,
+-- two defaulted/nullable sale columns, and append-only history triggers. No
+-- existing row is rewritten.
+--
+-- Offers are authorized pricing rules (owner-managed, effective-dated, eligible
+-- by customer selectors / product / product category / sale unit / minimum sale
+-- units, with priority, stacking/exclusivity and an optional per-line cap).
+-- Non-drug promotions only ever apply to OTC, non-prescription lines. Applied
+-- discount is recorded as a line discount through the normal priceBill engine,
+-- with the authorized offer portion stored separately (sale_lines.offer_discount_paise)
+-- so cashier discount thresholds apply only to manual discounts.
+--
+-- Quotations are institutional negotiated quotes: their pricing snapshot is
+-- frozen for their validity window and revalidated (price basis + lot
+-- availability + Rx gate) when converted into a normal sale.
+ALTER TABLE customers ADD COLUMN customer_category TEXT;
+
+CREATE TABLE discount_offers (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('customer_discount','non_drug_promotion')),
+  description TEXT,
+  customer_id TEXT REFERENCES customers(id) ON DELETE RESTRICT,
+  customer_type TEXT CHECK (customer_type IN ('individual','business')),
+  customer_category TEXT,
+  product_id TEXT REFERENCES products(id) ON DELETE RESTRICT,
+  product_category TEXT,
+  unit_code TEXT,
+  min_qty_units INTEGER NOT NULL DEFAULT 0 CHECK (min_qty_units >= 0),
+  discount_bp INTEGER NOT NULL DEFAULT 0 CHECK (discount_bp >= 0 AND discount_bp <= 10000),
+  flat_per_unit_paise INTEGER NOT NULL DEFAULT 0 CHECK (flat_per_unit_paise >= 0),
+  max_discount_paise INTEGER CHECK (max_discount_paise IS NULL OR max_discount_paise > 0),
+  priority INTEGER NOT NULL DEFAULT 0,
+  stackable INTEGER NOT NULL DEFAULT 1 CHECK (stackable IN (0,1)),
+  valid_from TEXT NOT NULL,
+  valid_to TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','archived')),
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (store_id, code),
+  CHECK (discount_bp > 0 OR flat_per_unit_paise > 0),
+  CHECK (valid_to >= valid_from)
+);
+CREATE INDEX idx_discount_offers_store_status ON discount_offers(store_id, status, valid_from, valid_to);
+CREATE INDEX idx_discount_offers_customer ON discount_offers(store_id, customer_id);
+
+CREATE TABLE quotations (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  quote_no TEXT NOT NULL,
+  customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE RESTRICT,
+  customer_snapshot_json TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','accepted','converted','cancelled')),
+  valid_from TEXT NOT NULL,
+  valid_until TEXT NOT NULL,
+  notes TEXT,
+  terms TEXT,
+  prescription_id TEXT REFERENCES prescriptions(id) ON DELETE RESTRICT,
+  pricing_snapshot_json TEXT NOT NULL,
+  quoted_total_paise INTEGER NOT NULL CHECK (quoted_total_paise >= 0),
+  quoted_taxable_paise INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  accepted_at TEXT,
+  accepted_by TEXT,
+  acceptance_note TEXT,
+  converted_at TEXT,
+  converted_by TEXT,
+  converted_sale_id TEXT REFERENCES sales(id) ON DELETE RESTRICT,
+  cancelled_at TEXT,
+  cancelled_by TEXT,
+  cancel_reason TEXT,
+  UNIQUE (store_id, quote_no),
+  CHECK (valid_until >= valid_from)
+);
+CREATE INDEX idx_quotations_store_status ON quotations(store_id, status, valid_until);
+CREATE INDEX idx_quotations_customer ON quotations(store_id, customer_id);
+
+CREATE TABLE quotation_lines (
+  id TEXT PRIMARY KEY,
+  quotation_id TEXT NOT NULL REFERENCES quotations(id) ON DELETE RESTRICT,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  line_no INTEGER NOT NULL,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  product_snapshot_json TEXT NOT NULL,
+  unit_code TEXT NOT NULL,
+  qty_units INTEGER NOT NULL CHECK (qty_units > 0),
+  qty_base INTEGER NOT NULL CHECK (qty_base > 0),
+  unit_mrp_paise INTEGER NOT NULL,
+  unit_price_paise INTEGER NOT NULL,
+  gross_paise INTEGER NOT NULL,
+  discount_paise INTEGER NOT NULL DEFAULT 0,
+  taxable_paise INTEGER NOT NULL,
+  tax_rate_bp INTEGER NOT NULL,
+  tax_inclusive INTEGER NOT NULL,
+  cgst_paise INTEGER NOT NULL DEFAULT 0,
+  sgst_paise INTEGER NOT NULL DEFAULT 0,
+  igst_paise INTEGER NOT NULL DEFAULT 0,
+  line_total_paise INTEGER NOT NULL,
+  notes TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE (quotation_id, line_no),
+  UNIQUE (quotation_id, product_id)
+);
+CREATE INDEX idx_quotation_lines_quotation ON quotation_lines(quotation_id);
+
+ALTER TABLE sales ADD COLUMN quotation_id TEXT REFERENCES quotations(id) ON DELETE RESTRICT;
+CREATE INDEX idx_sales_quotation ON sales(quotation_id);
+ALTER TABLE sale_lines ADD COLUMN offer_discount_paise INTEGER NOT NULL DEFAULT 0 CHECK (offer_discount_paise >= 0);
+
+CREATE TABLE sale_offers (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  sale_id TEXT NOT NULL REFERENCES sales(id) ON DELETE RESTRICT,
+  offer_id TEXT NOT NULL REFERENCES discount_offers(id) ON DELETE RESTRICT,
+  offer_code TEXT NOT NULL,
+  offer_name TEXT NOT NULL,
+  offer_kind TEXT NOT NULL,
+  discount_paise INTEGER NOT NULL CHECK (discount_paise > 0),
+  allocation_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE (sale_id, offer_id)
+);
+CREATE INDEX idx_sale_offers_sale ON sale_offers(sale_id);
+CREATE INDEX idx_sale_offers_offer ON sale_offers(offer_id);
+
+-- Auditable history: offers are archived, never deleted; applied-offer links are
+-- append-only; quotation documents/lines are cancelled, never deleted.
+CREATE TRIGGER discount_offers_no_delete BEFORE DELETE ON discount_offers
+BEGIN SELECT RAISE(ABORT, 'discount_offers cannot be deleted; archive instead'); END;
+CREATE TRIGGER sale_offers_no_update BEFORE UPDATE ON sale_offers
+BEGIN SELECT RAISE(ABORT, 'sale_offers is append-only'); END;
+CREATE TRIGGER sale_offers_no_delete BEFORE DELETE ON sale_offers
+BEGIN SELECT RAISE(ABORT, 'sale_offers is append-only'); END;
+CREATE TRIGGER quotation_lines_no_delete BEFORE DELETE ON quotation_lines
+BEGIN SELECT RAISE(ABORT, 'quotation_lines cannot be deleted; issue a new quotation'); END;
+CREATE TRIGGER quotations_no_delete BEFORE DELETE ON quotations
+BEGIN SELECT RAISE(ABORT, 'quotations cannot be deleted; cancel instead'); END;`
+
+
+const v19 = `
+-- v19: MD-05 verified catalogue provenance and versioned updates (final wave slot after
+-- MD-06 v16, EXP-05 v17 and POS-11 v18 on main). Adds source/version/verification provenance
+-- per critical catalogue field, append-only product/classification version
+-- snapshots with diffs, import/package batches (rejected rows retained), and a
+-- reviewer queue for new/disputed/unverified catalogue data. Historical sales
+-- keep their own line/rule snapshots; nothing here rewrites them.
+CREATE TABLE catalogue_import_batches (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  batch_no TEXT NOT NULL,
+  source_kind TEXT NOT NULL CHECK (source_kind IN ('manual_feed','signed_package')),
+  source_label TEXT NOT NULL,
+  source_ref TEXT,
+  source_version TEXT NOT NULL,
+  package_id TEXT,
+  package_version TEXT,
+  package_sha256 TEXT,
+  content_hash TEXT NOT NULL,
+  received_by TEXT,
+  received_at TEXT NOT NULL,
+  applied_at TEXT,
+  status TEXT NOT NULL CHECK (status IN ('applied','partially_applied','awaiting_review','rejected')),
+  rows_total INTEGER NOT NULL DEFAULT 0,
+  rows_applied INTEGER NOT NULL DEFAULT 0,
+  rows_rejected INTEGER NOT NULL DEFAULT 0,
+  rows_held INTEGER NOT NULL DEFAULT 0,
+  rejected_rows_json TEXT NOT NULL DEFAULT '[]',
+  summary_json TEXT NOT NULL DEFAULT '{}',
+  UNIQUE (store_id, batch_no)
+);
+CREATE INDEX idx_catalogue_batches_store_time ON catalogue_import_batches(store_id, received_at);
+-- Duplicate package delivery is refused at the data boundary as well as in the service.
+CREATE UNIQUE INDEX uq_catalogue_batches_package_version ON catalogue_import_batches(store_id, package_id, package_version) WHERE package_id IS NOT NULL;
+CREATE UNIQUE INDEX uq_catalogue_batches_package_sha ON catalogue_import_batches(store_id, package_sha256) WHERE package_sha256 IS NOT NULL;
+
+CREATE TABLE catalogue_field_provenance (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  field TEXT NOT NULL,
+  value_json TEXT NOT NULL,
+  source_kind TEXT NOT NULL CHECK (source_kind IN ('manual','existing_record','import','signed_package','correction','rollback')),
+  source_label TEXT NOT NULL,
+  source_ref TEXT,
+  source_version TEXT,
+  verified INTEGER NOT NULL DEFAULT 0,
+  verified_by TEXT,
+  verified_at TEXT,
+  recorded_by TEXT,
+  recorded_at TEXT NOT NULL,
+  batch_id TEXT REFERENCES catalogue_import_batches(id) ON DELETE RESTRICT,
+  updated_at TEXT NOT NULL,
+  UNIQUE (product_id, field)
+);
+CREATE INDEX idx_catalogue_provenance_product ON catalogue_field_provenance(product_id, field);
+CREATE INDEX idx_catalogue_provenance_batch ON catalogue_field_provenance(batch_id);
+
+CREATE TABLE catalogue_product_versions (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,
+  change_type TEXT NOT NULL CHECK (change_type IN ('baseline','created','updated','classification_added','classification_corrected','archived','rollback')),
+  source_kind TEXT NOT NULL,
+  source_label TEXT,
+  source_ref TEXT,
+  source_version TEXT,
+  batch_id TEXT REFERENCES catalogue_import_batches(id) ON DELETE RESTRICT,
+  actor_user_id TEXT,
+  reason TEXT,
+  restored_from_version INTEGER,
+  snapshot_json TEXT NOT NULL,
+  diff_json TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL,
+  UNIQUE (product_id, version)
+);
+CREATE INDEX idx_catalogue_versions_product ON catalogue_product_versions(product_id, version);
+CREATE INDEX idx_catalogue_versions_batch ON catalogue_product_versions(batch_id);
+-- Version evidence is append-only: corrections/removals/rollbacks add a new
+-- version, never edit or delete history.
+CREATE TRIGGER catalogue_product_versions_no_update BEFORE UPDATE ON catalogue_product_versions
+BEGIN SELECT RAISE(ABORT, 'catalogue_product_versions is append-only'); END;
+CREATE TRIGGER catalogue_product_versions_no_delete BEFORE DELETE ON catalogue_product_versions
+BEGIN SELECT RAISE(ABORT, 'catalogue_product_versions is append-only'); END;
+
+CREATE TABLE catalogue_review_items (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  batch_id TEXT NOT NULL REFERENCES catalogue_import_batches(id) ON DELETE RESTRICT,
+  row_no INTEGER NOT NULL,
+  sku_code TEXT NOT NULL,
+  review_kind TEXT NOT NULL CHECK (review_kind IN ('new_variant','conflict','unverified','changed_restriction')),
+  proposed_json TEXT NOT NULL,
+  conflicts_json TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
+  decision_by TEXT,
+  decided_at TEXT,
+  decision_note TEXT,
+  applied_product_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (batch_id, row_no)
+);
+CREATE INDEX idx_catalogue_reviews_status ON catalogue_review_items(store_id, status, created_at);
+CREATE INDEX idx_catalogue_reviews_batch ON catalogue_review_items(batch_id, row_no);
+-- Reviewer decisions are evidence: after a decision the row can never be edited or deleted.
+CREATE TRIGGER catalogue_review_items_decided_no_update BEFORE UPDATE ON catalogue_review_items
+WHEN OLD.status <> 'pending'
+BEGIN SELECT RAISE(ABORT, 'catalogue review decisions are immutable'); END;
+CREATE TRIGGER catalogue_review_items_no_delete BEFORE DELETE ON catalogue_review_items
+BEGIN SELECT RAISE(ABORT, 'catalogue review items are append-only evidence'); END;
+`
+
+const v20 = `
+-- v20: SYS-07 optional mobile owner reports and sync status (branch-local placeholder,
+-- renumbered from v16 after #131/#132/#135/#134 took v16–v19; wave merge order assigned v20). Two small additive tables only: no
 -- business record is created or modified by pairing or by reading the mobile snapshot.
 --
 -- mobile_pairing_challenges: short-lived, single-use pairing codes generated by the
@@ -1999,5 +2371,9 @@ export const MIGRATIONS: Migration[] = [
   { version: 13, name: 'external_service_outbox_contracts', sql: v13 },
   { version: 14, name: 'desktop_extraction_jobs', sql: v14 },
   { version: 15, name: 'on03_erp_migration', sql: v15 },
-  { version: 16, name: 'mobile_owner_reports_access', sql: v16 },
+  { version: 16, name: 'composition_reference_and_rx_substitution', sql: v16 },
+  { version: 17, name: 'expiry_followup_tasks', sql: v17 },
+  { version: 18, name: 'pos11_offers_and_quotations', sql: v18 },
+  { version: 19, name: 'catalogue_provenance_and_versions', sql: v19 },
+  { version: 20, name: 'mobile_owner_reports_access', sql: v20 },
 ]

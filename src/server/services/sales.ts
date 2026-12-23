@@ -116,6 +116,7 @@ import {
   type PricedBill,
   type DiscountViolation,
 } from './pricing'
+import { evaluateOffersForSale, type OfferEvaluation } from './offers'
 import {
   buildReceiptModel,
   renderReceiptHtml,
@@ -125,6 +126,15 @@ import {
 } from './receipts'
 import { rxLineRemainingQty, rxLineTotalAuthorized } from './prescriptions'
 import type { Permission } from '../../shared/permissions'
+import {
+  hasVerifiedSubstitutionForReplacement,
+  latestSubstitutionForSale,
+  listVerifiedSubstitutionsForSale,
+  productsCompositionEquivalent,
+  saleSubstitutionEvidence,
+  validateSubstitutionForSale,
+  type RxSubstitutionRow,
+} from './composition-reference'
 
 // ───────────────────────────── Zod request schemas ─────────────────────────
 
@@ -168,6 +178,12 @@ const saleCoreSchema = z.object({
   customerRequestId: z.string().trim().min(1).optional(),
   /** Explicit reservations to consume at sale commit (generic/manual holds or a request's holds). */
   reservationIds: z.array(z.string().trim().min(1)).max(100).optional(),
+  /**
+   * POS-11: explicit offer selection. Omit to auto-apply the deterministic best eligible offers
+   * (the normal counter default); pass `[]` for no offers; pass ids to apply exactly the chosen
+   * eligible offers. Any selected expired/ineligible offer is rejected with 409 OFFER_NOT_ELIGIBLE.
+   */
+  offerIds: z.array(z.string().trim().min(1)).max(30).optional(),
   items: z.array(saleItemSchema).min(1).max(200),
   billDiscountPaise: z.number().int().nonnegative().optional(),
   roundOff: z.boolean().optional(),
@@ -185,6 +201,7 @@ export const saleQuoteSchema = z.object({
   prescriptionId: z.string().trim().min(1).optional(),
   customerRequestId: z.string().trim().min(1).optional(),
   reservationIds: z.array(z.string().trim().min(1)).max(100).optional(),
+  offerIds: z.array(z.string().trim().min(1)).max(30).optional(),
   items: z.array(saleItemSchema).min(1).max(200),
   billDiscountPaise: z.number().int().nonnegative().optional(),
   roundOff: z.boolean().optional(),
@@ -305,6 +322,7 @@ interface SaleRow {
   idempotency_key: string | null
   source_draft_id: string | null
   customer_request_id: string | null
+  quotation_id?: string | null
 }
 
 interface SaleLineRow {
@@ -331,6 +349,8 @@ interface SaleLineRow {
   hsn: string | null
   schedule: string | null
   prescription_line_id: string | null
+  substitution_id: string | null
+  substituted_for_product_id: string | null
   created_at: string
 }
 
@@ -639,11 +659,13 @@ interface PreparedSale {
   thresholds: PricingThresholds
   /** Customer request linked to this sale (explicit customerRequestId or unambiguous auto-link). */
   linkedRequest: LinkedCustomerRequestInfo | null
+  /** POS-11 offer evaluation (applied/available/rejected + per-line authorized offer discounts). */
+  offerEvaluation: OfferEvaluation
 }
 
 function prepareSale(
   ctx: ServiceContext,
-  input: Pick<SaleQuoteRequest, 'customerId' | 'customer' | 'items' | 'billDiscountPaise' | 'roundOff' | 'customerRequestId' | 'reservationIds'> & {
+  input: Pick<SaleQuoteRequest, 'customerId' | 'customer' | 'items' | 'billDiscountPaise' | 'roundOff' | 'customerRequestId' | 'reservationIds' | 'offerIds'> & {
     shiftId?: string
     prescriptionId?: string
   },
@@ -786,7 +808,41 @@ function prepareSale(
     pricingInputs.push(pricingInput)
   }
   const thresholds = thresholdsFromSettings(settings)
-  const priced = priceBill({ lines: pricingInputs, billDiscountPaise: input.billDiscountPaise ?? 0, roundOff: input.roundOff ?? false, thresholds })
+  // POS-11: price once with manual discounts to obtain each line's gross, evaluate the
+  // effective-dated offer rules against that gross + the customer, then (if any offer
+  // applies) add the authorized offer discount to the line discount and re-price through
+  // the same priceBill engine. The offer portion is marked separately so cashier
+  // threshold violations only count the manual (non-offer) discount.
+  const basePriced = priceBill({ lines: pricingInputs, billDiscountPaise: input.billDiscountPaise ?? 0, roundOff: input.roundOff ?? false, thresholds })
+  const offerEvaluation = evaluateOffersForSale(ctx, {
+    bizDate,
+    customerRow: resolved.customerRow,
+    customerId: resolved.customerId,
+    offerIds: input.offerIds,
+    lines: lines.map((line, index) => ({
+      index,
+      productId: line.product.id,
+      productName: line.product.name,
+      category: (line.product as { category?: string | null }).category ?? null,
+      schedule: line.rule.schedule,
+      requiresPrescription: line.requiresPrescription,
+      unitCode: line.unit.code,
+      qtyUnits: input.items[index].qtyUnits,
+      qtyBase: line.qtyBase,
+      grossPaise: basePriced.lines[index].grossPaise,
+      manualDiscountPaise: input.items[index].discountPaise ?? 0,
+    })),
+  })
+  let priced = basePriced
+  if (offerEvaluation.totalOfferDiscountPaise > 0) {
+    lines.forEach((line, index) => {
+      const offerDisc = offerEvaluation.lineDiscounts[index] ?? 0
+      if (offerDisc <= 0) return
+      line.pricingInput.offerDiscountPaise = offerDisc
+      line.pricingInput.discountPaise = (line.pricingInput.discountPaise ?? 0) + offerDisc
+    })
+    priced = priceBill({ lines: pricingInputs, billDiscountPaise: input.billDiscountPaise ?? 0, roundOff: input.roundOff ?? false, thresholds })
+  }
   let shift: ShiftRow | null = null
   if (options.requireShift) shift = resolveOpenShift(db, storeId, ctx.actor.userId, input.shiftId)
   return {
@@ -802,6 +858,7 @@ function prepareSale(
     priced,
     thresholds,
     linkedRequest: reservationPlan.linkedRequest,
+    offerEvaluation,
   }
 }
 
@@ -809,6 +866,9 @@ interface RxConsumption {
   lineIndex: number
   prescriptionLineId: string
   qtyBase: number
+  /** MD-06: set only when this sale line dispenses a verified replacement instead of the prescribed product. */
+  substitutionId: string | null
+  substitutedForProductId: string | null
 }
 
 interface RxPlan {
@@ -817,13 +877,23 @@ interface RxPlan {
 }
 
 /**
- * Resolve and validate the prescription gate for a sale (RX-02/RX-04). Only
- * prescription-required lines consume prescription lines; OTC lines on a sale
- * that links a prescription are left alone. A line can be dispensed up to
+ * Resolve and validate the prescription gate for a sale (RX-02/RX-04 + MD-06).
+ * Only prescription-required lines consume prescription lines; OTC lines on a
+ * sale that links a prescription are left alone. A line can be dispensed up to
  * `authorized_qty_base * (1 + refills_allowed)` base units in total across
- * visits (`fulfilled_qty_base` is cumulative). Quantities are checked against
- * the in-memory pending consumption so two lines in one sale cannot exceed the
- * same authorization.
+ * visits. Quantities are checked against the in-memory pending consumption so
+ * two lines in one sale cannot exceed the same authorization.
+ *
+ * MD-06 substitution: a sale line whose product differs from the prescribed
+ * product requires a verified `rx_substitutions` record for this prescription
+ * and replacement product — documented prescriber approval + separate
+ * pharmacist verification. Without it the dispense is blocked with
+ * RX_SUBSTITUTION_NOT_APPROVED and the original prescription line is not
+ * consumed. A verified substitution is re-validated at sale time (still exact
+ * composition match, verified/permitted replacement, evidence present); the
+ * original prescribed line is consumed and the sale line carries
+ * substitution_id + substituted_for_product_id. Exact-product dispensing is
+ * unchanged. Schedule X/NDPS and unverified classification remain blocked.
  */
 function planPrescriptionConsumption(
   db: Db,
@@ -831,7 +901,12 @@ function planPrescriptionConsumption(
   prescriptionId: string | undefined,
   lines: PreparedLine[],
 ): RxPlan {
-  const consuming = lines.filter((l) => l.requiresPrescription)
+  // A line matching a verified substitution must consume the Rx even if the
+  // replacement's effective rule changed after verification (defence in depth;
+  // validation below re-checks schedule/prescription-required equivalence).
+  const consuming = lines.filter(
+    (l) => l.requiresPrescription || (Boolean(prescriptionId) && hasVerifiedSubstitutionForReplacement(db, storeId, prescriptionId as string, l.product.id)),
+  )
   let rx: PrescriptionRow | null = null
   if (prescriptionId) {
     rx = (db.prepare('SELECT * FROM prescriptions WHERE id = ? AND store_id = ?').get(prescriptionId, storeId) as PrescriptionRow | undefined) ?? null
@@ -850,11 +925,13 @@ function planPrescriptionConsumption(
       status: rx.status,
     })
   }
+  const bd = (db.prepare('SELECT business_date FROM stores WHERE id = ?').get(storeId) as { business_date: string } | undefined)?.business_date ?? new Date().toISOString().slice(0, 10)
   const rxLines = db.prepare('SELECT * FROM prescription_lines WHERE prescription_id = ? ORDER BY rowid').all(rx.id) as unknown as PrescriptionLineRow[]
   const verifiedMatched = rxLines.filter((l) => l.match_status === 'matched' && l.verified_at)
   const pending = new Map<string, number>()
   const consumptions: RxConsumption[] = []
   for (const line of consuming) {
+    // 1) Exact prescribed product (existing behaviour, no substitution reference).
     let chosen: PrescriptionLineRow | null = null
     for (const rl of verifiedMatched) {
       if (rl.product_id !== line.product.id) continue
@@ -865,14 +942,22 @@ function planPrescriptionConsumption(
       }
     }
     const productLines = rxLines.filter((l) => l.product_id === line.product.id)
-    if (!chosen) {
-      if (productLines.length === 0) {
-        throw conflict('RX_LINE_MISMATCH', `The prescription does not authorize "${line.product.name}"`, {
+    if (chosen) {
+      const remaining = rxLineRemainingQty(chosen) - (pending.get(chosen.id) ?? 0)
+      if (remaining < line.qtyBase) {
+        throw conflict('RX_QUANTITY_EXCEEDED', `Only ${Math.max(0, remaining)} base units remain authorized for "${line.product.name}"`, {
           prescriptionId: rx.id,
           productId: line.product.id,
+          prescriptionLineId: chosen.id,
+          remainingQtyBase: Math.max(0, remaining),
           requestedQtyBase: line.qtyBase,
         })
       }
+      pending.set(chosen.id, (pending.get(chosen.id) ?? 0) + line.qtyBase)
+      consumptions.push({ lineIndex: line.index, prescriptionLineId: chosen.id, qtyBase: line.qtyBase, substitutionId: null, substitutedForProductId: null })
+      continue
+    }
+    if (productLines.length > 0) {
       if (productLines.every((l) => !l.verified_at || l.match_status !== 'matched')) {
         throw conflict('RX_VERIFICATION_REQUIRED', `The prescription line for "${line.product.name}" has not been verified by a pharmacist`, {
           prescriptionId: rx.id,
@@ -899,18 +984,138 @@ function planPrescriptionConsumption(
         requestedQtyBase: line.qtyBase,
       })
     }
-    const remaining = rxLineRemainingQty(chosen) - (pending.get(chosen.id) ?? 0)
-    if (remaining < line.qtyBase) {
-      throw conflict('RX_QUANTITY_EXCEEDED', `Only ${Math.max(0, remaining)} base units remain authorized for "${line.product.name}"`, {
+
+    // 2) Verified replacement: prescriber-approved + pharmacist-verified substitution.
+    const verifiedSubs = listVerifiedSubstitutionsForSale(db, storeId, rx.id, line.product.id)
+    if (verifiedSubs.length > 0) {
+      let best: { sub: RxSubstitutionRow; line: PrescriptionLineRow; remaining: number } | null = null
+      let invalid: { sub: RxSubstitutionRow; blockers: Array<{ code: string; message: string }> } | null = null
+      for (const sub of verifiedSubs) {
+        const validity = validateSubstitutionForSale(db, storeId, sub, bd)
+        if (!validity.ok) {
+          invalid = { sub, blockers: validity.blockers }
+          continue
+        }
+        const originalLine = verifiedMatched.find((rl) => rl.id === sub.prescription_line_id && rl.product_id === sub.original_product_id && rxLineRemainingQty(rl) - (pending.get(rl.id) ?? 0) > 0)
+        if (!originalLine) continue
+        const remaining = rxLineRemainingQty(originalLine) - (pending.get(originalLine.id) ?? 0)
+        if (remaining >= line.qtyBase) {
+          best = { sub, line: originalLine, remaining }
+          break
+        }
+        if (!best || remaining > best.remaining) best = { sub, line: originalLine, remaining }
+      }
+      if (best) {
+        if (best.remaining < line.qtyBase) {
+          throw conflict('RX_QUANTITY_EXCEEDED', `Only ${Math.max(0, best.remaining)} base units remain authorized for the prescribed product ("${best.sub.original_product_id === line.product.id ? line.product.name : 'original Rx product'}")`, {
+            prescriptionId: rx.id,
+            productId: line.product.id,
+            originalProductId: best.sub.original_product_id,
+            prescriptionLineId: best.line.id,
+            substitutionId: best.sub.id,
+            remainingQtyBase: Math.max(0, best.remaining),
+            requestedQtyBase: line.qtyBase,
+          })
+        }
+        pending.set(best.line.id, (pending.get(best.line.id) ?? 0) + line.qtyBase)
+        consumptions.push({
+          lineIndex: line.index,
+          prescriptionLineId: best.line.id,
+          qtyBase: line.qtyBase,
+          substitutionId: best.sub.id,
+          substitutedForProductId: best.sub.original_product_id,
+        })
+        continue
+      }
+      if (invalid) {
+        throw conflict('RX_SUBSTITUTION_NOT_APPROVED', `The recorded Rx substitution is no longer valid: ${invalid.blockers.map((b) => b.message).join(' ')}`, {
+          prescriptionId: rx.id,
+          originalProductId: invalid.sub.original_product_id,
+          replacementProductId: line.product.id,
+          prescriptionLineId: invalid.sub.prescription_line_id,
+          substitutionId: invalid.sub.id,
+          substitutionStatus: invalid.sub.status,
+          reason: 'SUBSTITUTION_NO_LONGER_VALID',
+          blockers: invalid.blockers,
+        })
+      }
+      const subLines = verifiedSubs.map((sub) => rxLines.find((l) => l.id === sub.prescription_line_id)).filter((l): l is PrescriptionLineRow => Boolean(l))
+      if (subLines.length > 0 && subLines.every((l) => !l.verified_at || l.match_status !== 'matched')) {
+        throw conflict('RX_VERIFICATION_REQUIRED', `The original prescription line for the substitute "${line.product.name}" has not been verified by a pharmacist`, {
+          prescriptionId: rx.id,
+          productId: line.product.id,
+          lineIds: subLines.map((l) => l.id),
+          matchStatuses: subLines.map((l) => l.match_status),
+        })
+      }
+      let remaining = 0
+      let bestLineId: string | null = null
+      for (const sub of verifiedSubs) {
+        const rl = verifiedMatched.find((l) => l.id === sub.prescription_line_id)
+        if (!rl) continue
+        const rem = rxLineRemainingQty(rl) - (pending.get(rl.id) ?? 0)
+        if (bestLineId === null || rem > remaining) {
+          remaining = rem
+          bestLineId = rl.id
+        }
+      }
+      throw conflict('RX_QUANTITY_EXCEEDED', `Only ${Math.max(0, remaining)} base units remain authorized for "${line.product.name}" via the verified substitution`, {
         prescriptionId: rx.id,
         productId: line.product.id,
-        prescriptionLineId: chosen.id,
+        prescriptionLineId: bestLineId,
+        substitutionId: verifiedSubs[0]?.id ?? null,
         remainingQtyBase: Math.max(0, remaining),
         requestedQtyBase: line.qtyBase,
       })
     }
-    pending.set(chosen.id, (pending.get(chosen.id) ?? 0) + line.qtyBase)
-    consumptions.push({ lineIndex: line.index, prescriptionLineId: chosen.id, qtyBase: line.qtyBase })
+
+    // 3) No exact product authorization and no verified substitution. If this
+    // product is an exact composition alternative to a prescribed line, give the
+    // specific substitution-approval block (and preserve unverified-line gates);
+    // otherwise keep the original RX_LINE_MISMATCH.
+    const original = rxLines.find((l) => productsCompositionEquivalent(db, storeId, l.product_id, line.product.id))
+    if (original) {
+      if (!original.verified_at || original.match_status !== 'matched') {
+        throw conflict('RX_VERIFICATION_REQUIRED', `The prescription line for the original product has not been verified by a pharmacist`, {
+          prescriptionId: rx.id,
+          productId: line.product.id,
+          originalProductId: original.product_id,
+          lineIds: [original.id],
+          matchStatuses: [original.match_status],
+        })
+      }
+      const latest = latestSubstitutionForSale(db, storeId, rx.id, line.product.id)
+      const reason = !latest
+        ? 'NO_SUBSTITUTION_REQUEST'
+        : latest.status === 'requested'
+          ? 'PRESCRIBER_APPROVAL_MISSING'
+          : latest.status === 'prescriber_approved'
+            ? 'PHARMACIST_VERIFICATION_MISSING'
+            : latest.status === 'rejected'
+              ? 'SUBSTITUTION_REJECTED'
+              : 'NO_APPROVED_SUBSTITUTION'
+      const requiredSteps =
+        latest?.status === 'prescriber_approved'
+          ? ['pharmacist_verification']
+          : latest?.status === 'requested'
+            ? ['prescriber_approval', 'pharmacist_verification']
+            : ['request_substitution', 'prescriber_approval', 'pharmacist_verification']
+      throw conflict('RX_SUBSTITUTION_NOT_APPROVED', `"${line.product.name}" is a same-composition alternative to the prescribed product, but this prescription does not authorize dispensing it. Document prescriber approval and complete pharmacist verification for the chosen product before dispensing.`, {
+        prescriptionId: rx.id,
+        originalProductId: original.product_id,
+        replacementProductId: line.product.id,
+        prescriptionLineId: original.id,
+        substitutionId: latest?.id ?? null,
+        substitutionStatus: latest?.status ?? null,
+        reason,
+        requiredSteps,
+      })
+    }
+    throw conflict('RX_LINE_MISMATCH', `The prescription does not authorize "${line.product.name}"`, {
+      prescriptionId: rx.id,
+      productId: line.product.id,
+      requestedQtyBase: line.qtyBase,
+    })
   }
   return { prescription: rx, consumptions }
 }
@@ -1169,9 +1374,9 @@ function postSale(ctx: ServiceContext, input: SaleRequest, options: PostSaleOpti
     }
     db.prepare(
       `INSERT INTO sale_lines(id, sale_id, line_no, product_id, product_snapshot_json, unit_code, qty_units, qty_base, unit_mrp_paise, unit_price_paise,
-         gross_paise, discount_paise, taxable_paise, tax_rate_bp, tax_inclusive, cgst_paise, sgst_paise, igst_paise, line_total_paise, cogs_paise,
-         hsn, schedule, prescription_line_id, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         gross_paise, discount_paise, offer_discount_paise, taxable_paise, tax_rate_bp, tax_inclusive, cgst_paise, sgst_paise, igst_paise, line_total_paise, cogs_paise,
+         hsn, schedule, prescription_line_id, substitution_id, substituted_for_product_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       saleLineId,
       saleId,
@@ -1185,6 +1390,7 @@ function postSale(ctx: ServiceContext, input: SaleRequest, options: PostSaleOpti
       pricedLine.unitPricePaise,
       pricedLine.grossPaise,
       pricedLine.discountPaise,
+      pricedLine.offerDiscountPaise,
       pricedLine.taxablePaise,
       pricedLine.taxRateBp,
       pricedLine.taxInclusive ? 1 : 0,
@@ -1196,6 +1402,8 @@ function postSale(ctx: ServiceContext, input: SaleRequest, options: PostSaleOpti
       pricedLine.hsn,
       line.schedule,
       consumption?.prescriptionLineId ?? null,
+      consumption?.substitutionId ?? null,
+      consumption?.substitutedForProductId ?? null,
       nowStr,
     )
     const lineGroupId = newId()
@@ -1237,6 +1445,14 @@ function postSale(ctx: ServiceContext, input: SaleRequest, options: PostSaleOpti
       })
     }
   })
+
+  // POS-11: persist the applied authorized offers (append-only snapshot with per-line
+  // allocation & the "why" reason) inside the same transaction as the sale.
+  for (const applied of prep.offerEvaluation.applied) {
+    db.prepare(
+      'INSERT INTO sale_offers(id, store_id, sale_id, offer_id, offer_code, offer_name, offer_kind, discount_paise, allocation_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    ).run(newId(), storeId, saleId, applied.offerId, applied.code, applied.name, applied.kind, applied.discountPaise, toJson({ why: applied.why, lines: applied.lines }), nowStr)
+  }
 
   // ── Consume the reservations matched to this sale (CRM-02) ────────────────
   // The ledger outflows above already left the `reserved` state; now mark the matched
@@ -1344,6 +1560,27 @@ function postSale(ctx: ServiceContext, input: SaleRequest, options: PostSaleOpti
         requestedQtyBase: newFulfilled,
       })
     }
+    if (c.substitutionId) {
+      const dispensedLine = prep.lines[c.lineIndex]
+      writeAudit(db, {
+        storeId,
+        actorUserId: actor.userId,
+        action: 'rx_substitution.dispensed',
+        entityType: 'rx_substitution',
+        entityId: c.substitutionId,
+        after: {
+          saleId,
+          invoiceNo: invoice.invoiceNo,
+          saleLineId: saleLineIds[c.lineIndex] ?? null,
+          prescriptionId: rxPlan.prescription?.id ?? null,
+          prescriptionLineId: c.prescriptionLineId,
+          originalProductId: c.substitutedForProductId,
+          replacementProductId: dispensedLine?.product.id ?? null,
+          qtyBase: c.qtyBase,
+        },
+        now,
+      })
+    }
   }
   if (rxPlan.prescription && rxPlan.consumptions.length > 0) {
     const rxAll = db.prepare('SELECT * FROM prescription_lines WHERE prescription_id = ?').all(rxPlan.prescription.id) as unknown as PrescriptionLineRow[]
@@ -1412,6 +1649,8 @@ function postSale(ctx: ServiceContext, input: SaleRequest, options: PostSaleOpti
       igstPaise: prep.priced.totals.igstPaise,
       roundoffPaise: prep.priced.totals.roundoffPaise,
       cogsPaise: prep.priced.totals.cogsPaise,
+      offerDiscountPaise: prep.priced.totals.offerDiscountPaise,
+      appliedOffers: prep.offerEvaluation.applied.map((a) => ({ offerId: a.offerId, code: a.code, name: a.name, discountPaise: a.discountPaise, lines: a.lines })),
       customerId: prep.customerId,
       shiftId: prep.shift?.id ?? null,
       prescriptionId: rxPlan.prescription?.id ?? null,
@@ -1490,6 +1729,7 @@ export function quoteSale(ctx: ServiceContext, input: SaleQuoteRequest): QuoteVi
     interState: prep.interState,
     customer: prep.customerSnapshot,
     customerId: prep.customerId,
+    offers: prep.offerEvaluation,
     lines: prep.priced.lines.map((line, i) => ({
       index: i,
       productId: line.productId,
@@ -1502,6 +1742,7 @@ export function quoteSale(ctx: ServiceContext, input: SaleQuoteRequest): QuoteVi
       priceOverridden: line.priceOverridden,
       grossPaise: line.grossPaise,
       discountPaise: line.discountPaise,
+      offerDiscountPaise: line.offerDiscountPaise,
       taxablePaise: line.taxablePaise,
       taxRateBp: line.taxRateBp,
       taxInclusive: line.taxInclusive,
@@ -1572,6 +1813,8 @@ export interface QuoteView {
     canOverride: boolean
   }
   rx: QuoteRxStatus
+  /** POS-11: applied/available offers with per-line amounts and "why". */
+  offers: OfferEvaluation
 }
 
 // ───────────────────────────── Sale read views ──────────────────────────────
@@ -1584,6 +1827,10 @@ export interface SaleView {
   void: Record<string, any> | null
   auditEvents: Array<Record<string, any>>
   printEvents: Array<Record<string, any>>
+  /** POS-11 applied authorized offers (append-only snapshot; empty for historical sales). */
+  offers: Array<Record<string, any>>
+  /** POS-11 institutional quotation this invoice was converted from (if any). */
+  quotation: { id: string; quoteNo: string; status: string } | null
 }
 
 function parseSaleRow(row: SaleRow): Record<string, any> {
@@ -1600,10 +1847,13 @@ function buildSaleView(db: Db, storeId: string, saleId: string): SaleView {
   if (!sale) throw notFound('Sale')
   const saleLines = db.prepare('SELECT * FROM sale_lines WHERE sale_id = ? ORDER BY line_no, id').all(saleId) as unknown as SaleLineRow[]
   const saleLots = db.prepare('SELECT * FROM sale_line_lots WHERE sale_id = ? ORDER BY rowid').all(saleId) as unknown as SaleLineLotRow[]
+  // MD-06: retain invoice-safe substitution references (original request product + chosen product + approval document + verification).
+  const substitutionEvidence = saleSubstitutionEvidence(db, storeId, saleLines.map((line) => line.substitution_id ?? '').filter((id) => id !== ''))
   const lines = saleLines.map((line) => ({
     ...line,
     product: fromJson<Record<string, unknown>>(line.product_snapshot_json, {}),
     lots: saleLots.filter((l) => l.sale_line_id === line.id),
+    substitution: line.substitution_id ? substitutionEvidence.get(line.substitution_id) ?? null : null,
   }))
   const tenderRows = db.prepare('SELECT * FROM tenders WHERE sale_id = ? ORDER BY rowid').all(saleId) as unknown as TenderRow[]
   const tenders = tenderRows.map((t) => ({
@@ -1617,6 +1867,11 @@ function buildSaleView(db: Db, storeId: string, saleId: string): SaleView {
     .prepare("SELECT * FROM audit_events WHERE store_id = ? AND entity_type = 'sale' AND entity_id = ? ORDER BY created_at, rowid")
     .all(storeId, saleId) as Array<Record<string, any>>
   const printEvents = db.prepare('SELECT * FROM print_events WHERE store_id = ? AND sale_id = ? ORDER BY created_at, rowid').all(storeId, saleId) as Array<Record<string, any>>
+  const offerRows = db.prepare('SELECT * FROM sale_offers WHERE sale_id = ? AND store_id = ? ORDER BY rowid').all(saleId, storeId) as Array<Record<string, any>>
+  const offers = offerRows.map((o) => ({ id: o.id, offerId: o.offer_id, code: o.offer_code, name: o.offer_name, kind: o.offer_kind, discountPaise: Number(o.discount_paise), ...fromJson<Record<string, unknown>>(o.allocation_json, {}) }))
+  const quotationRow = sale.quotation_id
+    ? (db.prepare('SELECT id, quote_no, status FROM quotations WHERE id = ? AND store_id = ?').get(sale.quotation_id, storeId) as { id: string; quote_no: string; status: string } | undefined)
+    : undefined
   // Privacy boundary (reviewer note / architect question): the prescription
   // *reference* is intentionally exposed on the sale detail and printed on the
   // receipt — it is the invoice's prescription identifier and the cashier
@@ -1635,6 +1890,8 @@ function buildSaleView(db: Db, storeId: string, saleId: string): SaleView {
     void: voidRow ?? null,
     auditEvents,
     printEvents,
+    offers,
+    quotation: quotationRow ? { id: quotationRow.id, quoteNo: quotationRow.quote_no, status: quotationRow.status } : null,
   }
 }
 

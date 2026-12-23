@@ -26,10 +26,12 @@ pharmacy-poc-win-x64-portable/
   server.mjs          bundled Pharmacy POC API + static server (uses node:sqlite)
   launcher.mjs        chooses a free port 4310-4349, sets PHARMACY_DATA_DIR, waits for /api/health, opens default browser
   start-pharmacy.cmd  double-click entry point (portable or installed); sets data dir to %LOCALAPPDATA%\PharmacyPOC\data
+  install-pharmacy.cmd  double-click installer entry point (calls install.ps1)
   install.ps1         per-user installer: copies app to %LOCALAPPDATA%\PharmacyPOC\app, shortcuts, preserves data
   uninstall.ps1       removes app + shortcuts; keeps data unless -RemoveData
   verify-windows.ps1  starts the server with a temp data dir, checks /api/health + SQLite creation, stops it
   README.txt          end-user instructions shipped in the zip
+  PILOT-START.txt      supervised existing-ERP trial instructions
   manifest.json       appVersion, nodeVersion, nodeExeSha256, webUi kind, builtAt, per-file size+SHA-256
   dist/public/        built web UI (or the labelled fallback page in a foundation-only build)
 ```
@@ -99,7 +101,7 @@ passes without it.
    Do not run from inside the zip, a network share or a OneDrive-synced folder
    (SQLite WAL locking).
 3. Portable: double-click `start-pharmacy.cmd`.
-4. Install for the current user:
+4. Install for the current user by double-clicking `install-pharmacy.cmd`, or run:
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\install.ps1

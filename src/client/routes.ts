@@ -70,6 +70,23 @@ export const MODULES: ModuleDefinition[] = [
     ],
   },
   {
+    path: '/catalogue-provenance',
+    navLabel: 'Catalogue sources',
+    title: 'Catalogue sources & versions',
+    kicker: 'MD-05',
+    icon: 'shield',
+    permissions: ['catalog.read'],
+    implemented: true,
+    summary: 'Every critical medicine and classification attribute with its source, version and verification; a reviewer queue for unverified or disputed rows; immutable version history with diffs and rollback.',
+    requirements: ['MD-05'],
+    capabilities: [
+      'Per-field source, reference, version and verification date for critical catalogue attributes',
+      'Versioned authorised source feed and Ed25519-signed offline catalogue package imports with rejected rows retained',
+      'Reviewer queue: unverified restrictions are never silently approved as OTC; verified corrections are effective-dated and audited',
+      'Immutable product/classification snapshots, field-level diffs and versioned rollback without rewriting prior sales',
+    ],
+  },
+  {
     path: '/inventory',
     navLabel: 'Inventory & lots',
     title: 'Inventory & lots',
@@ -204,6 +221,24 @@ export const MODULES: ModuleDefinition[] = [
     ],
   },
   {
+    path: '/offers',
+    navLabel: 'Offers & quotes',
+    title: 'Offers & quotations',
+    kicker: 'POS-11 · P1',
+    icon: 'offers',
+    permissions: ['catalog.read'],
+    implemented: true,
+    summary: 'Owner-managed customer discounts and non-drug promotions, plus institutional quotations with validity, acceptance and revalidated conversion to a normal invoice.',
+    requirements: ['POS-11'],
+    capabilities: [
+      'Effective-dated rules by customer/customer type/category, product/category, sale unit and minimum quantity',
+      'Deterministic overlap handling: priority, exclusive vs stackable, per-line caps, explained per eligible row',
+      'Non-drug promotions only on OTC non-prescription lines; Rx gate and MRP price limits untouched',
+      'Institutional quotations: negotiated price/discount, validity, acceptance, then conversion with price/lot/Rx revalidation',
+      'Owner-only rule management; counter roles manage quotations; all roles can view; full audit trail',
+    ],
+  },
+  {
     path: '/orders',
     navLabel: 'Phone orders',
     title: 'Phone & message orders',
@@ -235,6 +270,23 @@ export const MODULES: ModuleDefinition[] = [
       'Protected prescription attachments with audited access',
       'Pharmacist verification of actual product, strength and quantity',
       'H1 register export, partial fulfilment balances and hard blocks for unsupported controlled drugs',
+    ],
+  },
+  {
+    path: '/composition-reference',
+    navLabel: 'Composition lookup',
+    title: 'Composition reference & Rx substitution',
+    kicker: 'MD-06 · P1 · RX-02',
+    icon: 'shield',
+    permissions: ['rx.verify'],
+    implemented: true,
+    summary: 'Pharmacist-only composition reference lookup with exact/near match reasons, stock and price comparison, and a documented prescriber-approved + pharmacist-verified Rx substitution workflow.',
+    requirements: ['MD-06'],
+    capabilities: [
+      'Exact reference search requires equivalent active ingredients and per-ingredient strengths, overall strength, route, dosage form and release characteristics',
+      'Different strength, route, form or release formulation is a near miss with the mismatch reason — never an exact match or permitted replacement',
+      'Availability and price comparison without automatically swapping the prescription product; lookup writes nothing',
+      'Documented prescriber approval plus separate pharmacist verification before a replacement can be billed, with original request + chosen product retained on the prescription and invoice',
     ],
   },
   {
@@ -342,8 +394,8 @@ export function canAccess(permissions: string[], required?: string[]): boolean {
 export function visibleNav(permissions: string[]): NavSection[] {
   const sections: Array<{ label: string; paths: string[] }> = [
     { label: 'Workspace', paths: ['/', '/billing', '/invoices'] },
-    { label: 'Stock', paths: ['/catalogue', '/inventory', '/cold-chain', '/labels', '/receiving', '/imports', '/migrations', '/scanner'] },
-    { label: 'Operations', paths: ['/reorder', '/expiry', '/customers', '/orders', '/prescriptions', '/suppliers'] },
+    { label: 'Stock', paths: ['/catalogue', '/catalogue-provenance', '/inventory', '/cold-chain', '/labels', '/receiving', '/imports', '/migrations', '/scanner'] },
+    { label: 'Operations', paths: ['/reorder', '/expiry', '/customers', '/orders', '/offers', '/prescriptions', '/composition-reference', '/suppliers'] },
     { label: 'Finance', paths: ['/closing', '/reports'] },
     { label: 'Administration', paths: ['/settings'] },
   ]

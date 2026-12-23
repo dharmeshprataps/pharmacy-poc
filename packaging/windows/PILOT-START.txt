@@ -1,0 +1,61 @@
+PHARMACY POC - SUPERVISED SHOP TRIAL
+==================================
+For the shop owner and the person assisting with setup.
+
+Before installation
+-------------------
+- Confirm Windows 10/11 64-bit in Settings > System > About. The pilot
+  target is 4 GB RAM, with about 10 GB free disk space and a modern browser.
+- This is a test build. Keep your current billing software, such as PKS,
+  as the official system for sales, stock, tax records and payments.
+- Make a normal backup in your existing software and store a copy privately
+  on a separate drive. Never overwrite or modify its database.
+- Use the supplied SHA-256 checksum to confirm this ZIP came from the
+  pilot coordinator. The application is not code signed.
+- Plan the first trial outside busy trading hours. Close the existing
+  software normally before running tests if the PC is short of memory.
+
+Install
+-------
+1. Copy the ZIP and its SHA-256 checksum to your local PC.
+2. Extract the entire ZIP into a local folder on C: or D:.
+3. Double-click install-pharmacy.cmd. The installer makes the Pharmacy POC
+   desktop shortcut. No separate Node installation or online sign-in.
+4. Create a new local owner account and a trial store. Give the store a name
+   that clearly indicates it is for testing. Use a distinct test invoice
+   series. Do not configure actual online services or send trial receipts.
+5. Keep the local launcher window open while using the browser.
+6. Ask your pilot coordinator to run the Windows smoke check in README.txt.
+
+First trial
+-----------
+- Start with fictional medicines and a fictional invoice. Test search,
+  strip/loose quantities, payment, receipt preview and restart.
+- Try one purchase draft, an expiry warning and a local backup.
+- If those work, use an owner-authorized copy of the existing shop's
+  product and stock reports. Export CSV or Excel from the existing ERP at
+  one agreed snapshot date. Do not share customer or patient records,
+  passwords, PKS databases, or tax documents with developers.
+- Keep exports on this PC. Start with a small de-identified pilot subset
+  and review medicine classification, units, batch, expiry, MRP and cost.
+- In Pharmacy POC, use Legacy ERP migration to choose files and inspect
+  column mappings. Correct unresolved rows, make an encrypted backup and
+  reconcile stock valuation, customer dues and supplier dues.
+- Approve the import only for this trial store after reviewing the totals.
+  If an export exceeds migration capacity or required fields are missing,
+  stop at preview and share only the error and redacted column headers.
+
+During the trial
+----------------
+Simulate normal counter sales, purchasing, expiry/shortages and daily
+closing using the separate trial records. Compare results with existing
+software. Do not post the same live transaction to both systems. Record
+slowness, errors and missing steps. Test printer/scanner only with clearly
+marked trial documents. Stop the trial if the PC becomes unstable.
+
+Returning to PKS
+----------------
+Close the trial app using its launcher window, then reopen PKS normally.
+The two applications have separate data folders. Keep trial backups under
+the shop owner's control. A real switch must be scheduled separately,
+after reconciliation, backup/recovery and hardware checks pass.

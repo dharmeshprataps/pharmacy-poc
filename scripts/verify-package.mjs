@@ -27,10 +27,12 @@ const REQUIRED = [
   'server.mjs',
   'launcher.mjs',
   'start-pharmacy.cmd',
+  'install-pharmacy.cmd',
   'install.ps1',
   'uninstall.ps1',
   'verify-windows.ps1',
   'README.txt',
+  'PILOT-START.txt',
   'manifest.json',
   'dist/public/index.html',
 ]

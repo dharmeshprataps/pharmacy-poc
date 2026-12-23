@@ -249,6 +249,24 @@ export interface SaleLine {
   hsn?: string
   schedule?: string | null
   lots: SaleLineLot[]
+  /** MD-06: retained Rx substitution reference (original request + chosen product + approval document + verification), invoice-safe. */
+  substitution?: {
+    id: string
+    prescriptionId: string
+    prescriptionLineId: string
+    originalProductId: string
+    originalProductName: string
+    originalProductStrength: string | null
+    originalSkuCode: string | null
+    replacementProductId: string
+    replacementProductName: string
+    prescriberApproval: { method: string; reference: string; approvedAt: string }
+    verifiedAt: string | null
+    verifiedByName: string | null
+    requestedAt: string
+  } | null
+  substitution_id?: string | null
+  substituted_for_product_id?: string | null
 }
 
 export interface SaleTender {

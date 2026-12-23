@@ -10,6 +10,7 @@ import { backupRouter } from './routes/backup'
 import { updateRouter } from './routes/updates'
 import { inventoryRouter } from './routes/inventory'
 import { catalogRouter } from './routes/catalog'
+import { catalogueProvenanceRouter } from './routes/catalogue-provenance'
 import { coldchainRouter } from './routes/coldchain'
 import { labelsRouter } from './routes/labels'
 import { reorderRouter } from './routes/reorder'
@@ -18,6 +19,7 @@ import { claimsRouter } from './routes/claims'
 import { customersRouter } from './routes/customers'
 import { importsRouter } from './routes/imports'
 import { migrationsRouter } from './routes/migrations'
+import { compositionReferenceRouter } from './routes/composition-reference'
 import { ocrRouter } from './routes/ocr'
 import { purchasingRouter } from './routes/purchasing'
 import { salesRouter } from './routes/sales'
@@ -26,6 +28,7 @@ import { financeRouter } from './routes/finance'
 import { ledgerRouter } from './routes/ledger'
 import { reportsRouter } from './routes/reports'
 import { staffOrdersRouter } from './routes/staff-orders'
+import { offersRouter } from './routes/offers'
 import { accountingRouter } from './routes/accounting'
 import { outboxRouter } from './routes/outbox'
 import { mobileReportsRouter } from './routes/mobile-reports'
@@ -113,6 +116,7 @@ export function createApp(options: AppOptions): express.Express {
   )
   app.use('/api', inventoryRouter())
   app.use('/api', catalogRouter())
+  app.use('/api', catalogueProvenanceRouter({ trustAnchors: options.updateTrustAnchors }))
   app.use('/api', coldchainRouter())
   app.use('/api', labelsRouter())
   app.use('/api', reorderRouter())
@@ -120,8 +124,10 @@ export function createApp(options: AppOptions): express.Express {
   app.use('/api', claimsRouter())
   app.use('/api', customersRouter())
   app.use('/api', staffOrdersRouter())
+  app.use('/api', offersRouter())
   app.use('/api', importsRouter())
   app.use('/api', migrationsRouter())
+  app.use('/api', compositionReferenceRouter())
   app.use('/api', salesRouter())
   app.use('/api', prescriptionsRouter())
   app.use('/api', financeRouter())

@@ -94,6 +94,7 @@ const ProductPatchSchema = z.object({
   notes: z.string().max(1000).nullable().optional(),
   provenance: z.record(z.string(), z.unknown()).optional(),
   units: z.array(UnitSchema).min(1).optional(),
+  aliases: z.array(AliasInputSchema).max(50).optional(),
   allowSharedBarcode: z.boolean().optional(),
 })
 

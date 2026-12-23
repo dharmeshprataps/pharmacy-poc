@@ -25,15 +25,20 @@ node scripts/agent-board.mjs sync --check
 node scripts/agent-board.mjs show
 ```
 
-- **Board state after the 23 Dec full-wave audit (main `2a75dcc`):**
-  8 Done (ON-02 #2, INV-05 #14, SYS-06 #76, PUR-02 #35, PUR-04 #37, PUR-07 #40,
-  RX-02 #30, RX-04 #32), **66 In Progress, 14 Todo**; `next = [71, 79]`
-  (SYS-01, SYS-09 — the remaining eligible Foundation issues). The Done list is
-  unchanged; **#17 INV-08, #85 SYS-15, #65 FIN-06, #59 CRM-04, #86 SYS-16,
-  #41 PUR-08 and #3 ON-03 moved Todo → In Progress** in the full wave
-  (#122/#121/#125/#126/#124/#127/#128, migrations v1–v15). Everything else
-  becomes eligible as its prerequisites become `done`; the order comes from
-  `ISSUE_INDEX.md`. See
+- **Board state after the 23 Dec post-CI board sync (main `36f28bc`):**
+  **91 issues**; 8 Done (ON-02 #2, INV-05 #14, SYS-06 #76, PUR-02 #35, PUR-04
+  #37, PUR-07 #40, RX-02 #30, RX-04 #32), **72 In Progress, 11 Todo**;
+  `next = [71, 79]` (SYS-01 prerequisite, SYS-09 pilot-must installer).
+  Post-audit moves: **#16 INV-07, #8 MD-05, #28 POS-11, #55 EXP-05, #77 SYS-07
+  → In Progress**; **#137–#139** (STK-01/02/03) are Todo; #9 MD-06 In
+  Progress. **Owner-directed stockist pilot overlay:** 34 pilot-must / 9
+  pilot-next in `board.json.pilotStockist` + [STOCKIST-PILOT.md](STOCKIST-PILOT.md).
+  Prefer the next eligible pilot-must issue in dependency order: **#79 SYS-09
+  installer first**, then #80 SYS-10, #82 SYS-12, #72 SYS-02 before elective
+  work; #137/#138 only after dependencies. Wave-2 PRs **#131–#136** are open
+  (rebase + migration slots + recapture + re-approval pending). Everything
+  else becomes eligible as its prerequisites become `done`; the order comes
+  from `ISSUE_INDEX.md`. See
   [audits/2026-12-23-full-wave-audit.md](audits/2026-12-23-full-wave-audit.md).
 - **BLOCK-001 is resolved** (22 Dec 2026): the user granted the `project` scope
   and the GitHub Project is readable/writable (`board.json.projectSync` is

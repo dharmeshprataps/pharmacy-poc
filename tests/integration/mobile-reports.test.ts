@@ -177,7 +177,7 @@ describe('SYS-07 optional mobile owner reports — pairing, read-only snapshot, 
     // Sync status before backup/updates are configured: honest not-configured state, no fabricated backup.
     expect(snap.sync.backup).toMatchObject({ configured: false, lastSuccessAt: null })
     expect(Array.isArray(snap.sync.backup.warnings)).toBe(true)
-    expect(snap.sync.update).toMatchObject({ appVersion: '0.1.0', schemaVersion: 16, lastAppliedAt: null, lastAppliedPackage: null })
+    expect(snap.sync.update).toMatchObject({ appVersion: '0.1.0', schemaVersion: 20, lastAppliedAt: null, lastAppliedPackage: null })
     expect(snap.sync).toMatchObject({ asOf: today, businessDate: today })
     expect(snap.sync.dataThrough).toBeTruthy()
     expect(snap.sync.backup.lastFailureAt).toBeNull()
@@ -286,7 +286,7 @@ describe('SYS-07 optional mobile owner reports — pairing, read-only snapshot, 
       vendor: 'Pharmacy POC Synthetic Vendor',
       createdAt: '2026-12-22T08:00:00.000Z',
       releaseNotes: 'Synthetic configuration update for mobile sync status evidence.',
-      compatibility: { minAppVersion: '0.1.0', minSchemaVersion: 16, targetSchemaVersion: 16 },
+      compatibility: { minAppVersion: '0.1.0', minSchemaVersion: 20, targetSchemaVersion: 20 },
       migrations: [],
       catalogue: { products: [], rules: [] },
       configuration: { settings: [{ key: 'rx.retentionMonths', value: 24 }] },
@@ -303,8 +303,8 @@ describe('SYS-07 optional mobile owner reports — pairing, read-only snapshot, 
     expect(withUpdate.status).toBe(200)
     expect(withUpdate.body.sync.update).toMatchObject({
       appVersion: '0.1.0',
-      schemaVersion: 16,
-      lastAppliedPackage: { packageId: 'mobile-sync-config', packageVersion: '1.0.0', toSchemaVersion: 16 },
+      schemaVersion: 20,
+      lastAppliedPackage: { packageId: 'mobile-sync-config', packageVersion: '1.0.0', toSchemaVersion: 20 },
       pendingUpdate: null,
       lastFailureAt: null,
       lastRejectedAt: null,
@@ -344,8 +344,8 @@ describe('SYS-07 optional mobile owner reports — pairing, read-only snapshot, 
         packageVersion: '1.0.1',
         packagePath: pendingPkg,
         packageSha256: pendingPf.body.summary.package.packageSha256,
-        fromSchemaVersion: 16,
-        toSchemaVersion: 16,
+        fromSchemaVersion: 20,
+        toSchemaVersion: 20,
         backupRunId: applied.body.backup.runId,
         backupPath: applied.body.backup.path,
         backupSha256: applied.body.backup.sha256,

@@ -232,7 +232,7 @@ async function main() {
   cpSync(nodeExe, join(STAGE_DIR, 'node.exe'))
   cpSync(join(ROOT, 'dist', 'server.mjs'), join(STAGE_DIR, 'server.mjs'))
   // Launcher, installer scripts, user README.
-  for (const file of ['launcher.mjs', 'start-pharmacy.cmd', 'install.ps1', 'uninstall.ps1', 'verify-windows.ps1', 'README.txt']) {
+  for (const file of ['launcher.mjs', 'start-pharmacy.cmd', 'install-pharmacy.cmd', 'install.ps1', 'uninstall.ps1', 'verify-windows.ps1', 'README.txt', 'PILOT-START.txt']) {
     cpSync(join(PACKAGING_DIR, file), join(STAGE_DIR, file))
   }
   // Web UI (built or fallback).
