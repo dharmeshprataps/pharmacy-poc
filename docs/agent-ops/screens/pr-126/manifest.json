@@ -1,0 +1,196 @@
+{
+  "schemaVersion": 1,
+  "pr": 126,
+  "head": "c30ed7190fe7425125e39bcbbeef74d9f9b04163",
+  "generatedAt": "2026-12-23T00:21:24.343Z",
+  "generator": "scripts/agent-screens.mjs manifest",
+  "screens": [
+    {
+      "id": "orders-empty-queue-1366",
+      "title": "Phone & message orders — honest empty queue for a fresh store",
+      "route": "/orders",
+      "viewport": "1366x768",
+      "image": "orders-empty-queue-1366.png",
+      "capturedAt": "2026-12-23T00:21:09.351Z",
+      "evidence": "node scripts/capture-ui-orders.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-126 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Cashier on a fresh seeded store before any phone order exists: the CRM-04 Queue tab shows the onboarding empty state, the Active/status filter chips, and the “New phone order” intake action. No online messaging integration is present or implied.",
+      "sha256": "87e29445edaf5caab2ededa81ae21d22f7473d17bf6829fa19e64d3198f1ee06"
+    },
+    {
+      "id": "orders-intake-whatsapp-1366",
+      "title": "Phone & message orders — WhatsApp intake with recorded consent and two catalogue lines (one short-stock)",
+      "route": "/orders",
+      "viewport": "1366x768",
+      "image": "orders-intake-whatsapp-1366.png",
+      "capturedAt": "2026-12-23T00:21:09.950Z",
+      "evidence": "node scripts/capture-ui-orders.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-126 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Cashier taking a WhatsApp order — top of the form: source WhatsApp, caller name/phone, saved-customer option and pickup fulfilment with the preferred window. (The full form is taller than one viewport; the recorded contact consent, consent note, order notes and both catalogue lines — 1 pack Demo Para 500, 4 packs Demo Short Expiry 30 — are captured in orders-intake-consent-lines-1366 / -1024.) No message is sent by the app; consent is recorded only. No order exists until “Record order” is submitted.",
+      "sha256": "79c14155316a8453ce6ed3d03bb4a7955c9a853bbb6e7c03f3a62210e3b05387"
+    },
+    {
+      "id": "orders-intake-whatsapp-1024",
+      "title": "Phone & message orders — WhatsApp intake form at 1024×768",
+      "route": "/orders",
+      "viewport": "1024x768",
+      "image": "orders-intake-whatsapp-1024.png",
+      "capturedAt": "2026-12-23T00:21:10.382Z",
+      "evidence": "node scripts/capture-ui-orders.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-126 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "The same intake form top at 1024×768: source, caller and pickup fields reflow with no horizontal overflow. Consent records and both catalogue lines are captured in orders-intake-consent-lines-1024.",
+      "sha256": "eb28f053a9c83dc661adb406faa82735a93da1837c5a6ef7eb55000744804272"
+    },
+    {
+      "id": "orders-intake-consent-lines-1024",
+      "title": "Phone & message orders — intake lower half at 1024×768: recorded consent, notes and both catalogue lines",
+      "route": "/orders",
+      "viewport": "1024x768",
+      "image": "orders-intake-consent-lines-1024.png",
+      "capturedAt": "2026-12-23T00:21:11.048Z",
+      "evidence": "node scripts/capture-ui-orders.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-126 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Scrolled intake form at 1024×768 after the two lines were added: the ticked “Caller consented to be contacted about this order” checkbox (required for WhatsApp/SMS) with consent note “Caller confirmed message consent on the call”, the order notes, and both catalogue lines — Demo Para 500 × 1 pack and Demo Short Expiry 30 × 4 packs with their sale unit controls — are visible; no horizontal overflow.",
+      "sha256": "55ef19243c59764ade4b98489157e5533a9dd3ee323278e1df0c66612e283624"
+    },
+    {
+      "id": "orders-intake-consent-lines-1366",
+      "title": "Phone & message orders — intake lower half at 1366×768: recorded consent + both catalogue lines",
+      "route": "/orders",
+      "viewport": "1366x768",
+      "image": "orders-intake-consent-lines-1366.png",
+      "capturedAt": "2026-12-23T00:21:11.748Z",
+      "evidence": "node scripts/capture-ui-orders.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-126 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Scrolled intake form at 1366×768: the ticked consent checkbox (WhatsApp consent recorded + how it was given), order notes and both catalogue lines are visible together with the “Add line” and “Record order” actions. This completes the intake evidence for the fields that sit below the fold in orders-intake-whatsapp-1366.",
+      "sha256": "b7a23d27800971e096feaab21748eabd681666c6d7768ca9cf96739fd19f4c66"
+    },
+    {
+      "id": "orders-partial-ready-1366",
+      "title": "Phone order detail — mixed availability becomes partly ready (FEFO holds, short-stock line waits)",
+      "route": "/orders",
+      "viewport": "1366x768",
+      "image": "orders-partial-ready-1366.png",
+      "capturedAt": "2026-12-23T00:21:12.774Z",
+      "evidence": "node scripts/capture-ui-orders.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-126 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "SO-0001 after “Reserve every available unit”: 10 base units (1 pack) of Demo Para 500 are held from lot DP500-A; Demo Short Expiry 30 requested 40 base but only 20 base (2 packs) could be held from its 25-base saleable lot, so the order is Partly ready. The line table shows ordered / fulfilled / held / available quantities, per-line ready controls, and the lifecycle timeline.",
+      "sha256": "31c647629cd891fda4dc345b34ea2861c0dfec98246cb92eff6af3d7f913ad6a"
+    },
+    {
+      "id": "orders-queue-active-1366",
+      "title": "Phone & message orders — active queue across partly ready, ready/Rx-blocked, deposit, dispatched and Rx-verified delivery",
+      "route": "/orders",
+      "viewport": "1366x768",
+      "image": "orders-queue-active-1366.png",
+      "capturedAt": "2026-12-23T00:21:14.180Z",
+      "evidence": "node scripts/capture-ui-orders.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-126 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Active queue after the capture flows: SO-0001 Partly ready (mixed availability), SO-0002 Ready with Rx gate RX_REQUIRED, SO-0003 Ready with ₹10.00 deposit unapplied, SO-0004 Dispatched delivery, SO-0006 Dispatched delivery with Rx verified. Each row shows caller, source/consent, pickup or delivery, held/ordered base quantities, deposit and Rx state. SO-0005 is cancelled and appears under Cancelled/All.",
+      "sha256": "3572189e465980a46c3fb177bf38748937d1f4d2578666aa86c5a601cbfdd477"
+    },
+    {
+      "id": "orders-queue-active-1024",
+      "title": "Phone & message orders — active queue at 1024×768 (Open action fully visible, no horizontal overflow)",
+      "route": "/orders",
+      "viewport": "1024x768",
+      "image": "orders-queue-active-1024.png",
+      "capturedAt": "2026-12-23T00:21:14.615Z",
+      "evidence": "node scripts/capture-ui-orders.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-126 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "The same active queue at 1024×768 after the responsive fix: the Source column folds into the caller cell (source + consent recorded shown there) and the created-time is dropped, so all seven columns — including the full “Open” action on every row — are inside the viewport. Asserted in the capture script: no horizontal overflow and every Open button is fully within 1024px.",
+      "sha256": "997511eefab5111a8ddb565aea2e27043a4886f86e237ae149f9191808b5c7aa"
+    },
+    {
+      "id": "orders-rx-gate-blocked-1366",
+      "title": "Restricted H1 order ready — prescription gate shown before fulfilment",
+      "route": "/orders",
+      "viewport": "1366x768",
+      "image": "orders-rx-gate-blocked-1366.png",
+      "capturedAt": "2026-12-23T00:21:15.828Z",
+      "evidence": "node scripts/capture-ui-orders.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-126 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "SO-0002 (Demo ColdCare, Schedule H1, delivery): stock is held and the order is Ready, but no prescription is linked, so the Rx gate banner shows RX_REQUIRED and the H1 line is marked Rx Required / not verified. Billing is blocked until the gate opens; dispatch will also be refused.",
+      "sha256": "ac0948210135b72eba14b493f0e49bb297033185fb56cbe4bc786fccbd4b5505"
+    },
+    {
+      "id": "orders-rx-gate-blocked-dispatch-error-1366",
+      "title": "Restricted H1 order — delivery dispatch refused with RX_REQUIRED (real 409, hold preserved)",
+      "route": "/orders",
+      "viewport": "1366x768",
+      "image": "orders-rx-gate-blocked-dispatch-error-1366.png",
+      "capturedAt": "2026-12-23T00:21:16.562Z",
+      "evidence": "node scripts/capture-ui-orders.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-126 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "After clicking “Dispatch delivery” on the unverified H1 order, the server refuses the transition with 409 RX_REQUIRED; the error alert is shown, the order stays Ready and the 10-base hold is preserved. This is the real Rx gate from evaluateOrderRx (the same committed-sale gate protects billing).",
+      "sha256": "b61899fea315b177135cde3506b28623c4c42ef02d73a003322e5b9351b04885"
+    },
+    {
+      "id": "orders-rx-gate-blocked-dispatch-error-1024",
+      "title": "Restricted H1 order — Rx gate refusal at 1024×768 (Set ready units input + Set button fully visible)",
+      "route": "/orders",
+      "viewport": "1024x768",
+      "image": "orders-rx-gate-blocked-dispatch-error-1024.png",
+      "capturedAt": "2026-12-23T00:21:17.259Z",
+      "evidence": "node scripts/capture-ui-orders.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-126 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "The same blocked Rx gate state at 1024×768 after the responsive fix: the Available saleable column folds into the Held / ready cell, the Rx gate banner is now fully punctuated, and the “Set ready units” input + Set button are completely inside the viewport (asserted in the capture script, along with no horizontal overflow and the table’s last column).",
+      "sha256": "14f4621775418ca6566e7c70264f89ff6e1ec9c96db0fd069a95c560ee1d195f"
+    },
+    {
+      "id": "orders-rx-verified-dispatched-1366",
+      "title": "Restricted H1 delivery after pharmacist verification — Rx gate open, dispatched",
+      "route": "/orders",
+      "viewport": "1366x768",
+      "image": "orders-rx-verified-dispatched-1366.png",
+      "capturedAt": "2026-12-23T00:21:18.483Z",
+      "evidence": "node scripts/capture-ui-orders.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-126 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "SO-0006 (Demo ColdCare, Schedule H1): the linked prescription RX-CRM04-CAP-1 was verified by the pharmacist, the line and gate now show Verified / open, and the order was dispatched for delivery with its hold still reserved until billing. The timeline records the ready, Rx-link and dispatch events.",
+      "sha256": "4f9c40747788b3271a78c86a6b38bd853c63fdb183d928ce613419e9e6776f54"
+    },
+    {
+      "id": "orders-deposit-bill-preview-1366",
+      "title": "Deposit order — bill preview shows invoice total, deposit applied and cash to collect",
+      "route": "/orders",
+      "viewport": "1366x768",
+      "image": "orders-deposit-bill-preview-1366.png",
+      "capturedAt": "2026-12-23T00:21:19.775Z",
+      "evidence": "node scripts/capture-ui-orders.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-126 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "SO-0003 with a ₹10.00 cash deposit receipt (CASH-DEP-1, unapplied customer advance): “Preview bill” prices the ready 1-pack Para line at ₹30.00 incl. GST, shows ₹10.00 deposit applied to this invoice and prefills ₹20.00 to collect at the counter. The deposit table shows receipt, unapplied and applied-to-order columns.",
+      "sha256": "2fe26fcc1a9e9563b2f8095df650f286b89ffe571fc38aa2d70615d7b799ad8b"
+    },
+    {
+      "id": "orders-completed-with-deposit-1366",
+      "title": "Order completed — linked invoice DEMO0001, deposit applied and allocated, history preserved",
+      "route": "/orders",
+      "viewport": "1366x768",
+      "image": "orders-completed-with-deposit-1366.png",
+      "capturedAt": "2026-12-23T00:21:21.117Z",
+      "evidence": "node scripts/capture-ui-orders.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-126 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "After “Bill & complete”, one normal sales invoice (DEMO0001, ₹30.00: ₹20.00 cash + ₹10.00 deposit credit) is linked to SO-0003. The deposit now shows ₹10.00 applied to this order / ₹0.00 unapplied; the order is Completed with the invoice in Linked invoices and the full timeline (created, ready, deposit recorded, deposit applied, completed). The customer advance was allocated against the sale ledger entry.",
+      "sha256": "10d5294b20480aaccb15b586053e7c011b5b34a7a13d00e641a2c58bdaeacf3a"
+    },
+    {
+      "id": "orders-cancelled-history-1366",
+      "title": "Cancelled order — only its own hold released; cancellation reason and history kept",
+      "route": "/orders",
+      "viewport": "1366x768",
+      "image": "orders-cancelled-history-1366.png",
+      "capturedAt": "2026-12-23T00:21:22.374Z",
+      "evidence": "node scripts/capture-ui-orders.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-126 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "SO-0005 was readied (10 base of Demo Vitamin C held) then cancelled with reason “Caller changed their mind”: the order remains in the Cancelled filter with its line, zero held stock, cancelled timestamp/reason, a release event in the timeline and the audit trail. Cancelling released only this order’s active reservation and moved no money.",
+      "sha256": "ee8ee4e405a6ed55d1cc03dbce2da23bb0abfcee6ff93d56f72cb494e0200b60"
+    },
+    {
+      "id": "orders-readonly-accountant-1366",
+      "title": "Phone & message orders — accountant read-only queue (customer.read, no order.manage)",
+      "route": "/orders",
+      "viewport": "1366x768",
+      "image": "orders-readonly-accountant-1366.png",
+      "capturedAt": "2026-12-23T00:21:23.084Z",
+      "evidence": "node scripts/capture-ui-orders.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-126 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Accountant (customer.read but not order.manage): the queue and filters remain visible for reconciliation, the intake action is replaced by a “Read-only for your role” pill, and the read-only note explains that taking/editing/holding/dispatching/cancelling/billing orders needs order.manage.",
+      "sha256": "65408a446f83f068cebc66b44cb91e92953e55f3c5b46a1f3fbb4483e31a4a2b"
+    },
+    {
+      "id": "orders-readonly-accountant-detail-1366",
+      "title": "Completed order detail — accountant read-only view (no readiness, cancel, deposit or billing controls)",
+      "route": "/orders",
+      "viewport": "1366x768",
+      "image": "orders-readonly-accountant-detail-1366.png",
+      "capturedAt": "2026-12-23T00:21:24.288Z",
+      "evidence": "node scripts/capture-ui-orders.mjs --base-url http://127.0.0.1:4322 --out docs/agent-ops/screens/pr-126 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "The accountant opened completed SO-0003: caller, lines, linked invoice DEMO0001, deposit application and full history are visible, but there is no Reserve/Set-ready control, no dispatch/cancel strip, no deposit form and no Bill & complete / link-invoice controls (order.manage and payment.manage are absent).",
+      "sha256": "8a4bb869da8089a587c8834a2c529250822a0e31660f6c1de0d4b747c72a6201"
+    }
+  ]
+}

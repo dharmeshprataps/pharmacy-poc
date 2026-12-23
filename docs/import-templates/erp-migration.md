@@ -292,14 +292,26 @@ tests remain the authority for the restore engine itself.
 
 ## Data, provenance and audit
 
-Branch-local schema (ON-03): **migration version 9 placeholder
-`on03_erp_migration`** in `src/server/migrations.ts`, creating
-`migration_runs` (`id`, `store_id`, `import_batch_id` unique per store, `status
-staged|approved|cancelled`, `preset_id/name`, `source_label`, `as_of_date`,
-`source_fingerprint`, `files_json` with per-file SHA-256/size/row count/field
-mapping, `expected_json` with expected totals + resolutions, `pre_backup_json`,
-`report_json`, `notes`, created/approved/cancelled actor+timestamps). Main ends
-at migration version 8; **merge order assigns the final version number**.
+Final merged schema (ON-03): **migration version 15
+`on03_erp_migration`** in `src/server/migrations.ts` — renumbered from the
+branch-local v9 placeholder after main's v9 INV-08 cold storage, v10 SYS-15
+offline updates, v11 FIN-06 accounting, v12 CRM-04 staff orders, v13 SYS-16
+outbox contracts and v14 PUR-08 desktop extraction; no v1–v14 migration is
+edited. It creates `migration_runs` (`id`, `store_id`, `import_batch_id` unique
+per store, `status staged|approved|cancelled`, `preset_id/name`,
+`source_label`, `as_of_date`, `source_fingerprint`, `files_json` with per-file
+SHA-256/size/row count/effective `columnMap`, `expected_json` with expected
+totals + resolutions, `pre_backup_json`, `report_json`, `notes`,
+created/approved/cancelled actor+timestamps), the partial unique index
+`uq_migration_runs_approved_fingerprint`, and the approved-row immutability
+triggers `migration_runs_approved_no_update` / `migration_runs_approved_no_delete`.
+Fresh upgrade tests cover v5→latest, v11→latest, v12→latest, v13→latest and the
+explicit **v14→v15** upgrade (preserves v1–v14 rows/timestamps, creates the v15
+table/index/triggers, staged editable/approved immutable); the backup archive is
+stamped schema version 15; backup/restore round-trip tests preserve an approved
+migration row/report and the partial index/triggers. `migration_runs` is
+included in dynamic backup counts automatically and the partial index is part of
+the DB snapshot/restore.
 
 The linked ON-02 `import_batches` row stores the original files (bytes replay),
 mapping, content hash, row preview and result; `migration_runs` stores the
@@ -368,17 +380,27 @@ npx playwright test --reporter=line   # full e2e suite on rebuilt dist
 npx vitest run --maxWorkers=1          # stable full unit/integration run on shared hosts
 ```
 
-- `tests/unit/erp-migration.test.ts` — presets/field-map completeness and
-  uniqueness, strict expected/resolution parsing, metric definitions, report CSV
-  escaping/metadata.
-- `tests/integration/erp-migration.test.ts` — inspection/presets/custom field
-  mapping; happy-path alias/unmatched-ID mapping + side-by-side totals + backup
-  gate + approval/report/CSV/provenance/audit + idempotent replay + duplicate
-  re-upload; incomplete expected totals, inconsistent totals + explicit
-  resolutions, as-of-after-cutover rejection; duplicate opening reference and
-  staged/post-cutover duplicate source document; interrupted cutover rollback →
-  backup restore → fresh backup → retry exactly once; RBAC/cancel/tenant
-  isolation.
+- `tests/unit/erp-migration.test.ts` (9 tests) — presets/field-map completeness
+  and uniqueness, strict expected/resolution parsing, metric definitions, report
+  CSV escaping/metadata + formula-injection neutralisation, inspect row/size
+  limits, parser mapping errors/override priority, fingerprint-unique error
+  mapping.
+- `tests/integration/erp-migration.test.ts` (14 tests) — inspection/presets/
+  custom field mapping; happy-path alias/unmatched-ID mapping + side-by-side
+  totals + backup gate + approval/report/CSV/provenance/audit + idempotent
+  replay + duplicate re-upload; incomplete expected totals, inconsistent totals
+  + explicit resolutions, as-of-after-cutover rejection; duplicate opening
+  reference + staged/post-cutover duplicate source document; earliest-staged
+  duplicate wins/cancel unblocks/fingerprint independent of filename+columnMap/
+  different-key `MIGRATION_ALREADY_APPROVED`; ON-02 direct approve/mapping/cancel
+  bypass blocked and approved/duplicate directions preserved; ON-02 columnMap
+  validation + effective mapping provenance; backup archive missing/truncated/
+  modified/row-deleted/non-normal-kind; mapping+reconciliation edit backup
+  invalidation and business-data staleness; approved-row SQL immutability +
+  stored-report replay without re-checking archive; concurrent approvals +
+  partial unique-index backstop; post-approval backup/restore round-trip;
+  interrupted cutover rollback → backup restore → fresh backup → retry exactly
+  once; RBAC/cancel/tenant isolation.
 - `tests/e2e/ui-zz-erp-migration.spec.ts` — real browser wizard: inspect mapping →
   dry run → expected values → map aliases → matched side-by-side totals →
   pre-migration backup → owner approval → immutable report/CSV → duplicate
@@ -391,7 +413,7 @@ npx vitest run --maxWorkers=1          # stable full unit/integration run on sha
 **Screenshots:** `scripts/capture-ui-erp-migration.mjs` drives the real wizard
 against a freshly seeded demo server and writes real 1366×768 / 1024×768
 captures + `screens.json`; the conductor-approved manifest lives at
-`docs/agent-ops/screens/pr-<PR>/manifest.json` (see the PR).
+`docs/agent-ops/screens/pr-128/manifest.json` (see the PR).
 
 ## Scope limits / gaps
 

@@ -1,0 +1,104 @@
+{
+  "screens": [
+    {
+      "id": "accounting-unmapped-owner-1366",
+      "title": "Reports → Accounting & journals — unmapped \"Window cleaning\" expense flagged, export locked",
+      "route": "/reports?tab=accounting",
+      "viewport": "1366x768",
+      "image": "accounting-unmapped-owner-1366.png",
+      "capturedAt": "2026-12-22T23:53:56.060Z",
+      "evidence": "node scripts/capture-ui-fin06-accounting.mjs --base-url http://127.0.0.1:4321 --out docs/agent-ops/screens/pr-125 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Owner view after committing a purchase, cash + credit sales, a cash return, payments, a mapped Cleaning expense and an intentionally unmapped free-text \"Window cleaning\" expense, then posting journals. The mapped sources are journaled (balanced); the unmapped expense is NOT posted (no incomplete/suspense entry), a warning shows the unmapped category/amount, and export stays locked until it is mapped and posted."
+    },
+    {
+      "id": "accounting-balanced-owner-1366",
+      "title": "Reports → Accounting & journals — all sources journaled, trial balance balanced, controls reconcile, exports unlocked",
+      "route": "/reports?tab=accounting",
+      "viewport": "1366x768",
+      "image": "accounting-balanced-owner-1366.png",
+      "capturedAt": "2026-12-22T23:53:56.615Z",
+      "evidence": "node scripts/capture-ui-fin06-accounting.mjs --base-url http://127.0.0.1:4321 --out docs/agent-ops/screens/pr-125 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "After mapping \"Window cleaning\" → 5100 and posting the last journal: every committed source is journaled; trial balance balanced; all control accounts reconcile to the source inventory/tax/profit reports, party ledgers and cash; export actions (Accountant workbook XLSX, journal register CSV, trial balance CSV) are unlocked; period 2026-12 is open."
+    },
+    {
+      "id": "accounting-trial-balance-1366",
+      "title": "Accounting & journals — trial balance (debit = credit) with account codes, types and net balances",
+      "route": "/reports?tab=accounting",
+      "viewport": "1366x768",
+      "image": "accounting-trial-balance-1366.png",
+      "capturedAt": "2026-12-22T23:53:57.763Z",
+      "evidence": "node scripts/capture-ui-fin06-accounting.mjs --base-url http://127.0.0.1:4321 --out docs/agent-ops/screens/pr-125 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Cumulative trial balance as of 22 Dec 2026: Cash in Drawer, Bank & Digital Clearing, Accounts Receivable, Inventory, Accounts Payable, Sales Revenue, Sales Returns, COGS, mapped Cleaning expense, Rounding & Inventory Differences and Opening Balance Equity; TOTAL debits = TOTAL credits with a ₹0.00 difference and a passed per-entry integrity check."
+    },
+    {
+      "id": "accounting-reconciliation-1366",
+      "title": "Accounting & journals — reconciliation of every control account to source reports/ledgers",
+      "route": "/reports?tab=accounting",
+      "viewport": "1366x768",
+      "image": "accounting-reconciliation-1366.png",
+      "capturedAt": "2026-12-22T23:53:58.929Z",
+      "evidence": "node scripts/capture-ui-fin06-accounting.mjs --base-url http://127.0.0.1:4321 --out docs/agent-ops/screens/pr-125 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Each GL control account compared with its authoritative source at the same date: Cash vs shift openings/cash movements/variances, AR/AP vs FIN-02 party ledgers, Inventory vs FIN-05 inventory report, input/output CGST/SGST/IGST vs FIN-04 tax register, revenue & COGS vs FIN-05 profit report, and 1060 vs failed digital tenders. Every row shows zero difference and \"Reconciles\"; the basis and rounding policy are stated."
+    },
+    {
+      "id": "accounting-journals-1366",
+      "title": "Accounting & journals — append-only journal register with expandable balanced lines and linked reversals",
+      "route": "/reports?tab=accounting",
+      "viewport": "1366x768",
+      "image": "accounting-journals-1366.png",
+      "capturedAt": "2026-12-22T23:54:00.065Z",
+      "evidence": "node scripts/capture-ui-fin06-accounting.mjs --base-url http://127.0.0.1:4321 --out docs/agent-ops/screens/pr-125 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Newest journal entries first (JV-…), with entry date, source type/reference, description, total, and expandable debit/credit lines per account (party snapshots where relevant). Sale returns and sale voids link back to the original sale entry; source documents remain authoritative and entries cannot be edited/deleted."
+    },
+    {
+      "id": "accounting-mappings-1366",
+      "title": "Accounting & journals — expense category mapping: store override for \"Window cleaning\" → 5100",
+      "route": "/reports?tab=accounting",
+      "viewport": "1366x768",
+      "image": "accounting-mappings-1366.png",
+      "capturedAt": "2026-12-22T23:54:01.242Z",
+      "evidence": "node scripts/capture-ui-fin06-accounting.mjs --base-url http://127.0.0.1:4321 --out docs/agent-ops/screens/pr-125 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "The mapping panel after mapping the free-text category through the UI: \"Window cleaning\" → 5100 Cleaning & Housekeeping is a store override; effective mappings (built-in defaults + store overrides) are visible; an owner/accountant can add another mapping. Mapping changes affect unposted expenses only — posted journals are append-only."
+    },
+    {
+      "id": "accounting-periods-closed-owner-1366",
+      "title": "Accounting & journals — period 2026-12 closed (owner sees Reopen; late journals blocked)",
+      "route": "/reports?tab=accounting",
+      "viewport": "1366x768",
+      "image": "accounting-periods-closed-owner-1366.png",
+      "capturedAt": "2026-12-22T23:54:02.458Z",
+      "evidence": "node scripts/capture-ui-fin06-accounting.mjs --base-url http://127.0.0.1:4321 --out docs/agent-ops/screens/pr-125 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "After the owner closes the current accounting period: the periods table shows Closed, entry/debit/credit totals, 0 unposted and 0 unmapped; the header shows \"Current period closed\"; the closed-period frontier (closed through 2026-12) is stated, so new journals dated in 2026-12 or any earlier month are refused with PERIOD_CLOSED until reopened; the owner can reopen the latest closed period (Reopen is owner-only via store.manage; an earlier month cannot be reopened while a later period is closed)."
+    },
+    {
+      "id": "accounting-trial-balance-1024",
+      "title": "Accounting & journals — trial balance at 1024×768 (no horizontal page overflow)",
+      "route": "/reports?tab=accounting",
+      "viewport": "1024x768",
+      "image": "accounting-trial-balance-1024.png",
+      "capturedAt": "2026-12-22T23:54:03.688Z",
+      "evidence": "node scripts/capture-ui-fin06-accounting.mjs --base-url http://127.0.0.1:4321 --out docs/agent-ops/screens/pr-125 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "The trial balance and page hold 1024×768 without page-level horizontal scrolling; the capture script asserts no horizontal overflow."
+    },
+    {
+      "id": "accounting-reconciliation-1024",
+      "title": "Accounting & journals — reconciliation at 1024×768",
+      "route": "/reports?tab=accounting",
+      "viewport": "1024x768",
+      "image": "accounting-reconciliation-1024.png",
+      "capturedAt": "2026-12-22T23:54:04.835Z",
+      "evidence": "node scripts/capture-ui-fin06-accounting.mjs --base-url http://127.0.0.1:4321 --out docs/agent-ops/screens/pr-125 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Reconciliation table at 1024×768: every control account still shows its GL/source/difference/result; no page-level horizontal overflow."
+    },
+    {
+      "id": "accounting-accountant-1366",
+      "title": "Accounting & journals — accountant view (read, post/map/close, export; no owner-only reopen)",
+      "route": "/reports?tab=accounting",
+      "viewport": "1366x768",
+      "image": "accounting-accountant-1366.png",
+      "capturedAt": "2026-12-22T23:54:05.524Z",
+      "evidence": "node scripts/capture-ui-fin06-accounting.mjs --base-url http://127.0.0.1:4321 --out docs/agent-ops/screens/pr-125 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Accountant (report.financial + report.export + accounting.manage, no store.manage): the Accounting & journals tab, balanced trial balance, reconciliation and export actions are available. In the periods table the accountant has Close but no Reopen control (owner-only); cashier/pharmacist/stock have no tab and get 403 from the API."
+    }
+  ]
+}

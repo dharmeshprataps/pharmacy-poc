@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openDatabase, runMigrations, type Db } from '../../src/server/db'
 import { createApp } from '../../src/server/app'
+import type { ExternalGateway, OutboxPolicy } from '../../src/server/services/outbox'
 import { seedDemo } from '../../src/server/seed'
 
 export interface TestHarness {
@@ -26,6 +27,10 @@ export function makeHarness(
     networkInterfaces?: () => NodeJS.Dict<import('node:os').NetworkInterfaceInfo[]>
     /** Injectable free-space probe for backup/restore disk-precheck tests. */
     backupFreeBytes?: (dir: string) => number | null
+    /** SYS-16 external-service gateway + outbox retry/timeout policy. */
+    externalGateway?: ExternalGateway
+    outboxPolicy?: Partial<OutboxPolicy>
+    updateTrustAnchors?: readonly import('../../src/server/services/update-trust').UpdateTrustAnchor[]
   } = {},
 ): TestHarness {
   const dir = options.dataDir ?? mkdtempSync(join(tmpdir(), 'pharmacy-test-'))
@@ -41,6 +46,9 @@ export function makeHarness(
     listenPort: options.listenPort,
     networkInterfaces: options.networkInterfaces,
     backupFreeBytes: options.backupFreeBytes,
+    externalGateway: options.externalGateway,
+    outboxPolicy: options.outboxPolicy,
+    updateTrustAnchors: options.updateTrustAnchors,
   })
   return {
     app,

@@ -33,6 +33,7 @@ import { addDays, isIsoDate } from '../../shared/dates'
 import { divRound, microsToPaise } from '../../shared/money'
 import type { Permission } from '../../shared/permissions'
 import { writeAudit } from '../audit'
+import { enqueueOutboxOperation, cancelOutboxForSource } from './outbox-enqueue'
 import { getProduct, getProductUnits } from './inventory-core'
 
 export const REORDER_WINDOW_DAYS = 30
@@ -1333,6 +1334,31 @@ export function placePurchaseOrder(ctx: ServiceContext, id: string): PurchaseOrd
   const now = nowDate.toISOString()
   db.prepare("UPDATE purchase_orders SET status = 'placed', placed_at = ?, updated_at = ? WHERE id = ? AND store_id = ?").run(now, now, id, storeId)
   markLinkedShortagesOrdered(ctx, before, now)
+  // SYS-16: placing the order is a local commitment. Sending it to the supplier
+  // is a durable external operation in the same transaction: it does not gate
+  // the counter and is never claimed as sent without a provider/manual ack.
+  enqueueOutboxOperation(db, {
+    storeId,
+    kind: 'supplier_order',
+    idempotencyKey: `supplier-order:${id}`,
+    payload: {
+      orderId: id,
+      orderNo: before.orderNo,
+      supplierId: before.supplierId,
+      supplierName: before.supplierName,
+      placedAt: now,
+      expectedDate: before.expectedDate,
+      lineCount: before.totals.lineCount,
+      totalQtyBase: before.totals.totalQtyBase,
+      expectedTotalPaise: before.totals.expectedTotalPaise,
+    },
+    sourceType: 'purchase_order',
+    sourceId: id,
+    sourceCreatedAt: before.createdAt,
+    createdBy: ctx.actor.userId,
+    actorUserId: ctx.actor.userId,
+    now: nowDate,
+  })
   writeAudit(db, {
     storeId,
     actorUserId: ctx.actor.userId,
@@ -1365,6 +1391,16 @@ export function cancelPurchaseOrder(ctx: ServiceContext, id: string, input: Canc
   const now = nowDate.toISOString()
   db.prepare("UPDATE purchase_orders SET status = 'cancelled', cancelled_at = ?, cancel_reason = ?, updated_at = ? WHERE id = ? AND store_id = ?").run(now, reason, now, id, storeId)
   releaseLinkedShortages(ctx, before, now)
+  // SYS-16: a still-open supplier-order transmission is cancelled with its
+  // source; an already-confirmed send remains as immutable evidence.
+  cancelOutboxForSource(db, {
+    storeId,
+    sourceType: 'purchase_order',
+    sourceId: id,
+    reason: `Purchase order ${before.orderNo} cancelled: ${reason}`,
+    actorUserId: ctx.actor.userId,
+    now: nowDate,
+  })
   writeAudit(db, {
     storeId,
     actorUserId: ctx.actor.userId,

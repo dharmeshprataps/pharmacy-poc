@@ -36,6 +36,15 @@ import {
   type ScanListQuery,
 } from '../services/ocr'
 import { getPairingInfo } from '../services/pairing-info'
+import {
+  cancelDesktopJob,
+  createDesktopJob,
+  desktopExtractionCapabilities,
+  getDesktopJob,
+  listDesktopJobs,
+  retryDesktopJob,
+  type CreateDesktopJobInput,
+} from '../services/desktop-ocr'
 
 export interface OcrRouterOptions {
   db: Db
@@ -175,6 +184,17 @@ const CreateDraftSchema = z.object({
     .optional(),
 })
 
+const DesktopJobSchema = z.object({
+  filename: z.string().min(1).max(255),
+  mime: z.string().max(60).nullable().optional(),
+  contentBase64: z.string().min(1).max(13 * 1024 * 1024),
+  mode: z.enum(['auto', 'text', 'ocr']).optional(),
+})
+
+const DesktopRetrySchema = z.object({
+  mode: z.enum(['auto', 'text', 'ocr']).optional(),
+})
+
 export function ocrRouter(options: OcrRouterOptions): Router {
   const router = Router()
   const { db, now, dataDir } = options
@@ -287,7 +307,7 @@ export function ocrRouter(options: OcrRouterOptions): Router {
   router.get('/ocr/scans/:id/image', requireAuth, (req: Request, res: Response, next: NextFunction) => {
     try {
       const { meta, bytes } = readScanSourceImage(ctxOf(req), param(req, 'id'))
-      const ext = meta.mime === 'image/png' ? 'png' : meta.mime === 'image/webp' ? 'webp' : 'jpg'
+      const ext = meta.mime === 'image/png' ? 'png' : meta.mime === 'image/webp' ? 'webp' : meta.mime === 'application/pdf' ? 'pdf' : 'jpg'
       const safeName = String(param(req, 'id')).replace(/[^A-Za-z0-9._-]/g, '_')
       res.setHeader('Content-Type', meta.mime)
       res.setHeader('Content-Length', String(bytes.length))
@@ -335,6 +355,58 @@ export function ocrRouter(options: OcrRouterOptions): Router {
         reviewed: body.overrides?.reviewed ?? body.reviewed,
       }
       return createDraftFromScan(ctxOf(req), param(req, 'id'), overrides)
+    }),
+  )
+
+  // ---- PUR-08 desktop-local PDF/OCR fallback ---------------------------------
+  /** What the local fallback can read (synthetic-fixture recogniser; no cloud). */
+  router.get(
+    '/ocr/desktop/capabilities',
+    requireAuth,
+    route(() => desktopExtractionCapabilities()),
+  )
+
+  /**
+   * Upload a PDF/PNG/JPEG invoice for local extraction. Returns a queued job;
+   * poll GET /ocr/desktop/jobs/:id for progress. Nothing is drafted or posted.
+   */
+  router.post(
+    '/ocr/desktop/jobs',
+    requireAuth,
+    route((req) => {
+      const input = parse(DesktopJobSchema, req.body ?? {}) as CreateDesktopJobInput
+      return createDesktopJob(ctxOf(req), input)
+    }),
+  )
+
+  router.get(
+    '/ocr/desktop/jobs',
+    requireAuth,
+    route((req) => {
+      const q = req.query as Record<string, unknown>
+      const n = (v: unknown): number | undefined => (v !== undefined && v !== '' ? Number(Array.isArray(v) ? v[0] : v) : undefined)
+      return listDesktopJobs(ctxOf(req), { status: queryString(q.status), limit: n(q.limit), offset: n(q.offset) })
+    }),
+  )
+
+  router.get(
+    '/ocr/desktop/jobs/:id',
+    requireAuth,
+    route((req) => getDesktopJob(ctxOf(req), param(req, 'id'))),
+  )
+
+  router.post(
+    '/ocr/desktop/jobs/:id/cancel',
+    requireAuth,
+    writeRoute((req) => cancelDesktopJob(ctxOf(req), param(req, 'id'))),
+  )
+
+  router.post(
+    '/ocr/desktop/jobs/:id/retry',
+    requireAuth,
+    route((req) => {
+      const body = parse(DesktopRetrySchema, req.body ?? {}) as { mode?: 'auto' | 'text' | 'ocr' }
+      return retryDesktopJob(ctxOf(req), param(req, 'id'), body)
     }),
   )
 

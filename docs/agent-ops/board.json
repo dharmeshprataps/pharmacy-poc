@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "project": "pharmacy-poc",
   "source": "ISSUE_INDEX.md",
-  "generatedAt": "2026-12-22T20:53:50.719Z",
+  "generatedAt": "2026-12-22T22:45:32.265Z",
   "sourceIssueCount": 88,
   "statusModel": {
     "open": "No status label. Not claimed; may or may not have satisfied prerequisites (eligibility is computed in `next`).",
@@ -18,14 +18,15 @@
     "previousBlocker": "BLOCK-001",
     "mode": "github-project+labels+board.json",
     "updated": true,
-    "lastSyncedAt": "2026-12-22T20:53:50.719Z",
-    "note": "GitHub Project V2 sync active (BLOCK-001 resolved). Post-UX follow-up audit at main 9a23b25 updated Project Status (#35 PUR-02 -> Done) and verified 7 Done / 55 In Progress / 26 Todo; see docs/agent-ops/audits/2026-12-22-post-ux-followup-audit.md. Never claim a Project change without an actual verified write.",
+    "lastSyncedAt": "2026-12-22T22:45:32.265Z",
+    "note": "GitHub Project V2 sync active (BLOCK-001 resolved). Final post-wave audit at main 23a052f: #2 ON-02 -> Done, #84/#83/#73/#80 -> In Progress, verified 8 Done / 59 In Progress / 21 Todo; see docs/agent-ops/audits/2026-12-22-final-wave-audit.md. Never claim a Project change without an actual verified write.",
     "lastAudit": {
-      "at": "2026-12-22T20:53:50.719Z",
-      "mainCommit": "f6ee2df506709250919fa6a79c886fc98667425a",
-      "previousReport": "docs/agent-ops/audits/2026-12-22-owner-ux-acceptance-update.md",
-      "report": "docs/agent-ops/audits/2026-12-22-post-ux-followup-audit.md",
+      "at": "2026-12-22T22:45:32.265Z",
+      "mainCommit": "23a052f00230f516eaebceb0a50caf02e01b963a",
+      "previousReport": "docs/agent-ops/audits/2026-12-22-post-ux-followup-audit.md",
+      "report": "docs/agent-ops/audits/2026-12-22-final-wave-audit.md",
       "done": [
+        2,
         14,
         30,
         32,
@@ -85,14 +86,17 @@
         70,
         71,
         72,
+        73,
         74,
         75,
         79,
+        80,
         81,
+        83,
+        84,
         87
       ],
       "todo": [
-        2,
         3,
         8,
         9,
@@ -108,23 +112,19 @@
         59,
         65,
         66,
-        73,
         77,
         78,
-        80,
         82,
-        83,
-        84,
         85,
         86,
         88
       ],
       "statusCounts": {
-        "done": 7,
-        "in-progress": 55,
-        "todo": 26
+        "done": 8,
+        "in-progress": 59,
+        "todo": 21
       },
-      "note": "Post-UX follow-up audit (main f6ee2df, incl. host follow-up #113): #35 PUR-02 newly Done; 7 Done / 55 In Progress / 26 Todo; Project Statuses re-read and verified. #45 accuracy/real-format gaps, #43/#44 real phone/USB/NIC, #72/#67/#60 residuals, #80 benchmark remain."
+      "note": "Final post-wave audit (main 23a052f): #2 ON-02 newly Done; #84/#83/#73/#80 moved Todo -> In Progress; #57/#60/#72 and others stay In Progress; 8 Done / 59 In Progress / 21 Todo; Project Statuses re-read and verified. Playwright autofocus race fixed by #120. Physical Windows/hardware/25k benchmark remains open."
     }
   },
   "next": [
@@ -445,17 +445,17 @@
         "PUR-01"
       ],
       "prerequisiteNote": null,
-      "status": "open",
-      "owner": null,
-      "taskId": null,
-      "pr": null,
+      "status": "done",
+      "owner": "coder-catalog",
+      "taskId": "task-71",
+      "pr": 116,
       "blockedBy": [],
       "blockedFrom": null,
       "blockedNote": null,
       "startedAt": null,
       "inReviewAt": null,
-      "completedAt": null,
-      "updatedAt": null
+      "completedAt": "2026-12-22T22:44:58.618Z",
+      "updatedAt": "2026-12-22T22:44:58.618Z"
     },
     {
       "issue": 11,
@@ -2729,15 +2729,15 @@
     }
   ],
   "mergeState": {
-    "recordedAt": "2026-12-22T20:53:50.719Z",
-    "mainCommit": "f6ee2df506709250919fa6a79c886fc98667425a",
+    "recordedAt": "2026-12-22T22:45:32.265Z",
+    "mainCommit": "23a052f00230f516eaebceb0a50caf02e01b963a",
     "auditSnapshot": {
-      "mainCommit": "f6ee2df506709250919fa6a79c886fc98667425a",
-      "recordedAt": "2026-12-22T20:53:50.719Z"
+      "mainCommit": "23a052f00230f516eaebceb0a50caf02e01b963a",
+      "recordedAt": "2026-12-22T22:45:32.265Z"
     },
     "previousAudit": {
-      "mainCommit": "9a23b25b87056aa727da1e262b92f43a2933e618",
-      "recordedAt": "2026-12-22T20:30:11.004Z"
+      "mainCommit": "f6ee2df506709250919fa6a79c886fc98667425a",
+      "recordedAt": "2026-12-22T20:53:50.719Z"
     },
     "merged": [
       "#90",
@@ -2764,12 +2764,19 @@
       "#110",
       "#111",
       "#112",
-      "#113"
+      "#113",
+      "#114",
+      "#115",
+      "#116",
+      "#117",
+      "#118",
+      "#119",
+      "#120"
     ],
     "inReview": [],
     "notCoveredByAudit": [],
-    "note": "Owner-UX follow-up batch and host scanner follow-up merged after the 7e75c50 owner update: #107 record (7cdbc05), #108 Android UX (eeae9cd), #109 #72 shell/shortcut/overview + closing findings (a478fed), #110 POS keyboard/holds/recovery (5a76ad0), #111 purchase grid + OCR review (bc1dc27), #112 polish (9a23b25), #113 host /scanner USB import + LAN pairing address + OCR follow-ups (f6ee2df). All six UI/Android follow-up PRs conductor screen-approved at frozen heads, reviewer-reviewed and gate-merged; no open PRs. Post-UX follow-up audit at main f6ee2df: #35 PUR-02 newly Done (7 Done / 55 In Progress / 26 Todo); #45, #43, #44, #72, #67, #60, #7, #18, #19, #23, #24, #80 remain In Progress. See docs/agent-ops/audits/2026-12-22-post-ux-followup-audit.md.",
-    "updatedAt": "2026-12-22T20:53:50.719Z"
+    "note": "Final post-wave audit at main 23a052f: after the post-UX follow-up audit (f6ee2df) merged #114 audit record, #116 ON-02 opening import (2683edb), #117 SYS-14 backup/restore + crash-safe recovery (1d90ff9), #118 SYS-03 seven-day test exercise (2ef6cd6), #115 CRM-02 reservation lifecycle (2124203), #119 FIN-01 owner-ack + post-close corrections (9a838b4), and #120 SearchForm autofocus race fix (23a052f). All conductor screens approved at frozen heads; architecture signoffs where required; reviewer gate; no open PRs. Final audit: #2 ON-02 newly Done (8 Done / 59 In Progress / 21 Todo); #84/#83/#73/#80 moved Todo -> In Progress with gaps; #57/#60/#72 and others stay In Progress. See docs/agent-ops/audits/2026-12-22-final-wave-audit.md.",
+    "updatedAt": "2026-12-22T22:45:32.265Z"
   },
   "ownerUxUpdate": {
     "recordedAt": "2026-12-22T19:31:44.722Z",
@@ -2826,5 +2833,34 @@
     "followUpTasksInProgress": [],
     "followUpTasksNote": "task-50 Android UX -> #108; task-51 purchase grid + OCR review -> #111; task-52 #72 shell/overview -> #109; task-53 POS keyboard/holds/recovery -> #110; task-60 host /scanner USB import + LAN address + OCR follow-ups -> #113; task-61 PR109 polish -> #112.",
     "note": "Owner-UX follow-up batch (#107-#113) audited at main f6ee2df; task-60 host /scanner follow-up merged as #113 (16/16 at 16b352b). #35 PUR-02 newly Done; #45 NOT Done (95% exact-match accuracy/held-out layouts, 2-3 real supplier formats, two-page sample, review/correction time, real Android OCR remain unmeasured). #43/#44 real phone/USB/NIC; #72/#67/#60 residuals; #80 benchmark remain In Progress. Cross-cutting physical Windows/4GB/25k benchmark not claimed."
+  },
+  "finalWaveAudit": {
+    "recordedAt": "2026-12-22T22:45:32.265Z",
+    "mainCommit": "23a052f00230f516eaebceb0a50caf02e01b963a",
+    "report": "docs/agent-ops/audits/2026-12-22-final-wave-audit.md",
+    "newlyDone": [
+      2
+    ],
+    "movedTodoToInProgress": [
+      84,
+      83,
+      73,
+      80
+    ],
+    "counts": {
+      "done": 8,
+      "in-progress": 59,
+      "todo": 21
+    },
+    "mergedPrs": [
+      "#114",
+      "#115",
+      "#116",
+      "#117",
+      "#118",
+      "#119",
+      "#120"
+    ],
+    "note": "Final post-wave audit at main 23a052f (after #116/#117/#118/#115/#119/#120): #2 ON-02 newly Done (functional scope + acceptance + 9/9 screens + architecture; cross-cutting hardware/benchmark caveat remains #72/#80). #84 SYS-14, #83 SYS-13, #73 SYS-03, #80 SYS-10 moved Todo -> In Progress with recorded gaps; #57 CRM-02, #60 FIN-01, #72 SYS-02 and other updated requirements stay In Progress. Playwright SearchForm autofocus race fixed by #120 (production race, not a flaky test)."
   }
 }

@@ -87,6 +87,23 @@ export const MODULES: ModuleDefinition[] = [
     ],
   },
   {
+    path: '/cold-chain',
+    navLabel: 'Cold chain',
+    title: 'Cold chain & temperature',
+    kicker: 'INV-08',
+    icon: 'thermometer',
+    permissions: ['inventory.read'],
+    implemented: true,
+    summary: 'Log fridge and room temperatures against approved limits, quarantine affected lots when a reading is out of range, and keep the pharmacist review and disposition history.',
+    requirements: ['INV-08'],
+    capabilities: [
+      'Configured storage locations with approved temperature ranges and storage classes',
+      'Manual readings and bulk sensor-import logs with sensor, operator, timestamp and limit snapshots',
+      'Out-of-range excursions quarantine affected saleable lots and await pharmacist assessment',
+      'Per-lot release, disposal or supplier-return disposition with dated action-owner and reason history',
+    ],
+  },
+  {
     path: '/receiving',
     navLabel: 'Receive stock',
     title: 'Receive stock',
@@ -167,6 +184,23 @@ export const MODULES: ModuleDefinition[] = [
       'Customer request tracking from waiting to ready and completed',
       'Bill-wise outstanding balance with partial receipts and credit allocations',
       'Role-scoped views so counter staff cannot export protected prescription records',
+    ],
+  },
+  {
+    path: '/orders',
+    navLabel: 'Phone orders',
+    title: 'Phone & message orders',
+    kicker: 'CRM-04 · P1',
+    icon: 'orders',
+    permissions: ['order.manage', 'customer.read'],
+    implemented: true,
+    summary: 'Staff-entered phone and approved-messaging orders with consent, stock holds, Rx gates, pickup or delivery tracking, deposits and invoice conversion.',
+    requirements: ['CRM-04'],
+    capabilities: [
+      'Take phone or WhatsApp/SMS orders at the counter with minimal caller data and recorded contact consent',
+      'Hold ready units FEFO from shared reservations, track partly ready → ready → dispatched → completed or cancel',
+      'Block restricted lines until a verified prescription covers the quantity being fulfilled; refuse Schedule X / NDPS',
+      'Record deposits as finance customer advances and apply them to the invoice through a normal sale',
     ],
   },
   {
@@ -291,8 +325,8 @@ export function canAccess(permissions: string[], required?: string[]): boolean {
 export function visibleNav(permissions: string[]): NavSection[] {
   const sections: Array<{ label: string; paths: string[] }> = [
     { label: 'Workspace', paths: ['/', '/billing', '/invoices'] },
-    { label: 'Stock', paths: ['/catalogue', '/inventory', '/receiving', '/imports', '/migrations', '/scanner'] },
-    { label: 'Operations', paths: ['/reorder', '/expiry', '/customers', '/prescriptions', '/suppliers'] },
+    { label: 'Stock', paths: ['/catalogue', '/inventory', '/cold-chain', '/receiving', '/imports', '/migrations', '/scanner'] },
+    { label: 'Operations', paths: ['/reorder', '/expiry', '/customers', '/orders', '/prescriptions', '/suppliers'] },
     { label: 'Finance', paths: ['/closing', '/reports'] },
     { label: 'Administration', paths: ['/settings'] },
   ]

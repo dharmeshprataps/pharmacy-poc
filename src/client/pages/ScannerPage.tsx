@@ -85,6 +85,7 @@ export interface ScanSummary {
     pageCount: number
     blockCount: number
     capturedAt?: string | null
+    desktopExtraction?: { engine: string; jobId: string; evidenceVersion: number; textLayer?: boolean } | null
   }
 }
 
@@ -168,6 +169,48 @@ interface ScanImportAck {
   issues?: ScanIssue[]
 }
 
+/** PUR-08 local desktop fallback extraction job (PDF / PNG / JPEG → OCR scan). */
+export interface DesktopExtractionJob {
+  id: string
+  filename: string
+  mime: string
+  sizeBytes: number
+  mode: 'auto' | 'text' | 'ocr'
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
+  stage: string
+  progressPct: number
+  pagesTotal: number
+  pagesDone: number
+  engine: string | null
+  scanId: string | null
+  scanRecordId: string | null
+  reviewRequired: boolean
+  retryOf: string | null
+  cancelRequested: boolean
+  errorCode: string | null
+  errorMessage: string | null
+  diagnostics: Record<string, unknown>
+  result: {
+    rows?: number
+    pageCount?: number
+    blockCount?: number
+    reviewRequired?: boolean
+    duplicateScan?: boolean
+    engine?: string
+    textLayer?: boolean
+    issues?: Array<{ code: string; message: string; rowNo?: number; field?: string }>
+  } | null
+  createdAt: string
+  startedAt: string | null
+  finishedAt: string | null
+  cancelledAt: string | null
+}
+
+interface DesktopJobListResponse {
+  items: DesktopExtractionJob[]
+  total: number
+}
+
 export interface SupplierLite {
   id: string
   code: string
@@ -225,12 +268,49 @@ function numericOrDash(value: number | null | undefined): string {
   return String(value)
 }
 
+function desktopMimeForFile(file: File): string | null {
+  const type = (file.type || '').toLowerCase()
+  if (type === 'application/pdf' || type === 'image/png' || type === 'image/jpeg' || type === 'image/jpg') return type === 'image/jpg' ? 'image/jpeg' : type
+  const lower = file.name.toLowerCase()
+  if (lower.endsWith('.pdf')) return 'application/pdf'
+  if (lower.endsWith('.png')) return 'image/png'
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg'
+  return null
+}
+
+async function fileToBase64(file: File): Promise<string> {
+  const buffer = await file.arrayBuffer()
+  const bytes = new Uint8Array(buffer)
+  let binary = ''
+  const chunk = 0x8000
+  for (let i = 0; i < bytes.length; i += chunk) binary += String.fromCharCode(...bytes.subarray(i, i + chunk))
+  return btoa(binary)
+}
+
+function desktopEngineLabel(engine: string | null | undefined): string {
+  if (engine === 'pdf-text-v1') return 'PDF text layer'
+  if (engine === 'pdf-image-ocr-v1') return 'Scanned PDF · local OCR'
+  if (engine === 'bitmap-ocr-v1') return 'Image · local OCR'
+  return engine ?? '—'
+}
+
+function desktopJobStatusLabel(job: DesktopExtractionJob): string {
+  if (job.status === 'queued') return job.cancelRequested ? 'Cancelling…' : 'Queued'
+  if (job.status === 'running') return job.cancelRequested ? 'Cancelling…' : job.pagesTotal > 0 ? `Extracting… ${job.pagesDone}/${job.pagesTotal} page(s)` : 'Extracting…'
+  if (job.status === 'completed') return job.reviewRequired || !job.scanRecordId ? 'Needs review' : 'Ready for review'
+  if (job.status === 'failed') return 'Failed'
+  return 'Cancelled'
+}
+
 export default function ScannerPage({ user, navigate, businessDate }: ScannerPageProps) {
   const canManageDevices = canAccess(user.permissions, ['device.manage'])
   const canManagePurchases = canAccess(user.permissions, ['purchase.manage'])
   const canReadPurchases = canAccess(user.permissions, ['purchase.read'])
   const canReadSuppliers = canAccess(user.permissions, ['supplier.read'])
   const canImportScans = canAccess(user.permissions, ['purchase.import'])
+  // Desktop fallback extraction is available to the same roles that can submit
+  // or review a scan (purchase.import / ocr.review); read-only roles see jobs only.
+  const canRunDesktop = canImportScans || canAccess(user.permissions, ['ocr.review'])
 
   const [tab, setTab] = useState<'scans' | 'devices'>('scans')
 
@@ -248,6 +328,21 @@ export default function ScannerPage({ user, navigate, businessDate }: ScannerPag
   const [importError, setImportError] = useState<{ code: string; message: string } | null>(null)
   const [importNotice, setImportNotice] = useState<{ tone: 'success' | 'info'; title: string; message: string } | null>(null)
   const importInputRef = useRef<HTMLInputElement | null>(null)
+
+  // ---- PUR-08 desktop fallback extraction (PDF / PNG / JPEG) --------------
+  const [desktopJobs, setDesktopJobs] = useState<DesktopExtractionJob[]>([])
+  const [desktopJobsLoading, setDesktopJobsLoading] = useState(false)
+  const [desktopJobsError, setDesktopJobsError] = useState('')
+  const [desktopJobsTick, setDesktopJobsTick] = useState(0)
+  const [desktopBusy, setDesktopBusy] = useState(false)
+  const [desktopError, setDesktopError] = useState<{ code: string; message: string } | null>(null)
+  const [desktopNotice, setDesktopNotice] = useState<{ tone: 'success' | 'info' | 'warning'; title: string; message: string } | null>(null)
+  const [desktopActionId, setDesktopActionId] = useState<string | null>(null)
+  const desktopInputRef = useRef<HTMLInputElement | null>(null)
+  const handledDesktopJobsRef = useRef<Set<string>>(new Set())
+  // Jobs started in THIS page session get an auto-open/notice when they finish;
+  // historical jobs loaded from the server are shown in the list only.
+  const startedDesktopJobsRef = useRef<Set<string>>(new Set())
 
   // ---- scan detail --------------------------------------------------------
   const [selectedScanId, setSelectedScanId] = useState<string | null>(null)
@@ -328,6 +423,86 @@ export default function ScannerPage({ user, navigate, businessDate }: ScannerPag
       cancelled = true
     }
   }, [statusFilter, channelFilter, scansTick])
+
+  // PUR-08 desktop jobs: load on the scans tab and while polling; one bounded
+  // local extraction runs at a time, so poll while any job is queued/running.
+  useEffect(() => {
+    if (tab !== 'scans') return
+    let cancelled = false
+    setDesktopJobsLoading(true)
+    api<DesktopJobListResponse>('/ocr/desktop/jobs?limit=10')
+      .then((result) => {
+        if (cancelled) return
+        setDesktopJobs(result.items)
+        setDesktopJobsError('')
+      })
+      .catch((err) => {
+        if (!cancelled) setDesktopJobsError(errorMessage(err))
+      })
+      .finally(() => {
+        if (!cancelled) setDesktopJobsLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [tab, desktopJobsTick])
+
+  useEffect(() => {
+    const pending = desktopJobs.some((job) => job.status === 'queued' || job.status === 'running' || job.cancelRequested)
+    if (!pending) return
+    const timer = window.setInterval(() => setDesktopJobsTick((tick) => tick + 1), 650)
+    return () => window.clearInterval(timer)
+  }, [desktopJobs])
+
+  // When a desktop job finishes: refresh scans and open the resulting scan in
+  // the shared review workspace; exceptions stay as notices (never auto-draft).
+  useEffect(() => {
+    let changed = false
+    for (const job of desktopJobs) {
+      if (job.status !== 'completed' && job.status !== 'failed' && job.status !== 'cancelled') continue
+      if (handledDesktopJobsRef.current.has(job.id)) continue
+      handledDesktopJobsRef.current.add(job.id)
+      // Historical terminal jobs from an earlier session: list only, no notice
+      // and no surprise auto-open of an old scan on page refresh.
+      if (!startedDesktopJobsRef.current.has(job.id)) continue
+      changed = true
+      if (job.status === 'failed') {
+        setDesktopNotice({
+          tone: 'warning',
+          title: 'Desktop extraction failed',
+          message: `${job.errorMessage ?? 'The file could not be read.'} No scan, draft or stock was created. Retry below or enter the bill manually.`,
+        })
+      } else if (job.status === 'cancelled') {
+        setDesktopNotice({ tone: 'info', title: 'Desktop extraction cancelled', message: `${job.filename} was cancelled before a scan was stored. Nothing was drafted or posted.` })
+      } else if (job.reviewRequired || !job.scanRecordId) {
+        setDesktopNotice({
+          tone: 'warning',
+          title: 'Extraction needs review',
+          message: job.scanRecordId
+            ? `${job.filename} was read with ${job.result?.issues?.length ?? 0} review exception(s). The scan is open for correction — check uncertain/missing fields before creating a draft.`
+            : `${job.filename}: ${job.result?.issues?.[0]?.message ?? 'no printed text could be recognised.'} No scan was created; retry or enter the bill manually.`,
+        })
+      } else {
+        setDesktopNotice({
+          tone: 'success',
+          title: 'Desktop extraction finished',
+          message: `${job.filename} → ${job.result?.rows ?? 0} row(s) via ${desktopEngineLabel(job.engine)}. Review every row against the source before creating a purchase draft; nothing is posted automatically.`,
+        })
+      }
+      if (job.status === 'completed') setScansTick((tick) => tick + 1)
+      if (job.status === 'completed' && job.scanRecordId) {
+        setSelectedScanId(job.scanRecordId)
+        setDraftResult(null)
+        setDraftNotice('')
+        setDraftError(null)
+        setReviewCompleted(null)
+        setImportError(null)
+        setImportNotice(null)
+        window.scrollTo({ top: 0, behavior: 'auto' })
+      }
+    }
+    if (changed) setDesktopJobsTick((tick) => tick + 1)
+  }, [desktopJobs])
 
   useEffect(() => {
     if (!selectedScanId) {
@@ -557,6 +732,90 @@ export default function ScannerPage({ user, navigate, businessDate }: ScannerPag
     }
   }
 
+  /** PUR-08 desktop fallback: upload a PDF/PNG/JPEG, let the local worker extract
+   *  it and open the resulting scan in the shared review workspace. Nothing is
+   *  drafted or posted by extraction. */
+  const handleDesktopFile = async (file: File | null | undefined) => {
+    if (!file) return
+    setDesktopError(null)
+    setDesktopNotice(null)
+    const mime = desktopMimeForFile(file)
+    if (!mime) {
+      setDesktopError({
+        code: 'UNSUPPORTED_DESKTOP_FILE',
+        message: `“${file.name}” is not a PDF, PNG or JPEG invoice. Choose a PDF or image file, or enter the bill manually.`,
+      })
+      return
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      setDesktopError({ code: 'DESKTOP_FILE_TOO_LARGE', message: `“${file.name}” is ${(file.size / 1024 / 1024).toFixed(1)} MB. Desktop extraction files are limited to 8 MB. Compress the file or enter the bill manually.` })
+      return
+    }
+    setDesktopBusy(true)
+    try {
+      const contentBase64 = await fileToBase64(file)
+      const result = await api<{ job: DesktopExtractionJob }>('/ocr/desktop/jobs', {
+        method: 'POST',
+        body: { filename: file.name, mime, contentBase64, mode: 'auto' },
+      })
+      startedDesktopJobsRef.current.add(result.job.id)
+      setDesktopJobs((current) => [result.job, ...current.filter((job) => job.id !== result.job.id)].slice(0, 10))
+      setDesktopJobsTick((tick) => tick + 1)
+      setDesktopNotice({
+        tone: 'info',
+        title: 'Local extraction started',
+        message: `${file.name} is being read on this PC with no internet (PDF text layer first, OCR fallback for scanned pages). Checkout stays available while it runs; you can cancel below.`,
+      })
+    } catch (err) {
+      setDesktopError({ code: errorCode(err) || 'DESKTOP_UPLOAD_FAILED', message: errorMessage(err) })
+    } finally {
+      setDesktopBusy(false)
+      if (desktopInputRef.current) desktopInputRef.current.value = ''
+    }
+  }
+
+  const cancelDesktopJob = async (job: DesktopExtractionJob) => {
+    setDesktopError(null)
+    setDesktopActionId(job.id)
+    try {
+      await api(`/ocr/desktop/jobs/${encodeURIComponent(job.id)}/cancel`, { method: 'POST', body: {} })
+      setDesktopNotice({ tone: 'info', title: 'Cancelling extraction…', message: `${job.filename} stops at the next checkpoint; it cannot create a scan, draft or stock after cancellation.` })
+      setDesktopJobsTick((tick) => tick + 1)
+    } catch (err) {
+      setDesktopError({ code: errorCode(err) || 'CANCEL_FAILED', message: errorMessage(err) })
+    } finally {
+      setDesktopActionId(null)
+    }
+  }
+
+  const retryDesktopJob = async (job: DesktopExtractionJob, mode?: 'auto' | 'ocr') => {
+    setDesktopError(null)
+    setDesktopNotice(null)
+    setDesktopActionId(job.id)
+    try {
+      const result = await api<{ job: DesktopExtractionJob }>(`/ocr/desktop/jobs/${encodeURIComponent(job.id)}/retry`, {
+        method: 'POST',
+        body: mode ? { mode } : {},
+      })
+      startedDesktopJobsRef.current.add(result.job.id)
+      setDesktopJobs((current) => [result.job, ...current.filter((item) => item.id !== result.job.id)].slice(0, 10))
+      setDesktopJobsTick((tick) => tick + 1)
+      setDesktopNotice({
+        tone: 'info',
+        title: 'Retry queued',
+        message: `Retrying ${job.filename}${mode === 'ocr' ? ' with local OCR fallback' : ''} as a new job. The original document is kept; nothing is posted automatically.`,
+      })
+    } catch (err) {
+      setDesktopError({ code: errorCode(err) || 'RETRY_FAILED', message: errorMessage(err) })
+    } finally {
+      setDesktopActionId(null)
+    }
+  }
+
+  const openDesktopJobScan = (job: DesktopExtractionJob) => {
+    if (job.scanRecordId) selectScan(job.scanRecordId)
+  }
+
   const generatePairing = async () => {
     setPairingBusy(true)
     setPairingError('')
@@ -719,6 +978,160 @@ export default function ScannerPage({ user, navigate, businessDate }: ScannerPag
             </p>
           </div>
         </div>
+      )}
+      {canRunDesktop && (
+        <section className="supply-desktop" aria-label="Desktop fallback extraction (PDF, PNG or JPEG)">
+          <div className="supply-desktop-head">
+            <div>
+              <span className="eyebrow">PUR-08 · local fallback</span>
+              <h3>No phone? Extract from a PDF or image</h3>
+              <p className="panel-sub">
+                Runs entirely on this PC with no internet. A text PDF is read directly (positioned text, no OCR); scanned PDFs and PNG/JPEG pages run CPU-only OCR one page at a time in a bounded local
+                worker. Output is a normal scan for the review workspace — extraction never creates a draft, stock or ledger entry.
+              </p>
+            </div>
+            <div className="supply-desktop-actions">
+              <input
+                ref={desktopInputRef}
+                type="file"
+                name="desktopExtractFile"
+                accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
+                className="supply-sr-only"
+                aria-label="Choose a PDF, PNG or JPEG invoice to extract on this PC"
+                onChange={(event) => void handleDesktopFile(event.target.files?.[0])}
+              />
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => desktopInputRef.current?.click()} disabled={desktopBusy}>
+                {desktopBusy ? <Spinner size={15} /> : <Icon name="upload" size={15} />} Extract from PDF / image
+              </button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => navigate('/receiving')}>
+                <Icon name="receiving" size={15} /> Enter bill manually
+              </button>
+            </div>
+          </div>
+          <p className="supply-fineprint supply-desktop-note">
+            PDF text layer first → OCR fallback for scanned pages. PNG/JPEG via local CPU bitmap OCR. Files up to 8 MB, one extraction at a time; you can keep using checkout while it runs. The bundled recogniser is a
+            deterministic synthetic-layout fallback (real scanner accuracy on arbitrary printed invoices is pending); uncertain or faded fields are flagged for review, never guessed.
+          </p>
+          {desktopError && (
+            <Alert tone="error" title={`Desktop extraction could not start (${desktopError.code})`} onDismiss={() => setDesktopError(null)}>
+              {desktopError.message}
+            </Alert>
+          )}
+          {desktopNotice && (
+            <Alert tone={desktopNotice.tone} title={desktopNotice.title} onDismiss={() => setDesktopNotice(null)}>
+              {desktopNotice.message}
+            </Alert>
+          )}
+          {desktopJobsError && (
+            <Alert tone="error" title="Desktop extraction jobs could not be loaded">
+              {desktopJobsError}
+            </Alert>
+          )}
+          {desktopJobs.length > 0 && (
+            <div className="supply-desktop-jobs">
+              <div className="supply-desktop-jobs-head">
+                <strong>Recent desktop extractions</strong>
+                <button type="button" className="text-button" onClick={() => setDesktopJobsTick((tick) => tick + 1)} disabled={desktopJobsLoading}>
+                  {desktopJobsLoading ? 'Refreshing…' : 'Refresh'}
+                </button>
+              </div>
+              <ul className="supply-desktop-job-list">
+                {desktopJobs.map((job) => {
+                  const pending = job.status === 'queued' || job.status === 'running'
+                  const issues = job.result?.issues ?? []
+                  return (
+                    <li key={job.id} className={`supply-desktop-job supply-desktop-job-${job.status}`}>
+                      <div className="supply-desktop-job-main">
+                        <div className="supply-desktop-job-name">
+                          <strong>{job.filename}</strong>
+                          <span className="supply-tag">{job.mime === 'application/pdf' ? 'PDF' : job.mime === 'image/png' ? 'PNG' : 'JPEG'}</span>
+                          <StatusPill tone={job.status === 'completed' ? (job.reviewRequired ? 'warn' : 'good') : job.status === 'failed' ? 'bad' : job.status === 'cancelled' ? 'neutral' : 'info'}>
+                            {desktopJobStatusLabel(job)}
+                          </StatusPill>
+                        </div>
+                        <div className="supply-desktop-job-meta">
+                          <span>{desktopEngineLabel(job.engine)}</span>
+                          {job.status === 'completed' && typeof job.result?.rows === 'number' && <span>· {job.result.rows} row(s)</span>}
+                          {job.status === 'completed' && issues.length > 0 && <span>· {issues.length} review exception(s)</span>}
+                          {job.retryOf && <span>· retry of {shortId(job.retryOf)}</span>}
+                          <span>· {formatDateTime(job.createdAt)}</span>
+                        </div>
+                        {pending && (
+                          <div
+                            className="supply-desktop-progress"
+                            role="progressbar"
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                            aria-valuenow={job.progressPct}
+                            aria-label={`Desktop extraction progress for ${job.filename}`}
+                          >
+                            <div className="supply-desktop-progress-bar" style={{ width: `${Math.max(4, Math.min(100, job.progressPct))}%` }} />
+                          </div>
+                        )}
+                        {job.status === 'failed' && (
+                          <p className="supply-desktop-job-error">
+                            <span className="supply-issue-code supply-issue-code-warn">{job.errorCode ?? 'FAILED'}</span> {job.errorMessage}
+                            {typeof job.diagnostics.hint === 'string' && <span className="supply-subline">{job.diagnostics.hint}</span>}
+                          </p>
+                        )}
+                        {job.status === 'completed' && issues.length > 0 && (
+                          <details className="supply-desktop-job-issues">
+                            <summary>{issues.length} review exception(s) — inspect before drafting</summary>
+                            <ul className="supply-issue-list">
+                              {issues.slice(0, 8).map((issue, index) => (
+                                <li key={`${issue.code}-${index}`}>
+                                  <span className="supply-issue-code supply-issue-code-warn">{issue.code}</span>
+                                  {typeof issue.rowNo === 'number' && <span className="supply-issue-line">Row {issue.rowNo}</span>}
+                                  {issue.field && <span className="supply-issue-line">{issue.field}</span>}
+                                  <span>{issue.message}</span>
+                                </li>
+                              ))}
+                              {issues.length > 8 && <li className="supply-fineprint">…and {issues.length - 8} more (see the scan detail).</li>}
+                            </ul>
+                          </details>
+                        )}
+                      </div>
+                      <div className="supply-desktop-job-actions">
+                        {pending && canRunDesktop && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-xs"
+                            onClick={() => void cancelDesktopJob(job)}
+                            disabled={desktopActionId === job.id || job.cancelRequested}
+                          >
+                            {desktopActionId === job.id ? <Spinner size={13} /> : <Icon name="close" size={13} />} {job.cancelRequested ? 'Cancelling…' : 'Cancel'}
+                          </button>
+                        )}
+                        {job.status === 'completed' && job.scanRecordId && (
+                          <button type="button" className="btn btn-primary btn-xs" onClick={() => openDesktopJobScan(job)}>
+                            <Icon name="eye" size={13} /> Review scan
+                          </button>
+                        )}
+                        {(job.status === 'failed' || job.status === 'cancelled') && canRunDesktop && (
+                          <>
+                            <button type="button" className="btn btn-secondary btn-xs" onClick={() => void retryDesktopJob(job)} disabled={desktopActionId === job.id}>
+                              {desktopActionId === job.id ? <Spinner size={13} /> : <Icon name="refresh" size={13} />} Retry
+                            </button>
+                            {job.mime === 'application/pdf' && job.errorCode === 'PDF_TEXT_LAYER_EMPTY' && (
+                              <button type="button" className="btn btn-secondary btn-xs" onClick={() => void retryDesktopJob(job, 'ocr')} disabled={desktopActionId === job.id}>
+                                Retry with OCR
+                              </button>
+                            )}
+                          </>
+                        )}
+                        {job.status === 'completed' && !job.scanRecordId && canRunDesktop && (
+                          <button type="button" className="btn btn-secondary btn-xs" onClick={() => void retryDesktopJob(job)} disabled={desktopActionId === job.id}>
+                            <Icon name="refresh" size={13} /> Retry
+                          </button>
+                        )}
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          )}
+        </section>
       )}
       {activeFilters && (
         <div className="supply-active-filters">
@@ -957,6 +1370,12 @@ export default function ScannerPage({ user, navigate, businessDate }: ScannerPag
                 <span className="supply-tag">{parsed.rows.length} parsed row{parsed.rows.length === 1 ? '' : 's'}</span>
                 <span className="supply-tag">Received {formatDateTime(scan.receivedAt)}</span>
                 {scan.deviceId && <span className="supply-tag">Device {shortId(scan.deviceId)}</span>}
+                {scan.payloadMeta?.desktopExtraction && (
+                  <span className="supply-tag" title="Extracted on this PC without internet (PUR-08)">
+                    Desktop {desktopEngineLabel(scan.payloadMeta.desktopExtraction.engine)}
+                    {scan.payloadMeta.desktopExtraction.textLayer ? ' · text layer' : ' · local OCR'}
+                  </span>
+                )}
               </div>
             </div>
             <div className="supply-head-actions">

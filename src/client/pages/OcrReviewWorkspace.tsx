@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { ApiError, api, errorCode, errorMessage, formatBusinessDate } from '../api'
 import { Icon } from '../components/Icons'
 import { Alert, Spinner } from '../components/Ui'
-import { formatConfidence, formatINR, parseRupeesToPaise, rowConfidence } from './supply-helpers'
+import { formatConfidence, formatINR, parseRupeesToPaise, rowConfidence, shortId } from './supply-helpers'
 import type { CreateDraftResult, MappingRow, ParsedOcrRow, ParsedOcrScan, ScanSummary, SupplierLite } from './ScannerPage'
 
 /**
@@ -480,6 +480,27 @@ export default function OcrReviewWorkspace({ scan, parsed, businessDate, created
       else seen.set(key, row.rowNo)
     }
   }
+  // PUR-08: extraction review exceptions recorded on the scan (low-confidence
+  // fields, missing row cells, unrecognised layout from the local desktop
+  // fallback) are surfaced as non-blocking warnings beside the source. They
+  // force the reviewer to look at the flagged field, while the explicit
+  // per-row verification + final confirmation remain the authoritative gate.
+  const extractionWarningCodes = new Set(['LOW_CONFIDENCE', 'ROW_FIELD_MISSING', 'ROW_VALUE_UNPARSEABLE', 'LAYOUT_UNRECOGNIZED', 'MISSING_INVOICE_NO', 'MISSING_INVOICE_DATE', 'SUPPLIER_NOT_IDENTIFIED', 'OCR_NO_TEXT', 'TOTAL_MISMATCH'])
+  const seenWarnings = new Set(warnings.map((issue) => `${issue.code}|${issue.rowNo ?? ''}|${issue.message}`))
+  for (const issue of scan.issues ?? []) {
+    if (!extractionWarningCodes.has(issue.code)) continue
+    const dedupeKey = `${issue.code}|${issue.rowNo ?? ''}|${issue.message}`
+    if (seenWarnings.has(dedupeKey)) continue
+    seenWarnings.add(dedupeKey)
+    const mappedField = issue.field ? SERVER_FIELDS[issue.field] : undefined
+    warnings.push({
+      code: issue.code,
+      message: issue.message,
+      ...(typeof issue.rowNo === 'number' ? { rowNo: issue.rowNo } : {}),
+      field: mappedField ?? 'product',
+      blocking: false,
+    })
+  }
   const unverifiedRows = rows.filter((row) => !row.confirmed)
   const rowBlockingCount = rows.filter((row) => rowIssues(row.rowNo).some((issue) => issue.blocking)).length
   if (unverifiedRows.length > 0) blocking.push({ code: 'ROWS_NOT_VERIFIED', message: `${unverifiedRows.length} row(s) are not verified yet — tick “Row verified” after checking each against the bill.`, field: `row-${unverifiedRows[0]?.rowNo}`, blocking: true })
@@ -797,6 +818,12 @@ export default function OcrReviewWorkspace({ scan, parsed, businessDate, created
   })
   const canCreate = blocking.length === 0 && !submitting
   const sourceSrc = `/api/ocr/scans/${encodeURIComponent(scan.id)}/image`
+  // PUR-08: a desktop text PDF's encrypted source is a PDF document (not an
+  // <img>); its text layer is shown through the preserved field evidence below.
+  const sourceMime = scan.payloadMeta?.mime ?? ''
+  const isPdfSource = sourceMime === 'application/pdf'
+  const desktopInfo = scan.payloadMeta?.desktopExtraction ?? null
+  const desktopEngineLabel = (engine: string) => (engine === 'pdf-text-v1' ? 'PDF text layer' : engine === 'pdf-image-ocr-v1' ? 'Scanned PDF · local OCR' : engine === 'bitmap-ocr-v1' ? 'Image · local OCR' : engine)
 
   return (
     <div className="ocrw">
@@ -805,25 +832,53 @@ export default function OcrReviewWorkspace({ scan, parsed, businessDate, created
           <span className="eyebrow">PUR-12 · human review workspace</span>
           <h3>Review invoice against the source</h3>
           <p className="panel-sub">
-            Check each row against the original photo, correct what OCR got wrong and verify critical fields. Mapping status updates live; nothing is created or posted until every row is verified, the final confirmation is
-            ticked and “Create purchase draft” passes the shared purchase validation.
+            Check each row against the original {isPdfSource ? 'PDF source' : 'photo'}, correct what the extraction got wrong and verify critical fields. Mapping status updates live; nothing is created or posted until every
+            row is verified, the final confirmation is ticked and “Create purchase draft” passes the shared purchase validation.
+            {desktopInfo && (
+              <>
+                {' '}
+                <span className="status-pill status-info" title="Extracted on this PC without internet (PUR-08)">
+                  Desktop extraction · {desktopEngineLabel(desktopInfo.engine)} · evidence v{desktopInfo.evidenceVersion}
+                </span>
+              </>
+            )}
           </p>
         </div>
         <button type="button" className="btn btn-secondary btn-sm ocrw-source-toggle" onClick={() => setShowSource((value) => !value)} aria-expanded={showSource} aria-controls="ocrw-source-panel">
-          <Icon name="eye" size={15} /> {showSource ? 'Hide source photo' : 'Show source photo'}
+          <Icon name="eye" size={15} /> {showSource ? (isPdfSource ? 'Hide source document' : 'Hide source photo') : isPdfSource ? 'Show source document' : 'Show source photo'}
         </button>
       </div>
 
       <div className={`ocrw-layout ${showSource ? 'ocrw-source-visible' : ''}`}>
-        <aside id="ocrw-source-panel" className={`ocrw-source ${showSource ? 'ocrw-source-open' : ''}`} aria-label="Original invoice source photo">
+        <aside id="ocrw-source-panel" className={`ocrw-source ${showSource ? 'ocrw-source-open' : ''}`} aria-label={isPdfSource ? 'Original invoice source PDF' : 'Original invoice source photo'}>
           <div className="ocrw-source-head">
             <div>
-              <span className="eyebrow">PUR-11 · private source</span>
-              <h3>Original invoice photo</h3>
+              <span className="eyebrow">{desktopInfo ? 'PUR-08 · private source' : 'PUR-11 · private source'}</span>
+              <h3>{isPdfSource ? 'Original invoice PDF' : 'Original invoice photo'}</h3>
             </div>
             <span className="status-pill status-info">Private</span>
           </div>
-          {scan.sourceAttachmentId && !imageError ? (
+          {isPdfSource ? (
+            scan.sourceAttachmentId ? (
+              <div className="ocrw-source-pdf">
+                <Icon name="receiving" size={24} />
+                <strong>PDF source document</strong>
+                <span>
+                  {desktopInfo?.textLayer
+                    ? 'The PDF text layer was read directly (no OCR guess); positioned text, confidence 1.0 and page coordinates are preserved in the evidence below.'
+                    : 'This scanned PDF has no text layer; its embedded page image was read by local CPU OCR and the original PDF is kept encrypted.'}
+                </span>
+                <a className="btn btn-secondary btn-sm" href={sourceSrc} target="_blank" rel="noreferrer">
+                  <Icon name="eye" size={14} /> Open source PDF
+                </a>
+              </div>
+            ) : (
+              <div className="ocrw-source-missing">
+                <Icon name="alert" size={18} />
+                <span>This scan has no stored source PDF.</span>
+              </div>
+            )
+          ) : scan.sourceAttachmentId && !imageError ? (
             <img
               className="ocrw-source-img"
               src={sourceSrc}
@@ -837,7 +892,7 @@ export default function OcrReviewWorkspace({ scan, parsed, businessDate, created
               <span>{imageError ? 'The source image could not be loaded. Check your permission/session and retry.' : 'This scan has no stored source image.'}</span>
             </div>
           )}
-          {scan.sourceAttachmentId && !imageError && (
+          {scan.sourceAttachmentId && !imageError && !isPdfSource && (
             <a className="text-link ocrw-source-open-link" href={sourceSrc} target="_blank" rel="noreferrer">
               <Icon name="eye" size={14} /> Open full-size photo
             </a>
@@ -856,17 +911,27 @@ export default function OcrReviewWorkspace({ scan, parsed, businessDate, created
               <dd>{scan.payloadMeta?.capturedAt ? formatBusinessDate(scan.payloadMeta.capturedAt.slice(0, 10)) : '—'}</dd>
             </div>
             <div>
-              <dt>Image</dt>
+              <dt>{isPdfSource ? 'Source PDF' : 'Image'}</dt>
               <dd>{scan.payloadMeta ? `${scan.payloadMeta.mime} · ${scan.payloadMeta.imageSizeBytes.toLocaleString('en-IN')} bytes` : '—'}</dd>
             </div>
             <div>
               <dt>Pages / blocks</dt>
               <dd>{scan.payloadMeta ? `${scan.payloadMeta.pageCount} page(s) · ${scan.payloadMeta.blockCount} OCR block(s)` : `${parsed.pageCount} page(s)`}</dd>
             </div>
+            {desktopInfo && (
+              <div>
+                <dt>Extraction</dt>
+                <dd>
+                  {desktopEngineLabel(desktopInfo.engine)} · evidence v{desktopInfo.evidenceVersion}
+                  <span className="supply-subline">{desktopInfo.textLayer ? 'PDF text layer (confidence 1.0)' : 'CPU-only local OCR on this PC'} · job {shortId(desktopInfo.jobId)}</span>
+                </dd>
+              </div>
+            )}
           </dl>
           <p className="supply-fineprint">
-            The original image is stored encrypted on this PC and is not rendered on this screen from the JSON scan list/detail API — this authenticated image read is audited. Source positions and OCR text remain in the scan’s private
-            provenance; edits are kept beside the observed text below.
+            {isPdfSource
+              ? 'The original PDF source is stored encrypted on this PC and is never embedded in the JSON scan list/detail API — opening it is an authenticated, audited read. Positioned text/OCR evidence and page coordinates remain in the scan’s private provenance; edits are kept beside the observed text below.'
+              : 'The original image is stored encrypted on this PC and is not rendered on this screen from the JSON scan list/detail API — this authenticated image read is audited. Source positions and OCR text remain in the scan’s private provenance; edits are kept beside the observed text below.'}
           </p>
         </aside>
 

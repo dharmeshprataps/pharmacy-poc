@@ -100,7 +100,7 @@ describe('database migration list', () => {
     ])
   })
 
-  it('upgrades an existing v5 database to the latest schema in place (v6 backup + v7 reservation + v8 FIN-01 follow-up), preserving v1–v5 rows', () => {
+  it('upgrades an existing v5 database to the latest schema in place (v6 backup + v7 reservation + v8 FIN-01 follow-up + v9 INV-08 cold storage + v10 SYS-15 offline updates + v11 FIN-06 accounting + v12 CRM-04 orders + v13 SYS-16 outbox + v14 PUR-08 desktop extraction jobs + v15 ON-03 legacy ERP migration), preserving v1–v5 rows', () => {
     const { db } = freshDb()
     // Simulate a database created by the v5 app (main 2683edb): apply only v1–v5.
     db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)`)
@@ -125,31 +125,217 @@ describe('database migration list', () => {
       [6, 'backup_settings_and_run_diagnostics'],
       [7, 'reservation_lifecycle_links'],
       [8, 'shift_variance_acknowledgement_and_corrections'],
-      [9, 'on03_erp_migration'],
+      [9, 'cold_storage_temperature_logs_and_excursions'],
+      [10, 'offline_update_jobs'],
+      [11, 'accounting_journals_and_trial_balance'],
+      [12, 'staff_orders_pickup_delivery'],
+      [13, 'external_service_outbox_contracts'],
+      [14, 'desktop_extraction_jobs'],
+      [15, 'on03_erp_migration'],
     ])
-    // Existing migration rows are untouched; only v6–v9 are new.
+    // Existing migration rows are untouched; only v6–v15 are new.
     for (const row of rows.slice(0, 5)) expect(row.applied_at).toBe(originalAppliedAt)
     expect(Number.isNaN(Date.parse(rows[5].applied_at))).toBe(false)
     expect(Number.isNaN(Date.parse(rows[6].applied_at))).toBe(false)
     expect(Number.isNaN(Date.parse(rows[7].applied_at))).toBe(false)
     expect(Number.isNaN(Date.parse(rows[8].applied_at))).toBe(false)
+    expect(Number.isNaN(Date.parse(rows[9].applied_at))).toBe(false)
+    expect(Number.isNaN(Date.parse(rows[10].applied_at))).toBe(false)
+    expect(Number.isNaN(Date.parse(rows[11].applied_at))).toBe(false)
+    expect(Number.isNaN(Date.parse(rows[12].applied_at))).toBe(false)
+    expect(Number.isNaN(Date.parse(rows[13].applied_at))).toBe(false)
+    expect(Number.isNaN(Date.parse(rows[14].applied_at))).toBe(false)
 
     // v6 added the extended backups columns and the per-store backup_settings table.
     expect(db.prepare('SELECT archive_path, error_code, error_message, manifest_json, trigger_source, started_at, finished_at FROM backups LIMIT 1').all()).toEqual([])
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'backup_settings'").get()).toBeTruthy()
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_backups_kind_started'").get()).toBeTruthy()
-    // v9 (ON-03 branch-local placeholder) adds migration_runs + its approved-fingerprint unique index.
+    // v15 (ON-03, renumbered from branch-local v9) adds migration_runs, its approved-fingerprint unique index and approved-row immutability triggers.
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'migration_runs'").get()).toBeTruthy()
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'uq_migration_runs_approved_fingerprint'").get()).toBeTruthy()
+    for (const trigger of ['migration_runs_approved_no_update', 'migration_runs_approved_no_delete']) {
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(trigger), trigger).toBeTruthy()
+    }
     // v8 added the FIN-01 follow-up tables + their append-only/flow triggers on the upgraded database.
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'shift_variance_acknowledgements'").get()).toBeTruthy()
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'shift_corrections'").get()).toBeTruthy()
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'shift_corrections_no_update'").get()).toBeTruthy()
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'shift_variance_ack_no_delete'").get()).toBeTruthy()
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'shift_corrections_cash_effect'").get()).toBeTruthy()
+    // v9 added the INV-08 cold-storage tables, lot assignment column and append-only excursion events.
+    for (const table of ['storage_locations', 'temperature_logs', 'temperature_excursions', 'temperature_excursion_lots', 'temperature_excursion_events']) {
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)).toBeTruthy()
+    }
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_lots_storage_location'").get()).toBeTruthy()
+    for (const trigger of ['temperature_excursion_events_no_update', 'temperature_excursion_events_no_delete', 'temperature_logs_no_delete', 'temperature_logs_no_measured_update']) {
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(trigger), trigger).toBeTruthy()
+    }
+    // supplier-return docs can consume the excursion supplier_return disposition hold; v9 adds the link qty.
+    const srCols = (db.prepare('PRAGMA table_info(supplier_returns)').all() as Array<{ name: string }>).map((c) => c.name)
+    expect(srCols).toContain('excursion_hold_qty')
+    // temperature_logs measured/identity columns are immutable at DB level; DELETE aborts too.
+    expect(() => db.prepare("UPDATE temperature_logs SET temp_milli_c = 1").run()).not.toThrow() // no rows yet: trigger only fires per row
+    expect(db.prepare("SELECT COUNT(*) AS c FROM temperature_logs").get()).toMatchObject({ c: 0 })
+    // v10 added the SYS-15 offline update job table on the upgraded database (after INV-08's v9).
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'update_jobs'").get()).toBeTruthy()
+    expect(db.prepare('SELECT id, status, package_id, package_sha256, from_schema_version, to_schema_version FROM update_jobs LIMIT 1').all()).toEqual([])
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'uq_update_jobs_token_hash'").get()).toBeTruthy()
+    // v11 added the FIN-06 accounting journal tables + append-only triggers on the upgraded database.
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'journal_entries'").get()).toBeTruthy()
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'journal_lines'").get()).toBeTruthy()
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'expense_category_mappings'").get()).toBeTruthy()
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'accounting_periods'").get()).toBeTruthy()
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'journal_entries_no_update'").get()).toBeTruthy()
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'journal_lines_no_delete'").get()).toBeTruthy()
+    // FIN-06 B1/B3: the accounting business-date columns were added to the pre-existing v1–v10 tables.
+    const upgradedColumns = (table: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((row) => row.name)
+    expect(upgradedColumns('sale_voids')).toEqual(expect.arrayContaining(['business_date']))
+    expect(upgradedColumns('shifts')).toEqual(expect.arrayContaining(['business_date', 'closed_business_date']))
+    expect(upgradedColumns('expenses')).toEqual(expect.arrayContaining(['business_date']))
+    expect(upgradedColumns('shift_corrections')).toEqual(expect.arrayContaining(['business_date']))
+    expect(upgradedColumns('stock_counts')).toEqual(expect.arrayContaining(['approved_business_date']))
+    expect(upgradedColumns('supplier_return_events')).toEqual(expect.arrayContaining(['business_date']))
+    expect(upgradedColumns('cash_movements')).toEqual(expect.arrayContaining(['business_date']))
+    // v12 CRM-04: staff orders, lines, events, deposits and sale links (plus their indexes).
+    for (const table of ['staff_orders', 'staff_order_lines', 'staff_order_events', 'staff_order_deposits', 'staff_order_sales']) {
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(table), table).toBeTruthy()
+    }
+    for (const index of ['idx_staff_orders_store_status', 'idx_staff_order_lines_order', 'idx_staff_order_deposits_order', 'idx_staff_order_sales_order', 'uq_staff_order_sales_store_sale']) {
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?").get(index), index).toBeTruthy()
+    }
+    for (const trigger of ['staff_order_events_no_update', 'staff_order_events_no_delete', 'staff_order_sales_no_delete', 'staff_order_deposits_no_delete']) {
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(trigger), trigger).toBeTruthy()
+    }
+    // CRM-04 v12 is additive-only: it does not touch the v1–v11 tables beyond its own references.
+    expect(db.prepare("SELECT COUNT(*) AS c FROM staff_orders").get()).toMatchObject({ c: 0 })
+    // v13/SYS-16 rebuilt outbox with explicit external-service states + retry/ack/source columns and
+    // added append-only-by-delete outbox_attempts history; an empty pre-v13 outbox upgrades without loss.
+    expect(db.prepare('SELECT status, attempts, max_attempts, next_attempt_at, provider, external_ref FROM outbox LIMIT 1').all()).toEqual([])
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'outbox_attempts'").get()).toBeTruthy()
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_outbox_attempts_outbox'").get()).toBeTruthy()
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'outbox_attempts_no_delete'").get()).toBeTruthy()
+    // The rebuilt outbox accepts the SYS-16 states/kinds and rejects the pre-v13-only vocabulary ('sent').
+    expect(() => db.prepare("INSERT INTO outbox(id, store_id, kind, idempotency_key, payload_json, status, created_at, updated_at) VALUES ('o1', 'missing-store', 'outbound_message', 'k1', '{}', 'sent', '2026-12-22T00:00:00.000Z', '2026-12-22T00:00:00.000Z')").run()).toThrow()
+    // v14 (PUR-08): additive desktop_extract_jobs table + its two indexes; no existing v1–v13 object is edited.
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'desktop_extract_jobs'").get()).toBeTruthy()
+    for (const index of ['idx_desktop_extract_jobs_store', 'idx_desktop_extract_jobs_status']) {
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?").get(index), index).toBeTruthy()
+    }
+    const desktopColumns = (db.prepare('PRAGMA table_info(desktop_extract_jobs)').all() as Array<{ name: string }>).map((c) => c.name)
+    expect(desktopColumns).toEqual(expect.arrayContaining(['id', 'store_id', 'filename', 'mime', 'source_sha256', 'source_attachment_id', 'mode', 'status', 'progress_pct', 'engine', 'evidence_version', 'scan_id', 'scan_record_id', 'review_required', 'result_json', 'error_code', 'diagnostics_json', 'retry_of', 'cancel_requested', 'requested_by']))
+    expect(db.prepare('SELECT COUNT(*) AS c FROM desktop_extract_jobs').get()).toMatchObject({ c: 0 })
+    // The upgraded DB still enforces the pre-existing v13 outbox rules (trigger remains live).
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'outbox_attempts_no_delete'").get()).toBeTruthy()
     // Running again after the upgrade is a no-op.
     expect(runMigrations(db)).toBe(MIGRATIONS.length)
     expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(MIGRATIONS.length)
+  })
+
+  it('upgrades an existing v11 database to the latest schema in place (v12 CRM-04 staff orders + v13 SYS-16 outbox + v14 PUR-08 desktop extraction jobs + v15 ON-03 legacy ERP migration), preserving every v1–v11 row and adding only v12/v13/v14/v15 objects', () => {
+    const { db } = freshDb()
+    db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)`)
+    const originalAppliedAt = '2026-12-22T00:00:00.000Z'
+    for (const migration of MIGRATIONS.slice(0, 11)) {
+      db.exec(migration.sql)
+      db.prepare('INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)').run(migration.version, migration.name, originalAppliedAt)
+    }
+    // A v11 database has no staff-order objects yet and is at version 11.
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'staff_orders'").get()).toBeUndefined()
+    expect(db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()).toMatchObject({ v: 11 })
+    // Simulate existing v11 business rows that the upgrade must preserve (foreign keys are off in freshDb, like the v5 test).
+    db.prepare(
+      "INSERT INTO stores(id, code, name, fiscal_year_start, fiscal_year_end, business_date, created_at, updated_at) VALUES ('upg-store', 'UPG', 'Upgrade Store', '2026-04-01', '2027-03-31', '2026-12-22', ?, ?)",
+    ).run(originalAppliedAt, originalAppliedAt)
+    db.prepare("INSERT INTO customers(id, store_id, name, phone, created_at, updated_at) VALUES ('upg-cust', 'upg-store', 'Upgrade Customer', '9000000999', ?, ?)").run(originalAppliedAt, originalAppliedAt)
+
+    const latest = runMigrations(db)
+    expect(latest).toBe(15)
+    expect(latest).toBe(MIGRATIONS.length)
+    const rows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
+    expect(rows.map((r) => [r.version, r.name])).toEqual([
+      [1, 'initial_schema'],
+      [2, 'ledger_non_negative_and_single_open_shift'],
+      [3, 'closed_shift_and_open_shift_guards'],
+      [4, 'print_events_append_only'],
+      [5, 'onboarding_import_staging'],
+      [6, 'backup_settings_and_run_diagnostics'],
+      [7, 'reservation_lifecycle_links'],
+      [8, 'shift_variance_acknowledgement_and_corrections'],
+      [9, 'cold_storage_temperature_logs_and_excursions'],
+      [10, 'offline_update_jobs'],
+      [11, 'accounting_journals_and_trial_balance'],
+      [12, 'staff_orders_pickup_delivery'],
+      [13, 'external_service_outbox_contracts'],
+      [14, 'desktop_extraction_jobs'],
+      [15, 'on03_erp_migration'],
+    ])
+    // v1–v11 rows were not rewritten; only v12/v13/v14/v15 are newly stamped.
+    for (const row of rows.slice(0, 11)) expect(row.applied_at).toBe(originalAppliedAt)
+    expect(Number.isNaN(Date.parse(rows[11].applied_at))).toBe(false)
+    expect(Number.isNaN(Date.parse(rows[12].applied_at))).toBe(false)
+    expect(Number.isNaN(Date.parse(rows[13].applied_at))).toBe(false)
+    expect(Number.isNaN(Date.parse(rows[14].applied_at))).toBe(false)
+    expect(db.prepare("SELECT COUNT(*) AS c FROM customers WHERE id = 'upg-cust'").get()).toMatchObject({ c: 1 })
+    // v12 objects exist after the upgrade.
+    for (const table of ['staff_orders', 'staff_order_lines', 'staff_order_events', 'staff_order_deposits', 'staff_order_sales']) {
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(table), table).toBeTruthy()
+    }
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'uq_staff_order_sales_store_sale'").get()).toBeTruthy()
+    for (const trigger of ['staff_order_events_no_update', 'staff_order_events_no_delete', 'staff_order_sales_no_delete', 'staff_order_deposits_no_delete']) {
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(trigger), trigger).toBeTruthy()
+    }
+    // No v9/v10/v11 objects were re-created or altered by v12/v13 (e.g. the v11 journal count stays 0).
+    expect(db.prepare('SELECT COUNT(*) AS c FROM journal_entries').get()).toMatchObject({ c: 0 })
+    // v13 added the rebuilt outbox + attempts history on the upgraded database.
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'outbox_attempts'").get()).toBeTruthy()
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'outbox_attempts_no_delete'").get()).toBeTruthy()
+    // v14 adds only PUR-08's desktop extraction job table/indexes on top of v13.
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'desktop_extract_jobs'").get()).toBeTruthy()
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_desktop_extract_jobs_store'").get()).toBeTruthy()
+    // v15 adds only ON-03's migration_runs table, approved-fingerprint unique index and immutability triggers.
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'migration_runs'").get()).toBeTruthy()
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'uq_migration_runs_approved_fingerprint'").get()).toBeTruthy()
+    for (const trigger of ['migration_runs_approved_no_update', 'migration_runs_approved_no_delete']) {
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(trigger), trigger).toBeTruthy()
+    }
+    expect(db.prepare('SELECT COUNT(*) AS c FROM migration_runs').get()).toMatchObject({ c: 0 })
+    // Running again is a no-op.
+    expect(runMigrations(db)).toBe(MIGRATIONS.length)
+    expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(MIGRATIONS.length)
+  })
+
+  it('CRM-04 v12 keeps its slot after v11 and creates the staff-order tables with unique/constraint guards; v13 follows', () => {
+    const v12 = MIGRATIONS.find((migration) => migration.version === 12)
+    expect(v12?.name).toBe('staff_orders_pickup_delivery')
+    expect(v12?.sql).toContain('CREATE TABLE staff_orders')
+    expect(v12?.sql).toContain('CREATE TABLE staff_order_lines')
+    expect(v12?.sql).toContain('CREATE TABLE staff_order_deposits')
+    expect(v12?.sql).toContain('CREATE TABLE staff_order_sales')
+    expect(v12?.sql).toContain('UNIQUE (store_id, order_no)')
+    // One posted invoice can be linked to at most one staff order (partial invoices = many sales per order).
+    expect(v12?.sql).toContain('CREATE UNIQUE INDEX uq_staff_order_sales_store_sale ON staff_order_sales(store_id, sale_id)')
+    // Append-only history: events cannot be updated/deleted; invoice links and deposit links cannot be deleted.
+    for (const trigger of ['staff_order_events_no_update', 'staff_order_events_no_delete', 'staff_order_sales_no_delete', 'staff_order_deposits_no_delete']) {
+      expect(v12?.sql).toContain(`CREATE TRIGGER ${trigger}`)
+    }
+    expect(v12?.sql).toContain("RAISE(ABORT, 'staff_order_events is append-only')")
+    expect(v12?.sql).toContain("RAISE(ABORT, 'staff_order_sales is append-only; retain invoice link history')")
+    expect(v12?.sql).toContain("RAISE(ABORT, 'staff_order_deposits is append-only; retain deposit receipt links')")
+    expect(v12?.sql).toContain('CHECK (status IN (\'waiting\',\'partially_ready\',\'ready\',\'dispatched\',\'completed\',\'cancelled\'))')
+    // v12 keeps its slot: no other migration may claim it, v9–v11 keep their merged names, SYS-16 takes v13 and PUR-08 takes v14.
+    expect(MIGRATIONS.filter((migration) => migration.version === 12)).toHaveLength(1)
+    expect(MIGRATIONS.at(-1)?.version).toBe(15)
+    expect(MIGRATIONS.find((migration) => migration.version === 13)?.name).toBe('external_service_outbox_contracts')
+    expect(MIGRATIONS.find((migration) => migration.version === 14)?.name).toBe('desktop_extraction_jobs')
+    expect(MIGRATIONS.find((migration) => migration.version === 15)?.name).toBe('on03_erp_migration')
+    expect(MIGRATIONS).toHaveLength(15)
+    expect(MIGRATIONS.find((migration) => migration.version === 9)?.name).toBe('cold_storage_temperature_logs_and_excursions')
+    expect(MIGRATIONS.find((migration) => migration.version === 10)?.name).toBe('offline_update_jobs')
+    expect(MIGRATIONS.find((migration) => migration.version === 11)?.name).toBe('accounting_journals_and_trial_balance')
+    // CRM-04 renumbered from its branch-local v9 placeholder onto v12 without editing v5–v11.
+    expect(v12?.sql).not.toContain('cold_storage_locations')
+    expect(v12?.sql).not.toContain('CREATE TABLE update_jobs')
+    expect(v12?.sql).not.toContain('CREATE TABLE journal_entries')
   })
 
   it('keeps the SYS-14 backup migration at v6 after the ON-02 onboarding migration v5', () => {
@@ -160,5 +346,169 @@ describe('database migration list', () => {
     expect(backup?.version).toBe(6)
     expect(backup?.sql).toContain('CREATE TABLE backup_settings')
     expect(backup?.sql).toContain('ALTER TABLE backups ADD COLUMN archive_path TEXT')
+    // INV-08 cold storage took v9 (merged first, PR #122); SYS-15 offline update state is v10 and does not edit v1–v9.
+    expect(MIGRATIONS.find((migration) => migration.version === 9)?.name).toBe('cold_storage_temperature_logs_and_excursions')
+    expect(MIGRATIONS.find((migration) => migration.version === 10)?.name).toBe('offline_update_jobs')
+    expect(MIGRATIONS.find((migration) => migration.version === 10)?.sql).toContain('CREATE TABLE update_jobs')
+    // FIN-06 accounting kept v11; CRM-04 (renumbered from its branch-local v9 placeholder) takes v12.
+    expect(MIGRATIONS.find((migration) => migration.version === 11)?.name).toBe('accounting_journals_and_trial_balance')
+    expect(MIGRATIONS.find((migration) => migration.version === 12)?.name).toBe('staff_orders_pickup_delivery')
+    expect(MIGRATIONS.find((migration) => migration.version === 12)?.sql).toContain('CREATE TABLE staff_orders')
+    // SYS-16 outbox rebuild renumbered from its branch-local v9 placeholder to v13 after #126 took v12.
+    expect(MIGRATIONS.find((migration) => migration.version === 13)?.name).toBe('external_service_outbox_contracts')
+    expect(MIGRATIONS.find((migration) => migration.version === 13)?.sql).toContain('CREATE TABLE outbox_attempts')
+    // PUR-08 desktop extraction joins after the merged chain as v14 (renumbered from its branch-local v9 placeholder).
+    expect(MIGRATIONS.find((migration) => migration.version === 14)?.name).toBe('desktop_extraction_jobs')
+    expect(MIGRATIONS.find((migration) => migration.version === 14)?.sql).toContain('CREATE TABLE desktop_extract_jobs')
+    // ON-03 legacy ERP migration takes the final v15 slot (renumbered from its branch-local v9 placeholder); no v9–v14 slot is edited.
+    expect(MIGRATIONS.find((migration) => migration.version === 15)?.name).toBe('on03_erp_migration')
+    expect(MIGRATIONS.find((migration) => migration.version === 15)?.sql).toContain('CREATE TABLE migration_runs')
+    expect(MIGRATIONS.find((migration) => migration.version === 15)?.sql).toContain('CREATE TRIGGER migration_runs_approved_no_update')
+    expect(MIGRATIONS.find((migration) => migration.version === 15)?.sql).toContain('CREATE TRIGGER migration_runs_approved_no_delete')
+    expect(MIGRATIONS).toHaveLength(15)
+  })
+
+  it('upgrades a v12 database to v13 in place, carrying legacy outbox rows (pending→queued, sent→confirmed, failed/cancelled and unknown legacy kinds preserved)', () => {
+    const { db } = freshDb()
+    db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)`)
+    const originalAppliedAt = '2026-12-22T00:00:00.000Z'
+    // Simulate a database created by the v12 app: apply only v1–v12 and stamp them.
+    for (const migration of MIGRATIONS.slice(0, 12)) {
+      db.exec(migration.sql)
+      db.prepare('INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)').run(migration.version, migration.name, originalAppliedAt)
+    }
+    expect(db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()).toMatchObject({ v: 12 })
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'outbox_attempts'").get()).toBeUndefined()
+    // The outbox references the store (foreign keys are on for this connection in freshDb).
+    db.prepare(
+      "INSERT INTO stores(id, code, name, fiscal_year_start, fiscal_year_end, business_date, created_at, updated_at) VALUES ('upg-store', 'UPG', 'Upgrade Store', '2026-04-01', '2027-03-31', '2026-12-22', ?, ?)",
+    ).run(originalAppliedAt, originalAppliedAt)
+    // Pre-v13 outbox: baseline kind had no CHECK (any string), states pending/sent/failed/cancelled only.
+    const insertLegacy = db.prepare(
+      `INSERT INTO outbox(id, store_id, kind, idempotency_key, payload_json, status, attempts, next_attempt_at, last_error, external_ref, created_at, updated_at)
+       VALUES (?, 'upg-store', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    insertLegacy.run('leg-pending', 'digital_payment_verification', 'k-pending', '{"tenderId":"t-1","amountPaise":5000}', 'pending', 2, '2026-12-22T09:00:00.000Z', 'timeout waiting for bank', null, '2026-12-22T08:55:00.000Z', '2026-12-22T08:58:00.000Z')
+    insertLegacy.run('leg-sent', 'supplier_order', 'k-sent', '{"orderId":"po-1"}', 'sent', 1, null, null, 'DIST-OLD-7', '2026-12-22T08:50:00.000Z', '2026-12-22T08:51:00.000Z')
+    insertLegacy.run('leg-failed', 'outbound_message', 'k-failed', '{"channel":"sms","to":"9000000101","body":"old"}', 'failed', 3, null, 'provider down', null, '2026-12-22T08:40:00.000Z', '2026-12-22T08:42:00.000Z')
+    insertLegacy.run('leg-cancelled', 'network_integration', 'k-cancelled', '{"integration":"old-sync"}', 'cancelled', 0, null, 'cancelled by owner', null, '2026-12-22T08:30:00.000Z', '2026-12-22T08:31:00.000Z')
+    // Baseline kind had no CHECK, so an unknown legacy kind must not make the upgrade fail or vanish.
+    insertLegacy.run('leg-unknown', 'legacy_sync_export', 'k-unknown', '{"export":"old"}', 'pending', 1, null, null, 'OLD-X', '2026-12-22T08:20:00.000Z', '2026-12-22T08:21:00.000Z')
+
+    const latest = runMigrations(db)
+    expect(latest).toBe(MIGRATIONS.length)
+    expect(latest).toBe(15)
+    const rows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
+    expect(rows.map((r) => [r.version, r.name])).toEqual([
+      [1, 'initial_schema'],
+      [2, 'ledger_non_negative_and_single_open_shift'],
+      [3, 'closed_shift_and_open_shift_guards'],
+      [4, 'print_events_append_only'],
+      [5, 'onboarding_import_staging'],
+      [6, 'backup_settings_and_run_diagnostics'],
+      [7, 'reservation_lifecycle_links'],
+      [8, 'shift_variance_acknowledgement_and_corrections'],
+      [9, 'cold_storage_temperature_logs_and_excursions'],
+      [10, 'offline_update_jobs'],
+      [11, 'accounting_journals_and_trial_balance'],
+      [12, 'staff_orders_pickup_delivery'],
+      [13, 'external_service_outbox_contracts'],
+      [14, 'desktop_extraction_jobs'],
+      [15, 'on03_erp_migration'],
+    ])
+    for (const row of rows.slice(0, 12)) expect(row.applied_at).toBe(originalAppliedAt)
+    expect(Number.isNaN(Date.parse(rows[12].applied_at))).toBe(false)
+    expect(Number.isNaN(Date.parse(rows[13].applied_at))).toBe(false)
+    expect(Number.isNaN(Date.parse(rows[14].applied_at))).toBe(false)
+
+    type LegacyOutbox = { id: string; kind: string; idempotency_key: string; payload_json: string; status: string; attempts: number; max_attempts: number; next_attempt_at: string | null; last_error: string | null; external_ref: string | null; provider: string | null; provider_status: string | null; source_type: string | null; source_id: string | null; source_created_at: string | null; created_at: string; updated_at: string }
+    const carried = new Map((db.prepare('SELECT * FROM outbox').all() as LegacyOutbox[]).map((r) => [r.id, r]))
+    expect(carried.size).toBe(5) // no silent loss, including the unknown kind
+
+    // pending → queued, retry fields and payload/external state carried; the queued row keeps its due time.
+    expect(carried.get('leg-pending')).toMatchObject({ kind: 'digital_payment_verification', idempotency_key: 'k-pending', status: 'queued', attempts: 2, max_attempts: 3, next_attempt_at: '2026-12-22T09:00:00.000Z', last_error: 'timeout waiting for bank', external_ref: null, provider: 'legacy', created_at: '2026-12-22T08:55:00.000Z', updated_at: '2026-12-22T08:58:00.000Z', source_created_at: '2026-12-22T08:55:00.000Z' })
+    expect(JSON.parse(carried.get('leg-pending')!.payload_json)).toEqual({ tenderId: 't-1', amountPaise: 5000 })
+    // sent → confirmed with the external reference and attempt count kept as evidence.
+    expect(carried.get('leg-sent')).toMatchObject({ kind: 'supplier_order', idempotency_key: 'k-sent', status: 'confirmed', attempts: 1, external_ref: 'DIST-OLD-7', last_error: null, provider: 'legacy' })
+    expect(JSON.parse(carried.get('leg-sent')!.payload_json)).toEqual({ orderId: 'po-1' })
+    // failed and cancelled are terminal states and survive verbatim.
+    expect(carried.get('leg-failed')).toMatchObject({ kind: 'outbound_message', status: 'failed', attempts: 3, last_error: 'provider down' })
+    expect(carried.get('leg-cancelled')).toMatchObject({ kind: 'network_integration', status: 'cancelled', attempts: 0, last_error: 'cancelled by owner' })
+    // Unknown legacy kind is preserved verbatim (not mapped, not dropped) and never auto-dispatched by the app.
+    expect(carried.get('leg-unknown')).toMatchObject({ kind: 'legacy_sync_export', idempotency_key: 'k-unknown', status: 'queued', attempts: 1, external_ref: 'OLD-X', provider: 'legacy' })
+    expect(JSON.parse(carried.get('leg-unknown')!.payload_json)).toEqual({ export: 'old' })
+    // No attempt history is fabricated by the migration.
+    expect(db.prepare('SELECT COUNT(*) AS c FROM outbox_attempts').get()).toMatchObject({ c: 0 })
+    // The new table/trigger, unique idempotency identity and the v1–v12 tables all remain in place.
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'outbox_attempts'").get()).toBeTruthy()
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'outbox_attempts_no_delete'").get()).toBeTruthy()
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'staff_order_events_no_update'").get()).toBeTruthy()
+    expect(db.prepare("SELECT COUNT(*) AS c FROM staff_orders").get()).toMatchObject({ c: 0 })
+    expect(() => insertLegacy.run('dup-idem', 'outbound_message', 'k-sent', '{}', 'pending', 0, null, null, null, '2026-12-22T09:00:00.000Z', '2026-12-22T09:00:00.000Z')).toThrow()
+    // PUR-08 v14 adds its own additive table on top; outbox rows/attempts were untouched.
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'desktop_extract_jobs'").get()).toBeTruthy()
+    expect(db.prepare('SELECT COUNT(*) AS c FROM desktop_extract_jobs').get()).toMatchObject({ c: 0 })
+    // ON-03 v15 adds migration_runs + approved-fingerprint index + approved-row immutability triggers on top; outbox rows/attempts were untouched.
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'migration_runs'").get()).toBeTruthy()
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'uq_migration_runs_approved_fingerprint'").get()).toBeTruthy()
+    for (const trigger of ['migration_runs_approved_no_update', 'migration_runs_approved_no_delete']) {
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(trigger), trigger).toBeTruthy()
+    }
+    expect(db.prepare('SELECT COUNT(*) AS c FROM migration_runs').get()).toMatchObject({ c: 0 })
+    // Running again is a no-op.
+    expect(runMigrations(db)).toBe(MIGRATIONS.length)
+    expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(MIGRATIONS.length)
+  })
+
+  it('upgrades an existing v14 database to v15 in place (ON-03 migration_runs + approved-fingerprint index + immutability triggers), preserving v1–v14 rows and timestamps', () => {
+    const { db } = freshDb()
+    db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)`)
+    const originalAppliedAt = '2026-12-22T00:00:00.000Z'
+    for (const migration of MIGRATIONS.slice(0, 14)) {
+      db.exec(migration.sql)
+      db.prepare('INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)').run(migration.version, migration.name, originalAppliedAt)
+    }
+    expect(db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()).toMatchObject({ v: 14 })
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'migration_runs'").get()).toBeUndefined()
+    // Existing v14 data (store + customer + import batch) must survive the additive v15 migration untouched.
+    db.prepare("INSERT INTO stores(id, code, name, fiscal_year_start, fiscal_year_end, business_date, created_at, updated_at) VALUES ('upg-v14-store', 'V14', 'V14 Store', '2026-04-01', '2027-03-31', '2026-12-22', ?, ?)").run(originalAppliedAt, originalAppliedAt)
+    db.prepare("INSERT INTO customers(id, store_id, name, phone, created_at, updated_at) VALUES ('upg-v14-cust', 'upg-v14-store', 'V14 Customer', '9000000998', ?, ?)").run(originalAppliedAt, originalAppliedAt)
+    db.prepare("INSERT INTO import_batches(id, store_id, status, content_hash, files_json, mapping_json, row_count, created_by, created_at, updated_at) VALUES ('upg-v14-batch', 'upg-v14-store', 'staged', 'v14-upgrade-hash', '[]', '{}', 0, 'upg-test', ?, ?)").run(originalAppliedAt, originalAppliedAt)
+
+    const latest = runMigrations(db)
+    expect(latest).toBe(15)
+    expect(latest).toBe(MIGRATIONS.length)
+    const afterRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
+    expect(afterRows).toHaveLength(15)
+    // v1–v14 rows and timestamps are not rewritten; only v15 is newly stamped.
+    for (const row of afterRows.slice(0, 14)) {
+      expect(row).toMatchObject({ name: MIGRATIONS[row.version - 1].name, applied_at: originalAppliedAt })
+    }
+    expect(afterRows[14]).toMatchObject({ version: 15, name: 'on03_erp_migration' })
+    expect(Number.isNaN(Date.parse(afterRows[14].applied_at))).toBe(false)
+    // Existing v14 rows are preserved.
+    expect(db.prepare("SELECT COUNT(*) AS c FROM customers WHERE id = 'upg-v14-cust'").get()).toMatchObject({ c: 1 })
+    expect(db.prepare("SELECT COUNT(*) AS c FROM import_batches WHERE id = 'upg-v14-batch'").get()).toMatchObject({ c: 1 })
+    // v15 objects: migration_runs, approved-fingerprint partial unique index and both immutability triggers.
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'migration_runs'").get()).toBeTruthy()
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'uq_migration_runs_approved_fingerprint'").get()).toBeTruthy()
+    for (const trigger of ['migration_runs_approved_no_update', 'migration_runs_approved_no_delete']) {
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(trigger), trigger).toBeTruthy()
+    }
+    // The triggers are live after the upgrade: staged rows stay editable, approved rows reject UPDATE/DELETE.
+    db.prepare(
+      `INSERT INTO migration_runs(id, store_id, import_batch_id, status, preset_id, preset_name, source_label, as_of_date, source_fingerprint, files_json, expected_json, notes, created_by, created_at, updated_at)
+       VALUES ('upg-v15-run', 'upg-v14-store', 'upg-v14-batch', 'staged', NULL, 'Custom field mapping', NULL, '2026-12-22', 'upg-v14-fp', '[]', '{}', NULL, 'upg-test', ?, ?)`,
+    ).run(originalAppliedAt, originalAppliedAt)
+    expect(() => db.prepare("UPDATE migration_runs SET expected_json = '{\"openingStockValuePaise\":1}' WHERE id = 'upg-v15-run'").run()).not.toThrow()
+    expect(() => db.prepare("UPDATE migration_runs SET status = 'approved', report_json = '{}' WHERE id = 'upg-v15-run'").run()).not.toThrow()
+    expect(() => db.prepare("UPDATE migration_runs SET report_json = '{\"tampered\":true}' WHERE id = 'upg-v15-run'").run()).toThrowError(/MIGRATION_RUN_IMMUTABLE/)
+    expect(() => db.prepare("UPDATE migration_runs SET status = 'staged' WHERE id = 'upg-v15-run'").run()).toThrowError(/MIGRATION_RUN_IMMUTABLE/)
+    expect(() => db.prepare("DELETE FROM migration_runs WHERE id = 'upg-v15-run'").run()).toThrowError(/MIGRATION_RUN_IMMUTABLE/)
+    expect(db.prepare("SELECT status, report_json FROM migration_runs WHERE id = 'upg-v15-run'").get()).toMatchObject({ status: 'approved', report_json: '{}' })
+    expect((db.prepare('PRAGMA integrity_check').get() as Record<string, unknown>) ?? {}).toMatchObject({ integrity_check: 'ok' })
+    // Running again is a no-op; v15 timestamp is stable.
+    expect(runMigrations(db)).toBe(MIGRATIONS.length)
+    expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 15').get()).toMatchObject({ applied_at: afterRows[14].applied_at })
   })
 })
