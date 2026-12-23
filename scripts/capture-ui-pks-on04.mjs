@@ -5,13 +5,14 @@
 //   npm run build
 //   node scripts/capture-ui-pks-on04.mjs --out docs/agent-ops/screens/pr-<N>
 //
-// Starts an isolated seeded trial server (fresh data dir under .tmp/.data-pks-ui-capture, reset allowed),
+// Starts an isolated seeded trial server (fresh data dir under the OS temp dir, reset allowed),
 // logs in as owner, uses only the committed synthetic ZIP fixture (tests/fixtures/pks-dbf/synthetic-backup.zip)
 // and never opens the owner's actual backup. No raw PKS rows are displayed; all fixture names/IDs are fictional.
 import { chromium } from 'playwright'
 import { spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const args = process.argv.slice(2)
@@ -24,7 +25,8 @@ const syntheticSource = 'tests/fixtures/pks-dbf/synthetic-backup.zip'
 const evidence = `npm run build && node scripts/capture-ui-pks-on04.mjs --out ${outDir}`
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 mkdirSync(outDir, { recursive: true })
-const trialDir = mkdtempSync(join(process.cwd(), '.tmp', '.data-pks-ui-capture-'))
+// Use the OS temp dir so the documented capture command works from a pristine checkout (no `.tmp/` required).
+const trialDir = mkdtempSync(join(tmpdir(), 'pharmacy-capture-pks-on04-'))
 const screens = []
 
 async function freePort() {
