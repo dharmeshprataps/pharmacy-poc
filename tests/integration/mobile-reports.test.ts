@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { DEMO, authHeaders, login, makeHarness } from '../helpers/app'
 import { count, para80 } from './sales-fixtures'
 import { sha256Hex } from '../../src/server/db'
+import { MIGRATIONS } from '../../src/server/migrations'
 import { buildSignedUpdatePackage } from '../../src/server/services/update-package'
 import { MOBILE_READ_PERMISSIONS, mobileContextFromToken } from '../../src/server/services/mobile-reports'
 import { UPDATE_PENDING_FILE } from '../../src/server/services/updates'
@@ -177,7 +178,7 @@ describe('SYS-07 optional mobile owner reports — pairing, read-only snapshot, 
     // Sync status before backup/updates are configured: honest not-configured state, no fabricated backup.
     expect(snap.sync.backup).toMatchObject({ configured: false, lastSuccessAt: null })
     expect(Array.isArray(snap.sync.backup.warnings)).toBe(true)
-    expect(snap.sync.update).toMatchObject({ appVersion: '0.1.0', schemaVersion: 21, lastAppliedAt: null, lastAppliedPackage: null })
+    expect(snap.sync.update).toMatchObject({ appVersion: '0.1.0', schemaVersion: MIGRATIONS.length, lastAppliedAt: null, lastAppliedPackage: null })
     expect(snap.sync).toMatchObject({ asOf: today, businessDate: today })
     expect(snap.sync.dataThrough).toBeTruthy()
     expect(snap.sync.backup.lastFailureAt).toBeNull()
@@ -286,7 +287,7 @@ describe('SYS-07 optional mobile owner reports — pairing, read-only snapshot, 
       vendor: 'Pharmacy POC Synthetic Vendor',
       createdAt: '2026-12-22T08:00:00.000Z',
       releaseNotes: 'Synthetic configuration update for mobile sync status evidence.',
-      compatibility: { minAppVersion: '0.1.0', minSchemaVersion: 21, targetSchemaVersion: 21 },
+      compatibility: { minAppVersion: '0.1.0', minSchemaVersion: MIGRATIONS.length, targetSchemaVersion: MIGRATIONS.length },
       migrations: [],
       catalogue: { products: [], rules: [] },
       configuration: { settings: [{ key: 'rx.retentionMonths', value: 24 }] },
@@ -303,8 +304,8 @@ describe('SYS-07 optional mobile owner reports — pairing, read-only snapshot, 
     expect(withUpdate.status).toBe(200)
     expect(withUpdate.body.sync.update).toMatchObject({
       appVersion: '0.1.0',
-      schemaVersion: 21,
-      lastAppliedPackage: { packageId: 'mobile-sync-config', packageVersion: '1.0.0', toSchemaVersion: 21 },
+      schemaVersion: MIGRATIONS.length,
+      lastAppliedPackage: { packageId: 'mobile-sync-config', packageVersion: '1.0.0', toSchemaVersion: MIGRATIONS.length },
       pendingUpdate: null,
       lastFailureAt: null,
       lastRejectedAt: null,

@@ -13,6 +13,8 @@ import { catalogRouter } from './routes/catalog'
 import { catalogueProvenanceRouter } from './routes/catalogue-provenance'
 import { coldchainRouter } from './routes/coldchain'
 import { labelsRouter } from './routes/labels'
+import { printRouter } from './routes/print'
+import { scanRouter } from './routes/scan'
 import { reorderRouter } from './routes/reorder'
 import { expiryRouter } from './routes/expiry'
 import { claimsRouter } from './routes/claims'
@@ -120,6 +122,8 @@ export function createApp(options: AppOptions): express.Express {
   app.use('/api', catalogueProvenanceRouter({ trustAnchors: options.updateTrustAnchors }))
   app.use('/api', coldchainRouter())
   app.use('/api', labelsRouter())
+  app.use('/api', printRouter())
+  app.use('/api', scanRouter())
   app.use('/api', reorderRouter())
   app.use('/api', expiryRouter())
   app.use('/api', claimsRouter())

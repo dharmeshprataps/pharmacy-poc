@@ -76,7 +76,7 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
     expect(pos11).toHaveLength(1)
     expect(pos11[0].version).toBe(18)
     expect(MIGRATIONS[pos11[0].version - 1]).toBe(pos11[0])
-    expect(MIGRATIONS).toHaveLength(21)
+    expect(MIGRATIONS).toHaveLength(22)
     // MD-05 catalogue provenance/versioning is present exactly once at v19 (after POS-11 v18).
     const md05 = MIGRATIONS.filter((migration) => migration.name === 'catalogue_provenance_and_versions')
     expect(md05).toHaveLength(1)
@@ -92,7 +92,12 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
     expect(stk01).toHaveLength(1)
     expect(stk01[0].version).toBe(21)
     expect(MIGRATIONS[stk01[0].version - 1]).toBe(stk01[0])
-    expect(MIGRATIONS).toHaveLength(21)
+    // SYS-12 print templates/attempts are present exactly once at final slot v22 (after STK-01 v21).
+    const sys12 = MIGRATIONS.filter((migration) => migration.name === 'print_templates_and_attempts')
+    expect(sys12).toHaveLength(1)
+    expect(sys12[0].version).toBe(22)
+    expect(MIGRATIONS[sys12[0].version - 1]).toBe(sys12[0])
+    expect(MIGRATIONS).toHaveLength(22)
   })
 
   it('applies each migration exactly once on a fresh database; reopening does not re-apply anything', () => {
@@ -339,7 +344,7 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
         ).run()
 
         expect(runMigrations(db)).toBe(MIGRATIONS.length)
-        expect(MIGRATIONS.length).toBe(21)
+        expect(MIGRATIONS.length).toBe(22)
         const afterRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
         expect(afterRows).toHaveLength(MIGRATIONS.length)
         // v1–v13 rows/timestamps were not rewritten; v14–v21 are newly stamped.
@@ -352,6 +357,7 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
         expect(afterRows.find((row) => row.version === 19)).toMatchObject({ name: 'catalogue_provenance_and_versions' })
         expect(afterRows.find((row) => row.version === 20)).toMatchObject({ name: 'mobile_owner_reports_access' })
         expect(afterRows.find((row) => row.version === 21)).toMatchObject({ name: 'stk01_wholesale_pricing_and_trade_schemes' })
+        expect(afterRows.find((row) => row.version === 22)).toMatchObject({ name: 'print_templates_and_attempts' })
 
         const tablesAfter = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name)
         for (const table of tablesBefore) expect(tablesAfter).toContain(table)
@@ -432,15 +438,16 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
         expect(tablesBefore).toEqual(expect.arrayContaining(['rx_substitutions', 'migration_runs', 'journal_entries']))
 
         expect(runMigrations(db)).toBe(MIGRATIONS.length)
-        expect(MIGRATIONS.length).toBe(21)
+        expect(MIGRATIONS.length).toBe(22)
         const afterRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
-        expect(afterRows).toHaveLength(21)
+        expect(afterRows).toHaveLength(22)
         for (const before of beforeRows) expect(afterRows.find((row) => row.version === before.version)).toMatchObject({ name: before.name, applied_at: before.applied_at })
         expect(afterRows.find((row) => row.version === 17)).toMatchObject({ name: 'expiry_followup_tasks' })
         expect(afterRows.find((row) => row.version === 18)).toMatchObject({ name: 'pos11_offers_and_quotations' })
         expect(afterRows.find((row) => row.version === 19)).toMatchObject({ name: 'catalogue_provenance_and_versions' })
         expect(afterRows.find((row) => row.version === 20)).toMatchObject({ name: 'mobile_owner_reports_access' })
         expect(afterRows.find((row) => row.version === 21)).toMatchObject({ name: 'stk01_wholesale_pricing_and_trade_schemes' })
+        expect(afterRows.find((row) => row.version === 22)).toMatchObject({ name: 'print_templates_and_attempts' })
         const tablesAfter = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name)
         expect(tablesAfter).toEqual(expect.arrayContaining(['rx_substitutions', 'migration_runs', 'expiry_followup_tasks', 'discount_offers', 'quotations', 'quotation_lines', 'sale_offers', 'catalogue_import_batches', 'catalogue_field_provenance', 'catalogue_product_versions', 'catalogue_review_items', 'mobile_pairing_challenges', 'mobile_access_tokens', 'wholesale_price_rules', 'wholesale_trade_schemes', 'wholesale_settings']))
         for (const index of ['idx_expiry_followups_store_status', 'idx_expiry_followups_lot', 'idx_expiry_followups_return']) {
@@ -487,15 +494,16 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
         ).run()
 
         const latest = runMigrations(db)
-        expect(latest).toBe(21)
+        expect(latest).toBe(22)
         expect(latest).toBe(MIGRATIONS.length)
-        expect(MIGRATIONS.length).toBe(21)
+        expect(MIGRATIONS.length).toBe(22)
         const afterRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
-        expect(afterRows).toHaveLength(21)
+        expect(afterRows).toHaveLength(22)
         for (const row of originalRows) expect(afterRows.find((entry) => entry.version === row.version)).toMatchObject({ name: row.name, applied_at: row.applied_at })
         expect(afterRows[19]).toMatchObject({ version: 20, name: 'mobile_owner_reports_access' })
         expect(Number.isNaN(Date.parse(afterRows[19].applied_at))).toBe(false)
         expect(afterRows[20]).toMatchObject({ version: 21, name: 'stk01_wholesale_pricing_and_trade_schemes' })
+        expect(afterRows[21]).toMatchObject({ version: 22, name: 'print_templates_and_attempts' })
         expect(Number.isNaN(Date.parse(afterRows[20].applied_at))).toBe(false)
         expect(db.prepare("SELECT COUNT(*) AS c FROM wholesale_price_rules").get()).toMatchObject({ c: 0 })
         // Existing v19/v20 data untouched; v20 adds only the two mobile tables/indexes; v21 adds wholesale tables.
@@ -507,9 +515,53 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
         expect(db.prepare('SELECT COUNT(*) AS c FROM mobile_pairing_challenges').get()).toMatchObject({ c: 0 })
         expect((db.prepare('PRAGMA integrity_check').get() as Record<string, unknown>) ?? {}).toMatchObject({ integrity_check: 'ok' })
         // Running again is a no-op; v20 timestamp is stable.
-        expect(runMigrations(db)).toBe(21)
+        expect(runMigrations(db)).toBe(22)
         expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 20').get()).toMatchObject({ applied_at: afterRows[19].applied_at })
-        expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(21)
+        expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(22)
+      } finally {
+        db.close()
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+
+  it('upgrades a v21 database (STK-01) to v22 in place (SYS-12 print templates + print attempts), preserving v1–v21 rows and timestamps', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pharmacy-upgrade-v21-'))
+    const dbPath = join(dir, 'upgrade-v21.sqlite')
+    try {
+      const db = openDatabase(dbPath)
+      try {
+        applyMigrationsThrough(db, 21)
+        const beforeRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
+        expect(beforeRows.map((row) => row.version)).toEqual(Array.from({ length: 21 }, (_, index) => index + 1))
+        const tablesBefore = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name)
+        expect(tablesBefore).not.toContain('print_templates')
+        expect(tablesBefore).not.toContain('print_attempts')
+        expect(tablesBefore).toEqual(expect.arrayContaining(['wholesale_price_rules', 'wholesale_trade_schemes', 'mobile_access_tokens', 'catalogue_product_versions']))
+
+        expect(runMigrations(db)).toBe(MIGRATIONS.length)
+        expect(MIGRATIONS.length).toBe(22)
+        const afterRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
+        expect(afterRows).toHaveLength(22)
+        for (const before of beforeRows) expect(afterRows.find((row) => row.version === before.version)).toMatchObject({ name: before.name, applied_at: before.applied_at })
+        expect(afterRows.find((row) => row.version === 21)).toMatchObject({ name: 'stk01_wholesale_pricing_and_trade_schemes' })
+        expect(afterRows.find((row) => row.version === 22)).toMatchObject({ name: 'print_templates_and_attempts' })
+        const tablesAfter = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name)
+        expect(tablesAfter).toEqual(expect.arrayContaining(['wholesale_price_rules', 'wholesale_trade_schemes', 'mobile_access_tokens', 'catalogue_product_versions', 'print_templates', 'print_attempts']))
+        for (const index of ['idx_print_templates_default', 'idx_print_templates_store', 'idx_print_attempts_doc', 'idx_print_attempts_recent']) {
+          expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?").get(index), index).toBeTruthy()
+        }
+        for (const trigger of ['print_attempts_no_delete', 'print_attempts_final_no_update', 'print_attempts_identity_no_update']) {
+          expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(trigger), trigger).toBeTruthy()
+        }
+        expect((db.prepare('PRAGMA table_info(print_attempts)').all() as Array<{ name: string }>).map((c) => c.name)).toContain('request_fingerprint')
+        expect((db.prepare('SELECT COUNT(*) AS c FROM print_templates').get() as { c: number }).c).toBe(0)
+        expect((db.prepare('SELECT COUNT(*) AS c FROM print_attempts').get() as { c: number }).c).toBe(0)
+        expect(db.prepare('PRAGMA integrity_check').get()).toMatchObject({ integrity_check: 'ok' })
+        expect(runMigrations(db)).toBe(MIGRATIONS.length)
+        expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 22').get()).toMatchObject({ applied_at: afterRows.find((row) => row.version === 22)!.applied_at })
       } finally {
         db.close()
       }
@@ -519,3 +571,4 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
   })
 
 })
+
