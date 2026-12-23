@@ -1,6 +1,6 @@
 # SYS-07 optional mobile owner reports and sync status — verification evidence (task-127)
 
-Status: implemented on branch `feat/mobile-owner-reports` (base main `2a75dcc`); **#77 stays In
+Status: implemented on branch `feat/mobile-owner-reports` (base main `6bad2ef`); **#77 stays In
 Progress** until real-phone/LAN/hardware acceptance and owner sign-off. This file records what was
 run locally and what was not.
 
@@ -10,7 +10,7 @@ Operator guide: [docs/operations/MOBILE-OWNER-REPORTS.md](../operations/MOBILE-O
 
 - macOS (Darwin, arm64), Node v26.8.1, built-in `node:sqlite`, local filesystem; synthetic seeded
   store/users/products; no internet or cloud calls.
-- Base: main `2a75dcc`; branch adds **migration v16 `mobile_owner_reports_access`** (branch-local
+- Base: main `6bad2ef`; branch adds **migration v16 `mobile_owner_reports_access`** (branch-local
   placeholder for wave merge order; v1–v15 untouched), `report.mobile` (owner-only permission),
   mobile service/routes, `/m` phone page, Settings → Mobile reports panel, tests, docs.
 - Phone evidence: a separate **390×844 Chromium browser context with no desktop session** opening
@@ -24,7 +24,7 @@ Operator guide: [docs/operations/MOBILE-OWNER-REPORTS.md](../operations/MOBILE-O
 | Unit — SYS-07 permission/contract guards | `npx vitest run tests/unit/mobile-reports.test.ts` | **3 passed** |
 | Integration — pairing/token/RBAC/snapshot/sync/revocation | `npx vitest run tests/integration/mobile-reports.test.ts` | **3 passed** |
 | Migration integrity incl. v16 | `npx vitest run tests/unit/migrations.test.ts tests/integration/migrations.test.ts` | **16 passed** (12 unit + 4 integration; fresh DB, v5→v16 upgrade, v14→v15+v16, v16 tables/indexes, name/contiguity guards) |
-| Unit + integration (full) | `npx vitest run --maxWorkers=2` | **52 files / 468 tests passed** (271 s) at this head. Main `2a75dcc` baseline: 50 files / 462 tests; this slice adds `tests/unit/mobile-reports.test.ts` + `tests/integration/mobile-reports.test.ts` (+2 files / +6 tests) and extends migration/backup expectations for v16 (no extra tests there). Under shared-host high-parallelism load, earlier runs showed unrelated existing specs failing (e.g. `external-degradation`, `reorder`, `sales`, `ledger` timeouts); each passed isolated (43/43) and the 2-worker run was clean. No SYS-07 assertion failed. CI `verify` at the PR head is authoritative. |
+| Unit + integration (full) | `npx vitest run --maxWorkers=2` | **52 files / 468 tests passed** (271 s) at this head. Main `6bad2ef` baseline: 50 files / 462 tests; this slice adds `tests/unit/mobile-reports.test.ts` + `tests/integration/mobile-reports.test.ts` (+2 files / +6 tests) and extends migration/backup expectations for v16 (no extra tests there). Under shared-host high-parallelism load, earlier runs showed unrelated existing specs failing (e.g. `external-degradation`, `reorder`, `sales`, `ledger` timeouts); each passed isolated (43/43) and the 2-worker run was clean. No SYS-07 assertion failed. CI `verify` at the PR head is authoritative. |
 | Build | `npm run build` | Vite client + `dist/server.mjs` built |
 | Playwright — SYS-07 UI | `PHARMACY_E2E_PORT=4373 npx playwright test tests/e2e/ui-mobile-reports.spec.ts` | **2 passed** (pair→snapshot→offline stale→reconnect→revoke; unavailable/no-cache, non-owner, 1024) |
 | Playwright — full | `PHARMACY_E2E_PORT=4375 npx playwright test` | **84 passed** (2.4m; 16 spec files, incl. the new `ui-mobile-reports.spec.ts` with 2 SYS-07 journeys, existing SYS-14/SYS-15/INV-08/SYS-16/ON-03 journeys) |
