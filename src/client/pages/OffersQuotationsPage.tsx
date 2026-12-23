@@ -714,10 +714,10 @@ export default function OffersQuotationsPage({ user }: { user: User }) {
                   <thead>
                     <tr>
                       <th>Offer</th>
-                      <th>Kind</th>
+                      <th className="ops-hide-narrow">Kind</th>
                       <th>Eligibility &amp; discount (why)</th>
                       <th>Validity</th>
-                      <th>Priority / stacking</th>
+                      <th className="ops-hide-narrow">Priority / stacking</th>
                       <th>State</th>
                       {canManageOffers && <th />}
                     </tr>
@@ -728,13 +728,16 @@ export default function OffersQuotationsPage({ user }: { user: User }) {
                         <td>
                           <strong>{offer.name}</strong> <code className="ops-code">{offer.code}</code>
                           {offer.description && <span className="cell-sub">{offer.description}</span>}
+                          <span className="cell-sub ops-narrow-only">
+                            {offer.kind === 'non_drug_promotion' ? 'Non-drug promotion' : 'Customer discount'} · priority {offer.priority} · {offer.stackable ? 'stackable' : 'exclusive'}
+                          </span>
                         </td>
-                        <td>{offer.kind === 'non_drug_promotion' ? 'Non-drug promotion' : 'Customer discount'}</td>
+                        <td className="ops-hide-narrow">{offer.kind === 'non_drug_promotion' ? 'Non-drug promotion' : 'Customer discount'}</td>
                         <td>{offer.why}</td>
                         <td>
                           {formatBusinessDate(offer.validFrom)} → {formatBusinessDate(offer.validTo)}
                         </td>
-                        <td>
+                        <td className="ops-hide-narrow">
                           priority {offer.priority} · {offer.stackable ? 'stackable' : 'exclusive'}
                         </td>
                         <td>
