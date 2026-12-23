@@ -25,30 +25,32 @@ node scripts/agent-board.mjs sync --check
 node scripts/agent-board.mjs show
 ```
 
-- **Board state after the 23 Dec final post-wave fold (main `24a2857`):**
+- **Board state after the 23 Dec final post-#155 fold (main `4d525ce`):**
   **92 issues**; 8 Done (ON-02 #2, INV-05 #14, SYS-06 #76, PUR-02 #35, PUR-04
   #37, PUR-07 #40, RX-02 #30, RX-04 #32), **1 In Progress (#145 ON-04,
   task-161 + conductor task-170), 83 Todo**; `next = [71, 79]` (mechanical).
-  All three workflow slices merged: #149 SYS-10 (`60958e7`), #152 SYS-14 drill
-  (`f5c996a`), #151 STK-02 v23 (`24a2857`); #150 board fold `58fc028`; no
-  open PRs (`inReview []`). **NO ACTIVE CLAIMS remain after this fold** (only
-  #145 In Progress tracking the local kept trial). **#138 STK-02** merged in
-  #151 but stays OPEN with residuals → Todo + `pilot:queued-partial`
-  (`status:in-progress` removed); #84/#80/#82/#137/#77 and other merged
-  partials Todo + `pilot:queued-partial`. **#145 final local state:** kept
-  trial store with actual family stockist data staged locally with
-  `--keep-trial` outside the repo (4.6 MB; README-TRIAL.md; HTTP 200 then
-  stopped cleanly, no reset; raw/family data never committed/uploaded; dry run
-  6.6 s, RSS 457 MB; nothing posted; source unchanged; controls matched).
-  Blockers before approved ON-03 opening commit: owner+accountant written acks,
-  same-date PKS outstanding/valuation reports (BL_AMT all zero), classification/
-  cost-basis/GST review, pre-import backup/owner approval, 4 GB Windows target.
-  A/B/C slices merged; next = unblock #145 evidence and choose next eligible
-  work (no new claim yet). `mergeState` main `24a2857`, merged +=
-  #150,#152,#151, `inReview []`, `notCoveredByAudit` adds #150,#152,#151;
-  `projectSync.lastAudit` **8/1/83** (92 items re-read). The last full audit
-  at `2a75dcc` remains in
-  [audits/2026-12-23-full-wave-audit.md](audits/2026-12-23-full-wave-audit.md).
+  Merged since #153: **#154 PKS ON-04 sanitized owner+accountant review pack**
+  (`9a4262f`, comment 7995978024 on #145) and **#155 SYS-10 memory
+  optimisation** (`4d525ce`, code `8b0f991`). No open PRs (`inReview []`);
+  `mergeState` main `4d525ce`, merged += #154,#155, `notCoveredByAudit`
+  adds #154,#155; `projectSync.lastAudit` **8/1/83**. **NO ACTIVE CLAIMS /
+  WIP 0 ACTIVE slices** after fold (only #145 In Progress, blocked on owner/
+  accountant/hardware). **#80 SYS-10** merged in #155 but stays OPEN with
+  residual targets → **Todo + `pilot:queued-partial`** (`status:in-progress`
+  removed); #138/#84/#82/#137/#77 and other merged partials queued partial.
+  **#80 measured (same-host full fixture, clean baseline `9a4262f` vs
+  `8b0f991`):** steady 663.4→**552.0** MB; imports/OCR 799.0→**721.0** MB;
+  report-phase app 1,817.3→**1,264.8** MB (server 1,411.9→830.9); overall peak
+  1,817.3→**1,330.5** MB (nav); search P95 120.6 / bill P95 10.55 ms pass.
+  Targets still over: steady +152 (browser floor ~408–412 MB this host),
+  imports/OCR +121, report server 830.9; **4 GB Windows target
+  PENDING_TARGET_HARDWARE**. Next levers: chunked/streamed XLSX + lazy XLSX
+  (~34 MB), OCR buffers/worker isolation, bounded/paginated report +
+  streaming exports, browser shell (WebView2/Tauri)/page lifecycle.
+  **Next:** hold at #145 owner-review (review pack merged, no owner reply);
+  if one more local C slice is approved, recommend bounded **import/OCR
+  memory** (721→≤600) + report pagination/streaming; steady-400 needs a
+  browser-shell decision and target-PC floor, not app code alone. No new claim.
 - **BLOCK-001 is resolved** (22 Dec 2026): the user granted the `project` scope
   and the GitHub Project is readable/writable (`board.json.projectSync` is
   `active`/`updated: true`). The post-merge audit updated Project Statuses via
