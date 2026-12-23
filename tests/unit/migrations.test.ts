@@ -100,7 +100,7 @@ describe('database migration list', () => {
     ])
   })
 
-  it('upgrades an existing v5 database to the latest schema in place (v6 backup + v7 reservation + v8 FIN-01 follow-up + v9 INV-08 cold storage + v10 SYS-15 offline updates + v11 FIN-06 accounting + v12 CRM-04 orders + v13 SYS-16 outbox + v14 PUR-08 desktop extraction jobs + v15 ON-03 legacy ERP migration), preserving v1–v5 rows', () => {
+  it('upgrades an existing v5 database to the latest schema in place (v6 backup + v7 reservation + v8 FIN-01 follow-up + v9 INV-08 cold storage + v10 SYS-15 offline updates + v11 FIN-06 accounting + v12 CRM-04 orders + v13 SYS-16 outbox + v14 PUR-08 desktop extraction jobs + v15 ON-03 legacy ERP migration + v16 POS-11 offers & quotations), preserving v1–v5 rows', () => {
     const { db } = freshDb()
     // Simulate a database created by the v5 app (main 2683edb): apply only v1–v5.
     db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)`)
@@ -132,6 +132,7 @@ describe('database migration list', () => {
       [13, 'external_service_outbox_contracts'],
       [14, 'desktop_extraction_jobs'],
       [15, 'on03_erp_migration'],
+      [16, 'pos11_offers_and_quotations'],
     ])
     // Existing migration rows are untouched; only v6–v15 are new.
     for (const row of rows.slice(0, 5)) expect(row.applied_at).toBe(originalAppliedAt)
@@ -231,7 +232,7 @@ describe('database migration list', () => {
     expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(MIGRATIONS.length)
   })
 
-  it('upgrades an existing v11 database to the latest schema in place (v12 CRM-04 staff orders + v13 SYS-16 outbox + v14 PUR-08 desktop extraction jobs + v15 ON-03 legacy ERP migration), preserving every v1–v11 row and adding only v12/v13/v14/v15 objects', () => {
+  it('upgrades an existing v11 database to the latest schema in place (v12 CRM-04 staff orders + v13 SYS-16 outbox + v14 PUR-08 desktop extraction jobs + v15 ON-03 legacy ERP migration + v16 POS-11 offers & quotations), preserving every v1–v11 row and adding only v12–v16 objects', () => {
     const { db } = freshDb()
     db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)`)
     const originalAppliedAt = '2026-12-22T00:00:00.000Z'
@@ -249,7 +250,7 @@ describe('database migration list', () => {
     db.prepare("INSERT INTO customers(id, store_id, name, phone, created_at, updated_at) VALUES ('upg-cust', 'upg-store', 'Upgrade Customer', '9000000999', ?, ?)").run(originalAppliedAt, originalAppliedAt)
 
     const latest = runMigrations(db)
-    expect(latest).toBe(15)
+    expect(latest).toBe(16)
     expect(latest).toBe(MIGRATIONS.length)
     const rows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
     expect(rows.map((r) => [r.version, r.name])).toEqual([
@@ -268,13 +269,15 @@ describe('database migration list', () => {
       [13, 'external_service_outbox_contracts'],
       [14, 'desktop_extraction_jobs'],
       [15, 'on03_erp_migration'],
+      [16, 'pos11_offers_and_quotations'],
     ])
-    // v1–v11 rows were not rewritten; only v12/v13/v14/v15 are newly stamped.
+    // v1–v11 rows were not rewritten; only v12–v16 are newly stamped.
     for (const row of rows.slice(0, 11)) expect(row.applied_at).toBe(originalAppliedAt)
     expect(Number.isNaN(Date.parse(rows[11].applied_at))).toBe(false)
     expect(Number.isNaN(Date.parse(rows[12].applied_at))).toBe(false)
     expect(Number.isNaN(Date.parse(rows[13].applied_at))).toBe(false)
     expect(Number.isNaN(Date.parse(rows[14].applied_at))).toBe(false)
+    expect(Number.isNaN(Date.parse(rows[15].applied_at))).toBe(false)
     expect(db.prepare("SELECT COUNT(*) AS c FROM customers WHERE id = 'upg-cust'").get()).toMatchObject({ c: 1 })
     // v12 objects exist after the upgrade.
     for (const table of ['staff_orders', 'staff_order_lines', 'staff_order_events', 'staff_order_deposits', 'staff_order_sales']) {
@@ -299,6 +302,18 @@ describe('database migration list', () => {
       expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(trigger), trigger).toBeTruthy()
     }
     expect(db.prepare('SELECT COUNT(*) AS c FROM migration_runs').get()).toMatchObject({ c: 0 })
+    // v16 (POS-11) adds the offer/quotation tables, the customer category column, the sale offer
+    // columns and the append-only offer/quotation history triggers on the upgraded database.
+    for (const table of ['discount_offers', 'quotations', 'quotation_lines', 'sale_offers']) {
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(table), table).toBeTruthy()
+    }
+    for (const trigger of ['discount_offers_no_delete', 'sale_offers_no_update', 'sale_offers_no_delete', 'quotation_lines_no_delete', 'quotations_no_delete']) {
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(trigger), trigger).toBeTruthy()
+    }
+    const v16Cols = (table: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name)
+    expect(v16Cols('customers')).toContain('customer_category')
+    expect(v16Cols('sales')).toContain('quotation_id')
+    expect(v16Cols('sale_lines')).toContain('offer_discount_paise')
     // Running again is a no-op.
     expect(runMigrations(db)).toBe(MIGRATIONS.length)
     expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(MIGRATIONS.length)
@@ -324,11 +339,12 @@ describe('database migration list', () => {
     expect(v12?.sql).toContain('CHECK (status IN (\'waiting\',\'partially_ready\',\'ready\',\'dispatched\',\'completed\',\'cancelled\'))')
     // v12 keeps its slot: no other migration may claim it, v9–v11 keep their merged names, SYS-16 takes v13 and PUR-08 takes v14.
     expect(MIGRATIONS.filter((migration) => migration.version === 12)).toHaveLength(1)
-    expect(MIGRATIONS.at(-1)?.version).toBe(15)
+    expect(MIGRATIONS.at(-1)?.version).toBe(16)
     expect(MIGRATIONS.find((migration) => migration.version === 13)?.name).toBe('external_service_outbox_contracts')
     expect(MIGRATIONS.find((migration) => migration.version === 14)?.name).toBe('desktop_extraction_jobs')
     expect(MIGRATIONS.find((migration) => migration.version === 15)?.name).toBe('on03_erp_migration')
-    expect(MIGRATIONS).toHaveLength(15)
+    expect(MIGRATIONS.find((migration) => migration.version === 16)?.name).toBe('pos11_offers_and_quotations')
+    expect(MIGRATIONS).toHaveLength(16)
     expect(MIGRATIONS.find((migration) => migration.version === 9)?.name).toBe('cold_storage_temperature_logs_and_excursions')
     expect(MIGRATIONS.find((migration) => migration.version === 10)?.name).toBe('offline_update_jobs')
     expect(MIGRATIONS.find((migration) => migration.version === 11)?.name).toBe('accounting_journals_and_trial_balance')
@@ -365,7 +381,10 @@ describe('database migration list', () => {
     expect(MIGRATIONS.find((migration) => migration.version === 15)?.sql).toContain('CREATE TABLE migration_runs')
     expect(MIGRATIONS.find((migration) => migration.version === 15)?.sql).toContain('CREATE TRIGGER migration_runs_approved_no_update')
     expect(MIGRATIONS.find((migration) => migration.version === 15)?.sql).toContain('CREATE TRIGGER migration_runs_approved_no_delete')
-    expect(MIGRATIONS).toHaveLength(15)
+    // POS-11 takes the next free slot after v15: v16 (offer/quotation tables + append-only guards).
+    expect(MIGRATIONS.find((migration) => migration.version === 16)?.name).toBe('pos11_offers_and_quotations')
+    expect(MIGRATIONS.find((migration) => migration.version === 16)?.sql).toContain('CREATE TABLE discount_offers')
+    expect(MIGRATIONS).toHaveLength(16)
   })
 
   it('upgrades a v12 database to v13 in place, carrying legacy outbox rows (pending→queued, sent→confirmed, failed/cancelled and unknown legacy kinds preserved)', () => {
@@ -397,7 +416,7 @@ describe('database migration list', () => {
 
     const latest = runMigrations(db)
     expect(latest).toBe(MIGRATIONS.length)
-    expect(latest).toBe(15)
+    expect(latest).toBe(16)
     const rows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
     expect(rows.map((r) => [r.version, r.name])).toEqual([
       [1, 'initial_schema'],
@@ -415,6 +434,7 @@ describe('database migration list', () => {
       [13, 'external_service_outbox_contracts'],
       [14, 'desktop_extraction_jobs'],
       [15, 'on03_erp_migration'],
+      [16, 'pos11_offers_and_quotations'],
     ])
     for (const row of rows.slice(0, 12)) expect(row.applied_at).toBe(originalAppliedAt)
     expect(Number.isNaN(Date.parse(rows[12].applied_at))).toBe(false)
@@ -460,7 +480,7 @@ describe('database migration list', () => {
     expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(MIGRATIONS.length)
   })
 
-  it('upgrades an existing v14 database to v15 in place (ON-03 migration_runs + approved-fingerprint index + immutability triggers), preserving v1–v14 rows and timestamps', () => {
+  it('upgrades an existing v14 database to v15 in place (ON-03 migration_runs + approved-fingerprint index + immutability triggers) and on to v16 POS-11, preserving v1–v14 rows and timestamps', () => {
     const { db } = freshDb()
     db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)`)
     const originalAppliedAt = '2026-12-22T00:00:00.000Z'
@@ -476,16 +496,18 @@ describe('database migration list', () => {
     db.prepare("INSERT INTO import_batches(id, store_id, status, content_hash, files_json, mapping_json, row_count, created_by, created_at, updated_at) VALUES ('upg-v14-batch', 'upg-v14-store', 'staged', 'v14-upgrade-hash', '[]', '{}', 0, 'upg-test', ?, ?)").run(originalAppliedAt, originalAppliedAt)
 
     const latest = runMigrations(db)
-    expect(latest).toBe(15)
+    expect(latest).toBe(16)
     expect(latest).toBe(MIGRATIONS.length)
     const afterRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
-    expect(afterRows).toHaveLength(15)
+    expect(afterRows).toHaveLength(16)
     // v1–v14 rows and timestamps are not rewritten; only v15 is newly stamped.
     for (const row of afterRows.slice(0, 14)) {
       expect(row).toMatchObject({ name: MIGRATIONS[row.version - 1].name, applied_at: originalAppliedAt })
     }
     expect(afterRows[14]).toMatchObject({ version: 15, name: 'on03_erp_migration' })
     expect(Number.isNaN(Date.parse(afterRows[14].applied_at))).toBe(false)
+    expect(afterRows[15]).toMatchObject({ version: 16, name: 'pos11_offers_and_quotations' })
+    expect(Number.isNaN(Date.parse(afterRows[15].applied_at))).toBe(false)
     // Existing v14 rows are preserved.
     expect(db.prepare("SELECT COUNT(*) AS c FROM customers WHERE id = 'upg-v14-cust'").get()).toMatchObject({ c: 1 })
     expect(db.prepare("SELECT COUNT(*) AS c FROM import_batches WHERE id = 'upg-v14-batch'").get()).toMatchObject({ c: 1 })
@@ -510,5 +532,60 @@ describe('database migration list', () => {
     // Running again is a no-op; v15 timestamp is stable.
     expect(runMigrations(db)).toBe(MIGRATIONS.length)
     expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 15').get()).toMatchObject({ applied_at: afterRows[14].applied_at })
+    // v16 is additive and did not touch the approved ON-03 row above.
+    expect(db.prepare("SELECT status, report_json FROM migration_runs WHERE id = 'upg-v15-run'").get()).toMatchObject({ status: 'approved', report_json: '{}' })
+  })
+
+  it('POS-11 v16 is the next free slot after v15: offer/quotation/sale-offer tables + customer category + append-only guards; v15→v16 preserves rows', () => {
+    const v16 = MIGRATIONS.find((migration) => migration.version === 16)
+    expect(v16?.name).toBe('pos11_offers_and_quotations')
+    expect(MIGRATIONS).toHaveLength(16)
+    expect(MIGRATIONS.filter((migration) => migration.version === 16)).toHaveLength(1)
+    expect(MIGRATIONS.at(-1)?.version).toBe(16)
+    expect(v16?.sql).toContain('ALTER TABLE customers ADD COLUMN customer_category TEXT')
+    expect(v16?.sql).toContain('ALTER TABLE sales ADD COLUMN quotation_id')
+    expect(v16?.sql).toContain('ALTER TABLE sale_lines ADD COLUMN offer_discount_paise')
+    for (const table of ['discount_offers', 'quotations', 'quotation_lines', 'sale_offers']) expect(v16?.sql).toContain(`CREATE TABLE ${table}`)
+    for (const trigger of ['discount_offers_no_delete', 'sale_offers_no_update', 'sale_offers_no_delete', 'quotation_lines_no_delete', 'quotations_no_delete']) {
+      expect(v16?.sql).toContain(`CREATE TRIGGER ${trigger}`)
+    }
+
+    // Upgrade an existing v15 database in place: rows and timestamps survive; only v16 is stamped.
+    const { db } = freshDb()
+    db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)`)
+    const originalAppliedAt = '2026-12-22T00:00:00.000Z'
+    for (const migration of MIGRATIONS.slice(0, 15)) {
+      db.exec(migration.sql)
+      db.prepare('INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)').run(migration.version, migration.name, originalAppliedAt)
+    }
+    expect(db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()).toMatchObject({ v: 15 })
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'discount_offers'").get()).toBeUndefined()
+    db.prepare(
+      "INSERT INTO stores(id, code, name, fiscal_year_start, fiscal_year_end, business_date, created_at, updated_at) VALUES ('upg-store', 'UPG', 'Upgrade Store', '2026-04-01', '2027-03-31', '2026-12-22', ?, ?)",
+    ).run(originalAppliedAt, originalAppliedAt)
+    db.prepare("INSERT INTO customers(id, store_id, name, phone, created_at, updated_at) VALUES ('upg-cust', 'upg-store', 'Upgrade Customer', '9000000999', ?, ?)").run(originalAppliedAt, originalAppliedAt)
+
+    const latest = runMigrations(db)
+    expect(latest).toBe(16)
+    expect(latest).toBe(MIGRATIONS.length)
+    const rows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
+    expect(rows).toHaveLength(16)
+    for (const row of rows.slice(0, 15)) expect(row.applied_at).toBe(originalAppliedAt)
+    expect(rows[15]).toMatchObject({ version: 16, name: 'pos11_offers_and_quotations' })
+    expect(Number.isNaN(Date.parse(rows[15].applied_at))).toBe(false)
+    // Existing v15 rows survive unchanged; new column defaults are NULL/0.
+    expect(db.prepare("SELECT name, customer_category FROM customers WHERE id = 'upg-cust'").get()).toMatchObject({ name: 'Upgrade Customer', customer_category: null })
+    const cols = (table: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name)
+    expect(cols('customers')).toContain('customer_category')
+    expect(cols('sales')).toContain('quotation_id')
+    expect(cols('sale_lines')).toContain('offer_discount_paise')
+    for (const table of ['discount_offers', 'quotations', 'quotation_lines', 'sale_offers']) expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)).toBeTruthy()
+    for (const trigger of ['discount_offers_no_delete', 'sale_offers_no_update', 'sale_offers_no_delete', 'quotation_lines_no_delete', 'quotations_no_delete']) {
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(trigger)).toBeTruthy()
+    }
+    expect(db.prepare('PRAGMA integrity_check').get()).toMatchObject({ integrity_check: 'ok' })
+    // Running again is a no-op.
+    expect(runMigrations(db)).toBe(16)
+    expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(16)
   })
 })

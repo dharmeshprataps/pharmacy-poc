@@ -159,12 +159,12 @@ export function seedDemo(db: Db, options: { dataDir: string; now?: Date } = { da
 
   // Synthetic customer.
   db.prepare(
-    `INSERT INTO customers(id, store_id, name, phone, gstin, customer_type, state_code, address, credit_limit_paise, active, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, 'individual', '27', ?, ?, 1, ?, ?)`,
+    `INSERT INTO customers(id, store_id, name, phone, gstin, customer_type, customer_category, state_code, address, credit_limit_paise, active, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, 'individual', 'retail', '27', ?, ?, 1, ?, ?)`,
   ).run(newId(), storeId, 'Demo Customer', '9000000101', null, '14 Synthetic Lane, Pune', 500000, now.toISOString(), now.toISOString())
   db.prepare(
-    `INSERT INTO customers(id, store_id, name, phone, gstin, customer_type, state_code, address, credit_limit_paise, active, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, 'business', '27', ?, ?, 1, ?, ?)`,
+    `INSERT INTO customers(id, store_id, name, phone, gstin, customer_type, customer_category, state_code, address, credit_limit_paise, active, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, 'business', 'institution', '27', ?, ?, 1, ?, ?)`,
   ).run(newId(), storeId, 'Demo Clinic (Synthetic)', '9000000102', '27AAACD1234E1Z5', 'Plot 5, Synthetic Plaza, Pune', 1000000, now.toISOString(), now.toISOString())
 
   const ts = now.toISOString()

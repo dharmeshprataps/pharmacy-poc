@@ -1940,6 +1940,154 @@ BEGIN
 END;
 `
 
+const v16 = `
+-- v16 (POS-11): customer discounts, non-drug offers and institutional quotations.
+-- Branch-local placeholder: take the next free slot at merge if another branch
+-- authors a v16 first (renumber the version + this comment only). Additive only:
+-- new offer/quotation/sale-offer tables, one nullable customer category column,
+-- two defaulted/nullable sale columns, and append-only history triggers. No
+-- existing row is rewritten.
+--
+-- Offers are authorized pricing rules (owner-managed, effective-dated, eligible
+-- by customer selectors / product / product category / sale unit / minimum sale
+-- units, with priority, stacking/exclusivity and an optional per-line cap).
+-- Non-drug promotions only ever apply to OTC, non-prescription lines. Applied
+-- discount is recorded as a line discount through the normal priceBill engine,
+-- with the authorized offer portion stored separately (sale_lines.offer_discount_paise)
+-- so cashier discount thresholds apply only to manual discounts.
+--
+-- Quotations are institutional negotiated quotes: their pricing snapshot is
+-- frozen for their validity window and revalidated (price basis + lot
+-- availability + Rx gate) when converted into a normal sale.
+ALTER TABLE customers ADD COLUMN customer_category TEXT;
+
+CREATE TABLE discount_offers (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('customer_discount','non_drug_promotion')),
+  description TEXT,
+  customer_id TEXT REFERENCES customers(id) ON DELETE RESTRICT,
+  customer_type TEXT CHECK (customer_type IN ('individual','business')),
+  customer_category TEXT,
+  product_id TEXT REFERENCES products(id) ON DELETE RESTRICT,
+  product_category TEXT,
+  unit_code TEXT,
+  min_qty_units INTEGER NOT NULL DEFAULT 0 CHECK (min_qty_units >= 0),
+  discount_bp INTEGER NOT NULL DEFAULT 0 CHECK (discount_bp >= 0 AND discount_bp <= 10000),
+  flat_per_unit_paise INTEGER NOT NULL DEFAULT 0 CHECK (flat_per_unit_paise >= 0),
+  max_discount_paise INTEGER CHECK (max_discount_paise IS NULL OR max_discount_paise > 0),
+  priority INTEGER NOT NULL DEFAULT 0,
+  stackable INTEGER NOT NULL DEFAULT 1 CHECK (stackable IN (0,1)),
+  valid_from TEXT NOT NULL,
+  valid_to TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','archived')),
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (store_id, code),
+  CHECK (discount_bp > 0 OR flat_per_unit_paise > 0),
+  CHECK (valid_to >= valid_from)
+);
+CREATE INDEX idx_discount_offers_store_status ON discount_offers(store_id, status, valid_from, valid_to);
+CREATE INDEX idx_discount_offers_customer ON discount_offers(store_id, customer_id);
+
+CREATE TABLE quotations (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  quote_no TEXT NOT NULL,
+  customer_id TEXT NOT NULL REFERENCES customers(id) ON DELETE RESTRICT,
+  customer_snapshot_json TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','accepted','converted','cancelled')),
+  valid_from TEXT NOT NULL,
+  valid_until TEXT NOT NULL,
+  notes TEXT,
+  terms TEXT,
+  prescription_id TEXT REFERENCES prescriptions(id) ON DELETE RESTRICT,
+  pricing_snapshot_json TEXT NOT NULL,
+  quoted_total_paise INTEGER NOT NULL CHECK (quoted_total_paise >= 0),
+  quoted_taxable_paise INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  accepted_at TEXT,
+  accepted_by TEXT,
+  acceptance_note TEXT,
+  converted_at TEXT,
+  converted_by TEXT,
+  converted_sale_id TEXT REFERENCES sales(id) ON DELETE RESTRICT,
+  cancelled_at TEXT,
+  cancelled_by TEXT,
+  cancel_reason TEXT,
+  UNIQUE (store_id, quote_no),
+  CHECK (valid_until >= valid_from)
+);
+CREATE INDEX idx_quotations_store_status ON quotations(store_id, status, valid_until);
+CREATE INDEX idx_quotations_customer ON quotations(store_id, customer_id);
+
+CREATE TABLE quotation_lines (
+  id TEXT PRIMARY KEY,
+  quotation_id TEXT NOT NULL REFERENCES quotations(id) ON DELETE RESTRICT,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  line_no INTEGER NOT NULL,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  product_snapshot_json TEXT NOT NULL,
+  unit_code TEXT NOT NULL,
+  qty_units INTEGER NOT NULL CHECK (qty_units > 0),
+  qty_base INTEGER NOT NULL CHECK (qty_base > 0),
+  unit_mrp_paise INTEGER NOT NULL,
+  unit_price_paise INTEGER NOT NULL,
+  gross_paise INTEGER NOT NULL,
+  discount_paise INTEGER NOT NULL DEFAULT 0,
+  taxable_paise INTEGER NOT NULL,
+  tax_rate_bp INTEGER NOT NULL,
+  tax_inclusive INTEGER NOT NULL,
+  cgst_paise INTEGER NOT NULL DEFAULT 0,
+  sgst_paise INTEGER NOT NULL DEFAULT 0,
+  igst_paise INTEGER NOT NULL DEFAULT 0,
+  line_total_paise INTEGER NOT NULL,
+  notes TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE (quotation_id, line_no),
+  UNIQUE (quotation_id, product_id)
+);
+CREATE INDEX idx_quotation_lines_quotation ON quotation_lines(quotation_id);
+
+ALTER TABLE sales ADD COLUMN quotation_id TEXT REFERENCES quotations(id) ON DELETE RESTRICT;
+CREATE INDEX idx_sales_quotation ON sales(quotation_id);
+ALTER TABLE sale_lines ADD COLUMN offer_discount_paise INTEGER NOT NULL DEFAULT 0 CHECK (offer_discount_paise >= 0);
+
+CREATE TABLE sale_offers (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  sale_id TEXT NOT NULL REFERENCES sales(id) ON DELETE RESTRICT,
+  offer_id TEXT NOT NULL REFERENCES discount_offers(id) ON DELETE RESTRICT,
+  offer_code TEXT NOT NULL,
+  offer_name TEXT NOT NULL,
+  offer_kind TEXT NOT NULL,
+  discount_paise INTEGER NOT NULL CHECK (discount_paise > 0),
+  allocation_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE (sale_id, offer_id)
+);
+CREATE INDEX idx_sale_offers_sale ON sale_offers(sale_id);
+CREATE INDEX idx_sale_offers_offer ON sale_offers(offer_id);
+
+-- Auditable history: offers are archived, never deleted; applied-offer links are
+-- append-only; quotation documents/lines are cancelled, never deleted.
+CREATE TRIGGER discount_offers_no_delete BEFORE DELETE ON discount_offers
+BEGIN SELECT RAISE(ABORT, 'discount_offers cannot be deleted; archive instead'); END;
+CREATE TRIGGER sale_offers_no_update BEFORE UPDATE ON sale_offers
+BEGIN SELECT RAISE(ABORT, 'sale_offers is append-only'); END;
+CREATE TRIGGER sale_offers_no_delete BEFORE DELETE ON sale_offers
+BEGIN SELECT RAISE(ABORT, 'sale_offers is append-only'); END;
+CREATE TRIGGER quotation_lines_no_delete BEFORE DELETE ON quotation_lines
+BEGIN SELECT RAISE(ABORT, 'quotation_lines cannot be deleted; issue a new quotation'); END;
+CREATE TRIGGER quotations_no_delete BEFORE DELETE ON quotations
+BEGIN SELECT RAISE(ABORT, 'quotations cannot be deleted; cancel instead'); END;
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'initial_schema', sql: v1 },
   { version: 2, name: 'ledger_non_negative_and_single_open_shift', sql: v2 },
@@ -1956,4 +2104,5 @@ export const MIGRATIONS: Migration[] = [
   { version: 13, name: 'external_service_outbox_contracts', sql: v13 },
   { version: 14, name: 'desktop_extraction_jobs', sql: v14 },
   { version: 15, name: 'on03_erp_migration', sql: v15 },
+  { version: 16, name: 'pos11_offers_and_quotations', sql: v16 },
 ]

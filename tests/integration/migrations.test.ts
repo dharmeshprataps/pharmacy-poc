@@ -61,7 +61,12 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
     expect(on03).toHaveLength(1)
     expect(on03[0].version).toBe(15)
     expect(MIGRATIONS[on03[0].version - 1]).toBe(on03[0])
-    expect(MIGRATIONS).toHaveLength(15)
+    // POS-11 takes the next free slot after v15: offers, quotations and their append-only guards.
+    const pos11 = MIGRATIONS.filter((migration) => migration.name === 'pos11_offers_and_quotations')
+    expect(pos11).toHaveLength(1)
+    expect(pos11[0].version).toBe(16)
+    expect(MIGRATIONS[pos11[0].version - 1]).toBe(pos11[0])
+    expect(MIGRATIONS).toHaveLength(16)
   })
 
   it('applies each migration exactly once on a fresh database; reopening does not re-apply anything', () => {
@@ -306,18 +311,19 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
         ).run()
 
         expect(runMigrations(db)).toBe(MIGRATIONS.length)
-        expect(MIGRATIONS.length).toBe(15)
+        expect(MIGRATIONS.length).toBe(16)
         const afterRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
         expect(afterRows).toHaveLength(MIGRATIONS.length)
         // v1–v13 rows/timestamps were not rewritten; only v14 is newly stamped.
         for (const before of beforeRows) expect(afterRows.find((row) => row.version === before.version)).toMatchObject({ name: before.name, applied_at: before.applied_at })
         expect(afterRows.find((row) => row.version === 14)).toMatchObject({ name: 'desktop_extraction_jobs' })
         expect(afterRows.find((row) => row.version === 15)).toMatchObject({ name: 'on03_erp_migration' })
+        expect(afterRows.find((row) => row.version === 16)).toMatchObject({ name: 'pos11_offers_and_quotations' })
 
         const tablesAfter = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name)
         for (const table of tablesBefore) expect(tablesAfter).toContain(table)
         expect(tablesAfter).toContain('desktop_extract_jobs')
-        expect(tablesAfter).toEqual(expect.arrayContaining(['outbox_attempts', 'staff_orders', 'journal_entries', 'update_jobs', 'temperature_logs', 'migration_runs']))
+        expect(tablesAfter).toEqual(expect.arrayContaining(['outbox_attempts', 'staff_orders', 'journal_entries', 'update_jobs', 'temperature_logs', 'migration_runs', 'discount_offers', 'quotations', 'quotation_lines', 'sale_offers']))
         for (const index of ['idx_desktop_extract_jobs_store', 'idx_desktop_extract_jobs_status']) {
           expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?").get(index), index).toBeTruthy()
         }
@@ -334,7 +340,7 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
         // Pre-existing v13 data/triggers are untouched by the additive v14 migration.
         expect(db.prepare("SELECT status, idempotency_key FROM outbox WHERE id = 'upg-outbox'").get()).toMatchObject({ status: 'queued', idempotency_key: 'upg-key' })
         const triggersAfter = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all() as Array<{ name: string }>).map((row) => row.name)
-        expect(triggersAfter).toEqual(expect.arrayContaining(['outbox_attempts_no_delete', 'temperature_logs_no_delete', 'journal_entries_no_update', 'staff_order_events_no_update']))
+        expect(triggersAfter).toEqual(expect.arrayContaining(['outbox_attempts_no_delete', 'temperature_logs_no_delete', 'journal_entries_no_update', 'staff_order_events_no_update', 'discount_offers_no_delete', 'sale_offers_no_update', 'sale_offers_no_delete', 'quotation_lines_no_delete', 'quotations_no_delete']))
         expect((db.prepare('PRAGMA integrity_check').get() as Record<string, unknown>) ?? {}).toMatchObject({ integrity_check: 'ok' })
         // Running again is a no-op; the v14 row/timestamp is stable.
         expect(runMigrations(db)).toBe(MIGRATIONS.length)

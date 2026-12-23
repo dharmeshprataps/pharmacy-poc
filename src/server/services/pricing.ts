@@ -61,6 +61,12 @@ export interface PricingLineInput {
   unitFactor: number
   unitPricePaise?: number
   discountPaise?: number
+  /**
+   * POS-11: the portion of `discountPaise` that is an authorized, rule-based offer
+   * discount (settled by the offer engine). It is included in the line discount and
+   * tax base, but excluded from the cashier manual-discount threshold check.
+   */
+  offerDiscountPaise?: number
   allocations: PricingAllocationInput[]
   rateBp: number
   taxInclusive: boolean
@@ -94,6 +100,8 @@ export interface PricedLine {
   billDiscountSharePaise: number
   /** Total discount on the line (line discount + bill share). */
   discountPaise: number
+  /** Authorized POS-11 offer discount included in `discountPaise` (excluded from cashier thresholds). */
+  offerDiscountPaise: number
   taxablePaise: number
   taxPaise: number
   taxRateBp: number
@@ -137,6 +145,7 @@ export interface PricedBill {
   totals: {
     grossPaise: number
     discountPaise: number
+    offerDiscountPaise: number
     taxablePaise: number
     cgstPaise: number
     sgstPaise: number
@@ -178,6 +187,7 @@ interface BaseLine {
   priceOverridden: boolean
   grossPaise: number
   lineDiscountPaise: number
+  offerDiscountPaise: number
   netPaise: number
   cogsPaise: number
   allocations: PricedAllocation[]
@@ -255,6 +265,14 @@ function computeBaseLine(input: PricingLineInput): BaseLine {
       grossPaise,
     })
   }
+  const offerDiscountPaise = asInt(input.offerDiscountPaise ?? 0, 'INVALID_OFFER_DISCOUNT', 'Offer discount must be a non-negative integer paise amount')
+  if (offerDiscountPaise < 0 || offerDiscountPaise > lineDiscountPaise) {
+    throw badRequest('INVALID_OFFER_DISCOUNT', 'Offer discount must be between 0 and the line discount', {
+      productId: input.productId,
+      offerDiscountPaise,
+      discountPaise: lineDiscountPaise,
+    })
+  }
   return {
     input,
     unitMrpPaise: minUnitMrp,
@@ -262,6 +280,7 @@ function computeBaseLine(input: PricingLineInput): BaseLine {
     priceOverridden,
     grossPaise,
     lineDiscountPaise,
+    offerDiscountPaise,
     netPaise: grossPaise - lineDiscountPaise,
     cogsPaise,
     allocations: pricedAllocations,
@@ -326,12 +345,15 @@ export function priceBill(input: PricingBillInput): PricedBill {
         cogsPaise: base.cogsPaise,
       })
     }
-    if (base.grossPaise > 0 && base.lineDiscountPaise * 10000 > thresholds.lineBp * base.grossPaise) {
+    // POS-11: an authorized offer discount is pre-approved by the rule; only the manual
+    // (non-offer) part of the line discount counts against the cashier threshold.
+    const manualLineDiscountPaise = base.lineDiscountPaise - base.offerDiscountPaise
+    if (base.grossPaise > 0 && manualLineDiscountPaise * 10000 > thresholds.lineBp * base.grossPaise) {
       discountViolations.push({
         scope: 'line',
         index,
         productId: base.input.productId,
-        amountPaise: base.lineDiscountPaise,
+        amountPaise: manualLineDiscountPaise,
         basePaise: base.grossPaise,
         thresholdBp: thresholds.lineBp,
         message: `Line discount exceeds the ${(thresholds.lineBp / 100).toFixed(2)}% cashier limit`,
@@ -350,6 +372,7 @@ export function priceBill(input: PricingBillInput): PricedBill {
       lineDiscountPaise: base.lineDiscountPaise,
       billDiscountSharePaise: share,
       discountPaise: tax.discountPaise,
+      offerDiscountPaise: base.offerDiscountPaise,
       taxablePaise: tax.taxablePaise,
       taxPaise: tax.taxPaise,
       taxRateBp: base.input.rateBp,
@@ -379,6 +402,7 @@ export function priceBill(input: PricingBillInput): PricedBill {
   const totals = {
     grossPaise: sum((l) => l.grossPaise),
     discountPaise: sum((l) => l.discountPaise),
+    offerDiscountPaise: sum((l) => l.offerDiscountPaise),
     taxablePaise: sum((l) => l.taxablePaise),
     cgstPaise: sum((l) => l.cgstPaise),
     sgstPaise: sum((l) => l.sgstPaise),

@@ -14,6 +14,7 @@ export type IconName =
   | 'thermometer'
   | 'customers'
   | 'orders'
+  | 'offers'
   | 'prescriptions'
   | 'suppliers'
   | 'closing'
@@ -129,6 +130,12 @@ const paths: Record<IconName, React.ReactNode> = {
     <>
       <path d="M5 4h14a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9l-5 4V5a1 1 0 0 1 1-1z" />
       <path d="M8.5 8.5h7M8.5 12h4.5" />
+    </>
+  ),
+  offers: (
+    <>
+      <path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z" />
+      <circle cx="7.5" cy="7.5" r="1.4" />
     </>
   ),
   prescriptions: (

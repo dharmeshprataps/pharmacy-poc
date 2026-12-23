@@ -145,6 +145,8 @@ interface DraftPayload {
   billDiscountPaise?: number
   roundOff?: boolean
   prescriptionId?: string
+  /** POS-11 explicit offer selection (omitted = auto-apply best eligible offers; [] = none). */
+  offerIds?: string[]
   tenders?: DraftTender[]
   notes?: string
 }
@@ -170,6 +172,7 @@ interface QuoteLine {
   unitPricePaise: number
   grossPaise: number
   discountPaise: number
+  offerDiscountPaise?: number
   taxablePaise: number
   taxRateBp: number
   cgstPaise: number
@@ -183,6 +186,7 @@ interface QuoteLine {
 interface QuoteTotals {
   grossPaise: number
   discountPaise: number
+  offerDiscountPaise?: number
   taxablePaise: number
   cgstPaise: number
   sgstPaise: number
@@ -193,12 +197,44 @@ interface QuoteTotals {
   lineTotalPaise: number
 }
 
+interface OfferAppliedView {
+  offerId: string
+  code: string
+  name: string
+  kind: string
+  discountPaise: number
+  exclusive: boolean
+  why: string
+  lines: Array<{ lineIndex: number; productId: string; productName: string; discountPaise: number; reason: string }>
+}
+interface OfferAvailableView {
+  offerId: string
+  code: string
+  name: string
+  kind: string
+  priority: number
+  stackable: boolean
+  potentialDiscountPaise: number
+  eligibleLineIndexes: number[]
+  applied: boolean
+  why: string
+}
+interface QuoteOffers {
+  mode: 'auto' | 'selected'
+  applied: OfferAppliedView[]
+  available: OfferAvailableView[]
+  totalOfferDiscountPaise: number
+  lineDiscounts: number[]
+}
+
 interface QuoteResponse {
   lines: QuoteLine[]
   totals: QuoteTotals
   warnings: Array<{ code: string; message: string }>
   discount: { requiresOverride: boolean; canOverride: boolean; violations: Array<{ message: string }> }
   rx: { ok: boolean; prescriptionId: string | null; error: { code: string; message: string } | null }
+  /** POS-11: eligible/applied offers with per-line amounts and why. */
+  offers?: QuoteOffers
 }
 
 function unitMrpFor(lots: ProductLot[], factor: number): number {
@@ -290,6 +326,8 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
   const [quote, setQuote] = useState<QuoteResponse | null>(null)
   const [quoteLoading, setQuoteLoading] = useState(false)
   const [quoteError, setQuoteError] = useState('')
+  /** POS-11: null = auto-apply the deterministic best eligible offers; an array = explicit selection. */
+  const [selectedOfferIds, setSelectedOfferIds] = useState<string[] | null>(null)
   const [tenders, setTenders] = useState<TenderDrafts>(emptyTenderDrafts)
   const [tendersTouched, setTendersTouched] = useState(false)
 
@@ -626,6 +664,16 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
   const discountPaise = parseRupeesToPaise(billDiscount)
   const cartIssue = cart.map(cartLineIssue).find(Boolean) ?? ''
 
+  // Any change to the cart/customer invalidates an explicit offer selection: fall back to
+  // auto-apply so a stale offer id can never block checkout with OFFER_NOT_ELIGIBLE.
+  const offerContextSignature = useMemo(
+    () => JSON.stringify({ customerId, items: cart.map((line) => ({ productId: line.productId, unitCode: line.unitCode, qtyUnits: line.qtyUnits })) }),
+    [cart, customerId],
+  )
+  useEffect(() => {
+    setSelectedOfferIds(null)
+  }, [offerContextSignature])
+
   const quoteBody = useMemo(() => {
     const items = cart.map((line) => {
       const base = { productId: line.productId, unitCode: line.unitCode, qtyUnits: line.qtyUnits }
@@ -640,9 +688,10 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
       ...(customerId ? { customerId } : {}),
       ...(prescriptionId ? { prescriptionId } : {}),
       ...(discountPaise && discountPaise > 0 ? { billDiscountPaise: discountPaise } : {}),
+      ...(selectedOfferIds !== null ? { offerIds: selectedOfferIds } : {}),
       roundOff,
     }
-  }, [cart, customerId, prescriptionId, discountPaise, roundOff])
+  }, [cart, customerId, prescriptionId, discountPaise, roundOff, selectedOfferIds])
   const quoteSignature = useMemo(() => JSON.stringify(quoteBody), [quoteBody])
 
   useEffect(() => {
@@ -750,6 +799,7 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
   function currentDraftPayload(): DraftPayload {
     const payload: DraftPayload = { items: currentItemsPayload(), roundOff }
     if (discountPaise && discountPaise > 0) payload.billDiscountPaise = discountPaise
+    if (selectedOfferIds !== null) payload.offerIds = selectedOfferIds
     if (prescriptionId) payload.prescriptionId = prescriptionId
     if (tenderSummary.payload.length > 0) {
       payload.tenders = tenderSummary.payload.map((tender) => ({
@@ -1094,6 +1144,7 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
             ...(customerId ? { customerId } : {}),
             ...(prescriptionId ? { prescriptionId } : {}),
             ...(discountPaise && discountPaise > 0 ? { billDiscountPaise: discountPaise } : {}),
+            ...(selectedOfferIds !== null ? { offerIds: selectedOfferIds } : {}),
             roundOff,
             tenders: tenderSummary.payload,
           },
@@ -1844,6 +1895,55 @@ export default function BillingPage({ user, store, navigate }: BillingPageProps)
                 <span>Round off to nearest rupee</span>
               </label>
             </div>
+            {quote?.offers && quote.offers.available.length > 0 && (
+              <div className="pos-offers" role="region" aria-label="Eligible offers">
+                <div className="pos-offers-head">
+                  <div>
+                    <strong>Offers &amp; discounts</strong>
+                    <span className="pos-offers-sub">Authorized owner rules for this customer and cart. Applied automatically; untick to exclude or tick to add an eligible offer.</span>
+                  </div>
+                  {selectedOfferIds !== null && (
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSelectedOfferIds(null)}>
+                      Use best offers
+                    </button>
+                  )}
+                </div>
+                <div className="pos-offer-list">
+                  {quote.offers.available.map((offer) => {
+                    const checked = quote.offers!.applied.some((a) => a.offerId === offer.offerId)
+                    return (
+                      <label key={offer.offerId} className={`pos-offer-row ${checked ? 'pos-offer-row-on' : ''}`}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => {
+                            const current = selectedOfferIds !== null ? selectedOfferIds : quote.offers!.applied.map((a) => a.offerId)
+                            setSelectedOfferIds(current.includes(offer.offerId) ? current.filter((id) => id !== offer.offerId) : [...current, offer.offerId])
+                          }}
+                        />
+                        <span className="pos-offer-main">
+                          <strong>{offer.name}</strong> <code className="ops-code">{offer.code}</code> <span className="pos-offer-kind">{offer.kind === 'non_drug_promotion' ? 'Non-drug promotion' : 'Customer discount'}</span>
+                          {checked && <span className="pos-offer-amount">−{formatMoney(quote.offers!.applied.find((a) => a.offerId === offer.offerId)?.discountPaise ?? 0)}</span>}
+                          <span className="pos-offer-why">{offer.why}</span>
+                        </span>
+                      </label>
+                    )
+                  })}
+                </div>
+                {quote.offers.applied.length > 0 && (
+                  <div className="pos-offer-applied">
+                    {quote.offers.applied.map((applied) => (
+                      <div key={applied.offerId}>
+                        <strong>{applied.name} ({applied.code})</strong> −{formatMoney(applied.discountPaise)}
+                        <span className="pos-offer-why">
+                          {applied.lines.map((l) => `${l.productName} −${formatMoney(l.discountPaise)}`).join(' · ')} — {applied.why}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
             {!canOverrideDiscount && (
               <p className="pos-hint">Your role can discount up to the configured bill threshold; larger discounts are blocked by the API.</p>
             )}
