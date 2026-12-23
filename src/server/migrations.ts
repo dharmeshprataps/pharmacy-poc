@@ -1940,6 +1940,82 @@ BEGIN
 END;
 `
 
+
+const v16 = `
+-- v16: MD-06 composition reference lookup with prescriber authorization.
+-- BRANCH-LOCAL PLACEHOLDER version (main ends at v15); wave merge order assigns
+-- the final slot. Adds the Rx substitution workflow/evidence and sale-line
+-- references; composition matching itself is derived from the existing
+-- products.composition_json + strength/route/form/release fields (no duplicate
+-- ingredient master).
+CREATE TABLE rx_substitutions (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  prescription_id TEXT NOT NULL REFERENCES prescriptions(id) ON DELETE RESTRICT,
+  prescription_line_id TEXT NOT NULL REFERENCES prescription_lines(id) ON DELETE RESTRICT,
+  original_product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  replacement_product_id TEXT NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  status TEXT NOT NULL DEFAULT 'requested' CHECK (status IN ('requested','prescriber_approved','verified','rejected','cancelled')),
+  reason TEXT,
+  match_key TEXT NOT NULL,
+  match_basis_json TEXT NOT NULL DEFAULT '[]',
+  original_product_snapshot_json TEXT NOT NULL,
+  replacement_product_snapshot_json TEXT NOT NULL,
+  requested_by TEXT NOT NULL,
+  requested_at TEXT NOT NULL,
+  prescriber_approval_method TEXT,
+  prescriber_approval_reference TEXT,
+  prescriber_approval_at TEXT,
+  prescriber_approval_notes TEXT,
+  prescriber_approval_recorded_by TEXT,
+  prescriber_approval_recorded_at TEXT,
+  verified_by TEXT,
+  verified_at TEXT,
+  verification_note TEXT,
+  rejected_by TEXT,
+  rejected_at TEXT,
+  rejection_reason TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+-- Only one active substitution request per prescription line + replacement.
+CREATE UNIQUE INDEX uq_rx_substitutions_active ON rx_substitutions(store_id, prescription_line_id, replacement_product_id) WHERE status IN ('requested','prescriber_approved','verified');
+CREATE INDEX idx_rx_substitutions_store_status ON rx_substitutions(store_id, status, created_at);
+CREATE INDEX idx_rx_substitutions_prescription ON rx_substitutions(prescription_id, created_at);
+CREATE INDEX idx_rx_substitutions_line ON rx_substitutions(prescription_line_id);
+CREATE INDEX idx_rx_substitutions_replacement ON rx_substitutions(store_id, replacement_product_id, status);
+-- A verified/rejected substitution is evidence: no further edits; no row may be
+-- deleted (invoice/prescription references must remain resolvable).
+CREATE TRIGGER rx_substitutions_terminal_no_update BEFORE UPDATE ON rx_substitutions
+WHEN OLD.status IN ('verified','rejected','cancelled')
+BEGIN
+  SELECT RAISE(ABORT, 'RX_SUBSTITUTION_IMMUTABLE: a verified, rejected or cancelled substitution cannot be changed');
+END;
+CREATE TRIGGER rx_substitutions_identity_no_update BEFORE UPDATE ON rx_substitutions
+WHEN NEW.prescription_id <> OLD.prescription_id
+  OR NEW.prescription_line_id <> OLD.prescription_line_id
+  OR NEW.original_product_id <> OLD.original_product_id
+  OR NEW.replacement_product_id <> OLD.replacement_product_id
+  OR NEW.match_key <> OLD.match_key
+  OR NEW.match_basis_json <> OLD.match_basis_json
+  OR NEW.original_product_snapshot_json <> OLD.original_product_snapshot_json
+  OR NEW.replacement_product_snapshot_json <> OLD.replacement_product_snapshot_json
+  OR NEW.requested_by <> OLD.requested_by
+  OR NEW.requested_at <> OLD.requested_at
+BEGIN
+  SELECT RAISE(ABORT, 'RX_SUBSTITUTION_IDENTITY_IMMUTABLE: the original request and chosen product cannot be rewritten');
+END;
+CREATE TRIGGER rx_substitutions_no_delete BEFORE DELETE ON rx_substitutions
+BEGIN
+  SELECT RAISE(ABORT, 'RX_SUBSTITUTION_IMMUTABLE: substitution evidence cannot be deleted');
+END;
+-- Sale-line references retain the original request + chosen product on the invoice.
+-- No ON DELETE action: referenced substitution evidence is never deleted.
+ALTER TABLE sale_lines ADD COLUMN substitution_id TEXT REFERENCES rx_substitutions(id);
+ALTER TABLE sale_lines ADD COLUMN substituted_for_product_id TEXT REFERENCES products(id);
+CREATE INDEX idx_sale_lines_substitution ON sale_lines(substitution_id) WHERE substitution_id IS NOT NULL;
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'initial_schema', sql: v1 },
   { version: 2, name: 'ledger_non_negative_and_single_open_shift', sql: v2 },
@@ -1956,4 +2032,5 @@ export const MIGRATIONS: Migration[] = [
   { version: 13, name: 'external_service_outbox_contracts', sql: v13 },
   { version: 14, name: 'desktop_extraction_jobs', sql: v14 },
   { version: 15, name: 'on03_erp_migration', sql: v15 },
+  { version: 16, name: 'composition_reference_and_rx_substitution', sql: v16 },
 ]

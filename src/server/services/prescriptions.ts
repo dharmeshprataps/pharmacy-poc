@@ -53,6 +53,7 @@ import { saveAttachment } from './attachments'
 import { readPrescriptionAttachment } from './attachments'
 import { getProduct } from './inventory-core'
 import type { Permission } from '../../shared/permissions'
+import { listSubstitutionsForPrescription } from './composition-reference'
 
 export const prescriptionCreateSchema = z.object({
   patient: z.object({
@@ -201,10 +202,16 @@ function lineView(db: Db, storeId: string, line: PrescriptionLineRow): Record<st
 }
 
 function fullPrescriptionView(db: Db, storeId: string, row: PrescriptionRow): Record<string, any> {
-  const lines = getPrescriptionLines(db, row.id).map((l) => lineView(db, storeId, l))
+  const substitutions = listSubstitutionsForPrescription(db, storeId, row.id)
+  const lines = getPrescriptionLines(db, row.id).map((l) => ({
+    ...lineView(db, storeId, l),
+    // MD-06: original request + chosen product + prescriber approval + pharmacist verification + dispense references.
+    substitutions: substitutions.filter((sub) => sub.prescriptionLineId === l.id),
+  }))
   return {
     ...row,
     lines,
+    substitutions,
     attachment: attachmentMetaFor(db, storeId, row.attachment_id),
     access: 'full',
   }

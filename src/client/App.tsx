@@ -20,6 +20,7 @@ import LockPage from './pages/LockPage'
 import LoginPage from './pages/LoginPage'
 import ModulePage from './pages/ModulePage'
 import PrescriptionsPage from './pages/PrescriptionsPage'
+import CompositionReferencePage from './pages/CompositionReferencePage'
 import ReceivingPage from './pages/ReceivingPage'
 import ReorderPage from './pages/ReorderPage'
 import ReportsPage from './pages/ReportsPage'
@@ -242,7 +243,9 @@ export default function App() {
   } else if (path === '/invoices') {
     page = allowed ? <InvoicesPage user={auth.user} store={auth.store} navigate={navigate} /> : <RestrictedPage onHome={() => navigate('/')} />
   } else if (path === '/prescriptions') {
-    page = allowed ? <PrescriptionsPage user={auth.user} /> : <RestrictedPage onHome={() => navigate('/')} />
+    page = allowed ? <PrescriptionsPage user={auth.user} navigate={navigate} /> : <RestrictedPage onHome={() => navigate('/')} />
+  } else if (path === '/composition-reference') {
+    page = allowed ? <CompositionReferencePage user={auth.user} navigate={navigate} /> : <RestrictedPage onHome={() => navigate('/')} />
   } else if (path === '/closing' || path === '/reports') {
     const required = module?.permissions ?? []
     if (!module || !canAccess(auth.user.permissions, required)) {

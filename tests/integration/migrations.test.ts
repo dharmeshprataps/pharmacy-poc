@@ -61,7 +61,12 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
     expect(on03).toHaveLength(1)
     expect(on03[0].version).toBe(15)
     expect(MIGRATIONS[on03[0].version - 1]).toBe(on03[0])
-    expect(MIGRATIONS).toHaveLength(15)
+    // MD-06 composition reference/Rx substitution is present exactly once at branch-local v16 (after v15).
+    const md06 = MIGRATIONS.filter((migration) => migration.name === 'composition_reference_and_rx_substitution')
+    expect(md06).toHaveLength(1)
+    expect(md06[0].version).toBe(16)
+    expect(MIGRATIONS[md06[0].version - 1]).toBe(md06[0])
+    expect(MIGRATIONS).toHaveLength(16)
   })
 
   it('applies each migration exactly once on a fresh database; reopening does not re-apply anything', () => {
@@ -306,18 +311,19 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
         ).run()
 
         expect(runMigrations(db)).toBe(MIGRATIONS.length)
-        expect(MIGRATIONS.length).toBe(15)
+        expect(MIGRATIONS.length).toBe(16)
         const afterRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
         expect(afterRows).toHaveLength(MIGRATIONS.length)
         // v1–v13 rows/timestamps were not rewritten; only v14 is newly stamped.
         for (const before of beforeRows) expect(afterRows.find((row) => row.version === before.version)).toMatchObject({ name: before.name, applied_at: before.applied_at })
         expect(afterRows.find((row) => row.version === 14)).toMatchObject({ name: 'desktop_extraction_jobs' })
         expect(afterRows.find((row) => row.version === 15)).toMatchObject({ name: 'on03_erp_migration' })
+        expect(afterRows.find((row) => row.version === 16)).toMatchObject({ name: 'composition_reference_and_rx_substitution' })
 
         const tablesAfter = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name)
         for (const table of tablesBefore) expect(tablesAfter).toContain(table)
         expect(tablesAfter).toContain('desktop_extract_jobs')
-        expect(tablesAfter).toEqual(expect.arrayContaining(['outbox_attempts', 'staff_orders', 'journal_entries', 'update_jobs', 'temperature_logs', 'migration_runs']))
+        expect(tablesAfter).toEqual(expect.arrayContaining(['outbox_attempts', 'staff_orders', 'journal_entries', 'update_jobs', 'temperature_logs', 'migration_runs', 'rx_substitutions']))
         for (const index of ['idx_desktop_extract_jobs_store', 'idx_desktop_extract_jobs_status']) {
           expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?").get(index), index).toBeTruthy()
         }
@@ -328,6 +334,15 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
           expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(trigger), trigger).toBeTruthy()
         }
         expect(db.prepare('SELECT COUNT(*) AS c FROM migration_runs').get()).toMatchObject({ c: 0 })
+        // MD-06 v16 adds rx_substitutions + sale-line reference columns + evidence triggers on top.
+        for (const index of ['uq_rx_substitutions_active', 'idx_rx_substitutions_store_status', 'idx_rx_substitutions_prescription', 'idx_rx_substitutions_line', 'idx_rx_substitutions_replacement', 'idx_sale_lines_substitution']) {
+          expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?").get(index), index).toBeTruthy()
+        }
+        for (const trigger of ['rx_substitutions_terminal_no_update', 'rx_substitutions_identity_no_update', 'rx_substitutions_no_delete']) {
+          expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(trigger), trigger).toBeTruthy()
+        }
+        const saleLineCols = (db.prepare('PRAGMA table_info(sale_lines)').all() as Array<{ name: string }>).map((c) => c.name)
+        expect(saleLineCols).toEqual(expect.arrayContaining(['substitution_id', 'substituted_for_product_id']))
         const desktopColumns = (db.prepare('PRAGMA table_info(desktop_extract_jobs)').all() as Array<{ name: string }>).map((c) => c.name)
         expect(desktopColumns).toEqual(expect.arrayContaining(['id', 'store_id', 'filename', 'mime', 'size_bytes', 'source_sha256', 'source_attachment_id', 'mode', 'status', 'stage', 'progress_pct', 'pages_total', 'pages_done', 'engine', 'evidence_version', 'scan_id', 'scan_record_id', 'review_required', 'result_json', 'error_code', 'error_message', 'diagnostics_json', 'retry_of', 'cancel_requested', 'requested_by', 'created_at', 'started_at', 'finished_at', 'updated_at', 'cancelled_by', 'cancelled_at']))
         expect(db.prepare('SELECT COUNT(*) AS c FROM desktop_extract_jobs').get()).toMatchObject({ c: 0 })
@@ -340,6 +355,7 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
         expect(runMigrations(db)).toBe(MIGRATIONS.length)
         expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 14').get()).toMatchObject({ applied_at: afterRows.find((row) => row.version === 14)!.applied_at })
         expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 15').get()).toMatchObject({ applied_at: afterRows.find((row) => row.version === 15)!.applied_at })
+        expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 16').get()).toMatchObject({ applied_at: afterRows.find((row) => row.version === 16)!.applied_at })
         expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(MIGRATIONS.length)
       } finally {
         db.close()
