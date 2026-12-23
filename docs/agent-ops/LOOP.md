@@ -33,7 +33,7 @@ node scripts/agent-board.mjs show
   → In Progress**; **#137–#139** (STK-01/02/03) are Todo; #9 MD-06 In
   Progress. **Owner-directed stockist pilot overlay:** 34 pilot-must / 9
   pilot-next in `board.json.pilotStockist` + [STOCKIST-PILOT.md](STOCKIST-PILOT.md).
-  Prefer the next eligible pilot-must issue in dependency order: **#79 SYS-09
+  Historical choice at that snapshot: **#79 SYS-09
   installer first**, then #80 SYS-10, #82 SYS-12, #72 SYS-02 before elective
   work; #137/#138 only after dependencies. Wave-2 PRs **#131–#136** are open
   (rebase + migration slots + recapture + re-approval pending). Everything
@@ -62,6 +62,8 @@ node scripts/agent-board.mjs show
   and the conductor's local board are ahead of `main`'s `board.json`.
 
 ## 1. Pick the next eligible issue
+
+Read [STOCKIST-PILOT.md](STOCKIST-PILOT.md) from current main before picking. #145 ON-04 is first eligible. Reconcile the live shared task/PR claims and limit active slices to three total, one per workflow. Drain existing work; queue partial work without a live claim (`Todo`, `pilot:queued-partial`). Do not re-promote partials during audits. Complete or explicitly block/release the current slice before starting the next.
 
 ```bash
 node scripts/agent-board.mjs next --json

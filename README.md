@@ -5,7 +5,7 @@ An offline-first pharmacy operating system for independent Indian retail chemist
 ## Start here
 
 - [Full requirements and research](pharmacy-poc-requirements.md) — scope, workflows, source links, data invariants, acceptance scenarios and proposed benchmarks.
-- [Feature backlog](pharmacy-poc-feature-backlog.csv) — 91 stable requirement IDs and priorities.
+- [Feature backlog](pharmacy-poc-feature-backlog.csv) — 92 stable requirement IDs and priorities.
 - [Stockist pilot delivery plan](docs/agent-ops/STOCKIST-PILOT.md) — owner-approved priority waves and pilot gates.
 - [Agent guidance](AGENTS.md) — implementation and verification expectations for any coding harness.
 - [GitHub Project](https://github.com/users/dharmeshprataps/projects/1) — private, milestone-grouped delivery backlog.

@@ -163,7 +163,7 @@ test('board: real docs/agent-ops/board.json is in sync with ISSUE_INDEX.md and r
   assert.equal(issueOf(board, 35).pr, 111);
   for (const [issue, pr] of [[76, 96], [30, 96], [32, 96], [37, 95], [40, 95]]) assert.equal(issueOf(board, issue).pr, pr);
   assert.equal(board.issues.filter((issue) => issue.status === 'open').length, EXPECTED_ISSUE_COUNT - done.length);
-  assert.deepEqual(board.next, [71, 79]);
+  assert.deepEqual(board.next, [145, 71, 79]);
   assert.equal(board.blockers[0].id, 'BLOCK-001');
   assert.equal(board.blockers[0].status, 'resolved');
   assert.equal(board.projectSync.mode, 'github-project+labels+board.json');
@@ -183,11 +183,11 @@ test('board: real docs/agent-ops/board.json is in sync with ISSUE_INDEX.md and r
   assert.equal(board.projectSync.lastAudit.inProgress.length, 72);
   assert.deepEqual(board.projectSync.lastAudit.todo, [33, 42, 50, 58, 66, 78, 82, 88, 137, 138, 139]);
   assert.equal(board.projectSync.lastAudit.report, 'docs/agent-ops/audits/2026-12-23-full-wave-audit.md');
-  assert.equal(board.pilotStockist.mustCount, 34);
-  assert.equal(board.pilotStockist.must.length, 34);
+  assert.equal(board.pilotStockist.mustCount, 35);
+  assert.equal(board.pilotStockist.must.length, 35);
   assert.equal(board.pilotStockist.nextCount, 9);
   assert.equal(board.pilotStockist.next.length, 9);
-  assert.deepEqual(board.pilotStockist.must.slice(-2), [137, 138]);
+  assert.deepEqual(board.pilotStockist.must.slice(-3), [137, 138, 145]);
   assert.ok(board.pilotStockist.next.includes(139));
   assert.match(board.pilotStockist.nextPriority, /#79 SYS-09 installer/);
   assert.match(board.pilotStockist.nextPriority, /#80 SYS-10, #82 SYS-12, #72 SYS-02/);
@@ -394,8 +394,8 @@ function runBoard(args) {
 
 test('CLI: next --json and sync --check work read-only against the real board', () => {
   const next = JSON.parse(runBoard(['next', '--json']));
-  assert.deepEqual(next.next.map((entry) => entry.issue), [71, 79]);
-  assert.equal(next.recommended, 71);
+  assert.deepEqual(next.next.map((entry) => entry.issue), [145, 71, 79]);
+  assert.equal(next.recommended, 145);
   assert.equal(next.boardNextStale, false);
 
   const check = runBoard(['sync', '--check']);
@@ -413,7 +413,7 @@ test('CLI: claim → review → complete → block → unblock on a temp board w
   let board = readJson(boardPath);
   assert.equal(issueOf(board, 71).status, 'in-progress');
   assert.equal(issueOf(board, 71).taskId, 'task-7');
-  assert.deepEqual(board.next, [79]);
+  assert.deepEqual(board.next, [145, 79]);
 
   const reviewed = runBoard(['review', '--issue', '71', '--pr', '12', '--board', boardPath, '--no-github']);
   assert.match(reviewed, /in review as PR #12/);
@@ -424,13 +424,13 @@ test('CLI: claim → review → complete → block → unblock on a temp board w
   assert.match(completed, /Completed #71 SYS-01 via PR #12/);
   board = readJson(boardPath);
   assert.equal(issueOf(board, 71).status, 'done');
-  assert.deepEqual(board.next, [1, 4, 34, 74, 75, 79]);
+  assert.deepEqual(board.next, [145, 1, 4, 34, 74, 75, 79]);
 
   const blocked = runBoard(['block', '--issue', '79', '--note', 'waiting on scanner hardware', '--board', boardPath, '--no-github']);
   assert.match(blocked, /BLOCK-002/);
   board = readJson(boardPath);
   assert.equal(issueOf(board, 79).status, 'blocked');
-  assert.deepEqual(board.next, [1, 4, 34, 74, 75]);
+  assert.deepEqual(board.next, [145, 1, 4, 34, 74, 75]);
 
   const unblocked = runBoard(['unblock', '--issue', '79', '--blocker', 'BLOCK-002', '--note', 'hardware arrived', '--board', boardPath, '--no-github']);
   assert.match(unblocked, /status is now open/);

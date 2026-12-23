@@ -135,7 +135,7 @@ test('BLOCKERS.md + board: BLOCK-001 is recorded as resolved and Project sync is
   assert.equal(board.mergeState.mainCommit, '36f28bc188530c77b98c7da86691095c38f5c666');
   assert.equal(board.mergeState.previousAudit.mainCommit, '2a75dccf4138c0acd82dfa9995d0ea431153e8bc');
   assert.deepEqual(board.mergeState.notCoveredByAudit, ['#130', '#131', '#132', '#133', '#134', '#135', '#136']);
-  assert.equal(board.pilotStockist.mustCount, 34);
+  assert.equal(board.pilotStockist.mustCount, 35);
   assert.equal(board.pilotStockist.nextCount, 9);
   assert.equal(board.pilotStockist.source, 'docs/agent-ops/STOCKIST-PILOT.md');
   assert.equal(board.ownerUxUpdate.updatedIssues.length, 17);

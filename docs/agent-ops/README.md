@@ -6,6 +6,10 @@ gate, per-screen screenshot approval, a durable board and blocker handling.
 This is process tooling — no application code or app architecture lives here
 (application architecture is owned separately by the lead).
 
+## Current owner direction
+
+Follow [STOCKIST-PILOT.md](STOCKIST-PILOT.md) for the three end-to-end workflows, first-priority #145 ON-04, maximum three active slices, and active-only Project Status semantics. All older audit counts below describe historical snapshots.
+
 ## Read in this order
 
 | Document | What it answers |
@@ -19,14 +23,14 @@ This is process tooling — no application code or app architecture lives here
 | [BLOCKERS.md](BLOCKERS.md) | `BLOCK-001` (resolved) and the blocker/incident protocol |
 | [`.agents/README.md`](../../.agents/README.md) | Spawnable role briefs + task-packet template + exact `subagent(...)` invocation |
 | [STOCKIST-PILOT.md](STOCKIST-PILOT.md) | Owner-directed delivery priority waves and stockist acceptance gates |
-| [board.json](board.json) | Durable work board: all 91 issues from `ISSUE_INDEX.md` + workflow state + `next` + blockers |
+| [board.json](board.json) | Durable work board: all 92 issues from `ISSUE_INDEX.md` + workflow state + `next` + blockers |
 | [config.json](config.json) | Gate policy: repo, base branch, required checks, label names, manifest path |
 | [labels.json](labels.json) | Machine-readable label taxonomy (`agent-labels.mjs ensure`) |
 | [screens/](screens/README.md) | Manifest/approval/registry schemas, illustrative example (not evidence), durable registry |
 
 ## Current state (post-CI board sync, 23 Dec 2026)
 
-- **91 issues** from [ISSUE_INDEX.md](../../ISSUE_INDEX.md) with dependency IDs;
+- **92 issues** from [ISSUE_INDEX.md](../../ISSUE_INDEX.md) with dependency IDs;
   `board.next = [71, 79]` (SYS-01, SYS-09; SYS-06 #76 is Done). Counts after
   the post-CI board sync at main `36f28bc`: **8 Done (ON-02 #2, INV-05 #14,
   SYS-06 #76, PUR-02 #35, PUR-04 #37, PUR-07 #40, RX-02 #30, RX-04 #32) ·
