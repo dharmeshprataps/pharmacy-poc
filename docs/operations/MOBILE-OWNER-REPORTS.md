@@ -239,7 +239,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/mobile/reports/snapshot?dat
 
 | Path / table | Purpose |
 | --- | --- |
-| `mobile_pairing_challenges` (migration **v16**) | Short-lived pairing codes: store, `code_hash` unique, `expires_at`, `used_at`, `token_id`, `created_by`, `created_at`. No plaintext. |
+| `mobile_pairing_challenges` (migration **v20**) | Short-lived pairing codes: store, `code_hash` unique, `expires_at`, `used_at`, `token_id`, `created_by`, `created_at`. No plaintext. |
 | `mobile_access_tokens` (v20) | Read-only phone pairings: store, `token_hash` unique, label, creator, timestamps, `expires_at`, `last_used_at`, `last_synced_at` (only sync telemetry), `revoked_at`, `revoked_by`, `pairing_challenge_id`. |
 | `audit_events` | `mobile.pairing.created`, `mobile.paired`, `mobile.revoked` (actor = owner; metadata label/expiry/challenge; no token/code). Snapshot GET does not write audit/business rows. |
 | `src/server/services/mobile-reports.ts` | Pairing/token lifecycle, revocation, `mobileContextFromToken` (read-only context = read-only allow-list ∩ owner's current effective permissions via `mobilePermissionsForOwner`), `getMobileSnapshot` reusing dashboard/inventory/backup/`getUpdateStatusForReport`, `recordMobileSync`. |
