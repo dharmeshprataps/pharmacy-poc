@@ -2198,6 +2198,82 @@ BEGIN SELECT RAISE(ABORT, 'quotation_lines cannot be deleted; issue a new quotat
 CREATE TRIGGER quotations_no_delete BEFORE DELETE ON quotations
 BEGIN SELECT RAISE(ABORT, 'quotations cannot be deleted; cancel instead'); END;`
 
+const v19 = `
+-- v19: SYS-12 (#82) configurable print templates, printer/paper profiles and
+-- print-attempt history for receipts and stockist invoice/challan/order/
+-- collection-statement documents.
+--
+-- BRANCH-LOCAL PLACEHOLDER: #135 took v18 (POS-11) on main. The agreed wave
+-- after that is #134 v19, #133 v20, STK-01 v21, then SYS-12 next (v22). This
+-- migration is therefore expected to be renumbered to v22 when the wave lands;
+-- only the version number/order changes (SQL is independent).
+--
+-- print_templates is the saved printer/paper/layout profile (paper, copies,
+-- margins, ordered columns, print options). print_attempts is the print/reprint
+-- history: one row per prepared attempt, with the template snapshot and a hash
+-- of the immutable document snapshot. Nothing here writes sales, stock, ledger
+-- or tax rows: a print attempt is an audited render, never a business posting.
+-- Existing append-only print_events stays the sale-receipt print log; sale-linked
+-- attempts in this table are mirrored into print_events with the same id.
+CREATE TABLE print_templates (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  name TEXT NOT NULL,
+  document_type TEXT NOT NULL CHECK (document_type IN ('receipt','invoice','challan','order','collection_statement')),
+  paper TEXT NOT NULL CHECK (paper IN ('thermal_58','thermal_80','a4','stockist_10x12','stockist_10x6')),
+  printer_name TEXT,
+  copies INTEGER NOT NULL DEFAULT 1 CHECK (copies BETWEEN 1 AND 5),
+  margin_top_mm REAL NOT NULL DEFAULT 4 CHECK (margin_top_mm >= 0 AND margin_top_mm <= 40),
+  margin_right_mm REAL NOT NULL DEFAULT 4 CHECK (margin_right_mm >= 0 AND margin_right_mm <= 40),
+  margin_bottom_mm REAL NOT NULL DEFAULT 4 CHECK (margin_bottom_mm >= 0 AND margin_bottom_mm <= 40),
+  margin_left_mm REAL NOT NULL DEFAULT 4 CHECK (margin_left_mm >= 0 AND margin_left_mm <= 40),
+  columns_json TEXT NOT NULL DEFAULT '[]',
+  options_json TEXT NOT NULL DEFAULT '{}',
+  is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0,1)),
+  is_builtin INTEGER NOT NULL DEFAULT 0 CHECK (is_builtin IN (0,1)),
+  notes TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  updated_by TEXT,
+  UNIQUE (store_id, name)
+);
+CREATE UNIQUE INDEX idx_print_templates_default ON print_templates(store_id, document_type) WHERE is_default = 1;
+CREATE INDEX idx_print_templates_store ON print_templates(store_id, document_type);
+
+CREATE TABLE print_attempts (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  document_type TEXT NOT NULL CHECK (document_type IN ('receipt','invoice','challan','order','collection_statement')),
+  document_id TEXT NOT NULL,
+  document_no TEXT,
+  document_date TEXT,
+  template_id TEXT,
+  template_name TEXT NOT NULL,
+  template_snapshot_json TEXT NOT NULL,
+  document_snapshot_json TEXT NOT NULL,
+  paper TEXT NOT NULL,
+  copies INTEGER NOT NULL CHECK (copies BETWEEN 1 AND 5),
+  action TEXT NOT NULL CHECK (action IN ('print','reprint')),
+  attempt_no INTEGER NOT NULL CHECK (attempt_no >= 1),
+  status TEXT NOT NULL DEFAULT 'prepared' CHECK (status IN ('prepared','attempted','confirmed','failed')),
+  reprint_of TEXT REFERENCES print_attempts(id) ON DELETE RESTRICT,
+  idempotency_key TEXT,
+  reason TEXT,
+  note TEXT,
+  failure_reason TEXT,
+  document_snapshot_sha256 TEXT NOT NULL,
+  actor_user_id TEXT,
+  created_at TEXT NOT NULL,
+  attempted_at TEXT,
+  confirmed_at TEXT,
+  updated_at TEXT NOT NULL,
+  UNIQUE (store_id, idempotency_key),
+  UNIQUE (store_id, document_type, document_id, attempt_no)
+);
+CREATE INDEX idx_print_attempts_doc ON print_attempts(store_id, document_type, document_id, attempt_no);
+CREATE INDEX idx_print_attempts_recent ON print_attempts(store_id, created_at DESC);
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'initial_schema', sql: v1 },
   { version: 2, name: 'ledger_non_negative_and_single_open_shift', sql: v2 },
@@ -2217,4 +2293,6 @@ export const MIGRATIONS: Migration[] = [
   { version: 16, name: 'composition_reference_and_rx_substitution', sql: v16 },
   { version: 17, name: 'expiry_followup_tasks', sql: v17 },
   { version: 18, name: 'pos11_offers_and_quotations', sql: v18 },
+  // SYS-12 (#82) branch-local placeholder at v19 (after #135 POS-11 v18); expected final slot v22 after #134 v19, #133 v20, STK-01 v21.
+  { version: 19, name: 'print_templates_and_attempts', sql: v19 },
 ]

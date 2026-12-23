@@ -187,6 +187,23 @@ export const MODULES: ModuleDefinition[] = [
     ],
   },
   {
+    path: '/print',
+    navLabel: 'Printing & scanner',
+    title: 'Printing & scanner',
+    kicker: 'SYS-12 · #82',
+    icon: 'scanner',
+    permissions: ['print.use', 'print.manage', 'catalog.read'],
+    implemented: true,
+    summary: 'Configure printer/paper templates for 58/80 mm receipts, A4/PDF and stockist 10×12 / 10×6 invoice, challan, order and collection-statement formats; preview at physical millimetres, print/reprint originals and test a keyboard-wedge scanner.',
+    requirements: ['SYS-12', 'POS-07', 'STK-01', 'STK-02'],
+    capabilities: [
+      'Saved printer/paper/layout profiles: paper size, copies, margins, ordered columns and print options per document type',
+      'Physical-mm preview with 10 mm scale for 58 mm, 80 mm, A4/PDF and stockist 10×12 / 10×6 formats',
+      'Print attempt history with honest browser-dialog limits, staff confirmation and idempotent reprint of the original snapshot (no new sale, stock, tax or ledger posting)',
+      'Keyboard-wedge scanner input with exact barcode match, shared-barcode choice, internal label resolution and unknown-code recovery with name search',
+    ],
+  },
+  {
     path: '/customers',
     navLabel: 'Customers & requests',
     title: 'Customers & requests',
@@ -377,7 +394,7 @@ export function canAccess(permissions: string[], required?: string[]): boolean {
 export function visibleNav(permissions: string[]): NavSection[] {
   const sections: Array<{ label: string; paths: string[] }> = [
     { label: 'Workspace', paths: ['/', '/billing', '/invoices'] },
-    { label: 'Stock', paths: ['/catalogue', '/inventory', '/cold-chain', '/labels', '/receiving', '/imports', '/migrations', '/scanner'] },
+    { label: 'Stock', paths: ['/catalogue', '/inventory', '/cold-chain', '/labels', '/print', '/receiving', '/imports', '/migrations', '/scanner'] },
     { label: 'Operations', paths: ['/reorder', '/expiry', '/customers', '/orders', '/offers', '/prescriptions', '/composition-reference', '/suppliers'] },
     { label: 'Finance', paths: ['/closing', '/reports'] },
     { label: 'Administration', paths: ['/settings'] },

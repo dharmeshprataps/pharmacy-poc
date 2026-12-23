@@ -35,6 +35,7 @@ The repository now contains a working local-first TypeScript implementation, not
 - **Architecture and delivery contracts:** [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md)
 - **Encrypted backup & restore runbook (SYS-14):** [docs/operations/BACKUP-RESTORE.md](docs/operations/BACKUP-RESTORE.md) · [verification evidence](docs/validation/backup-restore.md)
 - **Signed offline updates runbook (SYS-15):** [docs/operations/OFFLINE-UPDATES.md](docs/operations/OFFLINE-UPDATES.md) · [verification evidence](docs/validation/offline-updates.md)
+- **Printing & scanner runbook (SYS-12, in review):** [docs/operations/SYS12-PRINT-SCANNER.md](docs/operations/SYS12-PRINT-SCANNER.md)
 - **Agent operating model and evidence gate:** [docs/agent-ops/README.md](docs/agent-ops/README.md) · [ROLES.md](docs/agent-ops/ROLES.md) · [GITHUB-WORKFLOW.md](docs/agent-ops/GITHUB-WORKFLOW.md)
 - **Server:** Node.js >= 24 + Express 5 + built-in `node:sqlite` (WAL, `synchronous=FULL`, append-only stock/audit ledgers, idempotent posting, RBAC, fixed sessions and CSRF).
 - **UI:** React 19 + Vite, served locally by the same process; no remote fonts/CDN/assets. The shell, first-run setup, login/lock/switch-user, settings/roles/audit, readiness overview and 30-screen evidence are merged. Operational data screens for the modules are being wired in follow-up PRs; pages that are not connected yet say so explicitly and never show fabricated figures.

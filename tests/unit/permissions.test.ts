@@ -127,4 +127,23 @@ describe('SYS-01 permission matrix', () => {
     expect(hasPermission(['nonsense'], 'sale.create')).toBe(false)
     expect(new Set(Object.keys(ROLES))).toBeDefined()
   })
+
+  it('SYS-12 printing: counter/ops roles can print, but only the owner manages printer/paper templates', () => {
+    // Printing (preview, print, reprint, status/history) is available to every operational role.
+    for (const role of ['owner', 'pharmacist', 'cashier', 'stock_clerk', 'accountant']) {
+      expect(hasPermission([role], 'print.use'), role).toBe(true)
+    }
+    // Printer/paper template configuration (margins, columns, copies, defaults) stays owner-only.
+    expect(hasPermission(['owner'], 'print.manage')).toBe(true)
+    for (const role of ['pharmacist', 'cashier', 'stock_clerk', 'accountant']) {
+      expect(hasPermission([role], 'print.manage'), role).toBe(false)
+    }
+    // Document-type gates are separate: collection statements need ledger.read (owner/pharmacist/accountant),
+    // invoices need sale.reprint (owner/pharmacist/cashier), challans need only print.use.
+    for (const role of ['cashier', 'stock_clerk']) expect(hasPermission([role], 'ledger.read'), role).toBe(false)
+    for (const role of ['owner', 'pharmacist', 'accountant']) expect(hasPermission([role], 'ledger.read'), role).toBe(true)
+    for (const role of ['stock_clerk', 'accountant']) expect(hasPermission([role], 'sale.reprint'), role).toBe(false)
+    for (const role of ['owner', 'pharmacist', 'cashier']) expect(hasPermission([role], 'sale.reprint'), role).toBe(true)
+  })
+
 })

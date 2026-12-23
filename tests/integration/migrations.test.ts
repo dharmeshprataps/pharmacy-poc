@@ -76,7 +76,12 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
     expect(pos11).toHaveLength(1)
     expect(pos11[0].version).toBe(18)
     expect(MIGRATIONS[pos11[0].version - 1]).toBe(pos11[0])
-    expect(MIGRATIONS).toHaveLength(18)
+    // SYS-12 print templates/attempts are present exactly once at branch-local v19 after POS-11 v18 (expected final slot v22 after #134 v19, #133 v20, STK-01 v21).
+    const sys12 = MIGRATIONS.filter((migration) => migration.name === 'print_templates_and_attempts')
+    expect(sys12).toHaveLength(1)
+    expect(sys12[0].version).toBe(19)
+    expect(MIGRATIONS[sys12[0].version - 1]).toBe(sys12[0])
+    expect(MIGRATIONS).toHaveLength(19)
   })
 
   it('applies each migration exactly once on a fresh database; reopening does not re-apply anything', () => {
@@ -323,7 +328,7 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
         ).run()
 
         expect(runMigrations(db)).toBe(MIGRATIONS.length)
-        expect(MIGRATIONS.length).toBe(18)
+        expect(MIGRATIONS.length).toBe(19)
         const afterRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
         expect(afterRows).toHaveLength(MIGRATIONS.length)
         // v1–v13 rows/timestamps were not rewritten; only v14 is newly stamped.
@@ -387,7 +392,7 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
     }
   })
 
-  it('upgrades a v16 database (MD-06) to EXP-05 v17 in place (expiry follow-up tasks + indexes + no-delete trigger), preserving v1–v16 rows and timestamps', () => {
+  it('upgrades a v16 database (MD-06) to latest v19 in place (EXP-05 v17 + POS-11 v18 + SYS-12 v19 print templates/attempts), preserving v1–v16 rows and timestamps', () => {
     const dir = mkdtempSync(join(tmpdir(), 'pharmacy-upgrade-v16-'))
     const dbPath = join(dir, 'upgrade-v16.sqlite')
     try {
@@ -401,14 +406,15 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
         expect(tablesBefore).toEqual(expect.arrayContaining(['rx_substitutions', 'migration_runs', 'journal_entries']))
 
         expect(runMigrations(db)).toBe(MIGRATIONS.length)
-        expect(MIGRATIONS.length).toBe(18)
+        expect(MIGRATIONS.length).toBe(19)
         const afterRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
-        expect(afterRows).toHaveLength(18)
+        expect(afterRows).toHaveLength(19)
         for (const before of beforeRows) expect(afterRows.find((row) => row.version === before.version)).toMatchObject({ name: before.name, applied_at: before.applied_at })
         expect(afterRows.find((row) => row.version === 17)).toMatchObject({ name: 'expiry_followup_tasks' })
         expect(afterRows.find((row) => row.version === 18)).toMatchObject({ name: 'pos11_offers_and_quotations' })
+        expect(afterRows.find((row) => row.version === 19)).toMatchObject({ name: 'print_templates_and_attempts' })
         const tablesAfter = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name)
-        expect(tablesAfter).toEqual(expect.arrayContaining(['rx_substitutions', 'migration_runs', 'expiry_followup_tasks', 'discount_offers', 'quotations', 'quotation_lines', 'sale_offers']))
+        expect(tablesAfter).toEqual(expect.arrayContaining(['rx_substitutions', 'migration_runs', 'expiry_followup_tasks', 'discount_offers', 'quotations', 'quotation_lines', 'sale_offers', 'print_templates', 'print_attempts']))
         for (const index of ['idx_expiry_followups_store_status', 'idx_expiry_followups_lot', 'idx_expiry_followups_return']) {
           expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?").get(index), index).toBeTruthy()
         }
@@ -430,4 +436,44 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
     }
   })
 
+
+  it('upgrades a v18 database (POS-11) to v19 in place (SYS-12 print templates + print attempts), preserving v1–v18 rows and timestamps', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pharmacy-upgrade-v18-'))
+    const dbPath = join(dir, 'upgrade-v18.sqlite')
+    try {
+      const db = openDatabase(dbPath)
+      try {
+        applyMigrationsThrough(db, 18)
+        const beforeRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
+        expect(beforeRows.map((row) => row.version)).toEqual(Array.from({ length: 18 }, (_, index) => index + 1))
+        const tablesBefore = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name)
+        expect(tablesBefore).not.toContain('print_templates')
+        expect(tablesBefore).not.toContain('print_attempts')
+        expect(tablesBefore).toEqual(expect.arrayContaining(['discount_offers', 'quotations', 'sale_offers']))
+
+        expect(runMigrations(db)).toBe(MIGRATIONS.length)
+        expect(MIGRATIONS.length).toBe(19)
+        const afterRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
+        expect(afterRows).toHaveLength(19)
+        for (const before of beforeRows) expect(afterRows.find((row) => row.version === before.version)).toMatchObject({ name: before.name, applied_at: before.applied_at })
+        expect(afterRows.find((row) => row.version === 19)).toMatchObject({ name: 'print_templates_and_attempts' })
+        const tablesAfter = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name)
+        expect(tablesAfter).toEqual(expect.arrayContaining(['discount_offers', 'quotations', 'quotation_lines', 'sale_offers', 'print_templates', 'print_attempts']))
+        for (const index of ['idx_print_templates_default', 'idx_print_templates_store', 'idx_print_attempts_doc', 'idx_print_attempts_recent']) {
+          expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?").get(index), index).toBeTruthy()
+        }
+        expect((db.prepare('SELECT COUNT(*) AS c FROM print_templates').get() as { c: number }).c).toBe(0)
+        expect((db.prepare('SELECT COUNT(*) AS c FROM print_attempts').get() as { c: number }).c).toBe(0)
+        expect(db.prepare('PRAGMA integrity_check').get()).toMatchObject({ integrity_check: 'ok' })
+        expect(runMigrations(db)).toBe(MIGRATIONS.length)
+        expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 19').get()).toMatchObject({ applied_at: afterRows.find((row) => row.version === 19)!.applied_at })
+      } finally {
+        db.close()
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
 })
+
