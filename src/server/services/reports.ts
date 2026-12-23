@@ -2113,7 +2113,7 @@ interface AuditEventRow {
 }
 
 const AUDIT_CSV_COLUMNS = ['source', 'action', 'createdAt', 'actorUserId', 'actorName', 'entityType', 'entityId', 'reason', 'amountPaise', 'details']
-const AUDIT_ACTION_VALUES = ['print.print', 'print.reprint', 'sale.voided', 'shift.opened', 'shift.closed', 'shift.variance.acknowledged', 'shift.correction.posted', 'accounting.journals.posted', 'accounting.mapping.updated', 'accounting.mapping.reset', 'accounting.period.closed', 'accounting.period.reopened', 'accounting.exported', 'inventory.adjusted', 'expense.created', 'sale.margin_alert', 'sale.discount_alert']
+const AUDIT_ACTION_VALUES = ['print.print', 'print.reprint', 'sale.voided', 'shift.opened', 'shift.closed', 'shift.variance.acknowledged', 'shift.correction.posted', 'accounting.journals.posted', 'accounting.mapping.updated', 'accounting.mapping.reset', 'accounting.period.closed', 'accounting.period.reopened', 'accounting.exported', 'inventory.adjusted', 'expense.created', 'sale.margin_alert', 'sale.discount_alert', 'expiry.followup.created', 'expiry.followup.updated', 'expiry.followup.completed', 'expiry.followup.cancelled', 'expiry.followup.reopened']
 
 interface AuditItem {
   id: string

@@ -12698,3 +12698,270 @@ kbd {
   position: static;
   box-shadow: none;
 }
+
+/* ------------------------------------------------------------------ */
+/* EXP-05 — expiry exposure, aging & realized recovery                 */
+/* ------------------------------------------------------------------ */
+.exp-report .rpt-panel {
+  margin-bottom: 14px;
+}
+
+.exp-locked {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 10px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.exp-filters {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  padding: 11px 13px;
+  margin-bottom: 12px;
+}
+
+.exp-filters .field {
+  margin: 0;
+  min-width: 150px;
+  flex: 1 1 150px;
+  max-width: 230px;
+}
+
+.exp-filters .field label {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.exp-filter-side {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+
+.exp-subtle {
+  display: block;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.exp-table td {
+  vertical-align: top;
+  font-size: 11.5px;
+}
+
+.exp-table tfoot td {
+  background: var(--surface-2);
+  border-top: 1px solid var(--line-strong);
+}
+
+.exp-overdue-row {
+  background: color-mix(in srgb, var(--danger-bg) 55%, transparent);
+}
+
+.exp-selected-row {
+  background: color-mix(in srgb, var(--brand-mid) 8%, transparent);
+}
+
+.exp-recovery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 9px;
+  margin: 6px 0 12px;
+}
+
+.exp-kv {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+
+.exp-kv > span {
+  font-size: 10.5px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.exp-kv > strong {
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.exp-kv > small {
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.exp-two-col {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.exp-h4 {
+  margin: 10px 0 5px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--ink-soft);
+}
+
+.exp-drill {
+  border-color: var(--brand-mid);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand-mid) 12%, transparent);
+}
+
+.exp-drill-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.exp-drill-head h3 {
+  margin: 2px 0 0;
+}
+
+.exp-task-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 9px;
+  margin-bottom: 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.exp-task-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11.5px;
+}
+
+.exp-task-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.exp-task-actions select {
+  max-width: 135px;
+}
+
+.exp-assign-form {
+  margin-top: 10px;
+  padding: 9px 10px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.exp-assign-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.exp-assign-form input,
+.exp-assign-form select {
+  font-size: 12px;
+  padding: 5px 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.exp-assign-form .btn {
+  align-self: flex-start;
+}
+
+.exp-basis {
+  max-width: 320px;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.exp-about-body {
+  margin-top: 8px;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--ink-soft);
+}
+
+.exp-about-body ul {
+  margin: 4px 0 8px;
+  padding-left: 18px;
+}
+
+.exp-report .rpt-report-head > div:first-child {
+  min-width: 0;
+  flex: 1 1 360px;
+}
+
+.exp-report .rpt-head-actions {
+  flex-shrink: 1;
+  max-width: 100%;
+  min-width: 0;
+  justify-content: flex-start;
+}
+
+.exp-report .rpt-empty p {
+  max-width: 560px;
+}
+
+@media (max-width: 1100px) {
+  .exp-two-col {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 900px) {
+  .exp-filters .field {
+    max-width: none;
+  }
+
+  .exp-filter-side {
+    margin-left: 0;
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .exp-task-row {
+    flex-direction: column;
+  }
+
+  .exp-task-actions {
+    justify-content: flex-start;
+  }
+}

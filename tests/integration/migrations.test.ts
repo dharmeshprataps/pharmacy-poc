@@ -61,7 +61,12 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
     expect(on03).toHaveLength(1)
     expect(on03[0].version).toBe(15)
     expect(MIGRATIONS[on03[0].version - 1]).toBe(on03[0])
-    expect(MIGRATIONS).toHaveLength(15)
+    // EXP-05 expiry follow-up tasks take the next free slot v16 after ON-03 v15.
+    const exp05 = MIGRATIONS.filter((migration) => migration.name === 'expiry_followup_tasks')
+    expect(exp05).toHaveLength(1)
+    expect(exp05[0].version).toBe(16)
+    expect(MIGRATIONS[exp05[0].version - 1]).toBe(exp05[0])
+    expect(MIGRATIONS).toHaveLength(16)
   })
 
   it('applies each migration exactly once on a fresh database; reopening does not re-apply anything', () => {
@@ -78,7 +83,7 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
 
         // The FIN-01 follow-up schema is really present (tables + its append-only/flow triggers).
         const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name)
-        expect(tables).toEqual(expect.arrayContaining(['shift_variance_acknowledgements', 'shift_corrections', 'journal_entries', 'journal_lines', 'expense_category_mappings', 'accounting_periods']))
+        expect(tables).toEqual(expect.arrayContaining(['shift_variance_acknowledgements', 'shift_corrections', 'journal_entries', 'journal_lines', 'expense_category_mappings', 'accounting_periods', 'expiry_followup_tasks']))
         // FIN-06 B1/B3 accounting-date contract: persisted business-date columns on operational documents.
         const columnNames = (table: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((row) => row.name)
         expect(columnNames('sale_voids')).toEqual(expect.arrayContaining(['business_date']))
@@ -88,6 +93,7 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
         expect(columnNames('stock_counts')).toEqual(expect.arrayContaining(['approved_business_date']))
         expect(columnNames('supplier_return_events')).toEqual(expect.arrayContaining(['business_date']))
         expect(columnNames('cash_movements')).toEqual(expect.arrayContaining(['business_date']))
+        expect(columnNames('expiry_followup_tasks')).toEqual(expect.arrayContaining(['id', 'store_id', 'lot_id', 'supplier_return_id', 'assignee_user_id', 'status', 'due_date', 'created_by', 'closed_by']))
         const triggers = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all() as Array<{ name: string }>).map((row) => row.name)
         expect(triggers).toEqual(
           expect.arrayContaining([
@@ -306,18 +312,19 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
         ).run()
 
         expect(runMigrations(db)).toBe(MIGRATIONS.length)
-        expect(MIGRATIONS.length).toBe(15)
+        expect(MIGRATIONS.length).toBe(16)
         const afterRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
         expect(afterRows).toHaveLength(MIGRATIONS.length)
         // v1–v13 rows/timestamps were not rewritten; only v14 is newly stamped.
         for (const before of beforeRows) expect(afterRows.find((row) => row.version === before.version)).toMatchObject({ name: before.name, applied_at: before.applied_at })
         expect(afterRows.find((row) => row.version === 14)).toMatchObject({ name: 'desktop_extraction_jobs' })
         expect(afterRows.find((row) => row.version === 15)).toMatchObject({ name: 'on03_erp_migration' })
+        expect(afterRows.find((row) => row.version === 16)).toMatchObject({ name: 'expiry_followup_tasks' })
 
         const tablesAfter = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name)
         for (const table of tablesBefore) expect(tablesAfter).toContain(table)
         expect(tablesAfter).toContain('desktop_extract_jobs')
-        expect(tablesAfter).toEqual(expect.arrayContaining(['outbox_attempts', 'staff_orders', 'journal_entries', 'update_jobs', 'temperature_logs', 'migration_runs']))
+        expect(tablesAfter).toEqual(expect.arrayContaining(['outbox_attempts', 'staff_orders', 'journal_entries', 'update_jobs', 'temperature_logs', 'migration_runs', 'expiry_followup_tasks']))
         for (const index of ['idx_desktop_extract_jobs_store', 'idx_desktop_extract_jobs_status']) {
           expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?").get(index), index).toBeTruthy()
         }
@@ -328,6 +335,10 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
           expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(trigger), trigger).toBeTruthy()
         }
         expect(db.prepare('SELECT COUNT(*) AS c FROM migration_runs').get()).toMatchObject({ c: 0 })
+        for (const index of ['idx_expiry_followups_store_status', 'idx_expiry_followups_lot', 'idx_expiry_followups_return']) {
+          expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?").get(index), index).toBeTruthy()
+        }
+        expect(db.prepare('SELECT COUNT(*) AS c FROM expiry_followup_tasks').get()).toMatchObject({ c: 0 })
         const desktopColumns = (db.prepare('PRAGMA table_info(desktop_extract_jobs)').all() as Array<{ name: string }>).map((c) => c.name)
         expect(desktopColumns).toEqual(expect.arrayContaining(['id', 'store_id', 'filename', 'mime', 'size_bytes', 'source_sha256', 'source_attachment_id', 'mode', 'status', 'stage', 'progress_pct', 'pages_total', 'pages_done', 'engine', 'evidence_version', 'scan_id', 'scan_record_id', 'review_required', 'result_json', 'error_code', 'error_message', 'diagnostics_json', 'retry_of', 'cancel_requested', 'requested_by', 'created_at', 'started_at', 'finished_at', 'updated_at', 'cancelled_by', 'cancelled_at']))
         expect(db.prepare('SELECT COUNT(*) AS c FROM desktop_extract_jobs').get()).toMatchObject({ c: 0 })
@@ -340,6 +351,7 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
         expect(runMigrations(db)).toBe(MIGRATIONS.length)
         expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 14').get()).toMatchObject({ applied_at: afterRows.find((row) => row.version === 14)!.applied_at })
         expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 15').get()).toMatchObject({ applied_at: afterRows.find((row) => row.version === 15)!.applied_at })
+        expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 16').get()).toMatchObject({ applied_at: afterRows.find((row) => row.version === 16)!.applied_at })
         expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(MIGRATIONS.length)
       } finally {
         db.close()
@@ -348,4 +360,42 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  it('upgrades a v15 database (ON-03) to EXP-05 v16 in place (expiry follow-up tasks + indexes), preserving v1–v15 rows and timestamps', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pharmacy-upgrade-v15-'))
+    const dbPath = join(dir, 'upgrade-v15.sqlite')
+    try {
+      const db = openDatabase(dbPath)
+      try {
+        applyMigrationsThrough(db, 15)
+        const beforeRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
+        expect(beforeRows.map((row) => row.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
+        const tablesBefore = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name)
+        expect(tablesBefore).not.toContain('expiry_followup_tasks')
+        expect(tablesBefore).toEqual(expect.arrayContaining(['migration_runs', 'desktop_extract_jobs', 'journal_entries']))
+
+        expect(runMigrations(db)).toBe(MIGRATIONS.length)
+        expect(MIGRATIONS.length).toBe(16)
+        const afterRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
+        expect(afterRows).toHaveLength(16)
+        for (const before of beforeRows) expect(afterRows.find((row) => row.version === before.version)).toMatchObject({ name: before.name, applied_at: before.applied_at })
+        expect(afterRows.find((row) => row.version === 16)).toMatchObject({ name: 'expiry_followup_tasks' })
+        const tablesAfter = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name)
+        expect(tablesAfter).toEqual(expect.arrayContaining(['migration_runs', 'expiry_followup_tasks']))
+        for (const index of ['idx_expiry_followups_store_status', 'idx_expiry_followups_lot', 'idx_expiry_followups_return']) {
+          expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?").get(index), index).toBeTruthy()
+        }
+        const cols = (table: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name)
+        expect(cols('expiry_followup_tasks')).toEqual(expect.arrayContaining(['store_id', 'lot_id', 'supplier_return_id', 'title', 'note', 'assignee_user_id', 'status', 'due_date', 'created_by', 'created_at', 'updated_by', 'updated_at', 'closed_by', 'closed_at']))
+        expect((db.prepare('PRAGMA integrity_check').get() as Record<string, unknown>) ?? {}).toMatchObject({ integrity_check: 'ok' })
+        expect(runMigrations(db)).toBe(MIGRATIONS.length)
+        expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 16').get()).toMatchObject({ applied_at: afterRows.find((row) => row.version === 16)!.applied_at })
+      } finally {
+        db.close()
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
 })

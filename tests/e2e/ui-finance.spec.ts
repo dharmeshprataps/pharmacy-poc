@@ -163,7 +163,7 @@ test.describe('UI phase 2d — daily close (FIN-01 / FIN-03)', () => {
     await expect(page.getByText('Recording drawer expenses needs')).toBeVisible()
     await signOut(page)
 
-    // Stock clerk: /closing is role-restricted; /shifts/current itself returns 403; /reports exposes only inventory + ABC.
+    // Stock clerk: /closing is role-restricted; /shifts/current itself returns 403; /reports exposes inventory + ABC + expiry & recovery.
     await signIn(page, 'stockclerk', 'Stock#2026')
     await page.goto('/closing')
     await expect(page.getByRole('heading', { name: 'This area is not available for your role' })).toBeVisible()
@@ -172,9 +172,10 @@ test.describe('UI phase 2d — daily close (FIN-01 / FIN-03)', () => {
 
     await page.goto('/reports')
     await page.waitForSelector('[data-testid="report-inventory"]')
-    await expect(page.getByRole('tab')).toHaveCount(2)
+    await expect(page.getByRole('tab')).toHaveCount(3)
     await expect(page.getByRole('tab', { name: /Inventory/ })).toBeVisible()
     await expect(page.getByRole('tab', { name: /ABC & dead stock/ })).toBeVisible()
+    await expect(page.getByRole('tab', { name: /Expiry & recovery/ })).toBeVisible()
     await expect(page.getByRole('tab', { name: /Owner dashboard/ })).toHaveCount(0)
     await expect(page.getByRole('tab', { name: /GST & tax/ })).toHaveCount(0)
     const taxStatus = await page.evaluate(async () => (await fetch('/api/reports/tax')).status)
@@ -515,8 +516,8 @@ test.describe('UI phase 2d — reports & exports (RPT-01..04, FIN-04/05)', () =>
     await page.goto('/reports')
     await page.waitForSelector('[data-testid="report-dashboard"]')
 
-    // Dashboard: full financial view for the owner, all eight report tabs (incl. FIN-06 Accounting & journals), no redaction notice.
-    await expect(page.getByRole('tab')).toHaveCount(8)
+    // Dashboard: full financial view for the owner, all nine report tabs (incl. FIN-06 Accounting & journals and EXP-05 Expiry & recovery), no redaction notice.
+    await expect(page.getByRole('tab')).toHaveCount(9)
     await expect(page.getByRole('heading', { name: /Today at the counter/ })).toBeVisible()
     await expect(page.getByText('Full financial view')).toBeVisible()
     await expect(page.locator('[data-testid="redaction-notice"]')).toHaveCount(0)
@@ -624,14 +625,15 @@ test.describe('UI phase 2d — reports & exports (RPT-01..04, FIN-04/05)', () =>
     expect(cashierStatuses).toEqual({ tax: 403, audit: 403, profit: 403, sales: 403 })
     await signOut(page)
 
-    // Pharmacist: dashboard (redacted) + inventory + profit + ABC; no tax/audit/sales report. Profit CSV is allowed.
+    // Pharmacist: dashboard (redacted) + inventory + profit + ABC + expiry & recovery; no tax/audit/sales report. Profit CSV is allowed.
     await signIn(page, 'pharmacist', 'Pharmacist#2026')
     await page.goto('/reports')
     await page.waitForSelector('[data-testid="report-dashboard"]')
-    await expect(page.getByRole('tab')).toHaveCount(4)
+    await expect(page.getByRole('tab')).toHaveCount(5)
     await expect(page.getByRole('tab', { name: /Inventory/ })).toBeVisible()
     await expect(page.getByRole('tab', { name: /COGS & profit/ })).toBeVisible()
     await expect(page.getByRole('tab', { name: /ABC & dead stock/ })).toBeVisible()
+    await expect(page.getByRole('tab', { name: /Expiry & recovery/ })).toBeVisible()
     await expect(page.getByRole('tab', { name: /GST & tax/ })).toHaveCount(0)
     await expect(page.getByRole('tab', { name: /Operator audit/ })).toHaveCount(0)
     await expect(page.getByRole('tab', { name: /Sales summary/ })).toHaveCount(0)

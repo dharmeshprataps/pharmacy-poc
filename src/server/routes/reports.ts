@@ -1,5 +1,5 @@
 import { Router, type Response } from 'express'
-import { ctxOf, queryString, route } from './helpers'
+import { ctxOf, param, queryString, route } from './helpers'
 import { requireAuth } from '../auth'
 import { badRequest } from '../../shared/errors'
 import {
@@ -13,6 +13,7 @@ import {
   tenderDrillDown,
   type CsvExportResult,
 } from '../services/reports'
+import { expiryExposureClaimDetail, expiryExposureLotDetail, expiryExposureReport } from '../services/expiry-exposure'
 
 function optionalInt(value: unknown): number | undefined {
   if (value === undefined || value === null || value === '') return undefined
@@ -33,6 +34,14 @@ function sendResult(res: Response, result: Record<string, unknown> | CsvExportRe
     res.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`)
     res.setHeader('X-Report-Row-Count', String(result.rowCount))
     res.send(result.csv)
+    return
+  }
+  if ('__xlsx' in result && result.__xlsx === true) {
+    const workbook = result as unknown as { filename: string; buffer: Buffer; rowCount: number }
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    res.setHeader('Content-Disposition', `attachment; filename="${workbook.filename}"`)
+    res.setHeader('X-Report-Row-Count', String(workbook.rowCount))
+    res.send(workbook.buffer)
     return
   }
   res.json(result)
@@ -69,6 +78,48 @@ export function reportsRouter(): Router {
           offset: optionalInt(q.offset),
         }),
       )
+    }),
+  )
+
+  router.get(
+    '/reports/expiry-exposure',
+    requireAuth,
+    route((req, res) => {
+      const q = req.query as Record<string, unknown>
+      sendResult(
+        res,
+        expiryExposureReport(ctxOf(req), {
+          asOf: queryString(q.asOf),
+          window: queryString(q.window),
+          supplierId: queryString(q.supplierId),
+          rack: queryString(q.rack),
+          ownerId: queryString(q.ownerId),
+          productId: queryString(q.productId),
+          expiryBucket: queryString(q.expiryBucket),
+          overdueAfterDays: optionalInt(q.overdueAfterDays),
+          trendPoints: optionalInt(q.trendPoints),
+          format: (queryString(q.format) ?? 'json').toLowerCase(), // json | csv | xlsx (validated in the service)
+          view: queryString(q.view),
+        }),
+      )
+    }),
+  )
+
+  router.get(
+    '/reports/expiry-exposure/lots/:lotId',
+    requireAuth,
+    route((req) => {
+      const q = req.query as Record<string, unknown>
+      return expiryExposureLotDetail(ctxOf(req), param(req, 'lotId'), { asOf: queryString(q.asOf) })
+    }),
+  )
+
+  router.get(
+    '/reports/expiry-exposure/claims/:returnId',
+    requireAuth,
+    route((req) => {
+      const q = req.query as Record<string, unknown>
+      return expiryExposureClaimDetail(ctxOf(req), param(req, 'returnId'), { asOf: queryString(q.asOf), overdueAfterDays: optionalInt(q.overdueAfterDays) })
     }),
   )
 
