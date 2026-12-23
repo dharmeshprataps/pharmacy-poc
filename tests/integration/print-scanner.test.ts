@@ -936,13 +936,44 @@ describe('SYS-12 review hardening — DB guards, request-bound idempotency, mirr
     // The full lifecycle still exists in audit_events.
     expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE entity_id = ? AND action LIKE 'print.job.%'", aId)).toBe(2)
     expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE entity_id = ? AND action LIKE 'print.job.%'", bId)).toBe(3)
-    // RPT-03 operator feed: one row per dialog-opened attempt (B print, C reprint), never print.job.* duplicates.
+    // RPT-03 operator feed: one row per attempt —
+    //  • dialog-opened attempts (B print, C reprint) are represented once by their print_events row;
+    //  • the failed-before-dialog attempt (A) has no print_events row and appears once via its print.job.failed audit row
+    //    (never three lifecycle rows, never silently missing from the combined feed).
     const audit = await request(h.app).get('/api/reports/audit?from=2026-12-22&to=2026-12-22&limit=500').set(authHeaders(s.owner))
     expect(audit.status).toBe(200)
-    const feed = (audit.body.items as Array<Record<string, any>>).filter((i) => i.source === 'print')
+    const allFeed = audit.body.items as Array<Record<string, any>>
+    const feed = allFeed.filter((i) => i.source === 'print')
     expect(feed.filter((i) => i.entityId === saleA)).toHaveLength(0)
     expect(feed.filter((i) => i.entityId === saleB).map((i) => i.action).sort()).toEqual(['print.print', 'print.reprint'])
-    expect(feed.some((i) => i.action.startsWith('print.job.'))).toBe(false)
+    // Lifecycle audit rows are keyed by attempt id (entityType print_attempt), print_events rows by sale id.
+    const aLifecycle = allFeed.filter((i) => i.entityType === 'print_attempt' && i.entityId === aId)
+    expect(aLifecycle).toHaveLength(1)
+    expect(aLifecycle[0]).toMatchObject({ action: 'print.job.failed', source: 'audit', entityType: 'print_attempt', entityId: aId })
+    const saleBPrint = allFeed.filter((i) => i.source === 'print' && i.entityId === saleB)
+    expect(saleBPrint.map((i) => i.action).sort()).toEqual(['print.print', 'print.reprint'])
+    // Dialog-opened attempts B and C have no print.job.* row in the combined feed (their print_events row is the one representation).
+    expect(allFeed.filter((i) => i.entityType === 'print_attempt' && (i.entityId === bId || i.entityId === cId))).toHaveLength(0)
+
+    // F6: an explicit action filter is a faithful audit view — print.job.* lifecycle rows are returned, never zeroed.
+    const failedAudit = await request(h.app).get('/api/reports/audit?from=2026-12-22&to=2026-12-22&action=print.job.failed&limit=500').set(authHeaders(s.owner))
+    expect(failedAudit.status).toBe(200)
+    expect(failedAudit.body.items.every((i: Record<string, any>) => i.action === 'print.job.failed' && i.source === 'audit')).toBe(true)
+    expect(failedAudit.body.items.map((i: Record<string, any>) => i.entityId).sort()).toEqual([aId, cId].sort())
+    const preparedAudit = await request(h.app).get('/api/reports/audit?from=2026-12-22&to=2026-12-22&action=print.job.prepared&limit=500').set(authHeaders(s.owner))
+    expect(preparedAudit.status).toBe(200)
+    expect(preparedAudit.body.items.map((i: Record<string, any>) => i.entityId).sort()).toEqual([aId, bId].sort())
+    const confirmedAudit = await request(h.app).get('/api/reports/audit?from=2026-12-22&to=2026-12-22&action=print.job.confirmed&limit=500').set(authHeaders(s.owner))
+    expect(confirmedAudit.status).toBe(200)
+    expect(confirmedAudit.body.items).toHaveLength(1)
+    expect(confirmedAudit.body.items[0]).toMatchObject({ action: 'print.job.confirmed', entityId: bId })
+    const attemptedAudit = await request(h.app).get('/api/reports/audit?from=2026-12-22&to=2026-12-22&action=print.job.attempted&limit=500').set(authHeaders(s.owner))
+    expect(attemptedAudit.status).toBe(200)
+    expect(attemptedAudit.body.items.map((i: Record<string, any>) => i.entityId).sort()).toEqual([bId, cId].sort())
+    // The print.* action filters still return the dialog-opened attempt rows (unchanged).
+    const printOnly = await request(h.app).get('/api/reports/audit?from=2026-12-22&to=2026-12-22&action=print.reprint&limit=500').set(authHeaders(s.owner))
+    expect(printOnly.body.items).toHaveLength(1)
+    expect(printOnly.body.items[0]).toMatchObject({ action: 'print.reprint', source: 'print', entityId: saleB })
   })
 
   it('replays an idempotent reprint with the same REPRINT reference and snapshot comparison (invoice + receipt)', async () => {
