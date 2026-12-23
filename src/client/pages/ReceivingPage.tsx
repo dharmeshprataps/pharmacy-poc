@@ -4,6 +4,7 @@ import { Icon } from '../components/Icons'
 import { Alert, PageHeader, Spinner, StatusPill } from '../components/Ui'
 import { canAccess } from '../routes'
 import PurchaseGridEditor from './PurchaseGridEditor'
+import { queryValue, setQueryParams } from '../persist'
 import {
   formatINR,
   parseRupeesToPaise,
@@ -223,13 +224,19 @@ export default function ReceivingPage({ user, navigate, businessDate }: Receivin
   const [loadingList, setLoadingList] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [listError, setListError] = useState('')
-  const [queryInput, setQueryInput] = useState('')
-  const [statusInput, setStatusInput] = useState('')
-  const [supplierInput, setSupplierInput] = useState('')
-  const [applied, setApplied] = useState({ q: '', status: '', supplierId: '' })
+  // SYS-02: purchase filters and the selected draft persist in the URL across reloads.
+  const [queryInput, setQueryInput] = useState(() => queryValue('q'))
+  const [statusInput, setStatusInput] = useState(() => queryValue('status'))
+  const [supplierInput, setSupplierInput] = useState(() => queryValue('supplier'))
+  const [applied, setApplied] = useState(() => ({ q: queryValue('q'), status: queryValue('status'), supplierId: queryValue('supplier') }))
   const [listTick, setListTick] = useState(0)
 
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+
+  const [selectedId, setSelectedId] = useState<string | null>(() => queryValue('purchase') || null)
+
+  useEffect(() => {
+    setQueryParams({ purchase: selectedId })
+  }, [selectedId])
   const [detail, setDetail] = useState<PurchaseDetail | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState('')
@@ -355,7 +362,9 @@ export default function ReceivingPage({ user, navigate, businessDate }: Receivin
   const runSearch = (event: FormEvent) => {
     event.preventDefault()
     setNotice('')
-    setApplied({ q: queryInput.trim(), status: statusInput, supplierId: supplierInput })
+    const next = { q: queryInput.trim(), status: statusInput, supplierId: supplierInput }
+    setApplied(next)
+    setQueryParams({ q: next.q || null, status: next.status || null, supplier: next.supplierId || null, purchase: null })
   }
 
   const clearFilters = () => {
@@ -363,6 +372,7 @@ export default function ReceivingPage({ user, navigate, businessDate }: Receivin
     setStatusInput('')
     setSupplierInput('')
     setApplied({ q: '', status: '', supplierId: '' })
+    setQueryParams({ q: null, status: null, supplier: null, purchase: null })
   }
 
   const openPurchase = (purchaseId: string) => {

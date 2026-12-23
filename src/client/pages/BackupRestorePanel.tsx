@@ -644,9 +644,23 @@ export default function BackupRestorePanel() {
                   Last success and last failure come from the encrypted archives on disk. The passphrase is never stored in the database or the archive.
                 </p>
               </div>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => void load()}>
-                <Icon name="refresh" size={15} /> Refresh
-              </button>
+              <div className="backup-head-actions">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => {
+                    const target = document.querySelector<HTMLElement>('[data-testid="backup-now"]')
+                    if (!target) return
+                    target.scrollIntoView({ block: 'center', behavior: 'auto' })
+                    window.setTimeout(() => target.focus(), 0)
+                  }}
+                >
+                  <Icon name="download" size={15} /> Go to manual backup
+                </button>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => void load()}>
+                  <Icon name="refresh" size={15} /> Refresh
+                </button>
+              </div>
             </div>
 
             {status.warnings.length > 0 && (

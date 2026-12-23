@@ -14221,3 +14221,594 @@ kbd {
     width: 100%;
   }
 }
+/* ==========================================================================
+   SYS-02 (#72) — scanner-wedge recovery, in-app keyboard guide, persisted views
+   ========================================================================== */
+
+.sidebar-help-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 10px;
+  color: #cfe7e2;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  text-decoration: none;
+}
+
+.sidebar-help-link:hover,
+.sidebar-help-link:focus-visible {
+  background: rgba(146, 220, 192, 0.12);
+  color: #ffffff;
+  text-decoration: none;
+}
+
+.sidebar-help-link svg {
+  flex-shrink: 0;
+  color: var(--mint);
+}
+
+.shortcut-dialog-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Counter billing — scanner-ready hint and unknown-code recovery */
+.pos-scan-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 8px 2px 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.pos-scan-hint svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--brand-mid);
+}
+
+.pos-unknown-code {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 10px 0 4px;
+  scroll-margin-bottom: 120px;
+  padding: 13px 14px;
+  border: 1px solid #e4c48f;
+  border-left: 4px solid var(--accent);
+  border-radius: 12px;
+  background: #fffaf1;
+  color: var(--ink);
+}
+
+.pos-unknown-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.pos-unknown-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: #8a4d21;
+}
+
+.pos-unknown-head > div {
+  min-width: 0;
+}
+
+.pos-unknown-head strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.pos-unknown-head p {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.pos-unknown-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.pos-unknown-hint {
+  flex: 1 1 180px;
+  min-width: 0;
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+/* ---- in-app Keyboard & scanner guide (/help) ---- */
+.help-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.help-layout {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.help-toc {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 14px;
+}
+
+.help-toc > .eyebrow {
+  margin-bottom: 5px;
+}
+
+.help-toc a {
+  display: block;
+  padding: 6px 8px;
+  border-radius: 8px;
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.help-toc a:hover {
+  background: var(--surface-3);
+  color: var(--brand);
+}
+
+.help-toc-note {
+  margin: 10px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.help-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.help-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 18px 20px;
+  scroll-margin-top: 78px;
+}
+
+.help-section .panel-heading {
+  margin-bottom: 0;
+}
+
+.help-section h2 {
+  margin: 2px 0 4px;
+  font-family: var(--font-display);
+  font-size: 25px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+}
+
+.help-section h3 {
+  margin: 0 0 5px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.help-group-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 26px;
+  align-items: start;
+}
+
+.help-group {
+  min-width: 0;
+}
+
+.help-group-hint {
+  margin: -1px 0 7px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.help-shortcut-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.help-shortcut-list > li {
+  display: grid;
+  grid-template-columns: minmax(92px, max-content) minmax(0, 1fr);
+  gap: 4px 10px;
+  align-items: start;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-soft);
+}
+
+.help-shortcut-list > li > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.help-shortcut-list strong {
+  display: block;
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.help-shortcut-list small {
+  display: block;
+  margin-top: 1px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.help-keys {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.help-keys kbd {
+  padding: 2px 6px;
+  font-size: 10px;
+  line-height: 1.55;
+}
+
+.help-key-plus {
+  margin: 0 2px;
+  font-size: 9px;
+  color: var(--faint);
+}
+
+.help-details {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
+  padding: 8px 12px;
+}
+
+.help-details summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--brand);
+}
+
+.help-details summary:focus-visible {
+  outline: 2px solid var(--brand-mid);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.help-details[open] summary {
+  margin-bottom: 10px;
+}
+
+.help-journeys {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.help-journey {
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+
+.help-journey-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 3px 8px;
+}
+
+.help-journey-head h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 12.5px;
+}
+
+.help-journey-route {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.help-journey-start {
+  margin: 4px 0 5px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.help-journey ol {
+  margin: 0;
+  padding-left: 17px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+
+.help-journey ol li {
+  margin-bottom: 2px;
+  overflow-wrap: anywhere;
+}
+
+.help-journey-keys {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--line);
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.help-callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface-3);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.help-callout svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--brand-mid);
+}
+
+/* The icon and the flowing text are the only two flex items. Without this wrapper
+   an inline <a> inside a callout becomes its own flex item and the sentence shatters
+   into interleaved columns (conductor rejection on the scanner recovery callout). */
+.help-callout-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.help-callout a {
+  color: var(--brand);
+  font-weight: 600;
+}
+
+.help-two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px 26px;
+  align-items: start;
+}
+
+.help-two-col > div {
+  min-width: 0;
+}
+
+.help-numbered,
+.help-bullets {
+  margin: 0 0 9px;
+  padding-left: 18px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ink-soft);
+}
+
+.help-numbered li,
+.help-bullets li {
+  margin-bottom: 4px;
+  overflow-wrap: anywhere;
+}
+
+.help-rule-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+}
+
+.help-rule {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+
+.help-rule p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.help-persist-table code {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.help-persist-table td {
+  font-size: 11.5px;
+  line-height: 1.5;
+  vertical-align: top;
+}
+
+.help-persist-table td:nth-child(2) {
+  max-width: 260px;
+}
+
+@media (max-width: 1180px) {
+  .help-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .help-toc {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 6px;
+    padding: 10px 12px;
+  }
+  .help-toc > .eyebrow {
+    flex-basis: 100%;
+    margin-bottom: 0;
+  }
+  .help-toc a {
+    padding: 5px 8px;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    font-size: 11px;
+  }
+  .help-toc-note {
+    flex-basis: 100%;
+    margin-top: 6px;
+    padding-top: 7px;
+  }
+  .help-group-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px 18px;
+  }
+  .help-journeys {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 900px) {
+  .help-group-grid,
+  .help-two-col,
+  .help-rule-grid,
+  .help-journeys {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 560px) {
+  .help-section {
+    padding: 14px;
+  }
+  .help-shortcut-list > li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .help-unknown-actions .btn,
+  .pos-unknown-actions .btn {
+    flex: 1 1 auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .help-toc a,
+  .sidebar-help-link {
+    transition: none;
+  }
+}
+
+/* SYS-02: on the pairing screen the primary action (Generate pairing code / the
+   one-time code) now sits above the address diagnostics, so at the 125%
+   equivalent (1093×614) it is reachable without scrolling past the long
+   loopback/LAN warnings. Diagnostics + instructions follow below. */
+.supply-pair-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 10px 0 12px;
+}
+
+.supply-pair-action-note {
+  min-width: 0;
+  max-width: 46ch;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.supply-pair-panel .supply-address-panel {
+  margin-top: 2px;
+}
+
+.backup-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+
+/* SYS-02: at the 125% equivalent the fixed Counter billing action bar is taller
+   (two rows), so leave enough bottom padding and scroll margin for the last
+   panel / the unknown-code recovery actions to clear it. */
+@media (max-width: 1180px) {
+  .billing-page {
+    padding-bottom: 150px;
+  }
+  .pos-unknown-code {
+    scroll-margin-bottom: 140px;
+  }
+}
