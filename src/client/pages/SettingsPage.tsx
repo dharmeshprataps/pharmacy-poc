@@ -6,6 +6,7 @@ import { Alert, Field, PageHeader, Spinner } from '../components/Ui'
 import BackupRestorePanel from './BackupRestorePanel'
 import SettingsIntegrationsPanel from './SettingsIntegrationsPanel'
 import UpdatePanel from './UpdatePanel'
+import MobileReportsPanel from './MobileReportsPanel'
 import { queryValueIn, setQueryParams } from '../persist'
 
 interface StoreRow {
@@ -76,7 +77,7 @@ interface AuditRow {
   created_at: string
 }
 
-type Tab = 'store' | 'series' | 'users' | 'audit' | 'backup' | 'updates' | 'integrations'
+type Tab = 'store' | 'series' | 'users' | 'audit' | 'backup' | 'updates' | 'integrations' | 'mobile'
 const ROLE_OPTIONS = ['owner', 'pharmacist', 'cashier', 'stock_clerk', 'accountant'] as const
 
 interface StoreForm {
@@ -148,11 +149,12 @@ export default function SettingsPage({ session }: { session: Required<Pick<Sessi
   const canManageBackup = can('backup.manage')
   const canViewIntegrations = can('outbox.manage') || can('payment.manage') || can('report.dashboard')
   const canManageUpdates = can('updates.apply')
+  const canManageMobile = can('report.mobile')
 
   // SYS-02: the active settings section lives in the URL so a reload/share reopens the same tab
   // (e.g. /settings?tab=backup for the owner backup panel, /settings?tab=users for roles).
   const [tab, setTab] = useState<Tab>(() => {
-    const raw = queryValueIn(['store', 'series', 'users', 'audit', 'backup', 'updates', 'integrations'] as const, 'tab')
+    const raw = queryValueIn(['store', 'series', 'users', 'audit', 'backup', 'updates', 'integrations', 'mobile'] as const, 'tab')
     return (raw || 'store') as Tab
   })
   const [storeData, setStoreData] = useState<StoreResponse | null>(null)
@@ -384,13 +386,14 @@ export default function SettingsPage({ session }: { session: Required<Pick<Sessi
     setNewUser((current) => ({ ...current, roles: current.roles.includes(role) ? current.roles.filter((r) => r !== role) : [...current.roles, role] }))
   }
 
-  const tabs: Array<{ id: Tab; label: string; icon: 'store' | 'invoices' | 'customers' | 'shield' | 'download' | 'wifiOff'; count?: number }> = [
+  const tabs: Array<{ id: Tab; label: string; icon: 'store' | 'invoices' | 'customers' | 'shield' | 'download' | 'wifiOff' | 'eye'; count?: number }> = [
     { id: 'store', label: 'Store profile', icon: 'store' },
     { id: 'series', label: 'Invoice series', icon: 'invoices', count: storeData?.invoiceSeries.length },
     ...(canManageUsers ? [{ id: 'users' as Tab, label: 'Users & roles', icon: 'customers' as const, count: users.length }] : []),
     ...(canReadAudit ? [{ id: 'audit' as Tab, label: 'Audit trail', icon: 'shield' as const, count: auditTotal }] : []),
     ...(canManageBackup ? [{ id: 'backup' as Tab, label: 'Backup & restore', icon: 'shield' as const }] : []),
     ...(canManageUpdates ? [{ id: 'updates' as Tab, label: 'Offline updates', icon: 'download' as const }] : []),
+    ...(canManageMobile ? [{ id: 'mobile' as Tab, label: 'Mobile reports', icon: 'eye' as const }] : []),
     ...(canViewIntegrations ? [{ id: 'integrations' as Tab, label: 'External services', icon: 'wifiOff' as const }] : []),
   ]
 
@@ -780,6 +783,8 @@ export default function SettingsPage({ session }: { session: Required<Pick<Sessi
           {tab === 'backup' && canManageBackup && <BackupRestorePanel />}
 
           {tab === 'updates' && canManageUpdates && <UpdatePanel onOpenBackupTab={() => { setTab('backup'); clearMessages() }} />}
+
+          {tab === 'mobile' && canManageMobile && <MobileReportsPanel />}
 
           {tab === 'integrations' && canViewIntegrations && <SettingsIntegrationsPanel user={user} />}
 
