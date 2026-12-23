@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react'
+import { useId, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { Icon } from './Icons'
 
 export function Spinner({ size = 18 }: { size?: number }) {
@@ -41,9 +41,13 @@ interface FieldProps {
   inputMode?: 'text' | 'numeric' | 'decimal' | 'tel' | 'email'
   maxLength?: number
   className?: string
+  /** Marks this as the screen's primary lookup for the shared `/` shortcut. */
+  uxSearch?: boolean
+  /** Optional key handler (e.g. ArrowDown from the invoice search to its first result row). */
+  onKeyDown?: (event: ReactKeyboardEvent<HTMLInputElement>) => void
 }
 
-export function Field({ label, name, value, onChange, type = 'text', placeholder, hint, error, required, disabled, autoFocus, autoComplete, inputMode, maxLength, className }: FieldProps) {
+export function Field({ label, name, value, onChange, type = 'text', placeholder, hint, error, required, disabled, autoFocus, autoComplete, inputMode, maxLength, className, uxSearch, onKeyDown }: FieldProps) {
   const id = useId()
   const hintId = hint ? `${id}-hint` : undefined
   const errorId = error ? `${id}-error` : undefined
@@ -68,6 +72,9 @@ export function Field({ label, name, value, onChange, type = 'text', placeholder
         maxLength={maxLength}
         aria-invalid={error ? true : undefined}
         aria-describedby={[hintId, errorId].filter(Boolean).join(' ') || undefined}
+        data-ux-search={uxSearch ? 'primary' : undefined}
+        aria-keyshortcuts={uxSearch ? '/' : undefined}
+        onKeyDown={onKeyDown}
       />
       {hint && !error && (
         <span className="field-hint" id={hintId}>

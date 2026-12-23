@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { setQueryParams } from '../persist'
 import { formatBusinessDate, type User } from '../api'
 import { Icon } from '../components/Icons'
 import { Alert, PageHeader, StatusPill } from '../components/Ui'
@@ -134,6 +135,12 @@ export default function ExpiryPage({ user }: { user: User }) {
   const initialQuery = useMemo(expiryQuery, [])
   const [activeTab, setActiveTab] = useState<'queue' | 'returns'>(initialQuery.tab)
   const [days, setDays] = useState<ExpiryQueueResponse['days']>(initialQuery.days)
+
+  // SYS-02: the expiry window and active tab live in the URL, so a reload or a shared link
+  // reopens the same expiry/report view.
+  useEffect(() => {
+    setQueryParams({ tab: activeTab === 'returns' ? 'returns' : null, window: String(days) === '90' ? null : String(days) })
+  }, [activeTab, days])
 
   const queue = useApi<ExpiryQueueResponse>(`/expiry/queue?days=${days}`)
   const returns = useApi<SupplierReturnListResponse>(activeTab === 'returns' ? '/supplier-returns?limit=100' : null)

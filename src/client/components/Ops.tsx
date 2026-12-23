@@ -323,11 +323,18 @@ export function searchAutofocusEligible(activeElement: Element | null | undefine
   return tag === 'BODY' || tag === 'HTML'
 }
 
-/** Apply the delayed autofocus only when it is still safe to do so. Returns true when focus/select ran. */
-export function applySearchAutofocus(input: HTMLInputElement | null | undefined, activeElement: Element | null | undefined): boolean {
+/** Apply the delayed autofocus only when it is still safe to do so. Returns true when focus ran. */
+export function applySearchAutofocus(
+  input: HTMLInputElement | null | undefined,
+  activeElement: Element | null | undefined,
+  options?: { select?: boolean },
+): boolean {
   if (!input || !searchAutofocusEligible(activeElement, input)) return false
   input.focus()
-  input.select?.()
+  // `select` exists to highlight an untouched (e.g. ?q= prefilled) query. Once the
+  // operator has typed, selecting at the late 40 ms timer would replace their text
+  // with the next keystrokes (the catalogue "only ra survived" race).
+  if (options?.select !== false) input.select?.()
   return true
 }
 
@@ -336,9 +343,11 @@ export function scheduleSearchAutofocus(options: {
   getInput: () => HTMLInputElement | null | undefined
   getActiveElement: () => Element | null | undefined
   delayMs?: number
+  /** Called when the timer fires; return false to focus without selecting (text already typed). */
+  allowSelect?: () => boolean
 }): () => void {
   const timer = globalThis.setTimeout(() => {
-    applySearchAutofocus(options.getInput(), options.getActiveElement())
+    applySearchAutofocus(options.getInput(), options.getActiveElement(), { select: options.allowSelect ? options.allowSelect() : true })
   }, options.delayMs ?? 40)
   return () => globalThis.clearTimeout(timer)
 }
@@ -346,15 +355,21 @@ export function scheduleSearchAutofocus(options: {
 export function SearchForm({ label, value, onChange, onSubmit, placeholder, submitLabel = 'Search', onClear, autoFocus }: { label: string; value: string; onChange: (value: string) => void; onSubmit: () => void; placeholder?: string; submitLabel?: string; onClear?: () => void; autoFocus?: boolean }) {
   const id = useId()
   const inputRef = useRef<HTMLInputElement>(null)
+  // Set as soon as the operator edits the field: the late autofocus timer may still
+  // focus it, but must never select() over text that was just typed.
+  const editedRef = useRef(false)
 
   // Primary search autofocus on entering the workflow (after the panel has mounted).
   // Non-stealing: the late timer only focuses/selects when focus is still on the
-  // body or already on the search input (see searchAutofocusEligible).
+  // body or already on the search input (see searchAutofocusEligible), and it does
+  // not select once the operator has typed.
   useEffect(() => {
     if (!autoFocus) return
+    editedRef.current = false
     return scheduleSearchAutofocus({
       getInput: () => inputRef.current,
       getActiveElement: () => document.activeElement,
+      allowSelect: () => !editedRef.current,
     })
   }, [autoFocus])
 
@@ -396,7 +411,10 @@ export function SearchForm({ label, value, onChange, onSubmit, placeholder, subm
         name="q"
         type="search"
         value={value}
-        onChange={(event) => onChange(event.target.value)}
+        onChange={(event) => {
+          editedRef.current = true
+          onChange(event.target.value)
+        }}
         placeholder={placeholder}
         autoFocus={autoFocus}
         autoComplete="off"

@@ -2198,6 +2198,123 @@ BEGIN SELECT RAISE(ABORT, 'quotation_lines cannot be deleted; issue a new quotat
 CREATE TRIGGER quotations_no_delete BEFORE DELETE ON quotations
 BEGIN SELECT RAISE(ABORT, 'quotations cannot be deleted; cancel instead'); END;`
 
+const v22 = `
+-- v22: SYS-12 (#82) configurable print templates, printer/paper profiles and
+-- print-attempt history for receipts and stockist invoice/challan/order/
+-- collection-statement documents.
+--
+-- Final wave slot v22 after #134 catalogue provenance v19, #133 mobile owner
+-- reports v20 and STK-01 wholesale pricing/trade schemes v21 (EXP-05 v17,
+-- POS-11 v18 precede them). Additive only: new print_templates/print_attempts
+-- tables, indexes, and integrity triggers; no existing row is rewritten.
+--
+-- print_templates is the saved printer/paper/layout profile (paper, copies,
+-- margins, ordered columns, print options). print_attempts is the print/reprint
+-- history: one row per prepared attempt, with the template snapshot and a hash
+-- of the immutable document snapshot. Nothing here writes sales, stock, ledger
+-- or tax rows: a print attempt is an audited render, never a business posting.
+-- Existing append-only print_events stays the sale-receipt print log; sale-linked
+-- attempts in this table are mirrored into print_events with the same id.
+CREATE TABLE print_templates (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  name TEXT NOT NULL,
+  document_type TEXT NOT NULL CHECK (document_type IN ('receipt','invoice','challan','order','collection_statement')),
+  paper TEXT NOT NULL CHECK (paper IN ('thermal_58','thermal_80','a4','stockist_10x12','stockist_10x6')),
+  printer_name TEXT,
+  copies INTEGER NOT NULL DEFAULT 1 CHECK (copies BETWEEN 1 AND 5),
+  margin_top_mm REAL NOT NULL DEFAULT 4 CHECK (margin_top_mm >= 0 AND margin_top_mm <= 40),
+  margin_right_mm REAL NOT NULL DEFAULT 4 CHECK (margin_right_mm >= 0 AND margin_right_mm <= 40),
+  margin_bottom_mm REAL NOT NULL DEFAULT 4 CHECK (margin_bottom_mm >= 0 AND margin_bottom_mm <= 40),
+  margin_left_mm REAL NOT NULL DEFAULT 4 CHECK (margin_left_mm >= 0 AND margin_left_mm <= 40),
+  columns_json TEXT NOT NULL DEFAULT '[]',
+  options_json TEXT NOT NULL DEFAULT '{}',
+  is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0,1)),
+  is_builtin INTEGER NOT NULL DEFAULT 0 CHECK (is_builtin IN (0,1)),
+  notes TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  updated_by TEXT,
+  UNIQUE (store_id, name)
+);
+CREATE UNIQUE INDEX idx_print_templates_default ON print_templates(store_id, document_type) WHERE is_default = 1;
+CREATE INDEX idx_print_templates_store ON print_templates(store_id, document_type);
+
+CREATE TABLE print_attempts (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  document_type TEXT NOT NULL CHECK (document_type IN ('receipt','invoice','challan','order','collection_statement')),
+  document_id TEXT NOT NULL,
+  document_no TEXT,
+  document_date TEXT,
+  template_id TEXT,
+  template_name TEXT NOT NULL,
+  template_snapshot_json TEXT NOT NULL,
+  document_snapshot_json TEXT NOT NULL,
+  paper TEXT NOT NULL,
+  copies INTEGER NOT NULL CHECK (copies BETWEEN 1 AND 5),
+  action TEXT NOT NULL CHECK (action IN ('print','reprint')),
+  attempt_no INTEGER NOT NULL CHECK (attempt_no >= 1),
+  status TEXT NOT NULL DEFAULT 'prepared' CHECK (status IN ('prepared','attempted','confirmed','failed')),
+  reprint_of TEXT REFERENCES print_attempts(id) ON DELETE RESTRICT,
+  idempotency_key TEXT,
+  request_fingerprint TEXT NOT NULL,
+  reason TEXT,
+  note TEXT,
+  failure_reason TEXT,
+  document_snapshot_sha256 TEXT NOT NULL,
+  actor_user_id TEXT,
+  created_at TEXT NOT NULL,
+  attempted_at TEXT,
+  confirmed_at TEXT,
+  updated_at TEXT NOT NULL,
+  UNIQUE (store_id, idempotency_key),
+  UNIQUE (store_id, document_type, document_id, attempt_no)
+);
+CREATE INDEX idx_print_attempts_doc ON print_attempts(store_id, document_type, document_id, attempt_no);
+CREATE INDEX idx_print_attempts_recent ON print_attempts(store_id, created_at DESC);
+
+-- Integrity guards (SYS-12 review): attempt identity, document/template snapshots,
+-- hash, action/attempt numbering, idempotency binding and actor are immutable once
+-- written; only the status workflow columns (status, failure_reason, note,
+-- attempted_at, confirmed_at, updated_at) may change while an attempt is
+-- prepared/attempted. Confirmed/failed attempts are final and can never change
+-- (reprint the original for a new attempt). Rows are never deleted; print history
+-- is retained. Compare nullable identity columns with IS NOT so NULL -> value
+-- changes are rejected too.
+CREATE TRIGGER print_attempts_no_delete BEFORE DELETE ON print_attempts
+BEGIN SELECT RAISE(ABORT, 'print_attempts history is retained; reprint the original instead of deleting an attempt'); END;
+
+CREATE TRIGGER print_attempts_final_no_update BEFORE UPDATE ON print_attempts
+WHEN OLD.status IN ('confirmed','failed')
+BEGIN SELECT RAISE(ABORT, 'print_attempts final attempts are immutable; reprint the original for a new attempt'); END;
+
+CREATE TRIGGER print_attempts_identity_no_update BEFORE UPDATE ON print_attempts
+WHEN
+  NEW.id IS NOT OLD.id OR
+  NEW.store_id IS NOT OLD.store_id OR
+  NEW.document_type IS NOT OLD.document_type OR
+  NEW.document_id IS NOT OLD.document_id OR
+  NEW.document_no IS NOT OLD.document_no OR
+  NEW.document_date IS NOT OLD.document_date OR
+  NEW.template_id IS NOT OLD.template_id OR
+  NEW.template_name IS NOT OLD.template_name OR
+  NEW.template_snapshot_json IS NOT OLD.template_snapshot_json OR
+  NEW.document_snapshot_json IS NOT OLD.document_snapshot_json OR
+  NEW.paper IS NOT OLD.paper OR
+  NEW.copies IS NOT OLD.copies OR
+  NEW.action IS NOT OLD.action OR
+  NEW.attempt_no IS NOT OLD.attempt_no OR
+  NEW.reprint_of IS NOT OLD.reprint_of OR
+  NEW.idempotency_key IS NOT OLD.idempotency_key OR
+  NEW.request_fingerprint IS NOT OLD.request_fingerprint OR
+  NEW.document_snapshot_sha256 IS NOT OLD.document_snapshot_sha256 OR
+  NEW.actor_user_id IS NOT OLD.actor_user_id OR
+  NEW.created_at IS NOT OLD.created_at OR
+  NEW.reason IS NOT OLD.reason
+BEGIN SELECT RAISE(ABORT, 'print_attempts identity and snapshot columns are immutable'); END;
+`
+
 
 const v19 = `
 -- v19: MD-05 verified catalogue provenance and versioned updates (final wave slot after
@@ -2313,6 +2430,176 @@ CREATE TRIGGER catalogue_review_items_no_delete BEFORE DELETE ON catalogue_revie
 BEGIN SELECT RAISE(ABORT, 'catalogue review items are append-only evidence'); END;
 `
 
+const v20 = `
+-- v20: SYS-07 optional mobile owner reports and sync status (branch-local placeholder,
+-- renumbered from v16 after #131/#132/#135/#134 took v16–v19; wave merge order assigned v20). Two small additive tables only: no
+-- business record is created or modified by pairing or by reading the mobile snapshot.
+--
+-- mobile_pairing_challenges: short-lived, single-use pairing codes generated by the
+-- owner on the shop PC. Only a domain-separated sha256 hash is stored; the plaintext
+-- 8-character code is shown once on the desktop and exchanged by the phone for a
+-- read-only bearer token.
+CREATE TABLE mobile_pairing_challenges (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  code_hash TEXT NOT NULL UNIQUE,
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  token_id TEXT,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_mobile_pairing_challenges_store ON mobile_pairing_challenges(store_id, created_at);
+
+-- mobile_access_tokens: store-scoped, read-only, revocable mobile report tokens.
+-- Only the token hash is stored; plaintext is returned once at pairing. Tokens expire
+-- and are revoked immediately; last_used_at / last_synced_at are the only columns
+-- updated by the mobile snapshot GET (sync telemetry, not business data).
+CREATE TABLE mobile_access_tokens (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  token_hash TEXT NOT NULL UNIQUE,
+  label TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  last_used_at TEXT,
+  last_synced_at TEXT,
+  revoked_at TEXT,
+  revoked_by TEXT,
+  pairing_challenge_id TEXT
+);
+CREATE INDEX idx_mobile_access_tokens_store ON mobile_access_tokens(store_id, created_at);
+`
+
+const v21 = `
+-- v21 (STK-01, final): wholesale PTR / party / company price-basis rules and paid+free trade schemes.
+-- Wave slots on main: v19 MD-05 catalogue provenance, v20 SYS-07 mobile owner reports, v21 STK-01
+-- (this migration). Additive only: new wholesale rule/scheme/settings tables, sale/sale-line/return
+-- snapshot columns; existing rows are backfilled with paid=full qty. No legacy purchase PTR or
+-- offer fields are reinterpreted; wholesale pricing is an explicit mode.
+
+CREATE TABLE wholesale_price_rules (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  basis TEXT NOT NULL CHECK (basis IN ('ptr','wholesale_rate','party_price')),
+  customer_id TEXT REFERENCES customers(id) ON DELETE RESTRICT,
+  customer_category TEXT,
+  product_id TEXT REFERENCES products(id) ON DELETE RESTRICT,
+  product_category TEXT,
+  company TEXT,
+  rate_paise INTEGER NOT NULL CHECK (rate_paise > 0),
+  rate_unit_code TEXT NOT NULL DEFAULT 'pack',
+  discount_bp INTEGER NOT NULL DEFAULT 0 CHECK (discount_bp >= 0 AND discount_bp <= 10000),
+  priority INTEGER NOT NULL DEFAULT 100,
+  effective_from TEXT NOT NULL,
+  effective_to TEXT,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','archived')),
+  notes TEXT,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_by TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1,
+  UNIQUE (store_id, code),
+  CHECK (customer_id IS NULL OR customer_category IS NULL),
+  CHECK (product_id IS NULL OR (product_category IS NULL AND company IS NULL)),
+  CHECK (product_category IS NULL OR company IS NULL),
+  CHECK (effective_to IS NULL OR effective_to >= effective_from)
+);
+CREATE INDEX idx_wholesale_price_rules_store_status ON wholesale_price_rules(store_id, status);
+CREATE INDEX idx_wholesale_price_rules_customer ON wholesale_price_rules(store_id, customer_id);
+CREATE INDEX idx_wholesale_price_rules_category ON wholesale_price_rules(store_id, customer_category);
+CREATE INDEX idx_wholesale_price_rules_product ON wholesale_price_rules(store_id, product_id);
+CREATE TRIGGER wholesale_price_rules_no_delete BEFORE DELETE ON wholesale_price_rules
+BEGIN SELECT RAISE(ABORT, 'wholesale_price_rules cannot be deleted; archive instead'); END;
+
+CREATE TABLE wholesale_trade_schemes (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  customer_id TEXT REFERENCES customers(id) ON DELETE RESTRICT,
+  customer_category TEXT,
+  product_id TEXT REFERENCES products(id) ON DELETE RESTRICT,
+  product_category TEXT,
+  company TEXT,
+  apply_unit_code TEXT NOT NULL,
+  paid_qty_units INTEGER NOT NULL CHECK (paid_qty_units > 0),
+  free_qty_units INTEGER NOT NULL CHECK (free_qty_units > 0),
+  priority INTEGER NOT NULL DEFAULT 100,
+  effective_from TEXT NOT NULL,
+  effective_to TEXT,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','archived')),
+  notes TEXT,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_by TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1,
+  UNIQUE (store_id, code),
+  CHECK (customer_id IS NULL OR customer_category IS NULL),
+  CHECK (product_id IS NULL OR (product_category IS NULL AND company IS NULL)),
+  CHECK (product_category IS NULL OR company IS NULL),
+  CHECK (effective_to IS NULL OR effective_to >= effective_from)
+);
+CREATE INDEX idx_wholesale_trade_schemes_store_status ON wholesale_trade_schemes(store_id, status);
+CREATE INDEX idx_wholesale_trade_schemes_customer ON wholesale_trade_schemes(store_id, customer_id);
+CREATE INDEX idx_wholesale_trade_schemes_category ON wholesale_trade_schemes(store_id, customer_category);
+CREATE INDEX idx_wholesale_trade_schemes_product ON wholesale_trade_schemes(store_id, product_id);
+CREATE TRIGGER wholesale_trade_schemes_no_delete BEFORE DELETE ON wholesale_trade_schemes
+BEGIN SELECT RAISE(ABORT, 'wholesale_trade_schemes cannot be deleted; archive instead'); END;
+
+-- Scheme GST valuation/credit-note policy is an explicit per-store setting. It is NULL by default
+-- (unconfigured) and posting free units is blocked until the owner records an accountable,
+-- synthetic policy reference. No tax rule is inferred by the application.
+CREATE TABLE wholesale_settings (
+  store_id TEXT PRIMARY KEY REFERENCES stores(id) ON DELETE RESTRICT,
+  scheme_gst_policy TEXT CHECK (scheme_gst_policy IS NULL OR scheme_gst_policy IN ('zero_value_free_supply')),
+  policy_reference TEXT,
+  policy_attested_by TEXT,
+  policy_attested_at TEXT,
+  updated_by TEXT,
+  updated_at TEXT NOT NULL
+);
+
+ALTER TABLE sales ADD COLUMN sale_mode TEXT NOT NULL DEFAULT 'retail' CHECK (sale_mode IN ('retail','wholesale'));
+ALTER TABLE sales ADD COLUMN wholesale_policy TEXT;
+ALTER TABLE sales ADD COLUMN wholesale_policy_reference TEXT;
+CREATE INDEX idx_sales_store_mode ON sales(store_id, sale_mode);
+
+ALTER TABLE sale_lines ADD COLUMN paid_qty_units INTEGER;
+ALTER TABLE sale_lines ADD COLUMN free_qty_units INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sale_lines ADD COLUMN paid_qty_base INTEGER;
+ALTER TABLE sale_lines ADD COLUMN free_qty_base INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sale_lines ADD COLUMN price_basis TEXT;
+ALTER TABLE sale_lines ADD COLUMN price_rule_id TEXT;
+ALTER TABLE sale_lines ADD COLUMN price_rule_code TEXT;
+ALTER TABLE sale_lines ADD COLUMN price_rule_name TEXT;
+ALTER TABLE sale_lines ADD COLUMN price_rule_rate_paise INTEGER;
+ALTER TABLE sale_lines ADD COLUMN price_rule_rate_unit TEXT;
+ALTER TABLE sale_lines ADD COLUMN price_rule_discount_bp INTEGER;
+ALTER TABLE sale_lines ADD COLUMN trade_scheme_id TEXT;
+ALTER TABLE sale_lines ADD COLUMN trade_scheme_code TEXT;
+ALTER TABLE sale_lines ADD COLUMN trade_scheme_name TEXT;
+ALTER TABLE sale_lines ADD COLUMN scheme_gst_policy TEXT;
+ALTER TABLE sale_lines ADD COLUMN override_reason TEXT;
+ALTER TABLE sale_lines ADD COLUMN override_by TEXT;
+UPDATE sale_lines SET paid_qty_units = qty_units, paid_qty_base = qty_base WHERE paid_qty_units IS NULL;
+
+ALTER TABLE sale_return_lines ADD COLUMN return_kind TEXT NOT NULL DEFAULT 'paid' CHECK (return_kind IN ('paid','free'));
+CREATE INDEX idx_sale_return_lines_kind ON sale_return_lines(sale_line_id, return_kind);
+-- Free-unit return kind is valid only on an explicit wholesale invoice; retail invoices can only
+-- return paid quantities (the service layer also enforces this with RETURN_KIND_NOT_APPLICABLE).
+CREATE TRIGGER sale_return_lines_free_kind_guard BEFORE INSERT ON sale_return_lines
+WHEN NEW.return_kind = 'free' AND (SELECT sale_mode FROM sales WHERE id = NEW.sale_id) IS NOT 'wholesale'
+BEGIN
+  SELECT RAISE(ABORT, 'free return kind applies only to wholesale invoices');
+END;
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'initial_schema', sql: v1 },
   { version: 2, name: 'ledger_non_negative_and_single_open_shift', sql: v2 },
@@ -2333,4 +2620,8 @@ export const MIGRATIONS: Migration[] = [
   { version: 17, name: 'expiry_followup_tasks', sql: v17 },
   { version: 18, name: 'pos11_offers_and_quotations', sql: v18 },
   { version: 19, name: 'catalogue_provenance_and_versions', sql: v19 },
+  { version: 20, name: 'mobile_owner_reports_access', sql: v20 },
+  { version: 21, name: 'stk01_wholesale_pricing_and_trade_schemes', sql: v21 },
+  // SYS-12 (#82) final slot v22 after #134 v19, #133 v20 and STK-01 v21.
+  { version: 22, name: 'print_templates_and_attempts', sql: v22 },
 ]

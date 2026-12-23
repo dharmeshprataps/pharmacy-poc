@@ -1,0 +1,416 @@
+{
+  "report": {
+    "schemaVersion": 1,
+    "mappingVersion": "pks-stockist-v26.03-v1",
+    "openingAsOfDate": "2026-12-21",
+    "presetId": "pks-stockist-v26.03-v1",
+    "generatedAt": "2026-12-23T11:51:22.734Z",
+    "source": {
+      "kind": "zip",
+      "label": "PK_DATA.ZIP",
+      "archiveSha256": "0cfa50fc1cd517fa1b65379c6a5c164fabb208cf1d22aea98644c0fc254afe24",
+      "folderSha256": null,
+      "sourceFingerprint": "cf96fbdc4c35e9d961bd120ab346ceffb044e5322b820925a102ebac5773a85c",
+      "backupDate": "2026-12-21",
+      "latestBusinessDate": "2026-12-20",
+      "metadataDate": "2026-12-21",
+      "sourceBytes": 760606,
+      "entriesSeen": 117,
+      "crcVerifiedEntries": 11,
+      "ignoredFileCount": 106,
+      "ignoredExtensions": {
+        ".txt": 2,
+        ".dbf": 100,
+        ".fpt": 2,
+        ".cdx": 1,
+        ".fxp": 1
+      },
+      "ignoredDbfTableCount": 100,
+      "readOnly": true,
+      "networkUsed": false
+    },
+    "tables": [
+      {
+        "file": "FAMS0301.DBF",
+        "role": "required",
+        "description": "Item / product master + current stock balance",
+        "present": true,
+        "records": 1127,
+        "deleted": 0,
+        "accepted": 811,
+        "excluded": 0,
+        "exceptions": 316,
+        "imported": true,
+        "sourceControl": "item master → products (accepted = clean items; all accepted items staged unverified)"
+      },
+      {
+        "file": "FAMS0302.DBF",
+        "role": "required",
+        "description": "Receipt-layer stock lots (ITEM_CD + ID_NO identity)",
+        "present": true,
+        "records": 2832,
+        "deleted": 0,
+        "accepted": 576,
+        "excluded": 972,
+        "exceptions": 1284,
+        "imported": true,
+        "sourceControl": "receipt layers → opening_lots (zero-balance layers excluded; positives with exceptions blocked)"
+      },
+      {
+        "file": "FAMS0501.DBF",
+        "role": "required",
+        "description": "Company / manufacturer reference",
+        "present": true,
+        "records": 415,
+        "deleted": 0,
+        "accepted": 415,
+        "excluded": 0,
+        "exceptions": 0,
+        "imported": false,
+        "sourceControl": "company reference map (brand/manufacturer; not a separate import entity)"
+      },
+      {
+        "file": "FAMS0401.DBF",
+        "role": "party",
+        "description": "Customer / party master (minimal approved fields + signed balance)",
+        "present": true,
+        "records": 524,
+        "deleted": 0,
+        "accepted": 498,
+        "excluded": 0,
+        "exceptions": 26,
+        "imported": true,
+        "sourceControl": "customer master → customers + opening_balances(if BL_AMT≠0)"
+      },
+      {
+        "file": "FAMS0601.DBF",
+        "role": "party",
+        "description": "Supplier master (minimal approved fields + signed balance)",
+        "present": true,
+        "records": 139,
+        "deleted": 0,
+        "accepted": 139,
+        "excluded": 0,
+        "exceptions": 0,
+        "imported": true,
+        "sourceControl": "supplier master → suppliers + opening_balances(if BL_AMT≠0)"
+      },
+      {
+        "file": "FATR0101.DBF",
+        "role": "history",
+        "description": "Historical sales headers (coverage only; never imported as postings)",
+        "present": true,
+        "records": 734,
+        "deleted": 0,
+        "accepted": 0,
+        "excluded": 734,
+        "exceptions": 0,
+        "imported": false,
+        "sourceControl": "coverage/link-gap aggregate only — never imported as postings"
+      },
+      {
+        "file": "FATR0102.DBF",
+        "role": "history",
+        "description": "Historical sales lines (coverage only)",
+        "present": true,
+        "records": 2304,
+        "deleted": 1,
+        "accepted": 0,
+        "excluded": 2303,
+        "exceptions": 0,
+        "imported": false,
+        "sourceControl": "coverage/link-gap aggregate only — never imported as postings"
+      },
+      {
+        "file": "FATR0401.DBF",
+        "role": "history",
+        "description": "Historical purchase headers (coverage only; partial links expected)",
+        "present": true,
+        "records": 61,
+        "deleted": 0,
+        "accepted": 0,
+        "excluded": 61,
+        "exceptions": 0,
+        "imported": false,
+        "sourceControl": "coverage/link-gap aggregate only — never imported as postings"
+      },
+      {
+        "file": "FATR0402.DBF",
+        "role": "history",
+        "description": "Historical purchase lines (coverage only; unmatched headers retained as evidence)",
+        "present": true,
+        "records": 2319,
+        "deleted": 3,
+        "accepted": 0,
+        "excluded": 2316,
+        "exceptions": 0,
+        "imported": false,
+        "sourceControl": "coverage/link-gap aggregate only — never imported as postings"
+      },
+      {
+        "file": "FATR0105.DBF",
+        "role": "history",
+        "description": "Historical customer receipts (coverage only)",
+        "present": true,
+        "records": 63,
+        "deleted": 0,
+        "accepted": 0,
+        "excluded": 63,
+        "exceptions": 0,
+        "imported": false,
+        "sourceControl": "coverage/link-gap aggregate only — never imported as postings"
+      },
+      {
+        "file": "FATR0405.DBF",
+        "role": "history",
+        "description": "Historical supplier payments (coverage only)",
+        "present": true,
+        "records": 8,
+        "deleted": 0,
+        "accepted": 0,
+        "excluded": 8,
+        "exceptions": 0,
+        "imported": false,
+        "sourceControl": "coverage/link-gap aggregate only — never imported as postings"
+      }
+    ],
+    "counts": {
+      "items": {
+        "source": 1127,
+        "accepted": 811,
+        "exceptions": 316,
+        "deleted": 0,
+        "zeroStockAccepted": 597,
+        "positiveStockAccepted": 214,
+        "positiveStockSource": 311,
+        "zeroStockSource": 804,
+        "negativeStockSource": 12
+      },
+      "lots": {
+        "source": 2832,
+        "accepted": 576,
+        "zeroExcluded": 972,
+        "exceptions": 1284,
+        "deleted": 0,
+        "positiveStockSource": 1448,
+        "zeroStockSource": 972,
+        "negativeStockSource": 412
+      },
+      "companies": {
+        "source": 415,
+        "mapped": 415,
+        "deleted": 0,
+        "unresolvedItemCompanies": 0
+      },
+      "suppliers": {
+        "source": 139,
+        "accepted": 139,
+        "exceptions": 0,
+        "deleted": 0,
+        "withBalance": 0
+      },
+      "customers": {
+        "source": 524,
+        "accepted": 498,
+        "exceptions": 26,
+        "deleted": 0,
+        "withBalance": 0
+      },
+      "historyRows": 5489
+    },
+    "exceptionsByCode": {
+      "DUPLICATE_CUSTOMER_MATCH": 26,
+      "EXPIRED_AT_BACKUP": 493,
+      "EXPIRY_MISSING_OR_INVALID": 159,
+      "FRACTIONAL_BALANCE": 6,
+      "FRACTIONAL_QTY": 8,
+      "ITEM_BLOCKED": 478,
+      "LOCKED_FLAG_SET": 1,
+      "MISSING_BATCH": 75,
+      "MISSING_HSN": 13,
+      "MISSING_UNIT": 11,
+      "NEGATIVE_BALANCE": 424,
+      "NONPOSITIVE_MRP": 633,
+      "UNSUPPORTED_PACK_SIZE": 6
+    },
+    "exceptionsRowCount": 1626,
+    "exceptionsDetailCount": 1626,
+    "reconciliation": {
+      "itemPartition": {
+        "source": 1127,
+        "accepted": 811,
+        "exceptions": 316,
+        "deleted": 0,
+        "difference": 0
+      },
+      "lotPartition": {
+        "source": 2832,
+        "accepted": 576,
+        "zeroExcluded": 972,
+        "exceptions": 1284,
+        "deleted": 0,
+        "difference": 0
+      },
+      "quantity": {
+        "unit": "milli-base-unit (0.001 base)",
+        "sourceItemBalanceMilli": "83644500",
+        "sourceLotBalanceMilli": "83644500",
+        "acceptedLotsMilli": "93454000",
+        "zeroExcludedLotsMilli": "0",
+        "exceptionLotsMilli": "-9809500",
+        "unmatchedItemLotsMilli": "0",
+        "itemVsLotDifferenceMilli": "0",
+        "itemVsLotDifferenceExplainedByUnmatched": true,
+        "lotPartitionDifferenceMilli": "0",
+        "equationMismatchLots": 0,
+        "acceptedItemMasterBalanceMilli": "63592000",
+        "exceptionItemMasterBalanceMilli": "20052500",
+        "itemMasterPartitionDifferenceMilli": "0"
+      },
+      "acceptedStock": {
+        "lots": 576,
+        "baseQtyMilli": "93454000",
+        "mappedCostPaise": 90116827,
+        "mrpValuePaise": 425444407,
+        "costToMrpRatio": 21.18,
+        "lotsWithRoundedPaise": 0,
+        "netRoundingAdjustmentMilliPaise": "0",
+        "costBasis": "NET_PURC × accepted pack quantity (NET_PURC interpreted as landed purchase rate per purchased pack; PACK=1 ⇒ per base unit); exact BigInt decimal math with round-half-up per lot to paise; any sub-paise rounding is counted and flagged"
+      },
+      "exactBalanceEquation": {
+        "checkedLots": 2832,
+        "mismatches": 0
+      },
+      "repeatedBatches": {
+        "repeatedItemBatchGroups": 273,
+        "lotsInRepeatedGroups": 776,
+        "blankBatchRows": 205
+      },
+      "silentLoss": {
+        "items": 0,
+        "lots": 0,
+        "quantityMilli": "0",
+        "allZero": true
+      }
+    },
+    "partyBalances": {
+      "customers": {
+        "rows": 524,
+        "nonzero": 0,
+        "totalSignedPaise": 0,
+        "receivablePaise": 0,
+        "advancePaise": 0,
+        "sourceField": "FAMS0401.BL_AMT (signed rupees)"
+      },
+      "suppliers": {
+        "rows": 139,
+        "nonzero": 0,
+        "totalSignedPaise": 0,
+        "payablePaise": 0,
+        "advancePaise": 0,
+        "sourceField": "FAMS0601.BL_AMT (signed rupees)"
+      },
+      "openingBalanceRows": 0,
+      "historicalSalesOutstandingPaise": 0,
+      "historicalPurchaseOutstandingPaise": 0,
+      "historicalReceiptsBalancePaise": 0,
+      "historicalSupplierPaymentsBalancePaise": 0,
+      "sourceReportReconciliationRequired": true,
+      "note": "Only FAMS0401/FAMS0601 BL_AMT is mapped to opening balances. In this snapshot all customer/supplier BL_AMT and all historical BL_AMT/BAL_AMT values are zero: no opening dues can be derived. Owner/accountant must reconcile balances to a fresh same-date PKS outstanding report before any approved commit."
+    },
+    "historyCoverage": {
+      "salesHeaders": 734,
+      "salesLines": 2303,
+      "salesLineDeleted": 1,
+      "salesHeadersWithoutLines": 180,
+      "salesLinesWithoutHeaders": 0,
+      "purchaseHeaders": 61,
+      "purchaseLines": 2316,
+      "purchaseLineDeleted": 3,
+      "purchaseHeadersWithoutLines": 1,
+      "purchaseLinesWithoutHeaders": 112,
+      "customerReceipts": 63,
+      "supplierPayments": 8,
+      "importedAsPostings": false,
+      "note": "FATR* history is read for coverage/link gaps only. It is never posted as new sales/purchases/payments and never double-counted as opening stock or dues; purchase lines without matching headers remain an explicit gap."
+    },
+    "classification": {
+      "scheduleFieldInSource": false,
+      "importedSchedule": "unverified",
+      "prescriptionRequired": true,
+      "classificationVerified": false,
+      "note": "PKS has no drug-schedule/Rx field. Accepted item masters are staged as schedule=unverified + prescriptionRequired=true + classificationVerified=false (never silently OTC); a pharmacist must classify/verify via the catalogue (MD-05) before sale."
+    },
+    "costBasis": {
+      "version": "net_purc_x_pack_qty_v1",
+      "inputField": "FAMS0302.NET_PURC",
+      "assumption": "NET_PURC is read as the landed purchase rate per purchased pack (PACK=1 ⇒ per base unit); mapped total cost = NET_PURC × accepted pack quantity.",
+      "requiresAccountantReconciliation": true,
+      "note": "Not confirmed against a same-date PKS stock valuation/source report in this dry run; mapped MRP value and cost are shown for review only."
+    },
+    "dryRun": {
+      "policy": "Dry run stages an ON-03 migration run (and its ON-02 import batch) only. It never approves or posts stock movements, lots, ledger entries, opening balances or sales; target business-table counts are verified unchanged. Commit remains the ON-03 owner gate (#3) with pre-migration backup + source-report reconciliation.",
+      "postsStockLedgerOpeningBalances": false,
+      "requiresOwnerAccountantReview": true,
+      "commitBlockedUntil": [
+        "OWNER_AND_ACCOUNTANT_REVIEW_REQUIRED",
+        "SOURCE_REPORT_BALANCE_RECONCILIATION_REQUIRED",
+        "COST_BASIS_ACCOUNTANT_CONFIRMATION_REQUIRED",
+        "PHARMACIST_CLASSIFICATION_REVIEW_REQUIRED",
+        "HISTORICAL_TRANSACTIONS_NOT_IMPORTED",
+        "PRE_MIGRATION_BACKUP_AND_ON03_OWNER_APPROVAL_REQUIRED"
+      ],
+      "on03EntryPoint": "POST /api/migrations (createMigration → ON-02 staged import batch + preview/reconciliation)"
+    },
+    "review": {
+      "required": true,
+      "requiredRoles": [
+        "owner",
+        "accountant"
+      ],
+      "status": "pending",
+      "acknowledgements": []
+    },
+    "files": [
+      {
+        "dataset": "products",
+        "filename": "pks-products-pks-stockist-v26.03-v1.csv",
+        "rowCount": 811,
+        "sha256": "aeae6e01ccb267966776376d760644f69bb0001e92fe99c0a767202db945cc39"
+      },
+      {
+        "dataset": "suppliers",
+        "filename": "pks-suppliers-pks-stockist-v26.03-v1.csv",
+        "rowCount": 139,
+        "sha256": "4a8347f3a0a53be43784653c20cc2baf29586542c86bf6bc1eb26b8c684e70bb"
+      },
+      {
+        "dataset": "customers",
+        "filename": "pks-customers-pks-stockist-v26.03-v1.csv",
+        "rowCount": 498,
+        "sha256": "7311edfd97502867b393276fc02ef4f56324c4e2c5e9a77e098b651563672b5d"
+      },
+      {
+        "dataset": "opening_lots",
+        "filename": "pks-opening_lots-pks-stockist-v26.03-v1.csv",
+        "rowCount": 576,
+        "sha256": "f2f959eef0da25c4cb192b7333c36e5d2934fb6c0d105670be05af2f0401db47"
+      }
+    ],
+    "blockers": [
+      "OWNER_AND_ACCOUNTANT_REVIEW_REQUIRED",
+      "SOURCE_REPORT_BALANCE_RECONCILIATION_REQUIRED",
+      "COST_BASIS_ACCOUNTANT_CONFIRMATION_REQUIRED",
+      "PHARMACIST_CLASSIFICATION_REVIEW_REQUIRED",
+      "HISTORICAL_TRANSACTIONS_NOT_IMPORTED",
+      "PRE_MIGRATION_BACKUP_AND_ON03_OWNER_APPROVAL_REQUIRED"
+    ],
+    "notes": [
+      "Read-only preflight of a local PKS Stockist backup; mapping pks-stockist-v26.03-v1; no network, no source write, no raw row values in this aggregate summary.",
+      "Row/quantity partition reconciles exactly with zero silent loss: every source item and lot is accepted, excluded (zero/deleted) or an explicit exception.",
+      "Historical transactions, company reference and opening balances are coverage/review items; opening balances are zero in this snapshot and must be reconciled to a source report.",
+      "Dry run only: nothing is posted. Approved opening commit remains ON-03 (#3), owner-approved, backed up and reconciled to the same-date PKS reports.",
+      "Exceptions detail is local-only (dataDir/pks-preflight) with at most 2500 drill-down rows; the downloadable aggregate report contains counts only."
+    ]
+  }
+}

@@ -204,6 +204,23 @@ export const MODULES: ModuleDefinition[] = [
     ],
   },
   {
+    path: '/print',
+    navLabel: 'Printing & scanner',
+    title: 'Printing & scanner',
+    kicker: 'SYS-12 · #82',
+    icon: 'scanner',
+    permissions: ['print.use', 'print.manage', 'catalog.read'],
+    implemented: true,
+    summary: 'Configure printer/paper templates for 58/80 mm receipts, A4/PDF and stockist 10×12 / 10×6 invoice, challan, order and collection-statement formats; preview at physical millimetres, print/reprint originals and test a keyboard-wedge scanner.',
+    requirements: ['SYS-12', 'POS-07', 'STK-01', 'STK-02'],
+    capabilities: [
+      'Saved printer/paper/layout profiles: paper size, copies, margins, ordered columns and print options per document type',
+      'Physical-mm preview with 10 mm scale for 58 mm, 80 mm, A4/PDF and stockist 10×12 / 10×6 formats',
+      'Print attempt history with honest browser-dialog limits, staff confirmation and idempotent reprint of the original snapshot (no new sale, stock, tax or ledger posting)',
+      'Keyboard-wedge scanner input with exact barcode match, shared-barcode choice, internal label resolution and unknown-code recovery with name search',
+    ],
+  },
+  {
     path: '/customers',
     navLabel: 'Customers & requests',
     title: 'Customers & requests',
@@ -236,6 +253,24 @@ export const MODULES: ModuleDefinition[] = [
       'Non-drug promotions only on OTC non-prescription lines; Rx gate and MRP price limits untouched',
       'Institutional quotations: negotiated price/discount, validity, acceptance, then conversion with price/lot/Rx revalidation',
       'Owner-only rule management; counter roles manage quotations; all roles can view; full audit trail',
+    ],
+  },
+  {
+    path: '/wholesale',
+    navLabel: 'Wholesale pricing',
+    title: 'Wholesale pricing & schemes',
+    kicker: 'STK-01 · P0 · pilot',
+    icon: 'offers',
+    permissions: ['catalog.read'],
+    implemented: true,
+    summary: 'Owner-managed effective-dated wholesale price-basis rules (PTR / approved wholesale rate / party price), paid+free trade schemes and the synthetic scheme GST valuation policy gate.',
+    requirements: ['STK-01'],
+    capabilities: [
+      'Price rules by party/category × product/category/company(manufacturer)/default with deterministic precedence and effective dates',
+      'Exact pack/box/base rate conversion; no silent MRP fallback (WHOLESALE_RATE_UNRESOLVED); owner-only override with audited rationale',
+      'Explicit paid+free trade schemes (e.g. 10 paid + 1 free) in whole multiples, never auto-added; archived schemes explicitly ineligible',
+      'Scheme GST policy is unconfigured by default and blocks free units until an owner records the supported synthetic zero-value policy + reference',
+      'Keyboard-first wholesale billing on /billing?mode=wholesale, paid/free FEFO posting, immutable snapshots, paid/free returns and audit trail',
     ],
   },
   {
@@ -394,8 +429,8 @@ export function canAccess(permissions: string[], required?: string[]): boolean {
 export function visibleNav(permissions: string[]): NavSection[] {
   const sections: Array<{ label: string; paths: string[] }> = [
     { label: 'Workspace', paths: ['/', '/billing', '/invoices'] },
-    { label: 'Stock', paths: ['/catalogue', '/catalogue-provenance', '/inventory', '/cold-chain', '/labels', '/receiving', '/imports', '/migrations', '/scanner'] },
-    { label: 'Operations', paths: ['/reorder', '/expiry', '/customers', '/orders', '/offers', '/prescriptions', '/composition-reference', '/suppliers'] },
+    { label: 'Stock', paths: ['/catalogue', '/catalogue-provenance', '/inventory', '/cold-chain', '/labels', '/print', '/receiving', '/imports', '/migrations', '/scanner'] },
+    { label: 'Operations', paths: ['/reorder', '/expiry', '/customers', '/orders', '/offers', '/wholesale', '/prescriptions', '/composition-reference', '/suppliers'] },
     { label: 'Finance', paths: ['/closing', '/reports'] },
     { label: 'Administration', paths: ['/settings'] },
   ]

@@ -25,6 +25,8 @@ export const PERMISSIONS = [
   'inventory.temperature.manage',
   'inventory.temperature.review',
   'inventory.label.print',
+  'print.use',
+  'print.manage',
   'purchase.read',
   'purchase.manage',
   'purchase.post',
@@ -36,6 +38,8 @@ export const PERMISSIONS = [
   'order.manage',
   'offer.manage',
   'quotation.manage',
+  'wholesale.rule.manage',
+  'wholesale.override',
   'sale.create',
   'sale.discount.override',
   'sale.void',
@@ -61,6 +65,8 @@ export const PERMISSIONS = [
   'shift.correction.manage',
   'expense.manage',
   'report.dashboard',
+  // SYS-07: owner-only mobile read-only reports/pairing. No other role is granted it.
+  'report.mobile',
   'report.financial',
   'report.tax',
   'report.audit',
@@ -76,6 +82,44 @@ export const PERMISSIONS = [
 export type Permission = (typeof PERMISSIONS)[number]
 
 export const ALL_PERMISSIONS: readonly Permission[] = PERMISSIONS
+
+/**
+ * Canonical read-only permission classification (SYS-07 least privilege).
+ *
+ * These permissions only read data and never create/change business, print,
+ * export, review or system state. Anything NOT listed here is treated as
+ * mutating for the mobile bearer-token boundary. Deliberately excluded despite
+ * sounding read-like: `sale.reprint` / `inventory.label.print` (write print
+ * events + audit), `rx.export` / `report.export` (produce export artefacts +
+ * audit), `ocr.review` (writes review/draft state).
+ */
+export const READ_ONLY_PERMISSIONS = [
+  'store.read',
+  'catalog.read',
+  'inventory.read',
+  'purchase.read',
+  'supplier.read',
+  'customer.read',
+  'rx.read',
+  'rx.attachment.read',
+  'expiry.read',
+  'ledger.read',
+  'audit.read',
+  'report.dashboard',
+  // SYS-07: owner-only read-only mobile reports/pairing permission.
+  'report.mobile',
+  'report.financial',
+  'report.tax',
+  'report.audit',
+  'report.inventory',
+  'report.profit',
+] as const satisfies readonly Permission[]
+
+export type ReadOnlyPermission = (typeof READ_ONLY_PERMISSIONS)[number]
+
+export function isReadOnlyPermission(permission: Permission): permission is ReadOnlyPermission {
+  return (READ_ONLY_PERMISSIONS as readonly Permission[]).includes(permission)
+}
 
 // Ownership grants commercial/administrative control, but it does not confer
 // clinical authority: verifying a prescription and approving a returned
@@ -100,6 +144,7 @@ const rolePermissions: Record<Role, readonly Permission[]> = {
     'inventory.temperature.manage',
     'inventory.temperature.review',
     'inventory.label.print',
+    'print.use',
     'purchase.read',
     'supplier.read',
     'customer.read',
@@ -138,6 +183,7 @@ const rolePermissions: Record<Role, readonly Permission[]> = {
     'quotation.manage',
     'sale.create',
     'sale.reprint',
+    'print.use',
     'return.create',
     'shortage.manage',
     'expiry.read',
@@ -156,6 +202,7 @@ const rolePermissions: Record<Role, readonly Permission[]> = {
     'inventory.rack.update',
     'inventory.temperature.manage',
     'inventory.label.print',
+    'print.use',
     'purchase.read',
     'purchase.manage',
     'purchase.import',
@@ -190,6 +237,7 @@ const rolePermissions: Record<Role, readonly Permission[]> = {
     'report.export',
     'accounting.manage',
     'audit.read',
+    'print.use',
   ],
 }
 

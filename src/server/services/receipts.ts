@@ -30,6 +30,19 @@ export interface ReceiptLine {
   unitCode: string
   unitLabel: string | null
   qtyBase: number
+  /** STK-01 wholesale: paid qty units (= qtyUnits), scheme free units, physical base split. */
+  paidQtyUnits?: number
+  freeQtyUnits?: number
+  paidQtyBase?: number
+  freeQtyBase?: number
+  /** STK-01 wholesale snapshot: PTR/party/wholesale-basis or manual override + rule/scheme/policy. */
+  priceBasis?: string | null
+  priceRuleCode?: string | null
+  priceRuleName?: string | null
+  tradeSchemeCode?: string | null
+  tradeSchemeName?: string | null
+  schemeGstPolicy?: string | null
+  overrideReason?: string | null
   unitPricePaise: number
   unitMrpPaise: number
   grossPaise: number
@@ -78,6 +91,8 @@ export interface ReceiptModel {
   seller: Record<string, unknown>
   customer: Record<string, unknown>
   lines: ReceiptLine[]
+  /** STK-01 wholesale invoice: policy + reference snapshot (null for retail invoices). */
+  wholesale?: { saleMode: string; policy: string | null; policyReference: string | null } | null
   totals: {
     grossPaise: number
     discountPaise: number
@@ -150,6 +165,18 @@ export function buildReceiptModel(
       unitCode,
       unitLabel,
       qtyBase: Number(line.qty_base ?? 0),
+      // STK-01 wholesale snapshots (retail lines: paid = qtyUnits, free = 0, no basis/rule/scheme).
+      paidQtyUnits: Number(line.paid_qty_units ?? line.qty_units ?? 0),
+      freeQtyUnits: Number(line.free_qty_units ?? 0),
+      paidQtyBase: Number(line.paid_qty_base ?? line.qty_base ?? 0),
+      freeQtyBase: Number(line.free_qty_base ?? 0),
+      priceBasis: (line.price_basis ?? null) as string | null,
+      priceRuleCode: (line.price_rule_code ?? null) as string | null,
+      priceRuleName: (line.price_rule_name ?? null) as string | null,
+      tradeSchemeCode: (line.trade_scheme_code ?? null) as string | null,
+      tradeSchemeName: (line.trade_scheme_name ?? null) as string | null,
+      schemeGstPolicy: (line.scheme_gst_policy ?? null) as string | null,
+      overrideReason: (line.override_reason ?? null) as string | null,
       unitPricePaise: Number(line.unit_price_paise ?? 0),
       unitMrpPaise: Number(line.unit_mrp_paise ?? 0),
       grossPaise: Number(line.gross_paise ?? 0),
@@ -208,6 +235,10 @@ export function buildReceiptModel(
     seller,
     customer,
     lines,
+    wholesale:
+      String(sale.sale_mode ?? 'retail') === 'wholesale'
+        ? { saleMode: 'wholesale', policy: (sale.wholesale_policy ?? null) as string | null, policyReference: (sale.wholesale_policy_reference ?? null) as string | null }
+        : null,
     totals: {
       grossPaise: Number(sale.gross_paise ?? 0),
       discountPaise: Number(sale.discount_paise ?? 0),
@@ -361,6 +392,22 @@ function customerBlock(customer: Record<string, unknown>): string {
   return `<div><strong>${esc(name)}</strong></div>${parts.map((p) => `<div>${esc(p)}</div>`).join('')}`
 }
 
+const WHOLESALE_BASIS_LABELS: Record<string, string> = {
+  ptr: 'PTR',
+  wholesale_rate: 'Wholesale rate',
+  party_price: 'Party price',
+  manual_override: 'Manual override',
+}
+
+function receiptBasisLabel(basis: string | null | undefined): string {
+  return basis ? (WHOLESALE_BASIS_LABELS[basis] ?? basis) : '—'
+}
+
+/** True when this line carries STK-01 wholesale paid/free or price-basis snapshot data. */
+function receiptWholesaleLine(line: ReceiptLine): boolean {
+  return (line.freeQtyUnits ?? 0) > 0 || Boolean(line.priceBasis)
+}
+
 function linesRows(model: ReceiptModel, thermal: boolean): string {
   return model.lines
     .map((line) => {
@@ -369,6 +416,25 @@ function linesRows(model: ReceiptModel, thermal: boolean): string {
       if (line.sgstPaise) taxParts.push(`SGST ${formatRateBp(line.taxRateBp / 2)} ${money(line.sgstPaise)}`)
       if (line.igstPaise) taxParts.push(`IGST ${formatRateBp(line.taxRateBp)} ${money(line.igstPaise)}`)
       const taxText = taxParts.join(' · ') || `GST ${formatRateBp(line.taxRateBp)}`
+      const wholesale = receiptWholesaleLine(line)
+      const unitText = esc(line.unitLabel ?? line.unitCode)
+      const paidUnits = line.paidQtyUnits ?? line.qtyUnits
+      const freeUnits = line.freeQtyUnits ?? 0
+      const paidBase = line.paidQtyBase ?? line.qtyBase
+      const freeBase = line.freeQtyBase ?? 0
+      // Paid + free quantities are printed explicitly on both formats; free units carry ₹0 value.
+      // Wholesale prints the short sale-unit code (pack/box) alongside paid + free units; retail keeps
+      // the historical unit-label text unchanged.
+      const qtyText = wholesale
+        ? `${paidUnits} ${esc(line.unitCode)}${freeUnits > 0 ? ` + ${freeUnits} free` : ''} @ ${money(line.unitPricePaise)}`
+        : `${line.qtyUnits} ${unitText} @ ${money(line.unitPricePaise)}`
+      const wholesaleMeta = wholesale
+        ? `Basis ${receiptBasisLabel(line.priceBasis)}${line.priceRuleCode ? ` (${esc(line.priceRuleCode)})` : ''}${line.overrideReason ? ` · Override: ${esc(line.overrideReason)}` : ''}${line.tradeSchemeCode ? ` · Scheme ${esc(line.tradeSchemeCode)}` : ''} · ${paidBase} paid${freeBase > 0 ? ` + ${freeBase} free` : ''} = ${line.qtyBase} base${freeUnits > 0 ? ' · free units ₹0 (zero-value free supply)' : ''}`
+        : ''
+      // Compact A4 cell meta: base split + free-unit policy already appear on their own lines / footer.
+      const wholesaleMetaA4 = wholesale
+        ? `Basis ${receiptBasisLabel(line.priceBasis)}${line.priceRuleCode ? ` (${esc(line.priceRuleCode)})` : ''}${line.overrideReason ? ` · Override: ${esc(line.overrideReason)}` : ''}${line.tradeSchemeCode ? ` · Scheme ${esc(line.tradeSchemeCode)}` : ''}`
+        : ''
       if (thermal) {
         return `<tr>
           <td class="c1">${line.lineNo}</td>
@@ -376,7 +442,8 @@ function linesRows(model: ReceiptModel, thermal: boolean): string {
           <td>
             <span class="name">${esc(line.name)}${line.strength ? ` ${esc(line.strength)}` : ''}</span>
             <span class="sub">Batch ${esc(line.batchNo ?? '—')} · Exp ${esc(line.expiry ?? '—')} · HSN ${esc(line.hsn ?? '—')}</span>
-            <span class="sub">${line.qtyUnits} ${esc(line.unitLabel ?? line.unitCode)} @ ${money(line.unitPricePaise)} · ${esc(taxText)}${line.discountPaise ? ` · Disc ${money(line.discountPaise)}` : ''}</span>
+            <span class="sub">${qtyText} · ${esc(taxText)}${line.discountPaise ? ` · Disc ${money(line.discountPaise)}` : ''}</span>
+            ${wholesaleMeta ? `<span class="sub">${wholesaleMeta}</span>` : ''}
             <span class="num" style="float:right;font-weight:600">${money(line.totalPaise)}</span>
           </td>
         </tr>`
@@ -386,7 +453,7 @@ function linesRows(model: ReceiptModel, thermal: boolean): string {
         <td><strong>${esc(line.name)}</strong>${line.strength ? `<br><span class="muted">${esc(line.strength)}</span>` : ''}${line.packLabel ? `<br><span class="muted small">${esc(line.packLabel)}</span>` : ''}</td>
         <td>${esc(line.hsn ?? '—')}</td>
         <td>${esc(line.batchNo ?? '—')}<br><span class="muted small">Exp ${esc(line.expiry ?? '—')}</span></td>
-        <td class="num">${line.qtyUnits} ${esc(line.unitLabel ?? line.unitCode)}<br><span class="muted small">${line.qtyBase} base</span></td>
+        <td class="num"${wholesale ? ' style="white-space:normal;min-width:165px"' : ''}>${wholesale ? `${paidUnits} ${esc(line.unitCode)}${freeUnits > 0 ? ` + ${freeUnits} free` : ''}<br><span class="muted small">${paidBase} paid${freeBase > 0 ? ` + ${freeBase} free` : ''} = ${line.qtyBase} base</span>${wholesaleMetaA4 ? `<br><span class="muted small">${wholesaleMetaA4}</span>` : ''}` : `${line.qtyUnits} ${unitText}<br><span class="muted small">${line.qtyBase} base</span>`}</td>
         <td class="num">${money(line.unitPricePaise)}<br><span class="muted small">MRP ${money(line.unitMrpPaise)}</span></td>
         <td class="num">${money(line.taxablePaise)}</td>
         <td class="num">${esc(taxText)}</td>
@@ -488,6 +555,7 @@ export function renderReceiptHtml(model: ReceiptModel, format: 'a4' | 'thermal',
     Paid/confirmed: ${money(model.settlement.cashPaise + model.settlement.creditPaise + model.settlement.confirmedDigitalPaise)} · Pending: ${money(model.settlement.pendingPaise)}${model.changePaise ? ` · Change returned: ${money(model.changePaise)}` : ''}
   </div>
   ${rxNote}${h1Note}
+  ${model.wholesale ? `<div class="note">Wholesale invoice · Paid + free trade scheme · Scheme GST policy: ${esc(model.wholesale.policy ?? 'unconfigured')}${model.wholesale.policyReference ? ` · ref ${esc(model.wholesale.policyReference)}` : ''} · Free units carry zero taxable value/payable and are included in physical stock/COGS (synthetic policy assumption; not tax advice).</div>` : ''}
   ${model.invoice.notes ? `<div class="note">Note: ${esc(model.invoice.notes)}</div>` : ''}
   <div class="foot">
     ${model.reprint ? `<div class="reprint">Reprint #${esc(model.reprintCount)} · generated ${esc(model.generatedAt)}</div>` : `<div>Generated ${esc(model.generatedAt)}</div>`}

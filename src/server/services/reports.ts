@@ -2151,6 +2151,10 @@ export function auditReport(ctx: ServiceContext, input: AuditReportInput = {}): 
   )
   const auditActionEntity = new Set(auditIndex.map((a) => `${a.action}:${a.entity_id ?? ''}`))
   const auditEntityIds = new Set(auditIndex.map((a) => a.entity_id).filter((id): id is string => Boolean(id)))
+  // SYS-12: attempt ids that have a print_events row in range (dialog opened at least once).
+  const printEventIds = new Set(
+    all<{ id: string }>(db, 'SELECT id FROM print_events WHERE store_id = ? AND created_at >= ? AND created_at < ?', storeId, fromIso, toExclusiveIso).map((r) => r.id),
+  )
 
   const items: AuditItem[] = []
 
@@ -2167,6 +2171,21 @@ export function auditReport(ctx: ServiceContext, input: AuditReportInput = {}): 
   }
   const auditEvents = all<AuditEventRow>(db, `SELECT * FROM audit_events WHERE ${auditWhere} ORDER BY created_at DESC, rowid DESC`, ...auditParams)
   for (const e of auditEvents) {
+    // SYS-12 print-attempt lifecycle rows (print.job.prepared/reprinted/attempted/
+    // confirmed/failed) stay in audit_events (and the /print history).
+    // - With an explicit action filter (e.g. ?action=print.job.failed) every
+    //   matching lifecycle row is returned: the audit view stays a faithful
+    //   "all audit_events filtered by action" read.
+    // - In the unfiltered combined feed, a dialog-opened attempt is represented
+    //   once by its mirrored print_events row (print.print/print.reprint), so its
+    //   lifecycle rows are skipped. An attempt that failed BEFORE the dialog
+    //   opened has no print_events row: its print.job.failed row is kept so the
+    //   failure is visible in the combined feed too (once, not three times).
+    if (e.action.startsWith('print.job.') && !action) {
+      const attemptId = e.entity_type === 'print_attempt' ? e.entity_id : null
+      const isFailedBeforeDialog = e.action === 'print.job.failed' && attemptId !== null && !printEventIds.has(attemptId)
+      if (!isFailedBeforeDialog) continue
+    }
     items.push({
       id: e.id,
       source: 'audit',
@@ -2535,9 +2554,9 @@ export function auditReport(ctx: ServiceContext, input: AuditReportInput = {}): 
     csvColumns: AUDIT_CSV_COLUMNS,
     definitions: {
       combined:
-        'Unified operator feed: audit_events (primary trail, including shift.variance.acknowledged and shift.correction.posted) plus print_events, sale_voids, shifts, stock adjustment movements, expenses, below-cost margin alerts and discounted-bill alerts that are not already represented by a matching audit event in range (de-duplicated by action + entity id).',
-      audit: 'All audit_events in [from, to] filtered by actorUserId/action. Immutable append-only rows.',
-      print: 'print_events in range mapped to action print.<action> (e.g. print.reprint). print_events is the authoritative print/reprint log.',
+        'Unified operator feed: audit_events (primary trail, including shift.variance.acknowledged and shift.correction.posted) plus print_events, sale_voids, shifts, stock adjustment movements, expenses, below-cost margin alerts and discounted-bill alerts that are not already represented by a matching audit event in range (de-duplicated by action + entity id). SYS-12 print attempts: a dialog-opened attempt is represented once by its print_events row (print.print / print.reprint) and its print.job.* lifecycle rows are skipped here; an attempt that failed before the dialog opened (no print_events row) appears once via its print.job.failed audit row. Use action=print.job.prepared|reprinted|attempted|confirmed|failed for the full lifecycle audit view.',
+      audit: 'All audit_events in [from, to] filtered by actorUserId/action. Immutable append-only rows. SYS-12 print-attempt lifecycle rows (action print.job.*, entity print_attempt) are present here; in the unfiltered combined feed they are replaced by print_events (dialog opened) or one print.job.failed row (failed before dialog).',
+      print: 'print_events in range mapped to action print.<action> (e.g. print.reprint). One row per SYS-12 print/reprint attempt whose browser print dialog actually opened (mirrored at status attempted with the same attempt id); prepared-only or failed-before-dialog attempts have no print_events row (failed-before-dialog appears once in the combined feed via print.job.failed, and all attempts are in /print history + action=print.job.* audit view). Also the legacy receipt/invoice print log.',
       sale_void: 'sale_voids in range mapped to sale.voided, with reason and refund total (only if no audit event with action sale.voided for that sale exists).',
       shift: 'Shift opening/closing report events from shifts (only if no matching shift.opened/shift.closed audit event exists); closing details include expected/counted/variance/reason. FIN-01 follow-up operator events are audit_events: shift.variance.acknowledged (owner who/when/note, variance snapshot) and shift.correction.posted (linked post-close correction: SC number, kind, signed amount, reason/reference, original shift, effect shift or ledger party, cash movement/ledger entry ids).',
       stock_adjustment: 'stock_movements with adjustment/count types or sources in range mapped to inventory.adjusted (only if no audit event references the movement or its source id).',

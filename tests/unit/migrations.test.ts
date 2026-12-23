@@ -100,7 +100,7 @@ describe('database migration list', () => {
     ])
   })
 
-  it('upgrades an existing v5 database to the latest schema in place (v6 backup + v7 reservation + v8 FIN-01 follow-up + v9 INV-08 cold storage + v10 SYS-15 offline updates + v11 FIN-06 accounting + v12 CRM-04 orders + v13 SYS-16 outbox + v14 PUR-08 desktop extraction jobs + v15 ON-03 legacy ERP migration + v16 MD-06 composition reference/Rx substitution + v17 EXP-05 expiry follow-up tasks + v18 POS-11 offers & quotations + v19 MD-05 catalogue provenance), preserving v1–v5 rows', () => {
+  it('upgrades an existing v5 database to the latest schema in place (v6 backup + v7 reservation + v8 FIN-01 follow-up + v9 INV-08 cold storage + v10 SYS-15 offline updates + v11 FIN-06 accounting + v12 CRM-04 orders + v13 SYS-16 outbox + v14 PUR-08 desktop extraction jobs + v15 ON-03 legacy ERP migration + v16 MD-06 composition reference/Rx substitution + v17 EXP-05 expiry follow-up tasks + v18 POS-11 offers & quotations + v19 MD-05 catalogue provenance + v20 SYS-07 mobile reports access), preserving v1–v5 rows', () => {
     const { db } = freshDb()
     // Simulate a database created by the v5 app (main 2683edb): apply only v1–v5.
     db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)`)
@@ -136,8 +136,11 @@ describe('database migration list', () => {
       [17, 'expiry_followup_tasks'],
       [18, 'pos11_offers_and_quotations'],
       [19, 'catalogue_provenance_and_versions'],
+      [20, 'mobile_owner_reports_access'],
+      [21, 'stk01_wholesale_pricing_and_trade_schemes'],
+      [22, 'print_templates_and_attempts'],
     ])
-    // Existing migration rows are untouched; only v6–v19 are new.
+    // Existing migration rows are untouched; only v6–v20 are new.
     for (const row of rows.slice(0, 5)) expect(row.applied_at).toBe(originalAppliedAt)
     expect(Number.isNaN(Date.parse(rows[5].applied_at))).toBe(false)
     expect(Number.isNaN(Date.parse(rows[6].applied_at))).toBe(false)
@@ -152,7 +155,13 @@ describe('database migration list', () => {
     expect(Number.isNaN(Date.parse(rows[14].applied_at))).toBe(false)
     expect(Number.isNaN(Date.parse(rows[15].applied_at))).toBe(false)
     expect(Number.isNaN(Date.parse(rows[16].applied_at))).toBe(false)
+    expect(Number.isNaN(Date.parse(rows[17].applied_at))).toBe(false)
     expect(rows[18]).toMatchObject({ version: 19, name: 'catalogue_provenance_and_versions' })
+    expect(rows[19]).toMatchObject({ version: 20, name: 'mobile_owner_reports_access' })
+    expect(rows[20]).toMatchObject({ version: 21, name: 'stk01_wholesale_pricing_and_trade_schemes' })
+    expect(rows[21]).toMatchObject({ version: 22, name: 'print_templates_and_attempts' })
+    expect(Number.isNaN(Date.parse(rows[19].applied_at))).toBe(false)
+    expect(Number.isNaN(Date.parse(rows[20].applied_at))).toBe(false)
     expect(Number.isNaN(Date.parse(rows[18].applied_at))).toBe(false)
 
     // v6 added the extended backups columns and the per-store backup_settings table.
@@ -258,7 +267,7 @@ describe('database migration list', () => {
     expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(MIGRATIONS.length)
   })
 
-  it('upgrades an existing v11 database to the latest schema in place (v12 CRM-04 staff orders + v13 SYS-16 outbox + v14 PUR-08 desktop extraction jobs + v15 ON-03 legacy ERP migration + v16 MD-06 composition reference/Rx substitution + v17 EXP-05 expiry follow-up tasks + v18 POS-11 offers & quotations + v19 MD-05 catalogue provenance), preserving every v1–v11 row and adding only v12–v19 objects', () => {
+  it('upgrades an existing v11 database to the latest schema in place (v12 CRM-04 staff orders + v13 SYS-16 outbox + v14 PUR-08 desktop extraction jobs + v15 ON-03 legacy ERP migration + v16 MD-06 composition reference/Rx substitution + v17 EXP-05 expiry follow-up tasks + v18 POS-11 offers & quotations + v19 MD-05 catalogue provenance + v20 SYS-07 mobile reports access), preserving every v1–v11 row and adding only v12–v20 objects', () => {
     const { db } = freshDb()
     db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)`)
     const originalAppliedAt = '2026-12-22T00:00:00.000Z'
@@ -276,7 +285,7 @@ describe('database migration list', () => {
     db.prepare("INSERT INTO customers(id, store_id, name, phone, created_at, updated_at) VALUES ('upg-cust', 'upg-store', 'Upgrade Customer', '9000000999', ?, ?)").run(originalAppliedAt, originalAppliedAt)
 
     const latest = runMigrations(db)
-    expect(latest).toBe(19)
+    expect(latest).toBe(22)
     expect(latest).toBe(MIGRATIONS.length)
     const rows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
     expect(rows.map((r) => [r.version, r.name])).toEqual([
@@ -299,8 +308,11 @@ describe('database migration list', () => {
       [17, 'expiry_followup_tasks'],
       [18, 'pos11_offers_and_quotations'],
       [19, 'catalogue_provenance_and_versions'],
+      [20, 'mobile_owner_reports_access'],
+      [21, 'stk01_wholesale_pricing_and_trade_schemes'],
+      [22, 'print_templates_and_attempts'],
     ])
-    // v1–v11 rows were not rewritten; only v12–v19 are newly stamped.
+    // v1–v11 rows were not rewritten; only v12–v20 are newly stamped.
     for (const row of rows.slice(0, 11)) expect(row.applied_at).toBe(originalAppliedAt)
     expect(Number.isNaN(Date.parse(rows[11].applied_at))).toBe(false)
     expect(Number.isNaN(Date.parse(rows[12].applied_at))).toBe(false)
@@ -309,7 +321,13 @@ describe('database migration list', () => {
     expect(Number.isNaN(Date.parse(rows[14].applied_at))).toBe(false)
     expect(Number.isNaN(Date.parse(rows[15].applied_at))).toBe(false)
     expect(Number.isNaN(Date.parse(rows[16].applied_at))).toBe(false)
+    expect(Number.isNaN(Date.parse(rows[17].applied_at))).toBe(false)
     expect(rows[18]).toMatchObject({ version: 19, name: 'catalogue_provenance_and_versions' })
+    expect(rows[19]).toMatchObject({ version: 20, name: 'mobile_owner_reports_access' })
+    expect(rows[20]).toMatchObject({ version: 21, name: 'stk01_wholesale_pricing_and_trade_schemes' })
+    expect(rows[21]).toMatchObject({ version: 22, name: 'print_templates_and_attempts' })
+    expect(Number.isNaN(Date.parse(rows[19].applied_at))).toBe(false)
+    expect(Number.isNaN(Date.parse(rows[20].applied_at))).toBe(false)
     expect(Number.isNaN(Date.parse(rows[18].applied_at))).toBe(false)
     expect(db.prepare("SELECT COUNT(*) AS c FROM customers WHERE id = 'upg-cust'").get()).toMatchObject({ c: 1 })
     // v12 objects exist after the upgrade.
@@ -353,6 +371,10 @@ describe('database migration list', () => {
       expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?").get(index), index).toBeTruthy()
     }
     expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'expiry_followup_tasks_no_delete'").get()).toBeTruthy()
+    // v20 (SYS-07 mobile owner reports) adds only the mobile pairing/token tables/indexes on top of v19; no business row changes.
+    for (const table of ['mobile_pairing_challenges', 'mobile_access_tokens']) expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(table), table).toBeTruthy()
+    for (const index of ['idx_mobile_pairing_challenges_store', 'idx_mobile_access_tokens_store']) expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?").get(index), index).toBeTruthy()
+    expect(db.prepare('SELECT COUNT(*) AS c FROM mobile_access_tokens').get()).toMatchObject({ c: 0 })
     // Running again is a no-op.
     expect(runMigrations(db)).toBe(MIGRATIONS.length)
     expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(MIGRATIONS.length)
@@ -378,14 +400,14 @@ describe('database migration list', () => {
     expect(v12?.sql).toContain('CHECK (status IN (\'waiting\',\'partially_ready\',\'ready\',\'dispatched\',\'completed\',\'cancelled\'))')
     // v12 keeps its slot: no other migration may claim it, v9–v11 keep their merged names, SYS-16 takes v13 and PUR-08 takes v14.
     expect(MIGRATIONS.filter((migration) => migration.version === 12)).toHaveLength(1)
-    expect(MIGRATIONS.at(-1)?.version).toBe(19)
+    expect(MIGRATIONS.at(-1)?.version).toBe(22)
     expect(MIGRATIONS.find((migration) => migration.version === 17)?.name).toBe('expiry_followup_tasks')
     expect(MIGRATIONS.find((migration) => migration.version === 18)?.name).toBe('pos11_offers_and_quotations')
     expect(MIGRATIONS.find((migration) => migration.version === 13)?.name).toBe('external_service_outbox_contracts')
     expect(MIGRATIONS.find((migration) => migration.version === 14)?.name).toBe('desktop_extraction_jobs')
     expect(MIGRATIONS.find((migration) => migration.version === 15)?.name).toBe('on03_erp_migration')
     expect(MIGRATIONS.find((migration) => migration.version === 16)?.name).toBe('composition_reference_and_rx_substitution')
-    expect(MIGRATIONS).toHaveLength(19)
+    expect(MIGRATIONS).toHaveLength(22)
     expect(MIGRATIONS.find((migration) => migration.version === 9)?.name).toBe('cold_storage_temperature_logs_and_excursions')
     expect(MIGRATIONS.find((migration) => migration.version === 10)?.name).toBe('offline_update_jobs')
     expect(MIGRATIONS.find((migration) => migration.version === 11)?.name).toBe('accounting_journals_and_trial_balance')
@@ -443,7 +465,25 @@ describe('database migration list', () => {
     expect(MIGRATIONS.find((migration) => migration.version === 19)?.sql).toContain('CREATE TABLE catalogue_product_versions')
     expect(MIGRATIONS.find((migration) => migration.version === 19)?.sql).toContain('CREATE TABLE catalogue_review_items')
     expect(MIGRATIONS.find((migration) => migration.version === 19)?.sql).toContain('CREATE TRIGGER catalogue_product_versions_no_update')
-    expect(MIGRATIONS).toHaveLength(19)
+    // SYS-07 mobile owner reports takes the next free v20 slot after MD-05 v19; v1–v19 untouched.
+    expect(MIGRATIONS.find((migration) => migration.version === 20)?.name).toBe('mobile_owner_reports_access')
+    expect(MIGRATIONS.find((migration) => migration.version === 20)?.sql).toContain('CREATE TABLE mobile_pairing_challenges')
+    expect(MIGRATIONS.find((migration) => migration.version === 20)?.sql).toContain('CREATE TABLE mobile_access_tokens')
+    // STK-01 wholesale pricing/schemes/settings take final v21 after MD-05 v19 + SYS-07 v20.
+    expect(MIGRATIONS.find((migration) => migration.version === 21)?.name).toBe('stk01_wholesale_pricing_and_trade_schemes')
+    expect(MIGRATIONS.find((migration) => migration.version === 21)?.sql).toContain('CREATE TABLE wholesale_price_rules')
+    expect(MIGRATIONS.find((migration) => migration.version === 21)?.sql).toContain('CREATE TABLE wholesale_trade_schemes')
+    expect(MIGRATIONS.find((migration) => migration.version === 21)?.sql).toContain('CREATE TRIGGER wholesale_price_rules_no_delete')
+    // SYS-12 print templates/attempts take the final slot v22 after MD-05 v19, SYS-07 v20 and STK-01 v21.
+    expect(MIGRATIONS.find((migration) => migration.version === 22)?.name).toBe('print_templates_and_attempts')
+    expect(MIGRATIONS.find((migration) => migration.version === 22)?.sql).toContain('CREATE TABLE print_templates')
+    expect(MIGRATIONS.find((migration) => migration.version === 22)?.sql).toContain('CREATE TABLE print_attempts')
+    expect(MIGRATIONS.find((migration) => migration.version === 22)?.sql).toContain('CREATE UNIQUE INDEX idx_print_templates_default')
+    expect(MIGRATIONS.find((migration) => migration.version === 22)?.sql).toContain('request_fingerprint TEXT NOT NULL')
+    for (const trigger of ['print_attempts_no_delete', 'print_attempts_final_no_update', 'print_attempts_identity_no_update']) {
+      expect(MIGRATIONS.find((migration) => migration.version === 22)?.sql).toContain(`CREATE TRIGGER ${trigger}`)
+    }
+    expect(MIGRATIONS).toHaveLength(22)
   })
 
   it('upgrades a v12 database to v13 in place, carrying legacy outbox rows (pending→queued, sent→confirmed, failed/cancelled and unknown legacy kinds preserved)', () => {
@@ -475,7 +515,7 @@ describe('database migration list', () => {
 
     const latest = runMigrations(db)
     expect(latest).toBe(MIGRATIONS.length)
-    expect(latest).toBe(19)
+    expect(latest).toBe(22)
     const rows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
     expect(rows.map((r) => [r.version, r.name])).toEqual([
       [1, 'initial_schema'],
@@ -497,6 +537,9 @@ describe('database migration list', () => {
       [17, 'expiry_followup_tasks'],
       [18, 'pos11_offers_and_quotations'],
       [19, 'catalogue_provenance_and_versions'],
+      [20, 'mobile_owner_reports_access'],
+      [21, 'stk01_wholesale_pricing_and_trade_schemes'],
+      [22, 'print_templates_and_attempts'],
     ])
     for (const row of rows.slice(0, 12)) expect(row.applied_at).toBe(originalAppliedAt)
     expect(Number.isNaN(Date.parse(rows[12].applied_at))).toBe(false)
@@ -505,7 +548,13 @@ describe('database migration list', () => {
     expect(Number.isNaN(Date.parse(rows[14].applied_at))).toBe(false)
     expect(Number.isNaN(Date.parse(rows[15].applied_at))).toBe(false)
     expect(Number.isNaN(Date.parse(rows[16].applied_at))).toBe(false)
+    expect(Number.isNaN(Date.parse(rows[17].applied_at))).toBe(false)
     expect(rows[18]).toMatchObject({ version: 19, name: 'catalogue_provenance_and_versions' })
+    expect(rows[19]).toMatchObject({ version: 20, name: 'mobile_owner_reports_access' })
+    expect(rows[20]).toMatchObject({ version: 21, name: 'stk01_wholesale_pricing_and_trade_schemes' })
+    expect(rows[21]).toMatchObject({ version: 22, name: 'print_templates_and_attempts' })
+    expect(Number.isNaN(Date.parse(rows[19].applied_at))).toBe(false)
+    expect(Number.isNaN(Date.parse(rows[20].applied_at))).toBe(false)
     expect(Number.isNaN(Date.parse(rows[18].applied_at))).toBe(false)
 
     type LegacyOutbox = { id: string; kind: string; idempotency_key: string; payload_json: string; status: string; attempts: number; max_attempts: number; next_attempt_at: string | null; last_error: string | null; external_ref: string | null; provider: string | null; provider_status: string | null; source_type: string | null; source_id: string | null; source_created_at: string | null; created_at: string; updated_at: string }
@@ -565,7 +614,7 @@ describe('database migration list', () => {
     expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(MIGRATIONS.length)
   })
 
-  it('upgrades an existing v14 database through v15 to latest v19 (ON-03 migration_runs + MD-06 composition substitution evidence + EXP-05 expiry follow-up tasks + POS-11 offers & quotations + MD-05 catalogue provenance), preserving v1–v14 rows and timestamps', () => {
+  it('upgrades an existing v14 database through v15 to latest v21 (ON-03 migration_runs + MD-06 composition substitution evidence + EXP-05 expiry follow-up tasks + POS-11 offers & quotations + MD-05 catalogue provenance + SYS-07 mobile reports access), preserving v1–v14 rows and timestamps', () => {
     const { db } = freshDb()
     db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)`)
     const originalAppliedAt = '2026-12-22T00:00:00.000Z'
@@ -581,10 +630,10 @@ describe('database migration list', () => {
     db.prepare("INSERT INTO import_batches(id, store_id, status, content_hash, files_json, mapping_json, row_count, created_by, created_at, updated_at) VALUES ('upg-v14-batch', 'upg-v14-store', 'staged', 'v14-upgrade-hash', '[]', '{}', 0, 'upg-test', ?, ?)").run(originalAppliedAt, originalAppliedAt)
 
     const latest = runMigrations(db)
-    expect(latest).toBe(19)
+    expect(latest).toBe(22)
     expect(latest).toBe(MIGRATIONS.length)
     const afterRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
-    expect(afterRows).toHaveLength(19)
+    expect(afterRows).toHaveLength(22)
     // v1–v14 rows and timestamps are not rewritten; only v15 is newly stamped.
     for (const row of afterRows.slice(0, 14)) {
       expect(row).toMatchObject({ name: MIGRATIONS[row.version - 1].name, applied_at: originalAppliedAt })
@@ -663,7 +712,7 @@ describe('database migration list', () => {
     expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 19').get()).toMatchObject({ applied_at: afterRows[18].applied_at })
   })
 
-  it('upgrades an existing v15 database to latest v19 in place (MD-06 rx_substitutions + sale-line references + evidence triggers + EXP-05 expiry follow-up tasks + POS-11 offers & quotations + MD-05 catalogue provenance), preserving v1–v15 rows and timestamps', () => {
+  it('upgrades an existing v15 database to latest v21 in place (MD-06 rx_substitutions + sale-line references + evidence triggers + EXP-05 expiry follow-up tasks + POS-11 offers & quotations + MD-05 catalogue provenance + SYS-07 mobile reports access), preserving v1–v15 rows and timestamps', () => {
     const { db } = freshDb()
     db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)`)
     const originalAppliedAt = '2026-12-22T00:00:00.000Z'
@@ -682,10 +731,10 @@ describe('database migration list', () => {
     db.prepare("INSERT INTO prescription_lines(id, prescription_id, product_id, authorized_qty_base, created_at) VALUES ('upg-v15-line', 'upg-v15-rx', 'upg-v15-prod', 10, ?)").run(originalAppliedAt)
 
     const latest = runMigrations(db)
-    expect(latest).toBe(19)
+    expect(latest).toBe(22)
     expect(latest).toBe(MIGRATIONS.length)
     const afterRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
-    expect(afterRows).toHaveLength(19)
+    expect(afterRows).toHaveLength(22)
     for (const row of afterRows.slice(0, 15)) expect(row).toMatchObject({ name: MIGRATIONS[row.version - 1].name, applied_at: originalAppliedAt })
     expect(afterRows[15]).toMatchObject({ version: 16, name: 'composition_reference_and_rx_substitution' })
     expect(afterRows[16]).toMatchObject({ version: 17, name: 'expiry_followup_tasks' })
@@ -749,7 +798,7 @@ describe('database migration list', () => {
     expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 19').get()).toMatchObject({ applied_at: afterRows[18].applied_at })
   })
 
-  it('upgrades a v16 database through v17 to latest v19 (EXP-05 expiry follow-up tasks + POS-11 offers & quotations + MD-05 catalogue provenance), preserving v1–v16 rows and timestamps', () => {
+  it('upgrades a v16 database through v17 to latest v21 (EXP-05 expiry follow-up tasks + POS-11 offers & quotations + MD-05 catalogue provenance + SYS-07 mobile reports access), preserving v1–v16 rows and timestamps', () => {
     const { db } = freshDb()
     db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)`)
     const originalAppliedAt = '2026-12-22T00:00:00.000Z'
@@ -763,10 +812,10 @@ describe('database migration list', () => {
     db.prepare("INSERT INTO customers(id, store_id, name, phone, created_at, updated_at) VALUES ('upg-v16-cust', 'upg-v16-store', 'V16 Customer', '9000000997', ?, ?)").run(originalAppliedAt, originalAppliedAt)
 
     const latest = runMigrations(db)
-    expect(latest).toBe(19)
+    expect(latest).toBe(22)
     expect(latest).toBe(MIGRATIONS.length)
     const afterRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
-    expect(afterRows).toHaveLength(19)
+    expect(afterRows).toHaveLength(22)
     for (const row of afterRows.slice(0, 16)) expect(row).toMatchObject({ name: MIGRATIONS[row.version - 1].name, applied_at: originalAppliedAt })
     expect(afterRows[16]).toMatchObject({ version: 17, name: 'expiry_followup_tasks' })
     expect(afterRows[17]).toMatchObject({ version: 18, name: 'pos11_offers_and_quotations' })
@@ -807,12 +856,12 @@ describe('database migration list', () => {
     expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 19').get()).toMatchObject({ applied_at: afterRows[18].applied_at })
   })
 
-  it('POS-11 v18 keeps its slot after v17; MD-05 v19 follows: offer/quotation/sale-offer tables + customer category + append-only guards; v17→latest preserves rows', () => {
+  it('POS-11 v18 keeps its slot after v17; MD-05 v19 and SYS-07 v20 follow: offer/quotation/sale-offer tables + customer category + append-only guards + mobile pairing/token tables; v17→latest preserves rows', () => {
     const v18 = MIGRATIONS.find((migration) => migration.version === 18)
     expect(v18?.name).toBe('pos11_offers_and_quotations')
-    expect(MIGRATIONS).toHaveLength(19)
+    expect(MIGRATIONS).toHaveLength(22)
     expect(MIGRATIONS.filter((migration) => migration.version === 18)).toHaveLength(1)
-    expect(MIGRATIONS.at(-1)?.version).toBe(19)
+    expect(MIGRATIONS.at(-1)?.version).toBe(22)
     expect(v18?.sql).toContain('ALTER TABLE customers ADD COLUMN customer_category TEXT')
     expect(v18?.sql).toContain('ALTER TABLE sales ADD COLUMN quotation_id')
     expect(v18?.sql).toContain('ALTER TABLE sale_lines ADD COLUMN offer_discount_paise')
@@ -843,13 +892,19 @@ describe('database migration list', () => {
     db.prepare("INSERT INTO products(id, store_id, sku_code, name, pack_size_base, pack_label, base_unit_label, created_at, updated_at) VALUES ('upg-prod', 'upg-store', 'UPG-P', 'Upgrade Product', 10, 'Strip of 10 tablets', 'tablet', ?, ?)").run(originalAppliedAt, originalAppliedAt)
 
     const latest = runMigrations(db)
-    expect(latest).toBe(19)
+    expect(latest).toBe(22)
     expect(latest).toBe(MIGRATIONS.length)
     const rows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
-    expect(rows).toHaveLength(19)
+    expect(rows).toHaveLength(22)
     for (const row of rows.slice(0, 17)) expect(row.applied_at).toBe(originalAppliedAt)
     expect(rows[17]).toMatchObject({ version: 18, name: 'pos11_offers_and_quotations' })
+    expect(Number.isNaN(Date.parse(rows[17].applied_at))).toBe(false)
     expect(rows[18]).toMatchObject({ version: 19, name: 'catalogue_provenance_and_versions' })
+    expect(rows[19]).toMatchObject({ version: 20, name: 'mobile_owner_reports_access' })
+    expect(rows[20]).toMatchObject({ version: 21, name: 'stk01_wholesale_pricing_and_trade_schemes' })
+    expect(rows[21]).toMatchObject({ version: 22, name: 'print_templates_and_attempts' })
+    expect(Number.isNaN(Date.parse(rows[19].applied_at))).toBe(false)
+    expect(Number.isNaN(Date.parse(rows[20].applied_at))).toBe(false)
     expect(Number.isNaN(Date.parse(rows[18].applied_at))).toBe(false)
     // Existing v17 rows survive unchanged; new column defaults are NULL/0.
     expect(db.prepare("SELECT name, customer_category FROM customers WHERE id = 'upg-cust'").get()).toMatchObject({ name: 'Upgrade Customer', customer_category: null })
@@ -863,8 +918,179 @@ describe('database migration list', () => {
     }
     expect(db.prepare('PRAGMA integrity_check').get()).toMatchObject({ integrity_check: 'ok' })
     // Running again is a no-op.
-    expect(runMigrations(db)).toBe(19)
-    expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(19)
+    expect(runMigrations(db)).toBe(22)
+    expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(22)
+    expect(rows[18]).toMatchObject({ version: 19, name: 'catalogue_provenance_and_versions' })
+    expect(rows[19]).toMatchObject({ version: 20, name: 'mobile_owner_reports_access' })
+    expect(rows[20]).toMatchObject({ version: 21, name: 'stk01_wholesale_pricing_and_trade_schemes' })
+    expect(rows[21]).toMatchObject({ version: 22, name: 'print_templates_and_attempts' })
+    expect(Number.isNaN(Date.parse(rows[17].applied_at))).toBe(false)
+    expect(Number.isNaN(Date.parse(rows[18].applied_at))).toBe(false)
+    expect(Number.isNaN(Date.parse(rows[19].applied_at))).toBe(false)
+    expect(Number.isNaN(Date.parse(rows[20].applied_at))).toBe(false)
+  })
+
+
+  it('upgrades an existing v19 database through v20 to v21 in place (SYS-07 mobile pairing/token tables + STK-01 wholesale v21), preserving v1–v19 rows and timestamps', () => {
+    const { db } = freshDb()
+    db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)`)
+    const originalAppliedAt = '2026-12-22T00:00:00.000Z'
+    for (const migration of MIGRATIONS.slice(0, 19)) {
+      db.exec(migration.sql)
+      db.prepare('INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)').run(migration.version, migration.name, originalAppliedAt)
+    }
+    expect(db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()).toMatchObject({ v: 19 })
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'mobile_access_tokens'").get()).toBeUndefined()
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'mobile_pairing_challenges'").get()).toBeUndefined()
+    db.prepare("INSERT INTO stores(id, code, name, fiscal_year_start, fiscal_year_end, business_date, created_at, updated_at) VALUES ('upg-v19-store', 'V19', 'V19 Store', '2026-04-01', '2027-03-31', '2026-12-22', ?, ?)").run(originalAppliedAt, originalAppliedAt)
+
+    const latest = runMigrations(db)
+    expect(latest).toBe(22)
+    expect(latest).toBe(MIGRATIONS.length)
+    const afterRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
+    expect(afterRows).toHaveLength(22)
+    // v1–v19 rows/timestamps are not rewritten; only v20 (SYS-07) and v21 (STK-01) are newly stamped.
+    for (const row of afterRows.slice(0, 19)) expect(row).toMatchObject({ name: MIGRATIONS[row.version - 1].name, applied_at: originalAppliedAt })
+    expect(afterRows[19]).toMatchObject({ version: 20, name: 'mobile_owner_reports_access' })
+    expect(Number.isNaN(Date.parse(afterRows[19].applied_at))).toBe(false)
+    expect(afterRows[20]).toMatchObject({ version: 21, name: 'stk01_wholesale_pricing_and_trade_schemes' })
+    expect(afterRows[21]).toMatchObject({ version: 22, name: 'print_templates_and_attempts' })
+    expect(Number.isNaN(Date.parse(afterRows[20].applied_at))).toBe(false)
+    // Existing v19 data survives; v20 adds the two mobile tables/indexes and v21 adds wholesale tables only.
+    expect(db.prepare("SELECT COUNT(*) AS c FROM stores WHERE id = 'upg-v19-store'").get()).toMatchObject({ c: 1 })
+    for (const table of ['mobile_pairing_challenges', 'mobile_access_tokens']) expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(table), table).toBeTruthy()
+    for (const index of ['idx_mobile_pairing_challenges_store', 'idx_mobile_access_tokens_store']) expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?").get(index), index).toBeTruthy()
+    expect(db.prepare('SELECT COUNT(*) AS c FROM mobile_access_tokens').get()).toMatchObject({ c: 0 })
+    expect(db.prepare('SELECT COUNT(*) AS c FROM mobile_pairing_challenges').get()).toMatchObject({ c: 0 })
+    expect(db.prepare('PRAGMA integrity_check').get()).toMatchObject({ integrity_check: 'ok' })
+    // Running again is a no-op; v20/v21 timestamps are stable.
+    expect(runMigrations(db)).toBe(22)
+    expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(22)
+    expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 20').get()).toMatchObject({ applied_at: afterRows[19].applied_at })
+    expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 21').get()).toMatchObject({ applied_at: afterRows[20].applied_at })
+  })
+
+  it('STK-01 v21 is the final slot after MD-05 v19 + SYS-07 v20: wholesale rules/schemes/settings + paid/free/rate-basis snapshots + retail backfill; v20→v21 preserves rows', () => {
+    const v21 = MIGRATIONS.find((migration) => migration.version === 21)
+    expect(v21?.name).toBe('stk01_wholesale_pricing_and_trade_schemes')
+    expect(MIGRATIONS.filter((migration) => migration.version === 21)).toHaveLength(1)
+    expect(v21?.sql).toContain('CREATE TABLE wholesale_price_rules')
+    expect(v21?.sql).toContain('CREATE TABLE wholesale_trade_schemes')
+    expect(v21?.sql).toContain('CREATE TABLE wholesale_settings')
+    expect(v21?.sql).toContain('ALTER TABLE sales ADD COLUMN sale_mode')
+    expect(v21?.sql).toContain('ALTER TABLE sale_lines ADD COLUMN paid_qty_units')
+    expect(v21?.sql).toContain('ALTER TABLE sale_lines ADD COLUMN free_qty_units')
+    expect(v21?.sql).toContain('ALTER TABLE sale_lines ADD COLUMN price_basis')
+    expect(v21?.sql).toContain('ALTER TABLE sale_return_lines ADD COLUMN return_kind')
+    expect(v21?.sql).toContain('CREATE TRIGGER wholesale_price_rules_no_delete')
+    expect(v21?.sql).toContain('CREATE TRIGGER wholesale_trade_schemes_no_delete')
+    expect(v21?.sql).toContain("CHECK (return_kind IN ('paid','free'))")
+    expect(v21?.sql).toContain('CREATE TRIGGER sale_return_lines_free_kind_guard')
+    // v16–v20 keep their merged slots; STK-01 v21 is additive only (final slot after SYS-07 v20).
+    expect(MIGRATIONS.find((migration) => migration.version === 16)?.name).toBe('composition_reference_and_rx_substitution')
+    expect(MIGRATIONS.find((migration) => migration.version === 17)?.name).toBe('expiry_followup_tasks')
+    expect(MIGRATIONS.find((migration) => migration.version === 18)?.name).toBe('pos11_offers_and_quotations')
+
+    // Upgrade an existing v20 database in place (MD-05 v19 + SYS-07 v20 already applied), with a
+    // pre-existing retail sale line to verify the paid=full-qty backfill and that no existing row is rewritten.
+    const { db } = freshDb()
+    db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)`)
+    const originalAppliedAt = '2026-12-22T00:00:00.000Z'
+    for (const migration of MIGRATIONS.slice(0, 20)) {
+      db.exec(migration.sql)
+      db.prepare('INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)').run(migration.version, migration.name, originalAppliedAt)
+    }
+    expect(db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()).toMatchObject({ v: 20 })
+    expect((db.prepare('PRAGMA table_info(sales)').all() as Array<{ name: string }>).map((c) => c.name)).not.toContain('sale_mode')
+    expect((db.prepare('PRAGMA table_info(sale_lines)').all() as Array<{ name: string }>).map((c) => c.name)).not.toContain('free_qty_units')
+    // Pre-v21 retail sale line (FK enforcement off for this minimal fixture, as in earlier upgrade tests).
+    db.exec('PRAGMA foreign_keys = OFF')
+    db.prepare(
+      `INSERT INTO sale_lines(id, sale_id, line_no, product_id, product_snapshot_json, unit_code, qty_units, qty_base, unit_mrp_paise, unit_price_paise, gross_paise, discount_paise, offer_discount_paise, taxable_paise, tax_rate_bp, tax_inclusive, cgst_paise, sgst_paise, igst_paise, line_total_paise, cogs_paise, created_at)
+       VALUES ('upg-v18-line', 'upg-v18-sale', 1, 'upg-v18-prod', '{}', 'pack', 2, 20, 3000, 3000, 6000, 0, 0, 5357, 1200, 1, 322, 321, 0, 6000, 36, ?)`,
+    ).run(originalAppliedAt)
+    const latest = runMigrations(db)
+    expect(latest).toBe(22)
+    expect(latest).toBe(MIGRATIONS.length)
+    const rows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
+    expect(rows).toHaveLength(22)
+    for (const row of rows.slice(0, 20)) expect(row.applied_at).toBe(originalAppliedAt)
+    expect(rows[19]).toMatchObject({ version: 20, name: 'mobile_owner_reports_access' })
+    expect(rows[20]).toMatchObject({ version: 21, name: 'stk01_wholesale_pricing_and_trade_schemes' })
+    expect(rows[21]).toMatchObject({ version: 22, name: 'print_templates_and_attempts' })
+    // Existing retail sale line is backfilled as paid = full quantity, free = 0, no wholesale basis/rule/scheme.
+    expect(db.prepare("SELECT qty_units, qty_base, paid_qty_units, paid_qty_base, free_qty_units, free_qty_base, price_basis, trade_scheme_code, scheme_gst_policy FROM sale_lines WHERE id = 'upg-v18-line'").get()).toMatchObject({
+      qty_units: 2, qty_base: 20, paid_qty_units: 2, paid_qty_base: 20, free_qty_units: 0, free_qty_base: 0, price_basis: null, trade_scheme_code: null, scheme_gst_policy: null,
+    })
+    db.exec('PRAGMA foreign_keys = ON')
+    const cols = (table: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name)
+    expect(cols('sales')).toEqual(expect.arrayContaining(['sale_mode', 'wholesale_policy', 'wholesale_policy_reference']))
+    expect(cols('sale_lines')).toEqual(expect.arrayContaining(['paid_qty_units', 'free_qty_units', 'paid_qty_base', 'free_qty_base', 'price_basis', 'price_rule_id', 'price_rule_code', 'price_rule_name', 'price_rule_rate_paise', 'price_rule_rate_unit', 'price_rule_discount_bp', 'trade_scheme_id', 'trade_scheme_code', 'trade_scheme_name', 'scheme_gst_policy', 'override_reason', 'override_by']))
+    expect(cols('sale_return_lines')).toContain('return_kind')
+    for (const table of ['wholesale_price_rules', 'wholesale_trade_schemes', 'wholesale_settings']) expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)).toBeTruthy()
+    for (const trigger of ['wholesale_price_rules_no_delete', 'wholesale_trade_schemes_no_delete']) expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(trigger)).toBeTruthy()
+    expect(db.prepare('PRAGMA integrity_check').get()).toMatchObject({ integrity_check: 'ok' })
+    // No-delete triggers are live for wholesale rule/scheme history.
+    db.prepare("INSERT INTO stores(id, code, name, fiscal_year_start, fiscal_year_end, business_date, created_at, updated_at) VALUES ('upg-v20-store', 'V20', 'V20 Store', '2026-04-01', '2027-03-31', '2026-12-22', ?, ?)").run(originalAppliedAt, originalAppliedAt)
+    db.prepare("INSERT INTO products(id, store_id, sku_code, name, pack_size_base, pack_label, base_unit_label, created_at, updated_at) VALUES ('upg-v20-prod', 'upg-v20-store', 'UPG-V20', 'V20 Product', 10, 'Strip of 10 tablets', 'tablet', ?, ?)").run(originalAppliedAt, originalAppliedAt)
+    db.prepare(
+      `INSERT INTO wholesale_price_rules(id, store_id, code, name, basis, product_id, rate_paise, rate_unit_code, discount_bp, priority, effective_from, status, created_by, created_at, updated_by, updated_at)
+       VALUES ('upg-v20-rule', 'upg-v20-store', 'UPG-V20', 'Upgrade rule', 'ptr', 'upg-v20-prod', 3000, 'pack', 0, 100, '2026-12-01', 'active', 'upg-test', ?, 'upg-test', ?)`,
+    ).run(originalAppliedAt, originalAppliedAt)
+    expect(() => db.prepare("DELETE FROM wholesale_price_rules WHERE id = 'upg-v20-rule'").run()).toThrow(/cannot be deleted/)
+    expect(() => db.prepare("INSERT INTO wholesale_trade_schemes(id, store_id, code, name, apply_unit_code, paid_qty_units, free_qty_units, effective_from, status, created_by, created_at, updated_by, updated_at) VALUES ('upg-v20-scheme', 'upg-v20-store', 'S20', 'Upgrade scheme', 'pack', 10, 1, '2026-12-01', 'active', 'upg-test', ?, 'upg-test', ?)").run(originalAppliedAt, originalAppliedAt)).not.toThrow()
+    expect(() => db.prepare("DELETE FROM wholesale_trade_schemes WHERE id = 'upg-v20-scheme'").run()).toThrow(/cannot be deleted/)
+    // Running again is a no-op.
+    expect(runMigrations(db)).toBe(22)
+    expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(22)
+  })
+
+
+  it('upgrades a v21 database (STK-01) to v22 in place (SYS-12 print templates + print attempts), preserving v1–v21 rows and timestamps', () => {
+    const { db } = freshDb()
+    db.exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)`)
+    const originalAppliedAt = '2026-12-22T00:00:00.000Z'
+    for (const migration of MIGRATIONS.slice(0, 21)) {
+      db.exec(migration.sql)
+      db.prepare('INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)').run(migration.version, migration.name, originalAppliedAt)
+    }
+    expect(db.prepare('SELECT MAX(version) AS v FROM schema_migrations').get()).toMatchObject({ v: 21 })
+    for (const table of ['print_templates', 'print_attempts']) {
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(table), table).toBeUndefined()
+    }
+    db.prepare("INSERT INTO stores(id, code, name, fiscal_year_start, fiscal_year_end, business_date, created_at, updated_at) VALUES ('upg-v21-store', 'V21', 'V21 Store', '2026-04-01', '2027-03-31', '2026-12-22', ?, ?)").run(originalAppliedAt, originalAppliedAt)
+    db.prepare("INSERT INTO customers(id, store_id, name, phone, customer_category, created_at, updated_at) VALUES ('upg-v21-cust', 'upg-v21-store', 'V21 Customer', '9000000994', 'retailer', ?, ?)").run(originalAppliedAt, originalAppliedAt)
+
+    const latest = runMigrations(db)
+    expect(latest).toBe(22)
+    expect(latest).toBe(MIGRATIONS.length)
+    const afterRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
+    expect(afterRows).toHaveLength(22)
+    for (const row of afterRows.slice(0, 21)) expect(row).toMatchObject({ name: MIGRATIONS[row.version - 1].name, applied_at: originalAppliedAt })
+    expect(afterRows[20]).toMatchObject({ version: 21, name: 'stk01_wholesale_pricing_and_trade_schemes' })
+    expect(afterRows[21]).toMatchObject({ version: 22, name: 'print_templates_and_attempts' })
+    expect(Number.isNaN(Date.parse(afterRows[21].applied_at))).toBe(false)
+    // v22 creates only the SYS-12 tables/indexes/triggers; existing v21 rows survive untouched.
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'print_templates'").get()).toBeTruthy()
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'print_attempts'").get()).toBeTruthy()
+    for (const index of ['idx_print_templates_default', 'idx_print_templates_store', 'idx_print_attempts_doc', 'idx_print_attempts_recent']) {
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?").get(index), index).toBeTruthy()
+    }
+    for (const trigger of ['print_attempts_no_delete', 'print_attempts_final_no_update', 'print_attempts_identity_no_update']) {
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(trigger), trigger).toBeTruthy()
+    }
+    const attemptCols = (db.prepare('PRAGMA table_info(print_attempts)').all() as Array<{ name: string }>).map((c) => c.name)
+    expect(attemptCols).toEqual(expect.arrayContaining(['request_fingerprint', 'template_snapshot_json', 'document_snapshot_json', 'document_snapshot_sha256', 'reprint_of', 'idempotency_key']))
+    expect(db.prepare("SELECT name, customer_category FROM customers WHERE id = 'upg-v21-cust'").get()).toMatchObject({ name: 'V21 Customer', customer_category: 'retailer' })
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'wholesale_price_rules'").get()).toBeTruthy()
+    expect(db.prepare('SELECT COUNT(*) AS c FROM print_templates').get()).toMatchObject({ c: 0 })
+    expect(db.prepare('SELECT COUNT(*) AS c FROM print_attempts').get()).toMatchObject({ c: 0 })
+    // A category default is unique per store + document type.
+    db.prepare("INSERT INTO print_templates(id, store_id, name, document_type, paper, copies, margin_top_mm, margin_right_mm, margin_bottom_mm, margin_left_mm, columns_json, options_json, is_default, is_builtin, created_at, updated_at) VALUES ('t1', 'upg-v21-store', 'Default A', 'invoice', 'stockist_10x12', 1, 4, 4, 4, 4, '[]', '{}', 1, 1, ?, ?)").run(originalAppliedAt, originalAppliedAt)
+    expect(() => db.prepare("INSERT INTO print_templates(id, store_id, name, document_type, paper, copies, margin_top_mm, margin_right_mm, margin_bottom_mm, margin_left_mm, columns_json, options_json, is_default, is_builtin, created_at, updated_at) VALUES ('t2', 'upg-v21-store', 'Default B', 'invoice', 'stockist_10x6', 1, 4, 4, 4, 4, '[]', '{}', 1, 1, ?, ?)").run(originalAppliedAt, originalAppliedAt)).toThrowError()
+    expect((db.prepare('PRAGMA integrity_check').get() as Record<string, unknown>) ?? {}).toMatchObject({ integrity_check: 'ok' })
+    expect(runMigrations(db)).toBe(MIGRATIONS.length)
+    expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 22').get()).toMatchObject({ applied_at: afterRows[21].applied_at })
   })
 
 })

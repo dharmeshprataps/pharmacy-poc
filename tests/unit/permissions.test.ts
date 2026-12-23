@@ -121,10 +121,40 @@ describe('SYS-01 permission matrix', () => {
     }
     expect(hasPermission(['cashier', 'accountant'], 'inventory.label.print')).toBe(false)
   })
+  it('STK-01: wholesale rule/scheme/policy management and manual rate override are owner-only; wholesale billing rides on sale.create; reads on catalog.read', () => {
+    for (const permission of ['wholesale.rule.manage', 'wholesale.override'] as const) {
+      expect(hasPermission(['owner'], permission), permission).toBe(true)
+      for (const role of ['pharmacist', 'cashier', 'stock_clerk', 'accountant']) expect(hasPermission([role], permission), `${role}:${permission}`).toBe(false)
+    }
+    for (const role of ['owner', 'pharmacist', 'cashier']) expect(hasPermission([role], 'sale.create'), role).toBe(true)
+    for (const role of ['stock_clerk', 'accountant']) expect(hasPermission([role], 'sale.create'), role).toBe(false)
+    for (const role of ['owner', 'pharmacist', 'cashier', 'stock_clerk', 'accountant']) expect(hasPermission([role], 'catalog.read'), role).toBe(true)
+    expect(hasPermission(['cashier'], 'wholesale.override')).toBe(false)
+    expect(hasPermission(['owner'], 'sale.discount.override')).toBe(true)
+  })
   it('multiple roles union their permissions and unknown roles add none', () => {
     expect(hasPermission(['cashier', 'pharmacist'], 'rx.verify')).toBe(true)
     expect(hasPermission(['cashier', 'pharmacist'], 'inventory.adjust')).toBe(true)
     expect(hasPermission(['nonsense'], 'sale.create')).toBe(false)
     expect(new Set(Object.keys(ROLES))).toBeDefined()
   })
+
+  it('SYS-12 printing: counter/ops roles can print, but only the owner manages printer/paper templates', () => {
+    // Printing (preview, print, reprint, status/history) is available to every operational role.
+    for (const role of ['owner', 'pharmacist', 'cashier', 'stock_clerk', 'accountant']) {
+      expect(hasPermission([role], 'print.use'), role).toBe(true)
+    }
+    // Printer/paper template configuration (margins, columns, copies, defaults) stays owner-only.
+    expect(hasPermission(['owner'], 'print.manage')).toBe(true)
+    for (const role of ['pharmacist', 'cashier', 'stock_clerk', 'accountant']) {
+      expect(hasPermission([role], 'print.manage'), role).toBe(false)
+    }
+    // Document-type gates are separate: collection statements need ledger.read (owner/pharmacist/accountant),
+    // invoices need sale.reprint (owner/pharmacist/cashier), challans need only print.use.
+    for (const role of ['cashier', 'stock_clerk']) expect(hasPermission([role], 'ledger.read'), role).toBe(false)
+    for (const role of ['owner', 'pharmacist', 'accountant']) expect(hasPermission([role], 'ledger.read'), role).toBe(true)
+    for (const role of ['stock_clerk', 'accountant']) expect(hasPermission([role], 'sale.reprint'), role).toBe(false)
+    for (const role of ['owner', 'pharmacist', 'cashier']) expect(hasPermission([role], 'sale.reprint'), role).toBe(true)
+  })
+
 })

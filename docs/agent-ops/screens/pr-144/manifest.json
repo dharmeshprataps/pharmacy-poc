@@ -1,0 +1,229 @@
+{
+  "schemaVersion": 1,
+  "pr": 144,
+  "head": "962e7887188984402ae51d399b13f39e3165c074",
+  "generatedAt": "2026-12-23T11:46:21.404Z",
+  "generator": "scripts/agent-screens.mjs manifest",
+  "screens": [
+    {
+      "id": "wholesale-rules-empty-1366",
+      "title": "Wholesale pricing & schemes — honest empty state (no price rules yet; policy unconfigured indicator in tab)",
+      "route": "/wholesale",
+      "viewport": "1366x768",
+      "image": "wholesale-rules-empty-1366.png",
+      "capturedAt": "2026-12-23T11:46:04.308Z",
+      "evidence": "node scripts/capture-ui-stk01-wholesale.mjs --base-url http://127.0.0.1:4323 --out docs/agent-ops/screens/pr-144 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Owner on a fresh store: the STK-01 owner screen opens on Price-basis rules with an honest empty state and the precedence explanation (party > product > category > company > default; no rule blocks, never MRP fallback). The Scheme GST policy tab shows Unconfigured.",
+      "sha256": "9a59f0db0d1387aa05a1ac683cdeef7ec2cff8a137b88681c0dae7ecdb362a1d"
+    },
+    {
+      "id": "wholesale-rule-form-1366",
+      "title": "Wholesale price rule form — PTR ₹33.00/pack for Demo Vitamin C, 5% trade discount, priority 20, effective 22 Dec 2026 → 22 Mar 2027",
+      "route": "/wholesale",
+      "viewport": "1366x768",
+      "image": "wholesale-rule-form-1366.png",
+      "capturedAt": "2026-12-23T11:46:04.805Z",
+      "evidence": "node scripts/capture-ui-stk01-wholesale.mjs --base-url http://127.0.0.1:4323 --out docs/agent-ops/screens/pr-144 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Owner-only price-basis rule form: code STK-VITC-PTR, basis PTR, rate ₹33.00 per pack, 5% trade discount on paid gross, priority 20, effective from the store business date (2026-12-22) for 90 days, product Demo Vitamin C. Helper copy explains exact rate-unit→sale-unit conversion via pack/box factors + roundHalfUp, no silent MRP fallback, and deterministic precedence. The form also supports party (customer/category), product category, company (manufacturer), wholesale-rate/party-price bases and effective dates.",
+      "sha256": "bb3fb00c08c9c307a6ae26a89ca5ae579d903d6b71845eb3957267099c3f175b"
+    },
+    {
+      "id": "wholesale-rules-list-1366",
+      "title": "Wholesale price rules — PTR product/company rules, 5% trade discount, effective windows and Active / Expired / Scheduled states",
+      "route": "/wholesale",
+      "viewport": "1366x768",
+      "image": "wholesale-rules-list-1366.png",
+      "capturedAt": "2026-12-23T11:46:05.313Z",
+      "evidence": "node scripts/capture-ui-stk01-wholesale.mjs --base-url http://127.0.0.1:4323 --out docs/agent-ops/screens/pr-144 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Price rules list: STK-VITC-PTR (product-specific PTR ₹33.00/pack, 5% trade discount, priority 20, Active), STK-SYRUP-BOX (box PTR ₹37.00/box), STK-COMPANY-PTR (company Demo Labs default, priority 1), STK-EXPIRED (Expired — never prices), STK-FUTURE (Scheduled — not yet effective). Each row explains scope × rate × discount × priority × validity; Active rows offer Edit/Archive; archived/expired history is retained (no delete).",
+      "sha256": "36c2d79b257ff6979509a55a6f9fc55da498a5cb68c8f6a5ba78e5345588ced1"
+    },
+    {
+      "id": "wholesale-rules-list-1024",
+      "title": "Wholesale price rules at 1024×768 (scope, rate, state readable; no page horizontal overflow)",
+      "route": "/wholesale",
+      "viewport": "1024x768",
+      "image": "wholesale-rules-list-1024.png",
+      "capturedAt": "2026-12-23T11:46:05.737Z",
+      "evidence": "node scripts/capture-ui-stk01-wholesale.mjs --base-url http://127.0.0.1:4323 --out docs/agent-ops/screens/pr-144 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "The rules list at 1024×768 shows the rules, states and actions; the capture script asserts the page has no horizontal overflow.",
+      "sha256": "0eb09c04b8e5aa0fa2ff1e34fd72428b3648e17c926404466316f8027b845a20"
+    },
+    {
+      "id": "wholesale-scheme-form-1366",
+      "title": "Paid + free trade scheme form — 10 paid + 1 free packs for Demo Vitamin C (explicit opt-in, whole multiples, never silent)",
+      "route": "/wholesale",
+      "viewport": "1366x768",
+      "image": "wholesale-scheme-form-1366.png",
+      "capturedAt": "2026-12-23T11:46:06.261Z",
+      "evidence": "node scripts/capture-ui-stk01-wholesale.mjs --base-url http://127.0.0.1:4323 --out docs/agent-ops/screens/pr-144 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Owner-only trade scheme form: STK-PACK10+1, 10 paid + 1 free in pack, product Demo Vitamin C, effective 22 Dec 2026 → 22 Mar 2027. Copy explains whole-multiple arithmetic (10→1, 20→2, 9→none), exact unit conversion (a box/case line may or may not be eligible; non-integral conversions are never rounded), explicit selection only, and that free units require the scheme GST policy configured.",
+      "sha256": "150e1c9bdef3122a260a6c0bb634dd1e1aa2878147e7ba69fce7ae5f98124e9a"
+    },
+    {
+      "id": "wholesale-schemes-list-1366",
+      "title": "Trade schemes — 10 paid + 1 free per pack (Vitamin C) and 1 paid + 1 free per box (Cough Syrup, 12 bottles), with scope, validity and state",
+      "route": "/wholesale",
+      "viewport": "1366x768",
+      "image": "wholesale-schemes-list-1366.png",
+      "capturedAt": "2026-12-23T11:46:06.806Z",
+      "evidence": "node scripts/capture-ui-stk01-wholesale.mjs --base-url http://127.0.0.1:4323 --out docs/agent-ops/screens/pr-144 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Trade schemes list: STK-PACK10+1 (10 paid + 1 free per pack for Demo Vitamin C) and STK-BOX1+1 (1 paid + 1 free per box for Demo Cough Syrup; box = 12 bottles). Free units are never auto-applied — they require explicit scheme selection on the wholesale bill; archived schemes are explicitly ineligible.",
+      "sha256": "015dad502143b03717ebcd79d9c8dad8b22df1913d766339665024e8afa5839d"
+    },
+    {
+      "id": "wholesale-policy-unconfigured-1366",
+      "title": "Scheme GST policy — default Unconfigured: free trade-scheme units blocked, no tax rule invented; owner record form + limits",
+      "route": "/wholesale",
+      "viewport": "1366x768",
+      "image": "wholesale-policy-unconfigured-1366.png",
+      "capturedAt": "2026-12-23T11:46:07.290Z",
+      "evidence": "node scripts/capture-ui-stk01-wholesale.mjs --base-url http://127.0.0.1:4323 --out docs/agent-ops/screens/pr-144 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Scheme GST policy tab before configuration: explicit warning that free trade-scheme units are blocked (WHOLESALE_SCHEME_GST_POLICY_UNCONFIGURED). Copy states the application does not invent a tax rule, only the synthetic zero-value free supply option is supported (free units zero taxable value, in stock/COGS; no credit note) and that real accountant validation remains open. Owner form needs a reference + synthetic attestation; unsupported/credit-note policies stay blocked.",
+      "sha256": "356f23177a92b4cccd138ffb75289bdf043c38d87ebc17b1867c02a89c2b4059"
+    },
+    {
+      "id": "wholesale-billing-empty-1366",
+      "title": "Wholesale counter (/billing?mode=wholesale) — explicit wholesale mode, empty state, party/prescription fields, keyboard search hint",
+      "route": "/billing?mode=wholesale",
+      "viewport": "1366x768",
+      "image": "wholesale-billing-empty-1366.png",
+      "capturedAt": "2026-12-23T11:46:07.963Z",
+      "evidence": "node scripts/capture-ui-stk01-wholesale.mjs --base-url http://127.0.0.1:4323 --out docs/agent-ops/screens/pr-144 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Cashier opens the explicit Wholesale billing tab on /billing: “Wholesale counter” with party selector, optional Rx link, keyboard-first product search (Enter adds first result; wholesale defaults to the largest sellable unit), mode tabs (Retail/Wholesale), links to price rules and an honest empty-bill state. Retail billing remains the default at /billing.",
+      "sha256": "f54bf16d306782a552d7bf3c2fcfbad8bd00559a11129ca64851d8d18edbd752"
+    },
+    {
+      "id": "wholesale-billing-policy-blocked-1366",
+      "title": "Wholesale billing — selecting an approved 10+1 scheme while the scheme GST policy is unconfigured is blocked with actionable guidance (no free units posted)",
+      "route": "/billing?mode=wholesale",
+      "viewport": "1366x768",
+      "image": "wholesale-billing-policy-blocked-1366.png",
+      "capturedAt": "2026-12-23T11:46:09.778Z",
+      "evidence": "node scripts/capture-ui-stk01-wholesale.mjs --base-url http://127.0.0.1:4323 --out docs/agent-ops/screens/pr-144 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Cashier has a wholesale line Demo Vitamin C 10 paid packs with scheme STK-PACK10+1 selected. The row visibly keeps the selection and computed free quantity — SCHEME “STK-PACK10+1 · 10+1 pack → 1 free”, “Selected (blocked) STK-PACK10+1: 10 paid + 1 free in pack”, free qty placeholder 1 / “→ 1 free pack”, PTR basis + rule STK-VITC-PTR — while the red block explains: “Wholesale quote blocked — WHOLESALE_SCHEME_GST_POLICY_UNCONFIGURED … Free trade-scheme units are blocked because the scheme GST valuation / credit-note policy is not configured. An owner must record the synthetic policy …”. The net payable is not quoted (—) and Post is disabled: no free units can be posted until the policy is recorded. Paid-only lines remain available without a scheme.",
+      "sha256": "18ced8112c0a567e72a51f8d7b7eff64ab0b01efa92a343b452374383f2a8131"
+    },
+    {
+      "id": "wholesale-policy-configured-1366",
+      "title": "Scheme GST policy — recorded synthetic zero-value free supply policy with reference, attestation, actor/timestamp and updated Configured state",
+      "route": "/wholesale",
+      "viewport": "1366x768",
+      "image": "wholesale-policy-configured-1366.png",
+      "capturedAt": "2026-12-23T11:46:10.554Z",
+      "evidence": "node scripts/capture-ui-stk01-wholesale.mjs --base-url http://127.0.0.1:4323 --out docs/agent-ops/screens/pr-144 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Scheme GST policy recorded by the owner: zero_value_free_supply (synthetic zero-value free supply), reference SYNTH-ACCT-2026-12-23, attestation recorded with actor/timestamp, tab now Configured. Copy repeats the synthetic/no-compliance-claim limit; clearing the policy blocks free units again; unsupported policies (e.g. credit-note modes) remain refused.",
+      "sha256": "11ba915d5c676c9f2828e94ff1475a81b05ab763ef7875d1958e4fd9f24bdc12"
+    },
+    {
+      "id": "wholesale-billing-lines-1366",
+      "title": "Wholesale billing — two products, PTR basis badges (STK-VITC-PTR, STK-SYRUP-BOX), explicit 10+1 pack and 1+1 box schemes, free units and sticky billable/free/physical/taxable/net totals",
+      "route": "/billing?mode=wholesale",
+      "viewport": "1366x768",
+      "image": "wholesale-billing-lines-1366.png",
+      "capturedAt": "2026-12-23T11:46:13.373Z",
+      "evidence": "node scripts/capture-ui-stk01-wholesale.mjs --base-url http://127.0.0.1:4323 --out docs/agent-ops/screens/pr-144 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Wholesale bill with two products: Demo Vitamin C 10 paid + 1 free pack at PTR ₹33.00/pack (rule STK-VITC-PTR, 5% trade discount) and Demo Cough Syrup 1 paid + 1 free box at PTR ₹37.00/box (rule STK-SYRUP-BOX; box = 12 bottles). Basis badges show PTR + rule code; scheme cells show the applied 10+1 / 1+1 scheme and computed free units; sticky summary shows billable qty 11, free qty 2, total physical 134 base units, taxable ₹312.95, discount ₹16.50, net payable ₹350.50 (paid value only; free units zero-value under the recorded synthetic policy). POS-11 retail offers are never applied here.",
+      "sha256": "4fc1e27788c1f5fa9951cd7afa5e23f58f99e5cc25d58458dd44670232dfdfa7"
+    },
+    {
+      "id": "wholesale-billing-lines-table-1024",
+      "title": "Wholesale billing at 1024×768 — the paid/free line grid compresses (unit, paid qty, scheme, free qty, rate, discount, PTR basis badge/rule, line total) without page overflow",
+      "route": "/billing?mode=wholesale",
+      "viewport": "1024x768",
+      "image": "wholesale-billing-lines-table-1024.png",
+      "capturedAt": "2026-12-23T11:46:14.061Z",
+      "evidence": "node scripts/capture-ui-stk01-wholesale.mjs --base-url http://127.0.0.1:4323 --out docs/agent-ops/screens/pr-144 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "The same two-product wholesale bill at 1024×768 with the line grid in view: the editable unit/paid-qty/scheme/free/rate/discount cells, PTR basis badges + rule codes and line totals are all visible; the table compresses responsively and the capture script asserts no page horizontal overflow.",
+      "sha256": "b2706d50002467e87e101b88234d406ef79bcbf88d310233b67e67294b688abc"
+    },
+    {
+      "id": "wholesale-billing-lines-1024",
+      "title": "Wholesale billing at 1024×768 — sticky totals: billable 11, free 2, physical 134, taxable ₹312.95, discount ₹16.50, net payable ₹350.50, payment mode and Post action",
+      "route": "/billing?mode=wholesale",
+      "viewport": "1024x768",
+      "image": "wholesale-billing-lines-1024.png",
+      "capturedAt": "2026-12-23T11:46:14.729Z",
+      "evidence": "node scripts/capture-ui-stk01-wholesale.mjs --base-url http://127.0.0.1:4323 --out docs/agent-ops/screens/pr-144 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "The same two-product wholesale bill at 1024×768 scrolled to the sticky summary: billable qty 11, free qty 2, total physical 134 base units, taxable ₹312.95 (GST ₹37.55), discount ₹16.50, net payable ₹350.50, payment mode/reference and the Post wholesale sale action all fit without page horizontal overflow.",
+      "sha256": "cfff5f41921ff117937479680de726fce236d6c66c1f150e09169bf235ba414b"
+    },
+    {
+      "id": "wholesale-posted-1366",
+      "title": "Wholesale invoice posted — immutable snapshot summary (paid/free, PTR rules + schemes, COGS incl. free, policy reference) with invoice/receipt link",
+      "route": "/billing?mode=wholesale",
+      "viewport": "1366x768",
+      "image": "wholesale-posted-1366.png",
+      "capturedAt": "2026-12-23T11:46:15.440Z",
+      "evidence": "node scripts/capture-ui-stk01-wholesale.mjs --base-url http://127.0.0.1:4323 --out docs/agent-ops/screens/pr-144 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "After “Post wholesale sale”: one normal posted invoice (FEFO consumed 110 VC-A + 24 SY-A base atomically; paid+free), success panel shows invoice total ₹350.50 (gross ₹367.00, discount ₹16.50, taxable ₹312.95), COGS incl. free, and the immutable basis/scheme snapshot per line: Demo Vitamin C 10 paid + 1 free · PTR (STK-VITC-PTR) · scheme STK-PACK10+1; Demo Cough Syrup 1 paid + 1 free · PTR (STK-SYRUP-BOX) · scheme STK-BOX1+1. Links to invoice/receipt and “New wholesale bill”.",
+      "sha256": "03fdf2a36a730b5962525eda95c74cf0c90b79c5e4138d36c23bbb995fa4d7d3"
+    },
+    {
+      "id": "wholesale-invoice-detail-1366",
+      "title": "Invoice detail for the wholesale invoice — paid + free lines (“10 pack + 1 free”, “100 paid + 10 free = 110 base total”), PTR badge/rule, scheme and free-units-₹0 policy",
+      "route": "/invoices?invoice=DEMO0001",
+      "viewport": "1366x768",
+      "image": "wholesale-invoice-detail-1366.png",
+      "capturedAt": "2026-12-23T11:46:16.484Z",
+      "evidence": "node scripts/capture-ui-stk01-wholesale.mjs --base-url http://127.0.0.1:4323 --out docs/agent-ops/screens/pr-144 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "The posted wholesale invoice opened from the success panel on Invoices & returns: Demo Vitamin C now reads “10 pack + 1 free” with “100 paid + 10 free = 110 base total” (previously only “10 pack / 110 base” — paid units presented as total), a PTR basis pill with rule STK-VITC-PTR, scheme STK-PACK10+1 and “free units ₹0 (zero_value_free_supply)”; Demo Cough Syrup reads “1 box + 1 free”, “12 paid + 12 free = 24 base total”, PTR STK-SYRUP-BOX and scheme STK-BOX1+1. Lot batches, tax and totals reconcile to the immutable invoice snapshot; the returns section below carries paid/free return controls.",
+      "sha256": "f37e8b34073c726d5d57506cd8c899bbf9dd84bfde44b20459982664b6d6fbe2"
+    },
+    {
+      "id": "wholesale-return-form-1366",
+      "title": "Wholesale return form — separate paid / free return quantities with per-kind sold/returned/returnable caps and the ₹0 free-refund rule",
+      "route": "/invoices?invoice=DEMO0001",
+      "viewport": "1366x768",
+      "image": "wholesale-return-form-1366.png",
+      "capturedAt": "2026-12-23T11:46:17.152Z",
+      "evidence": "node scripts/capture-ui-stk01-wholesale.mjs --base-url http://127.0.0.1:4323 --out docs/agent-ops/screens/pr-144 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "The wholesale return form (Invoices & returns → Create a linked return): separate columns for Paid sold / Paid returned / Paid returnable and Free sold / Free returned / Free returnable (10 paid packs = 100 base; 1 free pack = 10 base), separate paid and free return-qty inputs, and the note “Free units: refund ₹0.00, taxable/tax reversed ₹0.00; only the original lot COGS is reversed and stock is quarantined (original invoice lot allocations). Cumulative caps are enforced separately for paid and free base units.” Refund-mode hint adds that a free-unit-only return needs neither an open shift nor a customer.",
+      "sha256": "86d2513d9e6cc5adb016ffa9522f5023fbfc3ead72a3e57b2ac9c0cfbf1a9935"
+    },
+    {
+      "id": "wholesale-returns-posted-1366",
+      "title": "Wholesale returns — free return refunds ₹0.00 (COGS ₹0.21 reversed, stock quarantined) and paid return refunds ₹62.70 proportionally (COGS ₹0.42), with per-kind kind pills and caps",
+      "route": "/invoices?invoice=DEMO0001",
+      "viewport": "1366x768",
+      "image": "wholesale-returns-posted-1366.png",
+      "capturedAt": "2026-12-23T11:46:18.325Z",
+      "evidence": "node scripts/capture-ui-stk01-wholesale.mjs --base-url http://127.0.0.1:4323 --out docs/agent-ops/screens/pr-144 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Returns & quarantine disposition after two returns on the wholesale invoice: (1) free return of 1 free pack = 10 base — pill “Free units · refund ₹0”, refund ₹0.00 with “₹0 — nothing was charged for free units”, COGS reversed ₹0.21, stock quarantined against the original invoice lot allocation, no cash movement/ledger row; (2) paid return of 2 paid packs = 20 base — pill “Paid units”, refund ₹62.70 cash (taxable ₹55.98, tax ₹6.72, COGS reversed ₹0.42), refund bound to the cashier’s open shift. The return form below now shows free returnable 0 (free cap exhausted, free input disabled) and paid returnable 80; same-key replays are idempotent and over-cap returns are refused.",
+      "sha256": "87a25123416859ea1e1a12724f8cb7aa4cded2aafcf5c2fa673a4e037df2f51a"
+    },
+    {
+      "id": "wholesale-receipt-a4-1366",
+      "title": "A4 tax invoice for the wholesale sale — paid/free qty and base split, PTR basis + rule + scheme per line, and the synthetic scheme GST policy note",
+      "route": "/api/sales/6a3d7d52-17e5-4805-8c47-785c5f33c97a/receipt?format=a4",
+      "viewport": "1366x768",
+      "image": "wholesale-receipt-a4-1366.png",
+      "capturedAt": "2026-12-23T11:46:19.095Z",
+      "evidence": "node scripts/capture-ui-stk01-wholesale.mjs --base-url http://127.0.0.1:4323 --out docs/agent-ops/screens/pr-144 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "The printable A4 tax invoice (same receipt endpoint/print pipeline as retail): lines show “10 pack + 1 free” / “100 paid + 10 free = 110 base”, “Basis PTR (STK-VITC-PTR) · Scheme STK-PACK10+1 · … free units ₹0 (zero-value free supply)” and the boxed syrup line “1 box + 1 free” / “12 paid + 12 free = 24 base” / STK-SYRUP-BOX / STK-BOX1+1; the footer note records “Wholesale invoice · Paid + free trade scheme · Scheme GST policy: zero_value_free_supply · ref SYNTH-ACCT-2026-12-23 · Free units carry zero taxable value/payable and are included in physical stock/COGS (synthetic policy assumption; not tax advice).” The thermal receipt carries the same paid/free + basis/scheme text (integration-tested).",
+      "sha256": "340ecbb5e87edcfae7bda82f4f5a4d38b4109aadaa965920b9c3a73b63f14b85"
+    },
+    {
+      "id": "wholesale-billing-override-1366",
+      "title": "Owner manual rate override — editable rate cell + required traceable reason, Manual override basis badge, audited (wholesale.rate_overridden)",
+      "route": "/billing?mode=wholesale",
+      "viewport": "1366x768",
+      "image": "wholesale-billing-override-1366.png",
+      "capturedAt": "2026-12-23T11:46:20.669Z",
+      "evidence": "node scripts/capture-ui-stk01-wholesale.mjs --base-url http://127.0.0.1:4323 --out docs/agent-ops/screens/pr-144 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Owner (wholesale.override) edits the rate cell on a wholesale line to ₹30.00/pack (below the PTR ₹33.00 rule; ≤ MRP) and supplies a required rationale. The resolved basis badge switches to “Manual override” with the reason; the quote totals update to ₹30.00; the rule discount is not applied on an override. Posting would snapshot basis=manual_override, rule context, override_by and reason, and write a wholesale.rate_overridden audit event. Cashiers do not see an editable rate cell (owner-only permission).",
+      "sha256": "f73c8471a70aa054411ed8bc4899c49dd5a85448cb82dfdcaef86e4d1e579bc2"
+    },
+    {
+      "id": "wholesale-readonly-accountant-1366",
+      "title": "Wholesale pricing — accountant read-only view (catalog.read; no New/Edit/Archive controls; prices/basis auditable for reconciliation)",
+      "route": "/wholesale",
+      "viewport": "1366x768",
+      "image": "wholesale-readonly-accountant-1366.png",
+      "capturedAt": "2026-12-23T11:46:21.336Z",
+      "evidence": "node scripts/capture-ui-stk01-wholesale.mjs --base-url http://127.0.0.1:4323 --out docs/agent-ops/screens/pr-144 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server, built at the capture head)",
+      "notes": "Accountant (catalog.read, no wholesale.rule.manage): price rules, scope, basis/rate, validity and Active/Expired/Scheduled states are visible for reconciliation, with a read-only note; there is no New price rule action and no row Edit/Archive. Scheme GST policy is visible read-only. Direct POST/PATCH/PUT is refused 403 by the API (integration-tested).",
+      "sha256": "b431c6d498791a91219fed69c72b7f595e7f3757a2e6b1907885339b6cb935f5"
+    }
+  ]
+}
