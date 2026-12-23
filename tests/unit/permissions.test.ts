@@ -98,6 +98,16 @@ describe('SYS-01 permission matrix', () => {
     // Recording a reading never confers review authority, even if a user holds both roles additively.
     expect(hasPermission(['stock_clerk', 'cashier'], 'inventory.temperature.review')).toBe(false)
   })
+  it('INV-07 label printing: owner/pharmacist/stock clerk can print labels; cashier/accountant can only read and resolve', () => {
+    for (const role of ['owner', 'pharmacist', 'stock_clerk']) {
+      expect(hasPermission([role], 'inventory.label.print'), role).toBe(true)
+    }
+    for (const role of ['cashier', 'accountant']) {
+      expect(hasPermission([role], 'inventory.label.print'), role).toBe(false)
+      expect(hasPermission([role], 'inventory.read'), role).toBe(true)
+    }
+    expect(hasPermission(['cashier', 'accountant'], 'inventory.label.print')).toBe(false)
+  })
   it('multiple roles union their permissions and unknown roles add none', () => {
     expect(hasPermission(['cashier', 'pharmacist'], 'rx.verify')).toBe(true)
     expect(hasPermission(['cashier', 'pharmacist'], 'inventory.adjust')).toBe(true)
