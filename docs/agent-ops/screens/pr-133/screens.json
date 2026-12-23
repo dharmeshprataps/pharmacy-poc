@@ -1,0 +1,124 @@
+{
+  "screens": [
+    {
+      "id": "mobile-settings-ready-1366",
+      "title": "Settings → Mobile reports (owner) — optional read-only phone view explained: what the phone sees, access rules, local URL, no phones paired yet",
+      "route": "/settings",
+      "viewport": "1366x768",
+      "image": "mobile-settings-ready-1366.png",
+      "capturedAt": "2026-12-23T11:17:35.568Z",
+      "evidence": "node scripts/capture-ui-mobile-reports.mjs --base-url http://127.0.0.1:4365 --out docs/agent-ops/screens/pr-133 --dest \"/Volumes/One Touch/PharmacyMobileReportsEvidence\"",
+      "notes": "Synthetic demo seed + synthetic vendor key only; local SQLite + real local API; no internet/cloud. Phone screens are a separate 390×844 browser context (no desktop session) talking to the shop PC at the loopback/LAN URL — the real /m read-only snapshot. Discount/sale fixtures are synthetic; pre-update backup is written to the attached external “One Touch” volume (PharmacyMobileReportsEvidence). No real patient/product data.  Owner desktop side of SYS-07: what the phone can see (sales/collections/dues/stock/pending acknowledgements/sync), access & security (owner-only report.mobile, 5-minute single-use code, 12-hour read-only token, revocation, deactivation), local URL /m, and the empty paired-phones table. No cloud account or internet required."
+    },
+    {
+      "id": "mobile-settings-pairing-code-1366",
+      "title": "Owner generates a pairing code — 8-character single-use code shown for 5 minutes, with the local-network URL to open on the phone",
+      "route": "/settings",
+      "viewport": "1366x768",
+      "image": "mobile-settings-pairing-code-1366.png",
+      "capturedAt": "2026-12-23T11:17:36.032Z",
+      "evidence": "node scripts/capture-ui-mobile-reports.mjs --base-url http://127.0.0.1:4365 --out docs/agent-ops/screens/pr-133 --dest \"/Volumes/One Touch/PharmacyMobileReportsEvidence\"",
+      "notes": "Synthetic demo seed + synthetic vendor key only; local SQLite + real local API; no internet/cloud. Phone screens are a separate 390×844 browser context (no desktop session) talking to the shop PC at the loopback/LAN URL — the real /m read-only snapshot. Discount/sale fixtures are synthetic; pre-update backup is written to the attached external “One Touch” volume (PharmacyMobileReportsEvidence). No real patient/product data.  Clicking “Generate pairing code” creates a short-lived single-use code (stored only as a hash on the shop PC) and shows the phone URL. The code is visible for 5 minutes with a countdown; it works once."
+    },
+    {
+      "id": "mobile-phone-pair-390",
+      "title": "Phone /m before pairing — read-only owner snapshot requires the single-use pairing code generated on the shop PC (no desktop password typed on the phone)",
+      "route": "/m",
+      "viewport": "390x844",
+      "image": "mobile-phone-pair-390.png",
+      "capturedAt": "2026-12-23T11:17:37.013Z",
+      "evidence": "node scripts/capture-ui-mobile-reports.mjs --base-url http://127.0.0.1:4365 --out docs/agent-ops/screens/pr-133 --dest \"/Volumes/One Touch/PharmacyMobileReportsEvidence\"",
+      "notes": "Synthetic demo seed + synthetic vendor key only; local SQLite + real local API; no internet/cloud. Phone screens are a separate 390×844 browser context (no desktop session) talking to the shop PC at the loopback/LAN URL — the real /m read-only snapshot. Discount/sale fixtures are synthetic; pre-update backup is written to the attached external “One Touch” volume (PharmacyMobileReportsEvidence). No real patient/product data.  Separate phone-sized browser context with no desktop session at /m. The phone pairs with the code + a device name; an unpaired/unknown visitor sees no snapshot or numbers. No internet or cloud account is used."
+    },
+    {
+      "id": "mobile-phone-snapshot-390",
+      "title": "Phone snapshot (390×844) — Live snapshot: last successful sync, business date, sales/collections/dues/saleable stock and pending acknowledgements for the store",
+      "route": "/m",
+      "viewport": "390x844",
+      "image": "mobile-phone-snapshot-390.png",
+      "capturedAt": "2026-12-23T11:17:37.517Z",
+      "evidence": "node scripts/capture-ui-mobile-reports.mjs --base-url http://127.0.0.1:4365 --out docs/agent-ops/screens/pr-133 --dest \"/Volumes/One Touch/PharmacyMobileReportsEvidence\"",
+      "notes": "Synthetic demo seed + synthetic vendor key only; local SQLite + real local API; no internet/cloud. Phone screens are a separate 390×844 browser context (no desktop session) talking to the shop PC at the loopback/LAN URL — the real /m read-only snapshot. Discount/sale fixtures are synthetic; pre-update backup is written to the attached external “One Touch” volume (PharmacyMobileReportsEvidence). No real patient/product data.  After pairing: read-only snapshot for the owner. Header shows the store + “Live snapshot” + last successful sync time; sales today equals the desktop dashboard for 22 Dec 2026 (synthetic sale), with collections, outstanding dues (customer+supplier), saleable stock and pending acknowledgements. The phone can only GET this snapshot; all writes stay on the shop PC. The layout is 390×844 with no horizontal overflow."
+    },
+    {
+      "id": "mobile-phone-sync-390",
+      "title": "Phone sync status — last successful backup (verified), last applied update, app/schema version, data-through time and pending restore/update warnings",
+      "route": "/m",
+      "viewport": "390x844",
+      "image": "mobile-phone-sync-390.png",
+      "capturedAt": "2026-12-23T11:17:38.183Z",
+      "evidence": "node scripts/capture-ui-mobile-reports.mjs --base-url http://127.0.0.1:4365 --out docs/agent-ops/screens/pr-133 --dest \"/Volumes/One Touch/PharmacyMobileReportsEvidence\"",
+      "notes": "Synthetic demo seed + synthetic vendor key only; local SQLite + real local API; no internet/cloud. Phone screens are a separate 390×844 browser context (no desktop session) talking to the shop PC at the loopback/LAN URL — the real /m read-only snapshot. Discount/sale fixtures are synthetic; pre-update backup is written to the attached external “One Touch” volume (PharmacyMobileReportsEvidence). No real patient/product data.  Scrolled to the sync card: last successful backup (verified, external “One Touch” archive), last applied offline update (poc-2026-12-mobile-sync-config v1.0.0), app 0.1.0 / schema v20, latest local record time, backup readiness/warnings and restore/update pending flags. These reuse the SYS-14 backup status and SYS-15 update status — the same evidence as the desktop."
+    },
+    {
+      "id": "mobile-settings-paired-1366",
+      "title": "Settings → Mobile reports after pairing — paired phone listed as Active with its last successful sync; revoke control available; last phone sync shown",
+      "route": "/settings",
+      "viewport": "1366x768",
+      "image": "mobile-settings-paired-1366.png",
+      "capturedAt": "2026-12-23T11:17:38.858Z",
+      "evidence": "node scripts/capture-ui-mobile-reports.mjs --base-url http://127.0.0.1:4365 --out docs/agent-ops/screens/pr-133 --dest \"/Volumes/One Touch/PharmacyMobileReportsEvidence\"",
+      "notes": "Synthetic demo seed + synthetic vendor key only; local SQLite + real local API; no internet/cloud. Phone screens are a separate 390×844 browser context (no desktop session) talking to the shop PC at the loopback/LAN URL — the real /m read-only snapshot. Discount/sale fixtures are synthetic; pre-update backup is written to the attached external “One Touch” volume (PharmacyMobileReportsEvidence). No real patient/product data.  Back on the owner desktop after the phone fetched its snapshot: the paired phone “Owner phone” is Active with a real last-sync time (and token expiry), the panel shows the last phone sync, and the Revoke action is available. The panel also shows the local URL and the remaining limits."
+    },
+    {
+      "id": "mobile-settings-paired-1024",
+      "title": "Mobile reports panel at 1024×768 — how-to/security cards, URL, paired phone row and limits without page-level horizontal overflow",
+      "route": "/settings",
+      "viewport": "1024x768",
+      "image": "mobile-settings-paired-1024.png",
+      "capturedAt": "2026-12-23T11:17:39.447Z",
+      "evidence": "node scripts/capture-ui-mobile-reports.mjs --base-url http://127.0.0.1:4365 --out docs/agent-ops/screens/pr-133 --dest \"/Volumes/One Touch/PharmacyMobileReportsEvidence\"",
+      "notes": "Synthetic demo seed + synthetic vendor key only; local SQLite + real local API; no internet/cloud. Phone screens are a separate 390×844 browser context (no desktop session) talking to the shop PC at the loopback/LAN URL — the real /m read-only snapshot. Discount/sale fixtures are synthetic; pre-update backup is written to the attached external “One Touch” volume (PharmacyMobileReportsEvidence). No real patient/product data.  The owner panel at the 1024×768 target viewport: both explanation cards, local URL, paired phone row and limits fit with no horizontal overflow."
+    },
+    {
+      "id": "mobile-phone-offline-stale-390",
+      "title": "Phone offline — saved snapshot marked stale/offline: last successful sync and warning banner, “not live” notice; no invented current numbers",
+      "route": "/m",
+      "viewport": "390x844",
+      "image": "mobile-phone-offline-stale-390.png",
+      "capturedAt": "2026-12-23T11:17:39.851Z",
+      "evidence": "node scripts/capture-ui-mobile-reports.mjs --base-url http://127.0.0.1:4365 --out docs/agent-ops/screens/pr-133 --dest \"/Volumes/One Touch/PharmacyMobileReportsEvidence\"",
+      "notes": "Synthetic demo seed + synthetic vendor key only; local SQLite + real local API; no internet/cloud. Phone screens are a separate 390×844 browser context (no desktop session) talking to the shop PC at the loopback/LAN URL — the real /m read-only snapshot. Discount/sale fixtures are synthetic; pre-update backup is written to the attached external “One Touch” volume (PharmacyMobileReportsEvidence). No real patient/product data.  The phone could not reach the shop PC on refresh: the last saved snapshot is shown with an explicit amber “Offline — showing the last saved snapshot, which may be stale” banner, the unchanged last-sync timestamp and a “Stale · offline” pill; no new/fabricated “current” metrics are shown. Reconnect + Refresh returns to Live with the same totals and no duplicate business records."
+    },
+    {
+      "id": "mobile-phone-unavailable-390",
+      "title": "Phone with no saved snapshot and the shop PC unreachable — honest “No saved snapshot / Unavailable offline” state, no numbers shown",
+      "route": "/m",
+      "viewport": "390x844",
+      "image": "mobile-phone-unavailable-390.png",
+      "capturedAt": "2026-12-23T11:17:40.852Z",
+      "evidence": "node scripts/capture-ui-mobile-reports.mjs --base-url http://127.0.0.1:4365 --out docs/agent-ops/screens/pr-133 --dest \"/Volumes/One Touch/PharmacyMobileReportsEvidence\"",
+      "notes": "Synthetic demo seed + synthetic vendor key only; local SQLite + real local API; no internet/cloud. Phone screens are a separate 390×844 browser context (no desktop session) talking to the shop PC at the loopback/LAN URL — the real /m read-only snapshot. Discount/sale fixtures are synthetic; pre-update backup is written to the attached external “One Touch” volume (PharmacyMobileReportsEvidence). No real patient/product data.  A fresh phone browser with no saved snapshot while the snapshot endpoint is unreachable: the page shows “Unavailable offline / No saved snapshot on this phone” with a retry button and explicitly no metrics — no fabricated current numbers. Once reachable, the unpaired phone is taken to the pairing screen."
+    },
+    {
+      "id": "mobile-phone-revoked-390",
+      "title": "Phone after owner revocation — access ended (MOBILE_ACCESS_REVOKED), cached snapshot cleared, no metrics; “Pair again” available",
+      "route": "/m",
+      "viewport": "390x844",
+      "image": "mobile-phone-revoked-390.png",
+      "capturedAt": "2026-12-23T11:17:41.293Z",
+      "evidence": "node scripts/capture-ui-mobile-reports.mjs --base-url http://127.0.0.1:4365 --out docs/agent-ops/screens/pr-133 --dest \"/Volumes/One Touch/PharmacyMobileReportsEvidence\"",
+      "notes": "Synthetic demo seed + synthetic vendor key only; local SQLite + real local API; no internet/cloud. Phone screens are a separate 390×844 browser context (no desktop session) talking to the shop PC at the loopback/LAN URL — the real /m read-only snapshot. Discount/sale fixtures are synthetic; pre-update backup is written to the attached external “One Touch” volume (PharmacyMobileReportsEvidence). No real patient/product data.  After the owner taps Revoke, the phone’s next refresh is refused with MOBILE_ACCESS_REVOKED and the app clears its saved token + cached snapshot (localStorage empty), showing only “Mobile access is not available — access ended” and a Pair again button. No business data was affected by pairing or revocation."
+    },
+    {
+      "id": "mobile-cashier-settings-1366",
+      "title": "Cashier Settings — no Mobile reports tab (owner-only report.mobile permission); pairing/snapshot APIs return 403 for staff",
+      "route": "/settings",
+      "viewport": "1366x768",
+      "image": "mobile-cashier-settings-1366.png",
+      "capturedAt": "2026-12-23T11:17:42.926Z",
+      "evidence": "node scripts/capture-ui-mobile-reports.mjs --base-url http://127.0.0.1:4365 --out docs/agent-ops/screens/pr-133 --dest \"/Volumes/One Touch/PharmacyMobileReportsEvidence\"",
+      "notes": "Synthetic demo seed + synthetic vendor key only; local SQLite + real local API; no internet/cloud. Phone screens are a separate 390×844 browser context (no desktop session) talking to the shop PC at the loopback/LAN URL — the real /m read-only snapshot. Discount/sale fixtures are synthetic; pre-update backup is written to the attached external “One Touch” volume (PharmacyMobileReportsEvidence). No real patient/product data.  Signed in as the synthetic cashier: the Settings tab bar has no “Mobile reports” entry. The API enforces the same boundary (403 on pairing, device list and snapshot) — hiding the UI is not the security boundary."
+    },
+    {
+      "id": "mobile-phone-forbidden-390",
+      "title": "Non-owner opening /m — “Mobile access is not available” (403, owner-only report.mobile); no snapshot, no cached metrics",
+      "route": "/m",
+      "viewport": "1366x768",
+      "image": "mobile-phone-forbidden-390.png",
+      "capturedAt": "2026-12-23T11:17:43.828Z",
+      "evidence": "node scripts/capture-ui-mobile-reports.mjs --base-url http://127.0.0.1:4365 --out docs/agent-ops/screens/pr-133 --dest \"/Volumes/One Touch/PharmacyMobileReportsEvidence\"",
+      "notes": "Synthetic demo seed + synthetic vendor key only; local SQLite + real local API; no internet/cloud. Phone screens are a separate 390×844 browser context (no desktop session) talking to the shop PC at the loopback/LAN URL — the real /m read-only snapshot. Discount/sale fixtures are synthetic; pre-update backup is written to the attached external “One Touch” volume (PharmacyMobileReportsEvidence). No real patient/product data.  A signed-in cashier opening /m is refused: the page shows the access-ended card with the permission error code and no snapshot or sales/stock numbers. The same 403 is returned by GET /api/mobile/reports/snapshot, POST /api/mobile/pairing and GET /api/mobile/devices for all non-owner roles."
+    }
+  ]
+}
