@@ -36,6 +36,8 @@ export const PERMISSIONS = [
   'order.manage',
   'offer.manage',
   'quotation.manage',
+  'wholesale.rule.manage',
+  'wholesale.override',
   'sale.create',
   'sale.discount.override',
   'sale.void',

@@ -2198,6 +2198,127 @@ BEGIN SELECT RAISE(ABORT, 'quotation_lines cannot be deleted; issue a new quotat
 CREATE TRIGGER quotations_no_delete BEFORE DELETE ON quotations
 BEGIN SELECT RAISE(ABORT, 'quotations cannot be deleted; cancel instead'); END;`
 
+const v19 = `
+-- v19 (STK-01): wholesale PTR / party / company price-basis rules and paid+free trade schemes.
+-- BRANCH-LOCAL PLACEHOLDER: final slot assigned at wave merge (after #134 v19 / #133 v20 → v21);
+-- renumber the version and this comment only. Additive only: new wholesale rule/scheme/settings
+-- tables, sale/sale-line/return snapshot columns; existing rows are backfilled with paid=full qty.
+-- No legacy purchase PTR or offer fields are reinterpreted; wholesale pricing is an explicit mode.
+
+CREATE TABLE wholesale_price_rules (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  basis TEXT NOT NULL CHECK (basis IN ('ptr','wholesale_rate','party_price')),
+  customer_id TEXT REFERENCES customers(id) ON DELETE RESTRICT,
+  customer_category TEXT,
+  product_id TEXT REFERENCES products(id) ON DELETE RESTRICT,
+  product_category TEXT,
+  company TEXT,
+  rate_paise INTEGER NOT NULL CHECK (rate_paise > 0),
+  rate_unit_code TEXT NOT NULL DEFAULT 'pack',
+  discount_bp INTEGER NOT NULL DEFAULT 0 CHECK (discount_bp >= 0 AND discount_bp <= 10000),
+  priority INTEGER NOT NULL DEFAULT 100,
+  effective_from TEXT NOT NULL,
+  effective_to TEXT,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','archived')),
+  notes TEXT,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_by TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1,
+  UNIQUE (store_id, code),
+  CHECK (customer_id IS NULL OR customer_category IS NULL),
+  CHECK (product_id IS NULL OR (product_category IS NULL AND company IS NULL)),
+  CHECK (product_category IS NULL OR company IS NULL),
+  CHECK (effective_to IS NULL OR effective_to >= effective_from)
+);
+CREATE INDEX idx_wholesale_price_rules_store_status ON wholesale_price_rules(store_id, status);
+CREATE INDEX idx_wholesale_price_rules_customer ON wholesale_price_rules(store_id, customer_id);
+CREATE INDEX idx_wholesale_price_rules_category ON wholesale_price_rules(store_id, customer_category);
+CREATE INDEX idx_wholesale_price_rules_product ON wholesale_price_rules(store_id, product_id);
+CREATE TRIGGER wholesale_price_rules_no_delete BEFORE DELETE ON wholesale_price_rules
+BEGIN SELECT RAISE(ABORT, 'wholesale_price_rules cannot be deleted; archive instead'); END;
+
+CREATE TABLE wholesale_trade_schemes (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  customer_id TEXT REFERENCES customers(id) ON DELETE RESTRICT,
+  customer_category TEXT,
+  product_id TEXT REFERENCES products(id) ON DELETE RESTRICT,
+  product_category TEXT,
+  company TEXT,
+  apply_unit_code TEXT NOT NULL,
+  paid_qty_units INTEGER NOT NULL CHECK (paid_qty_units > 0),
+  free_qty_units INTEGER NOT NULL CHECK (free_qty_units > 0),
+  priority INTEGER NOT NULL DEFAULT 100,
+  effective_from TEXT NOT NULL,
+  effective_to TEXT,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','archived')),
+  notes TEXT,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_by TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1,
+  UNIQUE (store_id, code),
+  CHECK (customer_id IS NULL OR customer_category IS NULL),
+  CHECK (product_id IS NULL OR (product_category IS NULL AND company IS NULL)),
+  CHECK (product_category IS NULL OR company IS NULL),
+  CHECK (effective_to IS NULL OR effective_to >= effective_from)
+);
+CREATE INDEX idx_wholesale_trade_schemes_store_status ON wholesale_trade_schemes(store_id, status);
+CREATE INDEX idx_wholesale_trade_schemes_customer ON wholesale_trade_schemes(store_id, customer_id);
+CREATE INDEX idx_wholesale_trade_schemes_category ON wholesale_trade_schemes(store_id, customer_category);
+CREATE INDEX idx_wholesale_trade_schemes_product ON wholesale_trade_schemes(store_id, product_id);
+CREATE TRIGGER wholesale_trade_schemes_no_delete BEFORE DELETE ON wholesale_trade_schemes
+BEGIN SELECT RAISE(ABORT, 'wholesale_trade_schemes cannot be deleted; archive instead'); END;
+
+-- Scheme GST valuation/credit-note policy is an explicit per-store setting. It is NULL by default
+-- (unconfigured) and posting free units is blocked until the owner records an accountable,
+-- synthetic policy reference. No tax rule is inferred by the application.
+CREATE TABLE wholesale_settings (
+  store_id TEXT PRIMARY KEY REFERENCES stores(id) ON DELETE RESTRICT,
+  scheme_gst_policy TEXT CHECK (scheme_gst_policy IS NULL OR scheme_gst_policy IN ('zero_value_free_supply')),
+  policy_reference TEXT,
+  policy_attested_by TEXT,
+  policy_attested_at TEXT,
+  updated_by TEXT,
+  updated_at TEXT NOT NULL
+);
+
+ALTER TABLE sales ADD COLUMN sale_mode TEXT NOT NULL DEFAULT 'retail' CHECK (sale_mode IN ('retail','wholesale'));
+ALTER TABLE sales ADD COLUMN wholesale_policy TEXT;
+ALTER TABLE sales ADD COLUMN wholesale_policy_reference TEXT;
+CREATE INDEX idx_sales_store_mode ON sales(store_id, sale_mode);
+
+ALTER TABLE sale_lines ADD COLUMN paid_qty_units INTEGER;
+ALTER TABLE sale_lines ADD COLUMN free_qty_units INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sale_lines ADD COLUMN paid_qty_base INTEGER;
+ALTER TABLE sale_lines ADD COLUMN free_qty_base INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sale_lines ADD COLUMN price_basis TEXT;
+ALTER TABLE sale_lines ADD COLUMN price_rule_id TEXT;
+ALTER TABLE sale_lines ADD COLUMN price_rule_code TEXT;
+ALTER TABLE sale_lines ADD COLUMN price_rule_name TEXT;
+ALTER TABLE sale_lines ADD COLUMN price_rule_rate_paise INTEGER;
+ALTER TABLE sale_lines ADD COLUMN price_rule_rate_unit TEXT;
+ALTER TABLE sale_lines ADD COLUMN price_rule_discount_bp INTEGER;
+ALTER TABLE sale_lines ADD COLUMN trade_scheme_id TEXT;
+ALTER TABLE sale_lines ADD COLUMN trade_scheme_code TEXT;
+ALTER TABLE sale_lines ADD COLUMN trade_scheme_name TEXT;
+ALTER TABLE sale_lines ADD COLUMN scheme_gst_policy TEXT;
+ALTER TABLE sale_lines ADD COLUMN override_reason TEXT;
+ALTER TABLE sale_lines ADD COLUMN override_by TEXT;
+UPDATE sale_lines SET paid_qty_units = qty_units, paid_qty_base = qty_base WHERE paid_qty_units IS NULL;
+
+ALTER TABLE sale_return_lines ADD COLUMN return_kind TEXT NOT NULL DEFAULT 'paid';
+CREATE INDEX idx_sale_return_lines_kind ON sale_return_lines(sale_line_id, return_kind);
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'initial_schema', sql: v1 },
   { version: 2, name: 'ledger_non_negative_and_single_open_shift', sql: v2 },
@@ -2217,4 +2338,5 @@ export const MIGRATIONS: Migration[] = [
   { version: 16, name: 'composition_reference_and_rx_substitution', sql: v16 },
   { version: 17, name: 'expiry_followup_tasks', sql: v17 },
   { version: 18, name: 'pos11_offers_and_quotations', sql: v18 },
+  { version: 19, name: 'stk01_wholesale_pricing_and_trade_schemes', sql: v19 },
 ]
