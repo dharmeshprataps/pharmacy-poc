@@ -6,6 +6,8 @@ Reads an owner-authorised **local** PKS Stockist v26.03 backup — a `.zip` or a
 
 A dry run is evidence for owner/accountant review. Approved opening commit remains the ON-03 owner gate (#3) with pre-migration backup, expected-control reconciliation, source-report confirmation and owner approval. Unresolved interpretations stay blocked and visible. This does not replace the 4 GB Windows target-PC acceptance run.
 
+**Owner + accountant review pack (actual 2026-12-21 backup, sanitized aggregates):** [`docs/validation/pks-on04/owner-accountant-review-pack.md`](../validation/pks-on04/owner-accountant-review-pack.md) — source identity/fingerprint, row/exception counts, accepted cost/MRP, zero-opening-balance note (same-date PKS reports required), acknowledgement checklist, local kept-trial open instructions (placeholders only) and remaining blockers.
+
 ## Who can do what
 
 | Action | Permission | Allowed roles |

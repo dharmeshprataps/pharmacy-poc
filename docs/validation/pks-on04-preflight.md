@@ -3,6 +3,7 @@
 **Status:** implemented on branch `feat/on04-pks-preflight`; PR reviewed separately. #145 remains **In Progress** until reviewer, architect, conductor screens and Windows CI are complete and approved opening-commit prerequisites (#3) are met. This is a **dry run**, not a live cutover and not owner/accountant approval of the actual snapshot.
 
 **Evidence (sanitized aggregate only):** [`docs/validation/pks-on04/actual-backup-2026-12-21/`](pks-on04/actual-backup-2026-12-21/) — `report.md`, `report.json`, `run-manifest.json`.
+**Owner + accountant review pack:** [`docs/validation/pks-on04/owner-accountant-review-pack.md`](pks-on04/owner-accountant-review-pack.md) — sanitized aggregate review pack, decisions/acknowledgement checklist, local kept-trial open instructions (placeholders only) and remaining blockers.
 **Runbook:** [`docs/operations/PKS-ON04-PREFLIGHT.md`](../operations/PKS-ON04-PREFLIGHT.md) (how to run on a trial store, ZIP or extracted folder; 4 GB Windows target-PC evidence is explicitly pending).
 **Screens (synthetic data only):** `docs/agent-ops/screens/pr-<N>/` after capture at the final code head.
 
