@@ -118,6 +118,14 @@ import {
 } from './pricing'
 import { evaluateOffersForSale, type OfferEvaluation } from './offers'
 import {
+  computeWholesaleRuleDiscount,
+  getWholesalePolicyView,
+  getWholesaleSettingsRow,
+  resolveWholesaleLinePricing,
+  type ResolvedWholesaleLine,
+  type WholesaleEligibleSchemeView,
+} from './wholesale'
+import {
   buildReceiptModel,
   renderReceiptHtml,
   type ReceiptModel,
@@ -159,6 +167,16 @@ export const saleItemSchema = z.object({
     .optional(),
   unitPricePaise: z.number().int().positive().optional(),
   discountPaise: z.number().int().nonnegative().optional(),
+  /**
+   * STK-01 wholesale line fields — valid only with top-level `saleMode: 'wholesale'`.
+   * `tradeSchemeId` is an EXPLICIT opt-in to an approved paid+free scheme; free goods are
+   * never added silently. `freeQtyUnits` (when supplied) must equal the scheme multiple.
+   * `manualRatePaise` (+ `overrideReason`) is a permissioned manual rate (wholesale.override).
+   */
+  tradeSchemeId: z.string().trim().min(1).optional(),
+  freeQtyUnits: z.number().int().nonnegative().optional(),
+  manualRatePaise: z.number().int().positive().optional(),
+  overrideReason: z.string().trim().max(300).optional(),
 })
 
 export const tenderSchema = z.object({
@@ -184,6 +202,8 @@ const saleCoreSchema = z.object({
    * eligible offers. Any selected expired/ineligible offer is rejected with 409 OFFER_NOT_ELIGIBLE.
    */
   offerIds: z.array(z.string().trim().min(1)).max(30).optional(),
+  /** STK-01: explicit wholesale mode. Default/omitted = retail; retail flow and offers are unchanged. */
+  saleMode: z.enum(['retail', 'wholesale']).optional(),
   items: z.array(saleItemSchema).min(1).max(200),
   billDiscountPaise: z.number().int().nonnegative().optional(),
   roundOff: z.boolean().optional(),
@@ -202,6 +222,7 @@ export const saleQuoteSchema = z.object({
   customerRequestId: z.string().trim().min(1).optional(),
   reservationIds: z.array(z.string().trim().min(1)).max(100).optional(),
   offerIds: z.array(z.string().trim().min(1)).max(30).optional(),
+  saleMode: z.enum(['retail', 'wholesale']).optional(),
   items: z.array(saleItemSchema).min(1).max(200),
   billDiscountPaise: z.number().int().nonnegative().optional(),
   roundOff: z.boolean().optional(),
@@ -233,7 +254,14 @@ export const draftPostSchema = z.object({
 export const saleReturnSchema = z.object({
   idempotencyKey: z.string().trim().min(1).max(200),
   items: z
-    .array(z.object({ saleLineId: z.string().trim().min(1), qtyBase: z.number().int().positive() }))
+    .array(
+      z.object({
+        saleLineId: z.string().trim().min(1),
+        qtyBase: z.number().int().positive(),
+        /** STK-01 wholesale: paid returns refund the paid value; free returns refund nothing (COGS/stock only). Default paid. */
+        kind: z.enum(['paid', 'free']).optional(),
+      }),
+    )
     .min(1)
     .max(200),
   reason: z.string().trim().min(1).max(500),
@@ -323,6 +351,9 @@ interface SaleRow {
   source_draft_id: string | null
   customer_request_id: string | null
   quotation_id?: string | null
+  sale_mode?: 'retail' | 'wholesale'
+  wholesale_policy?: string | null
+  wholesale_policy_reference?: string | null
 }
 
 interface SaleLineRow {
@@ -351,6 +382,23 @@ interface SaleLineRow {
   prescription_line_id: string | null
   substitution_id: string | null
   substituted_for_product_id: string | null
+  paid_qty_units?: number | null
+  free_qty_units?: number | null
+  paid_qty_base?: number | null
+  free_qty_base?: number | null
+  price_basis?: string | null
+  price_rule_id?: string | null
+  price_rule_code?: string | null
+  price_rule_name?: string | null
+  price_rule_rate_paise?: number | null
+  price_rule_rate_unit?: string | null
+  price_rule_discount_bp?: number | null
+  trade_scheme_id?: string | null
+  trade_scheme_code?: string | null
+  trade_scheme_name?: string | null
+  scheme_gst_policy?: string | null
+  override_reason?: string | null
+  override_by?: string | null
   created_at: string
 }
 
@@ -643,6 +691,8 @@ interface PreparedLine {
   h1: boolean
   schedule: string
   pricingInput: PricingLineInput
+  /** STK-01 wholesale resolution for this line (null in retail mode). */
+  wholesale: ResolvedWholesaleLine | null
 }
 
 interface PreparedSale {
@@ -661,11 +711,15 @@ interface PreparedSale {
   linkedRequest: LinkedCustomerRequestInfo | null
   /** POS-11 offer evaluation (applied/available/rejected + per-line authorized offer discounts). */
   offerEvaluation: OfferEvaluation
+  /** STK-01: explicit sale mode; wholesale skips retail offers and uses price-basis rules/schemes. */
+  saleMode: 'retail' | 'wholesale'
+  wholesalePolicy: string | null
+  wholesalePolicyReference: string | null
 }
 
 function prepareSale(
   ctx: ServiceContext,
-  input: Pick<SaleQuoteRequest, 'customerId' | 'customer' | 'items' | 'billDiscountPaise' | 'roundOff' | 'customerRequestId' | 'reservationIds' | 'offerIds'> & {
+  input: Pick<SaleQuoteRequest, 'customerId' | 'customer' | 'items' | 'billDiscountPaise' | 'roundOff' | 'customerRequestId' | 'reservationIds' | 'offerIds' | 'saleMode'> & {
     shiftId?: string
     prescriptionId?: string
   },
@@ -677,6 +731,26 @@ function prepareSale(
   const bizDate = store.business_date
   const settings = getStoreSettings(db, storeId)
   const resolved = resolveCustomer(db, storeId, input.customerId, input.customer)
+  const saleMode: 'retail' | 'wholesale' = input.saleMode === 'wholesale' ? 'wholesale' : 'retail'
+  const hasWholesaleFields = input.items.some(
+    (item) => item.tradeSchemeId !== undefined || item.freeQtyUnits !== undefined || item.manualRatePaise !== undefined || item.overrideReason !== undefined,
+  )
+  if (saleMode === 'retail' && hasWholesaleFields) {
+    throw badRequest('WHOLESALE_MODE_REQUIRED', 'Wholesale line fields (tradeSchemeId / freeQtyUnits / manualRatePaise / overrideReason) require saleMode: "wholesale"')
+  }
+  if (saleMode === 'wholesale') {
+    // Retail/wholesale separation: POS-11 offers never apply to wholesale trade-scheme lines,
+    // and wholesale uses price-basis rules + trade schemes instead of a bill-level manual discount.
+    if (input.offerIds && input.offerIds.length > 0) {
+      throw conflict('WHOLESALE_OFFERS_NOT_APPLICABLE', 'POS-11 retail offers do not apply to wholesale trade-scheme lines; omit offerIds in wholesale mode', { offerIds: input.offerIds })
+    }
+    if (input.billDiscountPaise && input.billDiscountPaise > 0) {
+      throw conflict('WHOLESALE_BILL_DISCOUNT_NOT_ALLOWED', 'Wholesale mode uses price-basis rules/trade schemes and line discounts; a bill-level manual discount is not supported', { billDiscountPaise: input.billDiscountPaise })
+    }
+    if (input.items.some((item) => item.lots && item.lots.length > 0)) {
+      throw conflict('WHOLESALE_EXPLICIT_LOTS_NOT_SUPPORTED', 'Wholesale mode allocates paid+free units by FEFO; explicit lot selection is not supported', {})
+    }
+  }
   const custState = typeof resolved.snapshot.stateCode === 'string' ? resolved.snapshot.stateCode : null
   const interState = Boolean(custState && store.state_code && custState !== store.state_code)
   // CRM-02 consume-on-sale: sweep elapsed holds, resolve matching reservations (FEFO) and
@@ -709,7 +783,10 @@ function prepareSale(
         unitCode: unit.code,
       })
     }
-    if (!product.splittable && unit.factor_to_base !== product.pack_size_base) {
+    // Non-splittable products may be sold in whole packs or bulk units that are exact whole
+    // multiples of the pack (e.g. a box/case of 12 bottles for a single-bottle pack product);
+    // loose base units remain blocked. This lets wholesale case orders use the shared pack factors.
+    if (!product.splittable && unit.factor_to_base % product.pack_size_base !== 0) {
       throw conflict('UNIT_NOT_SELLABLE', `"${product.name}" is not splittable; sell whole packs only`, {
         productId: product.id,
         unitCode: unit.code,
@@ -717,7 +794,30 @@ function prepareSale(
         packSizeBase: product.pack_size_base,
       })
     }
-    const qtyBase = item.qtyUnits * unit.factor_to_base
+    if (saleMode === 'wholesale' && item.unitPricePaise !== undefined) {
+      throw badRequest('WHOLESALE_RATE_INPUT_NOT_SUPPORTED', 'Wholesale mode prices from price rules or manualRatePaise + overrideReason; unitPricePaise is the retail override field', { productId: product.id })
+    }
+    let paidQtyBase = item.qtyUnits * unit.factor_to_base
+    let qtyBase = paidQtyBase
+    let wholesale: ResolvedWholesaleLine | null = null
+    if (saleMode === 'wholesale') {
+      const unitRows = db.prepare('SELECT code, factor_to_base, can_sell FROM product_units WHERE product_id = ?').all(product.id) as Array<{ code: string; factor_to_base: number; can_sell: number }>
+      wholesale = resolveWholesaleLinePricing(db, {
+        storeId,
+        businessDate: bizDate,
+        customerId: resolved.customerId,
+        customerCategory: (resolved.customerRow as { customer_category?: string | null } | null)?.customer_category ?? null,
+        product: { id: product.id, name: product.name, category: (product as { category?: string | null }).category ?? null, manufacturer: product.manufacturer ?? null },
+        unit: { code: unit.code, factor_to_base: unit.factor_to_base },
+        units: unitRows,
+        qtyUnits: item.qtyUnits,
+        fields: { tradeSchemeId: item.tradeSchemeId, freeQtyUnits: item.freeQtyUnits, manualRatePaise: item.manualRatePaise, overrideReason: item.overrideReason },
+        actorUserId: ctx.actor.userId,
+        actorPermissions: ctx.actor.permissions,
+      })
+      paidQtyBase = wholesale.paidQtyBase
+      qtyBase = wholesale.totalQtyBase
+    }
     const rule = getRuleForDate(db, storeId, product.id, bizDate)
     if (!rule) {
       throw conflict('CLASSIFICATION_UNVERIFIED', `No effective classification rule covers "${product.name}" for ${bizDate}; the sale is blocked`, {
@@ -777,14 +877,20 @@ function prepareSale(
       packSizeBase: a.packSizeBase,
       unitCostMicros: a.unitCostMicros,
     }))
+    // STK-01 wholesale: the trade discount from the price rule is authorized like an offer
+    // (excluded from cashier manual-discount thresholds), while any manual line discount still
+    // counts. Free units add physical base/COGS only; gross remains rate × paid units.
+    const ruleDiscount = wholesale && wholesale.ruleDiscountBp > 0 ? computeWholesaleRuleDiscount(wholesale.unitPricePaise, wholesale.paidQtyUnits, wholesale.ruleDiscountBp) : 0
     const pricingInput: PricingLineInput = {
       productId: product.id,
       unitCode: unit.code,
       qtyUnits: item.qtyUnits,
       qtyBase,
       unitFactor: unit.factor_to_base,
-      unitPricePaise: item.unitPricePaise,
-      discountPaise: item.discountPaise,
+      freeQtyUnits: wholesale?.freeQtyUnits ?? 0,
+      unitPricePaise: wholesale ? wholesale.unitPricePaise : item.unitPricePaise,
+      discountPaise: wholesale ? (item.discountPaise ?? 0) + ruleDiscount : item.discountPaise,
+      offerDiscountPaise: wholesale ? ruleDiscount : 0,
       allocations: pricingAllocations,
       rateBp: rule.gst_rate_bp,
       taxInclusive: Boolean(rule.tax_inclusive),
@@ -804,6 +910,7 @@ function prepareSale(
       h1: rule.schedule === 'h1',
       schedule: rule.schedule,
       pricingInput,
+      wholesale,
     })
     pricingInputs.push(pricingInput)
   }
@@ -813,36 +920,58 @@ function prepareSale(
   // applies) add the authorized offer discount to the line discount and re-price through
   // the same priceBill engine. The offer portion is marked separately so cashier
   // threshold violations only count the manual (non-offer) discount.
-  const basePriced = priceBill({ lines: pricingInputs, billDiscountPaise: input.billDiscountPaise ?? 0, roundOff: input.roundOff ?? false, thresholds })
-  const offerEvaluation = evaluateOffersForSale(ctx, {
-    bizDate,
-    customerRow: resolved.customerRow,
-    customerId: resolved.customerId,
-    offerIds: input.offerIds,
-    lines: lines.map((line, index) => ({
-      index,
-      productId: line.product.id,
-      productName: line.product.name,
-      category: (line.product as { category?: string | null }).category ?? null,
-      schedule: line.rule.schedule,
-      requiresPrescription: line.requiresPrescription,
-      unitCode: line.unit.code,
-      qtyUnits: input.items[index].qtyUnits,
-      qtyBase: line.qtyBase,
-      grossPaise: basePriced.lines[index].grossPaise,
-      manualDiscountPaise: input.items[index].discountPaise ?? 0,
-    })),
-  })
-  let priced = basePriced
-  if (offerEvaluation.totalOfferDiscountPaise > 0) {
-    lines.forEach((line, index) => {
-      const offerDisc = offerEvaluation.lineDiscounts[index] ?? 0
-      if (offerDisc <= 0) return
-      line.pricingInput.offerDiscountPaise = offerDisc
-      line.pricingInput.discountPaise = (line.pricingInput.discountPaise ?? 0) + offerDisc
+  let offerEvaluation: OfferEvaluation
+  let priced: PricedBill
+  if (saleMode === 'wholesale') {
+    // Wholesale: the wholesale rate basis + authorized trade discount were set per line above;
+    // POS-11 retail offers are never evaluated and there is no second pricing pass.
+    offerEvaluation = {
+      mode: 'selected',
+      offerIds: [],
+      applied: [],
+      available: [],
+      rejected: [],
+      lineDiscounts: lines.map(() => 0),
+      totalOfferDiscountPaise: 0,
+      businessDate: bizDate,
+      hasIneligibleSelection: false,
+    }
+    priced = priceBill({ lines: pricingInputs, billDiscountPaise: 0, roundOff: input.roundOff ?? false, thresholds })
+  } else {
+    const basePriced = priceBill({ lines: pricingInputs, billDiscountPaise: input.billDiscountPaise ?? 0, roundOff: input.roundOff ?? false, thresholds })
+    offerEvaluation = evaluateOffersForSale(ctx, {
+      bizDate,
+      customerRow: resolved.customerRow,
+      customerId: resolved.customerId,
+      offerIds: input.offerIds,
+      lines: lines.map((line, index) => ({
+        index,
+        productId: line.product.id,
+        productName: line.product.name,
+        category: (line.product as { category?: string | null }).category ?? null,
+        schedule: line.rule.schedule,
+        requiresPrescription: line.requiresPrescription,
+        unitCode: line.unit.code,
+        qtyUnits: input.items[index].qtyUnits,
+        qtyBase: line.qtyBase,
+        grossPaise: basePriced.lines[index].grossPaise,
+        manualDiscountPaise: input.items[index].discountPaise ?? 0,
+      })),
     })
-    priced = priceBill({ lines: pricingInputs, billDiscountPaise: input.billDiscountPaise ?? 0, roundOff: input.roundOff ?? false, thresholds })
+    priced = basePriced
+    if (offerEvaluation.totalOfferDiscountPaise > 0) {
+      lines.forEach((line, index) => {
+        const offerDisc = offerEvaluation.lineDiscounts[index] ?? 0
+        if (offerDisc <= 0) return
+        line.pricingInput.offerDiscountPaise = offerDisc
+        line.pricingInput.discountPaise = (line.pricingInput.discountPaise ?? 0) + offerDisc
+      })
+      priced = priceBill({ lines: pricingInputs, billDiscountPaise: input.billDiscountPaise ?? 0, roundOff: input.roundOff ?? false, thresholds })
+    }
   }
+  const wholesalePolicyRow = saleMode === 'wholesale' ? getWholesaleSettingsRow(db, storeId) : undefined
+  const wholesalePolicy = wholesalePolicyRow?.scheme_gst_policy ?? null
+  const wholesalePolicyReference = wholesalePolicyRow?.policy_reference ?? null
   let shift: ShiftRow | null = null
   if (options.requireShift) shift = resolveOpenShift(db, storeId, ctx.actor.userId, input.shiftId)
   return {
@@ -859,6 +988,9 @@ function prepareSale(
     thresholds,
     linkedRequest: reservationPlan.linkedRequest,
     offerEvaluation,
+    saleMode,
+    wholesalePolicy,
+    wholesalePolicyReference,
   }
 }
 
@@ -1313,8 +1445,9 @@ function postSale(ctx: ServiceContext, input: SaleRequest, options: PostSaleOpti
   db.prepare(
     `INSERT INTO sales(id, store_id, invoice_series, invoice_number, invoice_no, status, business_date, sold_at, customer_id, customer_snapshot_json,
        seller_snapshot_json, shift_id, prescription_id, gross_paise, discount_paise, taxable_paise, cgst_paise, sgst_paise, igst_paise, roundoff_paise,
-       total_paise, cogs_paise, notes, created_by, created_at, idempotency_key, source_draft_id, customer_request_id)
-     VALUES (?, ?, ?, ?, ?, 'posted', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       total_paise, cogs_paise, notes, created_by, created_at, idempotency_key, source_draft_id, customer_request_id,
+       sale_mode, wholesale_policy, wholesale_policy_reference)
+     VALUES (?, ?, ?, ?, ?, 'posted', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     saleId,
     storeId,
@@ -1343,6 +1476,9 @@ function postSale(ctx: ServiceContext, input: SaleRequest, options: PostSaleOpti
     input.idempotencyKey,
     options.sourceDraftId ?? null,
     prep.linkedRequest?.id ?? null,
+    prep.saleMode,
+    prep.wholesalePolicy,
+    prep.wholesalePolicyReference,
   )
 
   const consumptionByIndex = new Map<number, RxConsumption>()
@@ -1375,8 +1511,11 @@ function postSale(ctx: ServiceContext, input: SaleRequest, options: PostSaleOpti
     db.prepare(
       `INSERT INTO sale_lines(id, sale_id, line_no, product_id, product_snapshot_json, unit_code, qty_units, qty_base, unit_mrp_paise, unit_price_paise,
          gross_paise, discount_paise, offer_discount_paise, taxable_paise, tax_rate_bp, tax_inclusive, cgst_paise, sgst_paise, igst_paise, line_total_paise, cogs_paise,
-         hsn, schedule, prescription_line_id, substitution_id, substituted_for_product_id, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         hsn, schedule, prescription_line_id, substitution_id, substituted_for_product_id,
+         paid_qty_units, free_qty_units, paid_qty_base, free_qty_base, price_basis, price_rule_id, price_rule_code, price_rule_name,
+         price_rule_rate_paise, price_rule_rate_unit, price_rule_discount_bp, trade_scheme_id, trade_scheme_code, trade_scheme_name,
+         scheme_gst_policy, override_reason, override_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       saleLineId,
       saleId,
@@ -1404,6 +1543,24 @@ function postSale(ctx: ServiceContext, input: SaleRequest, options: PostSaleOpti
       consumption?.prescriptionLineId ?? null,
       consumption?.substitutionId ?? null,
       consumption?.substitutedForProductId ?? null,
+      // STK-01 wholesale snapshots (retail lines: paid = qty, free = 0, null basis/rule/scheme/override).
+      line.wholesale ? line.wholesale.paidQtyUnits : pricedLine.qtyUnits,
+      line.wholesale?.freeQtyUnits ?? 0,
+      line.wholesale ? line.wholesale.paidQtyBase : pricedLine.qtyBase,
+      line.wholesale?.freeQtyBase ?? 0,
+      line.wholesale ? line.wholesale.basis : null,
+      line.wholesale?.rule?.id ?? null,
+      line.wholesale?.rule?.code ?? null,
+      line.wholesale?.rule?.name ?? null,
+      line.wholesale?.rule?.ratePaise ?? null,
+      line.wholesale?.rule?.rateUnitCode ?? null,
+      line.wholesale?.rule?.discountBp ?? null,
+      line.wholesale?.scheme?.id ?? null,
+      line.wholesale?.scheme?.code ?? null,
+      line.wholesale?.scheme?.name ?? null,
+      line.wholesale ? line.wholesale.policy : null,
+      line.wholesale?.override?.reason ?? null,
+      line.wholesale?.override?.by ?? null,
       nowStr,
     )
     const lineGroupId = newId()
@@ -1464,6 +1621,34 @@ function postSale(ctx: ServiceContext, input: SaleRequest, options: PostSaleOpti
   let linkedRequestResult: ReturnType<typeof reconcileCustomerRequestAfterSale> | null = null
   if (prep.linkedRequest) {
     linkedRequestResult = reconcileCustomerRequestAfterSale(ctx, { requestId: prep.linkedRequest.id, saleId, now })
+  }
+
+  // STK-01: a manual wholesale rate override is a permissioned, traceable act — record one
+  // audit event per overridden line (the immutable sale-line snapshot also carries the reason/by).
+  for (const [i, line] of prep.lines.entries()) {
+    if (!line.wholesale?.override) continue
+    writeAudit(db, {
+      storeId,
+      actorUserId: actor.userId,
+      action: 'wholesale.rate_overridden',
+      entityType: 'sale',
+      entityId: saleId,
+      metadata: {
+        invoiceNo: invoice.invoiceNo,
+        lineNo: i + 1,
+        productId: line.product.id,
+        productName: line.product.name,
+        unitCode: line.unit.code,
+        basis: 'manual_override',
+        manualRatePaise: line.wholesale.unitPricePaise,
+        ruleId: line.wholesale.rule?.id ?? null,
+        ruleCode: line.wholesale.rule?.code ?? null,
+        ruleRatePaise: line.wholesale.rule?.ratePaise ?? null,
+        overrideReason: line.wholesale.override.reason,
+        overrideBy: line.wholesale.override.by,
+      },
+      now,
+    })
   }
 
   // Tenders, cash movements and credit ledger.
@@ -1656,6 +1841,27 @@ function postSale(ctx: ServiceContext, input: SaleRequest, options: PostSaleOpti
       prescriptionId: rxPlan.prescription?.id ?? null,
       sourceDraftId: options.sourceDraftId ?? null,
       customerRequestId: prep.linkedRequest?.id ?? null,
+      saleMode: prep.saleMode,
+      wholesalePolicy: prep.wholesalePolicy,
+      wholesalePolicyReference: prep.wholesalePolicyReference,
+      wholesaleLines: prep.lines
+        .filter((l) => l.wholesale)
+        .map((l) => ({
+          lineNo: l.index + 1,
+          productId: l.product.id,
+          basis: l.wholesale!.basis,
+          priceRuleId: l.wholesale!.rule?.id ?? null,
+          priceRuleCode: l.wholesale!.rule?.code ?? null,
+          unitPricePaise: l.wholesale!.unitPricePaise,
+          paidQtyUnits: l.wholesale!.paidQtyUnits,
+          freeQtyUnits: l.wholesale!.freeQtyUnits,
+          paidQtyBase: l.wholesale!.paidQtyBase,
+          freeQtyBase: l.wholesale!.freeQtyBase,
+          tradeSchemeId: l.wholesale!.scheme?.id ?? null,
+          tradeSchemeCode: l.wholesale!.scheme?.code ?? null,
+          schemeGstPolicy: l.wholesale!.policy,
+          overrideReason: l.wholesale!.override?.reason ?? null,
+        })),
     },
     metadata: {
       warnings,
@@ -1737,6 +1943,10 @@ export function quoteSale(ctx: ServiceContext, input: SaleQuoteRequest): QuoteVi
       unitCode: line.unitCode,
       qtyUnits: line.qtyUnits,
       qtyBase: line.qtyBase,
+      freeQtyUnits: line.freeQtyUnits,
+      paidQtyUnits: prep.lines[i]?.wholesale?.paidQtyUnits ?? line.qtyUnits,
+      paidQtyBase: prep.lines[i]?.wholesale?.paidQtyBase ?? line.qtyBase,
+      freeQtyBase: prep.lines[i]?.wholesale?.freeQtyBase ?? 0,
       unitMrpPaise: line.unitMrpPaise,
       unitPricePaise: line.unitPricePaise,
       priceOverridden: line.priceOverridden,
@@ -1780,6 +1990,61 @@ export function quoteSale(ctx: ServiceContext, input: SaleQuoteRequest): QuoteVi
       canOverride: ctx.actor.permissions.has('sale.discount.override'),
     },
     rx,
+    wholesale: prep.saleMode === 'wholesale' ? quoteWholesaleView(ctx, prep) : null,
+  }
+}
+
+function quoteWholesaleView(ctx: ServiceContext, prep: PreparedSale): QuoteWholesaleView {
+  const policyView = getWholesalePolicyView(ctx)
+  const lines = prep.lines.map((line, i) => {
+    const w = line.wholesale!
+    return {
+      lineIndex: i,
+      basis: w.basis,
+      basisLabel: w.basisLabel,
+      rule: w.rule
+        ? {
+            id: w.rule.id,
+            code: w.rule.code,
+            name: w.rule.name,
+            basis: w.rule.basis,
+            ratePaise: w.rule.ratePaise,
+            rateUnitCode: w.rule.rateUnitCode,
+            discountBp: w.rule.discountBp,
+            priority: w.rule.priority,
+            effectiveFrom: w.rule.effectiveFrom,
+            effectiveTo: w.rule.effectiveTo,
+          }
+        : null,
+      unitPricePaise: w.unitPricePaise,
+      paidQtyUnits: w.paidQtyUnits,
+      freeQtyUnits: w.freeQtyUnits,
+      paidQtyBase: w.paidQtyBase,
+      freeQtyBase: w.freeQtyBase,
+      totalQtyBase: w.totalQtyBase,
+      ruleDiscountPaise: w.ruleDiscountBp > 0 ? computeWholesaleRuleDiscount(w.unitPricePaise, w.paidQtyUnits, w.ruleDiscountBp) : 0,
+      scheme: w.scheme ? { id: w.scheme.id, code: w.scheme.code, name: w.scheme.name, paidQtyUnits: w.scheme.paidQtyUnits, freeQtyUnits: w.scheme.freeQtyUnits, applyUnitCode: w.scheme.applyUnitCode } : null,
+      eligibleSchemes: w.eligibleSchemes,
+      override: w.override,
+      why: w.why,
+    }
+  })
+  return {
+    saleMode: 'wholesale',
+    policy: {
+      configured: policyView.configured,
+      schemeGstPolicy: policyView.schemeGstPolicy,
+      policyReference: policyView.policyReference,
+      message: policyView.message,
+    },
+    lines,
+    totals: {
+      billableQtyUnits: lines.reduce((n, l) => n + l.paidQtyUnits, 0),
+      freeQtyUnits: lines.reduce((n, l) => n + l.freeQtyUnits, 0),
+      totalPhysicalQtyBase: lines.reduce((n, l) => n + l.totalQtyBase, 0),
+      billableQtyBase: lines.reduce((n, l) => n + l.paidQtyBase, 0),
+      freeQtyBase: lines.reduce((n, l) => n + l.freeQtyBase, 0),
+    },
   }
 }
 
@@ -1815,6 +2080,42 @@ export interface QuoteView {
   rx: QuoteRxStatus
   /** POS-11: applied/available offers with per-line amounts and "why". */
   offers: OfferEvaluation
+  /** STK-01: wholesale resolution (rules/basis, paid+free, eligible schemes, policy state); null for retail. */
+  wholesale: QuoteWholesaleView | null
+}
+
+export interface QuoteWholesaleView {
+  saleMode: 'wholesale'
+  policy: {
+    configured: boolean
+    schemeGstPolicy: string | null
+    policyReference: string | null
+    message: string
+  }
+  lines: Array<{
+    lineIndex: number
+    basis: string
+    basisLabel: string
+    rule: { id: string; code: string; name: string; basis: string; ratePaise: number; rateUnitCode: string; discountBp: number; priority: number; effectiveFrom: string; effectiveTo: string | null } | null
+    unitPricePaise: number
+    paidQtyUnits: number
+    freeQtyUnits: number
+    paidQtyBase: number
+    freeQtyBase: number
+    totalQtyBase: number
+    ruleDiscountPaise: number
+    scheme: { id: string; code: string; name: string; paidQtyUnits: number; freeQtyUnits: number; applyUnitCode: string } | null
+    eligibleSchemes: WholesaleEligibleSchemeView[]
+    override: { reason: string; by: string } | null
+    why: string
+  }>
+  totals: {
+    billableQtyUnits: number
+    freeQtyUnits: number
+    totalPhysicalQtyBase: number
+    billableQtyBase: number
+    freeQtyBase: number
+  }
 }
 
 // ───────────────────────────── Sale read views ──────────────────────────────
@@ -1831,6 +2132,8 @@ export interface SaleView {
   offers: Array<Record<string, any>>
   /** POS-11 institutional quotation this invoice was converted from (if any). */
   quotation: { id: string; quoteNo: string; status: string } | null
+  /** STK-01: explicit wholesale invoice summary; null for retail sales. */
+  wholesale: { saleMode: 'wholesale'; policy: string | null; policyReference: string | null } | null
 }
 
 function parseSaleRow(row: SaleRow): Record<string, any> {
@@ -1892,6 +2195,10 @@ function buildSaleView(db: Db, storeId: string, saleId: string): SaleView {
     printEvents,
     offers,
     quotation: quotationRow ? { id: quotationRow.id, quoteNo: quotationRow.quote_no, status: quotationRow.status } : null,
+    wholesale:
+      sale.sale_mode === 'wholesale'
+        ? { saleMode: 'wholesale' as const, policy: sale.wholesale_policy ?? null, policyReference: sale.wholesale_policy_reference ?? null }
+        : null,
   }
 }
 
@@ -2856,8 +3163,10 @@ export function getSaleReturn(ctx: ServiceContext, returnId: string): ReturnView
 }
 
 export interface ReturnPlanLine {
-  item: { saleLineId: string; qtyBase: number }
+  item: { saleLineId: string; qtyBase: number; kind?: 'paid' | 'free' }
   line: SaleLineRow
+  /** STK-01: paid returns refund the paid value; free returns refund nothing (COGS/stock only). */
+  returnKind: 'paid' | 'free'
   returnLineId: string
   reversal: ReturnReversalShape
   qtyUnits: number
@@ -2902,18 +3211,24 @@ function postSaleReturn(ctx: ServiceContext, saleId: string, input: SaleReturnRe
   if (!sale) throw notFound('Sale')
   if (sale.status === 'voided') throw conflict('SALE_VOIDED', 'A voided sale cannot be returned', { saleId })
   if (!input.reason || !input.reason.trim()) throw badRequest('VALIDATION_ERROR', 'A return reason is required')
-  if (input.refundMode === 'credit' && !sale.customer_id) {
+  if (!input.items || input.items.length === 0) throw badRequest('EMPTY_RETURN', 'At least one sale line is required for a return')
+  // STK-01: a free-unit-only wholesale return refunds ₹0 (no cash movement, no ledger entry, no
+  // COGS credit note). It therefore needs neither an open cash shift nor a customer on the sale;
+  // the shift/customer requirements apply only when the return actually refunds money (paid or
+  // mixed paid+free returns). Free return still needs the normal return.create permission.
+  const allFreeReturn = sale.sale_mode === 'wholesale' && input.items.every((item) => item.kind === 'free')
+  if (input.refundMode === 'credit' && !sale.customer_id && !allFreeReturn) {
     throw conflict('CUSTOMER_REQUIRED', 'A credit refund requires a customer on the original sale', { saleId })
   }
   // Cash refunds must land in an open shift (finance computes expected drawer
   // cash strictly from `cash_movements.shift_id`); reject before writing any
   // return/stock/quarantine rows. Credit refunds (negative customer ledger
-  // entry) need no shift.
-  const openShift = input.refundMode === 'cash' ? findOpenShift(db, storeId, ctx.actor.userId) : undefined
-  if (input.refundMode === 'cash' && !openShift) {
+  // entry) need no shift. A ₹0 free-only return writes no cash movement.
+  const requiresCashShift = input.refundMode === 'cash' && !allFreeReturn
+  const openShift = requiresCashShift ? findOpenShift(db, storeId, ctx.actor.userId) : undefined
+  if (requiresCashShift && !openShift) {
     throw conflict('NO_OPEN_SHIFT', 'Open a cash shift before processing a cash refund', { saleId, refundMode: 'cash' })
   }
-  if (!input.items || input.items.length === 0) throw badRequest('EMPTY_RETURN', 'At least one sale line is required for a return')
   const seen = new Set<string>()
   for (const item of input.items) {
     if (seen.has(item.saleLineId)) throw badRequest('DUPLICATE_RETURN_LINE', 'A sale line can appear only once per return', { saleLineId: item.saleLineId })
@@ -2927,15 +3242,18 @@ function postSaleReturn(ctx: ServiceContext, saleId: string, input: SaleReturnRe
       throw badRequest('SALE_LINE_NOT_IN_SALE', 'The sale line does not belong to this invoice', { saleLineId: item.saleLineId, saleId })
     }
   }
-  const priorByLine = new Map<string, number>()
+  // STK-01: cumulative returns are tracked per kind (paid vs free) so each cap is independent.
+  // Historical/retail rows default to 'paid'.
+  const priorByKind = new Map<string, number>()
   for (const r of db
     .prepare(
-      `SELECT sl.sale_line_id AS id, COALESCE(SUM(sl.qty_base), 0) AS qty FROM sale_return_lines sl
-       JOIN sale_returns sr ON sr.id = sl.return_id WHERE sr.sale_id = ? GROUP BY sl.sale_line_id`,
+      `SELECT sl.sale_line_id AS id, COALESCE(sl.return_kind, 'paid') AS kind, COALESCE(SUM(sl.qty_base), 0) AS qty FROM sale_return_lines sl
+       JOIN sale_returns sr ON sr.id = sl.return_id WHERE sr.sale_id = ? GROUP BY sl.sale_line_id, COALESCE(sl.return_kind, 'paid')`,
     )
-    .all(saleId) as Array<{ id: string; qty: number }>) {
-    priorByLine.set(r.id, Number(r.qty ?? 0))
+    .all(saleId) as Array<{ id: string; kind: string; qty: number }>) {
+    priorByKind.set(`${r.id}:${r.kind}`, Number(r.qty ?? 0))
   }
+  const saleIsWholesale = sale.sale_mode === 'wholesale'
   const priorByLot = new Map<string, number>()
   for (const r of db
     .prepare(
@@ -2954,33 +3272,49 @@ function postSaleReturn(ctx: ServiceContext, saleId: string, input: SaleReturnRe
   const plans: ReturnPlanLine[] = []
   for (const item of input.items) {
     const line = lineById.get(item.saleLineId)!
-    const alreadyReturned = priorByLine.get(line.id) ?? 0
-    const remaining = line.qty_base - alreadyReturned
+    const returnKind: 'paid' | 'free' = saleIsWholesale ? (item.kind ?? 'paid') : 'paid'
+    if (!saleIsWholesale && item.kind === 'free') {
+      throw badRequest('RETURN_KIND_NOT_APPLICABLE', 'Free-unit returns apply only to wholesale invoices', { saleLineId: line.id })
+    }
+    const paidBase = saleIsWholesale ? (line.paid_qty_base ?? line.qty_base) : line.qty_base
+    const freeBase = saleIsWholesale ? (line.free_qty_base ?? 0) : 0
+    const kindBase = returnKind === 'free' ? freeBase : paidBase
+    const alreadyReturned = priorByKind.get(`${line.id}:${returnKind}`) ?? 0
+    const remaining = kindBase - alreadyReturned
     if (item.qtyBase > remaining) {
-      throw conflict('RETURN_QTY_EXCEEDED', `Only ${Math.max(0, remaining)} base units of this line can still be returned`, {
+      throw conflict('RETURN_QTY_EXCEEDED', `Only ${Math.max(0, remaining)} base units of this line (${returnKind}) can still be returned`, {
         saleLineId: line.id,
+        kind: returnKind,
         soldQtyBase: line.qty_base,
+        soldPaidQtyBase: paidBase,
+        soldFreeQtyBase: freeBase,
         alreadyReturnedQtyBase: alreadyReturned,
         requestedQtyBase: item.qtyBase,
         remainingQtyBase: Math.max(0, remaining),
       })
     }
-    const reversal = computeReturnReversal({
-      soldQtyBase: line.qty_base,
-      alreadyReturnedQtyBase: alreadyReturned,
-      returnQtyBase: item.qtyBase,
-      amounts: {
-        grossPaise: line.gross_paise,
-        discountPaise: line.discount_paise,
-        taxablePaise: line.taxable_paise,
-        cgstPaise: line.cgst_paise,
-        sgstPaise: line.sgst_paise,
-        igstPaise: line.igst_paise,
-        totalPaise: line.line_total_paise,
-        cogsPaise: line.cogs_paise,
-      },
-      taxInclusive: Boolean(line.tax_inclusive),
-    })
+    // Paid return: exact proportional reversal of the paid value/tax (same arithmetic as retail).
+    // Free return: nothing was charged, so refund/taxable/tax/total are 0; only the original
+    // lot-linked COGS is reversed and stock is quarantined (never a refund for a free unit).
+    const reversal: ReturnReversalShape =
+      returnKind === 'free'
+        ? { grossPaise: 0, discountPaise: 0, taxablePaise: 0, cgstPaise: 0, sgstPaise: 0, igstPaise: 0, totalPaise: 0, cogsPaise: 0 }
+        : computeReturnReversal({
+            soldQtyBase: paidBase,
+            alreadyReturnedQtyBase: alreadyReturned,
+            returnQtyBase: item.qtyBase,
+            amounts: {
+              grossPaise: line.gross_paise,
+              discountPaise: line.discount_paise,
+              taxablePaise: line.taxable_paise,
+              cgstPaise: line.cgst_paise,
+              sgstPaise: line.sgst_paise,
+              igstPaise: line.igst_paise,
+              totalPaise: line.line_total_paise,
+              cogsPaise: line.cogs_paise,
+            },
+            taxInclusive: Boolean(line.tax_inclusive),
+          })
     const saleLineLots = db.prepare('SELECT * FROM sale_line_lots WHERE sale_line_id = ? ORDER BY rowid').all(line.id) as unknown as SaleLineLotRow[]
     let remainingQty = item.qtyBase
     const lotAllocs: ReturnPlanLine['lotAllocs'] = []
@@ -3001,8 +3335,9 @@ function postSaleReturn(ctx: ServiceContext, saleId: string, input: SaleReturnRe
       | undefined
     const factor = factorRow?.factor_to_base && factorRow.factor_to_base > 0 ? factorRow.factor_to_base : 1
     plans.push({
-      item,
+      item: { ...item, kind: returnKind },
       line,
+      returnKind,
       returnLineId: newId(),
       reversal,
       qtyUnits: Math.max(1, Math.ceil(item.qtyBase / factor)),
@@ -3054,8 +3389,8 @@ function postSaleReturn(ctx: ServiceContext, saleId: string, input: SaleReturnRe
     db.prepare(
       `INSERT INTO sale_return_lines(id, return_id, sale_line_id, sale_id, product_id, unit_code, qty_units, qty_base, unit_price_paise,
          gross_reversed_paise, discount_reversed_paise, taxable_reversed_paise, cgst_reversed_paise, sgst_reversed_paise, igst_reversed_paise,
-         total_reversed_paise, cogs_reversed_paise, tax_rate_bp, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         total_reversed_paise, cogs_reversed_paise, tax_rate_bp, return_kind, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       plan.returnLineId,
       returnId,
@@ -3075,6 +3410,7 @@ function postSaleReturn(ctx: ServiceContext, saleId: string, input: SaleReturnRe
       rev.totalPaise,
       plan.cogsReversedPaise,
       line.tax_rate_bp,
+      plan.returnKind,
       nowStr,
     )
     for (const alloc of plan.lotAllocs) {
@@ -3112,15 +3448,19 @@ function postSaleReturn(ctx: ServiceContext, saleId: string, input: SaleReturnRe
     }
   }
 
+  // STK-01: a free-unit-only return refunds nothing (refundTotal = 0) — do not write a zero cash
+  // movement or a zero credit-note ledger entry. Stock quarantine and COGS reversal still happen.
   if (input.refundMode === 'cash') {
-    // Same accounting date as the return journal: max(sale business date, return business date), so a
-    // (backdated) return can never be dated before the sale. FIN-06 B1/B3.
-    const refundAccountingDate = bizDate >= sale.business_date ? bizDate : sale.business_date
-    db.prepare(
-      `INSERT INTO cash_movements(id, store_id, shift_id, type, amount_paise, reference_type, reference_id, note, created_by, created_at, business_date)
-       VALUES (?, ?, ?, 'sale_refund', ?, 'sale_return', ?, ?, ?, ?, ?)`,
-    ).run(newId(), storeId, openShift!.id, -refundTotal, returnId, `Cash refund ${returnNo} against ${sale.invoice_no}`, ctx.actor.userId, nowStr, refundAccountingDate)
-  } else {
+    if (refundTotal > 0) {
+      // Same accounting date as the return journal: max(sale business date, return business date), so a
+      // (backdated) return can never be dated before the sale. FIN-06 B1/B3.
+      const refundAccountingDate = bizDate >= sale.business_date ? bizDate : sale.business_date
+      db.prepare(
+        `INSERT INTO cash_movements(id, store_id, shift_id, type, amount_paise, reference_type, reference_id, note, created_by, created_at, business_date)
+         VALUES (?, ?, ?, 'sale_refund', ?, 'sale_return', ?, ?, ?, ?, ?)`,
+      ).run(newId(), storeId, openShift!.id, -refundTotal, returnId, `Cash refund ${returnNo} against ${sale.invoice_no}`, ctx.actor.userId, nowStr, refundAccountingDate)
+    }
+  } else if (refundTotal > 0) {
     db.prepare(
       `INSERT INTO ledger_entries(id, store_id, party_type, party_id, entry_type, doc_type, doc_id, doc_no, doc_date, amount_paise, description, created_by, created_at)
        VALUES (?, ?, 'customer', ?, 'sale_return', 'sale_return', ?, ?, ?, ?, ?, ?, ?)`,
@@ -3154,7 +3494,9 @@ function postSaleReturn(ctx: ServiceContext, saleId: string, input: SaleReturnRe
       taxableReversedPaise: taxableReversed,
       taxReversedPaise: taxReversed,
       cogsReversedPaise: cogsReversed,
-      lines: plans.map((p) => ({ saleLineId: p.line.id, qtyBase: p.item.qtyBase, totalReversedPaise: p.reversal.totalPaise })),
+      lines: plans.map((p) => ({ saleLineId: p.line.id, kind: p.returnKind, qtyBase: p.item.qtyBase, totalReversedPaise: p.reversal.totalPaise, cogsReversedPaise: p.cogsReversedPaise })),
+      paidRefundTotalPaise: plans.filter((p) => p.returnKind === 'paid').reduce((sum, p) => sum + p.reversal.totalPaise, 0),
+      freeQtyBase: plans.filter((p) => p.returnKind === 'free').reduce((sum, p) => sum + p.item.qtyBase, 0),
     },
     metadata: { quarantineOnly: true, roundoffReversedPaise: roundoffReversal, refundTotalReconciles: refundTotal === returnLineTotal + roundoffReversal },
     now,

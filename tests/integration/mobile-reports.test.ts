@@ -177,7 +177,7 @@ describe('SYS-07 optional mobile owner reports — pairing, read-only snapshot, 
     // Sync status before backup/updates are configured: honest not-configured state, no fabricated backup.
     expect(snap.sync.backup).toMatchObject({ configured: false, lastSuccessAt: null })
     expect(Array.isArray(snap.sync.backup.warnings)).toBe(true)
-    expect(snap.sync.update).toMatchObject({ appVersion: '0.1.0', schemaVersion: 20, lastAppliedAt: null, lastAppliedPackage: null })
+    expect(snap.sync.update).toMatchObject({ appVersion: '0.1.0', schemaVersion: 21, lastAppliedAt: null, lastAppliedPackage: null })
     expect(snap.sync).toMatchObject({ asOf: today, businessDate: today })
     expect(snap.sync.dataThrough).toBeTruthy()
     expect(snap.sync.backup.lastFailureAt).toBeNull()
@@ -286,7 +286,7 @@ describe('SYS-07 optional mobile owner reports — pairing, read-only snapshot, 
       vendor: 'Pharmacy POC Synthetic Vendor',
       createdAt: '2026-12-22T08:00:00.000Z',
       releaseNotes: 'Synthetic configuration update for mobile sync status evidence.',
-      compatibility: { minAppVersion: '0.1.0', minSchemaVersion: 20, targetSchemaVersion: 20 },
+      compatibility: { minAppVersion: '0.1.0', minSchemaVersion: 21, targetSchemaVersion: 21 },
       migrations: [],
       catalogue: { products: [], rules: [] },
       configuration: { settings: [{ key: 'rx.retentionMonths', value: 24 }] },
@@ -303,8 +303,8 @@ describe('SYS-07 optional mobile owner reports — pairing, read-only snapshot, 
     expect(withUpdate.status).toBe(200)
     expect(withUpdate.body.sync.update).toMatchObject({
       appVersion: '0.1.0',
-      schemaVersion: 20,
-      lastAppliedPackage: { packageId: 'mobile-sync-config', packageVersion: '1.0.0', toSchemaVersion: 20 },
+      schemaVersion: 21,
+      lastAppliedPackage: { packageId: 'mobile-sync-config', packageVersion: '1.0.0', toSchemaVersion: 21 },
       pendingUpdate: null,
       lastFailureAt: null,
       lastRejectedAt: null,

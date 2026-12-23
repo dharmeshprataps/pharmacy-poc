@@ -248,6 +248,22 @@ export interface SaleLine {
   tax_rate_bp: number
   hsn?: string
   schedule?: string | null
+  /** STK-01 wholesale snapshots (undefined/null on retail lines). */
+  paid_qty_units?: number | null
+  free_qty_units?: number | null
+  paid_qty_base?: number | null
+  free_qty_base?: number | null
+  price_basis?: string | null
+  price_rule_code?: string | null
+  price_rule_name?: string | null
+  price_rule_rate_paise?: number | null
+  price_rule_rate_unit?: string | null
+  price_rule_discount_bp?: number | null
+  trade_scheme_code?: string | null
+  trade_scheme_name?: string | null
+  scheme_gst_policy?: string | null
+  override_reason?: string | null
+  override_by?: string | null
   lots: SaleLineLot[]
   /** MD-06: retained Rx substitution reference (original request + chosen product + approval document + verification), invoice-safe. */
   substitution?: {
@@ -301,6 +317,10 @@ export interface ReturnLine {
   qty_units: number
   qty_base: number
   total_reversed_paise: number
+  /** STK-01: 'free' returns reverse COGS/stock only and refund ₹0; retail rows default 'paid'. */
+  return_kind?: 'paid' | 'free' | null
+  cogs_reversed_paise?: number
+  taxable_reversed_paise?: number
   lots: ReturnLot[]
 }
 

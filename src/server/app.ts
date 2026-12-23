@@ -29,6 +29,7 @@ import { ledgerRouter } from './routes/ledger'
 import { reportsRouter } from './routes/reports'
 import { staffOrdersRouter } from './routes/staff-orders'
 import { offersRouter } from './routes/offers'
+import { wholesaleRouter } from './routes/wholesale'
 import { accountingRouter } from './routes/accounting'
 import { outboxRouter } from './routes/outbox'
 import { mobileReportsRouter } from './routes/mobile-reports'
@@ -125,6 +126,7 @@ export function createApp(options: AppOptions): express.Express {
   app.use('/api', customersRouter())
   app.use('/api', staffOrdersRouter())
   app.use('/api', offersRouter())
+  app.use('/api', wholesaleRouter())
   app.use('/api', importsRouter())
   app.use('/api', migrationsRouter())
   app.use('/api', compositionReferenceRouter())

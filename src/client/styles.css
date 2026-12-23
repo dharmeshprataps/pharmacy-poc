@@ -13929,6 +13929,78 @@ kbd {
   .quote-line-grid th, .quote-line-grid td { padding-left: 8px; padding-right: 8px; }
 }
 
+/* ── STK-01 wholesale pricing & billing ─────────────────────────────────── */
+.billing-mode-shell { min-height: 100vh; background: var(--bg, #f6f3ec); }
+.billing-mode-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 28px 0;
+  flex-wrap: wrap;
+}
+.billing-mode-tab {
+  border: 1px solid var(--line, #d8d2c4);
+  background: var(--surface, #fff);
+  color: var(--ink, #23302c);
+  border-radius: 999px;
+  padding: 5px 14px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.billing-mode-tab.active { background: var(--brand-deep, #1f5a4c); color: #fff; border-color: var(--brand-deep, #1f5a4c); }
+.billing-mode-hint { font-size: 11.5px; color: var(--muted, #6b726c); margin-left: 6px; }
+.wholesale-billing-page { padding-top: 16px; }
+.wholesale-header-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wholesale-setup-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 14px; margin-bottom: 12px; }
+.wholesale-search-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.wholesale-search-results { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 22px; }
+.wholesale-lines-wrap { overflow-x: auto; }
+.wholesale-lines-table { min-width: 1040px; }
+.wholesale-lines-table select, .wholesale-lines-table input { max-width: 118px; }
+.wholesale-lines-table th, .wholesale-lines-table td { padding-left: 7px; padding-right: 7px; }
+.wholesale-num { width: 68px; text-align: right; padding: 5px 7px; border: 1px solid var(--line, #d8d2c4); border-radius: 7px; background: var(--surface, #fff); font-size: 12.5px; }
+.wholesale-num:disabled { background: #f1efe8; color: #7c827d; }
+.wholesale-basis-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  background: #e8f3ef;
+  color: #1f5a4c;
+  border: 1px solid #bcd9cf;
+  white-space: nowrap;
+}
+.wholesale-basis-badge.basis-ptr { background: #eef1fb; color: #2d3f86; border-color: #c9d2f2; }
+.wholesale-basis-badge.basis-wholesale_rate { background: #f3f0e4; color: #6b5b1c; border-color: #e0d5a8; }
+.wholesale-basis-badge.basis-party_price { background: #eaf5e8; color: #2c6b2b; border-color: #bfe0bb; }
+.wholesale-basis-badge.basis-manual_override { background: #fdeee6; color: #8a3b12; border-color: #efc4a8; }
+.wholesale-override-reasons { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; margin-top: 10px; }
+.wholesale-summary { position: sticky; bottom: 12px; z-index: 6; box-shadow: 0 -8px 24px rgba(25, 40, 34, 0.08); border-color: #b9d6cc; }
+.wholesale-total-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
+.wholesale-total-grid > div { background: var(--surface-2, #f8f6f0); border: 1px solid var(--line, #e3ded1); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.wholesale-total-grid strong { font-size: 17px; }
+.wholesale-total-grid .wholesale-net { background: #eef7f3; border-color: #b9d6cc; }
+.wholesale-total-grid .wholesale-net strong { color: #14503f; }
+.wholesale-pay-row { display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; }
+.wholesale-pay-row .field { min-width: 160px; margin: 0; }
+.wholesale-post-btn { margin-left: auto; }
+.wholesale-success .order-summary-grid { margin-top: 10px; }
+@media (max-width: 1180px) {
+  .wholesale-lines-table { min-width: 0; width: 100%; }
+  .wholesale-lines-table th, .wholesale-lines-table td { padding: 6px 4px; font-size: 11px; }
+  .wholesale-lines-table select, .wholesale-lines-table input { max-width: 86px; font-size: 11px; }
+  .wholesale-lines-table td { vertical-align: top; }
+  .wholesale-num { width: 54px; padding: 4px 4px; }
+  .wholesale-total-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .wholesale-setup-grid, .wholesale-search-row { grid-template-columns: minmax(0, 1fr); }
+  .wholesale-search-results { padding-top: 0; }
+  .wholesale-summary { position: static; }
+}
+
 /* ----------------------- MD-05 catalogue provenance & versions ----------------------- */
 
 .md05-page {

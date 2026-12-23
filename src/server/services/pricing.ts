@@ -55,10 +55,18 @@ export interface PricingAllocationInput {
 export interface PricingLineInput {
   productId: string
   unitCode: string
+  /** Billable (paid) sale units. STK-01 wholesale: free units are separate in `freeQtyUnits`. */
   qtyUnits: number
+  /** Total physical base units to allocate: `(qtyUnits + freeQtyUnits) * unitFactor`. */
   qtyBase: number
   /** `product_units.factor_to_base` for the chosen sale unit. */
   unitFactor: number
+  /**
+   * STK-01 wholesale trade-scheme free units (same sale unit). They are allocated/COGS'd
+   * and snapshotted but carry zero taxable value under the supported `zero_value_free_supply`
+   * policy: gross is `unitPricePaise × qtyUnits` (paid units only). Default 0 (retail).
+   */
+  freeQtyUnits?: number
   unitPricePaise?: number
   discountPaise?: number
   /**
@@ -86,8 +94,12 @@ export interface PricedAllocation extends PricingAllocationInput {
 export interface PricedLine {
   productId: string
   unitCode: string
+  /** Billable (paid) sale units. */
   qtyUnits: number
+  /** Total physical base units allocated (paid + free). */
   qtyBase: number
+  /** STK-01: free sale units included in `qtyBase`; zero value (default 0 for retail). */
+  freeQtyUnits: number
   unitFactor: number
   /** Minimum derived unit MRP across allocated lots (the price cap). */
   unitMrpPaise: number
@@ -200,9 +212,13 @@ function computeBaseLine(input: PricingLineInput): BaseLine {
   const unitFactor = asInt(input.unitFactor, 'INVALID_UNIT_FACTOR', 'Sale unit conversion must be a positive integer')
   if (unitFactor <= 0) throw badRequest('INVALID_UNIT_FACTOR', 'Sale unit conversion must be a positive integer')
   const qtyBase = asInt(input.qtyBase, 'INVALID_QUANTITY', 'Sale quantity in base units must be a positive integer')
-  if (qtyBase !== qtyUnits * unitFactor) {
-    throw badRequest('QUANTITY_CONVERSION_MISMATCH', 'Base quantity must equal sale units times the unit conversion factor', {
+  const freeQtyUnits = asInt(input.freeQtyUnits ?? 0, 'INVALID_QUANTITY', 'Free quantity must be a non-negative whole number of sale units')
+  if (freeQtyUnits < 0) throw badRequest('INVALID_QUANTITY', 'Free quantity must be a non-negative whole number of sale units')
+  // STK-01 wholesale: total physical base = (paid units + free units) × factor. Retail has freeQtyUnits 0.
+  if (qtyBase !== (qtyUnits + freeQtyUnits) * unitFactor) {
+    throw badRequest('QUANTITY_CONVERSION_MISMATCH', 'Base quantity must equal (paid + free) sale units times the unit conversion factor', {
       qtyUnits,
+      freeQtyUnits,
       unitFactor,
       qtyBase,
     })
@@ -364,6 +380,7 @@ export function priceBill(input: PricingBillInput): PricedBill {
       unitCode: base.input.unitCode,
       qtyUnits: base.input.qtyUnits,
       qtyBase: base.input.qtyBase,
+      freeQtyUnits: base.input.freeQtyUnits ?? 0,
       unitFactor: base.input.unitFactor,
       unitMrpPaise: base.unitMrpPaise,
       unitPricePaise: base.unitPricePaise,

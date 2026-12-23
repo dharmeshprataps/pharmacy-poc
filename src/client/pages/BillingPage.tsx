@@ -3,6 +3,7 @@ import type { StoreSummary, User } from '../api'
 import { ApiError, api, errorCode, errorMessage, formatBusinessDate, formatDateTime } from '../api'
 import { Icon } from '../components/Icons'
 import { Alert, PageHeader, Spinner, StatusPill } from '../components/Ui'
+import WholesaleBillingPage from './WholesaleBillingPage'
 import {
   emptyTenderDrafts,
   fetchReceiptHtml,
@@ -319,7 +320,7 @@ function heldItemCount(draft: HeldDraft): number {
   return Array.isArray(draft.payload?.items) ? draft.payload.items.length : 0
 }
 
-export default function BillingPage({ user, store, navigate }: BillingPageProps) {
+function RetailBillingPage({ user, store, navigate }: BillingPageProps) {
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<ProductSearchItem[]>([])
   const [searchState, setSearchState] = useState<'idle' | 'loading' | 'done' | 'error'>('idle')
@@ -2639,5 +2640,40 @@ function SaleSuccessPanel({
         </div>
       )}
     </section>
+  )
+}
+
+/**
+ * STK-01: /billing is the retail counter by default. The explicit wholesale mode lives at
+ * /billing?mode=wholesale and renders the separate keyboard-first wholesale panel, leaving
+ * the retail cart/offers flow untouched.
+ */
+export default function BillingPage(props: BillingPageProps) {
+  const wholesale = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('mode') === 'wholesale'
+  return (
+    <div className="billing-mode-shell">
+      <div className="billing-mode-tabs" role="tablist" aria-label="Billing mode">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={!wholesale}
+          className={`billing-mode-tab ${!wholesale ? 'active' : ''}`}
+          onClick={() => props.navigate('/billing')}
+        >
+          Retail billing
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={wholesale}
+          className={`billing-mode-tab ${wholesale ? 'active' : ''}`}
+          onClick={() => props.navigate('/billing?mode=wholesale')}
+        >
+          Wholesale billing
+        </button>
+        <span className="billing-mode-hint">Wholesale mode is explicit: PTR/party/company price rules + paid/free trade schemes; retail POS-11 offers never apply.</span>
+      </div>
+      {wholesale ? <WholesaleBillingPage {...props} /> : <RetailBillingPage {...props} />}
+    </div>
   )
 }
