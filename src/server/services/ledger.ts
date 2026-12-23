@@ -982,8 +982,8 @@ export function createPayment(ctx: ServiceContext, input: CreatePaymentInput): R
         const cashShiftId = shiftId as string
         run(
           ctx.db,
-          `INSERT INTO cash_movements(id, store_id, shift_id, type, amount_paise, reference_type, reference_id, note, created_by, created_at)
-           VALUES (?, ?, ?, ?, ?, 'payment', ?, ?, ?, ?)`,
+          `INSERT INTO cash_movements(id, store_id, shift_id, type, amount_paise, reference_type, reference_id, note, created_by, created_at, business_date)
+           VALUES (?, ?, ?, ?, ?, 'payment', ?, ?, ?, ?, ?)`,
           newId(),
           storeId,
           cashShiftId,
@@ -993,6 +993,7 @@ export function createPayment(ctx: ServiceContext, input: CreatePaymentInput): R
           input.partyType === 'customer' ? `Customer receipt (${input.mode})` : `Supplier payment (${input.mode})`,
           ctx.actor.userId,
           nowIso,
+          bd,
         )
       }
 

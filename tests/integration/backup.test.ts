@@ -192,7 +192,9 @@ describe('SYS-14 consistent encrypted backup → guided restore on a fresh insta
     expect(summary.freshInstallation).toBe(true)
     expect(summary.store.name).toBe('Backup Restore Chemist (Synthetic)')
     expect(summary.archive.sha256).toBe(created.body.archiveSha256)
-    // The archive is stamped with the current schema version: v8 after the FIN-01 follow-up migration.
+    // The archive is stamped with the current schema version: v12 after the CRM-04 staff-order migration (v9 INV-08, v10 SYS-15, v11 FIN-06).
+    expect(MIGRATIONS.length).toBe(12)
+    expect(summary.archive.schemaVersion).toBe(12)
     expect(summary.archive.schemaVersion).toBe(MIGRATIONS.length)
     // The snapshot is taken before the backup's own run row + audit event are
     // recorded, so the archive excludes exactly those two rows.
@@ -281,6 +283,16 @@ describe('SYS-14 consistent encrypted backup → guided restore on a fresh insta
     expect(restoredUsers).toEqual(beforeUsers)
     expect(restoredDb.prepare('SELECT name FROM stores LIMIT 1').get()).toMatchObject({ name: 'Backup Restore Chemist (Synthetic)' })
     expect(restoredDb.prepare("SELECT COUNT(*) AS c FROM attachments WHERE kind = 'prescription'").get()).toMatchObject({ c: 1 })
+    // INV-08 v9 tables, temperature-log/excursion triggers and the supplier-return hold link survive backup/restore.
+    const restoredTables = (restoredDb.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((r) => r.name)
+    for (const table of ['storage_locations', 'temperature_logs', 'temperature_excursions', 'temperature_excursion_lots', 'temperature_excursion_events']) {
+      expect(restoredTables, table).toContain(table)
+    }
+    const restoredTriggers = (restoredDb.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all() as Array<{ name: string }>).map((r) => r.name)
+    for (const trigger of ['temperature_excursion_events_no_update', 'temperature_excursion_events_no_delete', 'temperature_logs_no_delete', 'temperature_logs_no_measured_update']) {
+      expect(restoredTriggers, trigger).toContain(trigger)
+    }
+    expect((restoredDb.prepare('PRAGMA table_info(supplier_returns)').all() as Array<{ name: string }>).map((c) => c.name)).toContain('excursion_hold_qty')
 
     // The restored app works through the normal API and the archived accounts.
     const app2 = createApp({ db: restoredDb, dataDir: freshDir, now: () => h.now() })

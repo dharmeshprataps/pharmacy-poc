@@ -28,6 +28,7 @@ import {
   type ProductRow,
   type StockState,
 } from './inventory-core'
+import { genericQuarantineBlock, getQuarantineHoldSummary, holdDetails, lotHasPendingExcursion, pendingExcursionIds } from './quarantine-holds'
 
 function clean(value: string | null | undefined): string | null {
   if (value === undefined || value === null) return null
@@ -526,6 +527,16 @@ export function releaseQuarantinedLot(
     const reason = requireText(input.reason, 'reason', 300)
     const bd = businessDate(ctx)
     const now = ctx.now()
+    // INV-08 pooled-quarantine holds: a manual release may only consume FREE quarantine.
+    // Pending excursion qty and supplier-return-disposition qty are held for the review /
+    // supplier-return flow; supplier-return draft holds are also protected (pre-existing bypass).
+    const hold = getQuarantineHoldSummary(ctx.db, ctx.actor.storeId, lotId)
+    // Only FREE quarantine may be released. Pending excursion qty, supplier-return-disposition qty
+    // and supplier-return draft holds stay in quarantine (releasing free qty that is not held is
+    // allowed even while a review is open; anything beyond free is refused).
+    if (hold.hasAnyHold && qtyBase > hold.freeQtyBase) {
+      throw conflict('QUARANTINE_HELD_BY_EXCURSION', `Only ${hold.freeQtyBase} free quarantined base unit(s) can be released; the rest is held by supplier-return/excursion holds`, holdDetails(hold))
+    }
     const before = lotBalances(ctx.db, lotId)
     const movementGroupId = moveStockState(ctx.db, {
       storeId: ctx.actor.storeId,
@@ -551,7 +562,7 @@ export function releaseQuarantinedLot(
       entityId: lotId,
       reason,
       before: { balances: before },
-      after: { balances: after, qtyBase, movementGroupId },
+      after: { balances: after, qtyBase, movementGroupId, holdsAtRelease: holdDetails(hold), freeQtyBase: hold.freeQtyBase },
       now,
     })
     return { lotId, qtyBase, reason, movementGroupId, balances: after, lot: getLotView(ctx, lotId) }
@@ -1390,6 +1401,16 @@ export function approveStockCount(ctx: ServiceContext, countId: string, input: {
     }
     const lines = ctx.db.prepare('SELECT * FROM stock_count_lines WHERE count_id = ? ORDER BY lot_id ASC, id ASC').all(countId) as unknown as StockCountLineRow[]
     if (lines.length === 0) throw conflict('COUNT_EMPTY', 'Cannot approve an empty stock count')
+    // INV-08: a variance approval adds stock directly to the saleable bucket. A lot under an open
+    // cold-storage excursion must not receive saleable stock through a count adjustment; block
+    // before the stale check so the caller gets the specific cold-excursion error and no write.
+    const coldVarianceLines = lines.filter((line) => line.observed_base !== line.expected_base && lotHasPendingExcursion(ctx.db, line.lot_id))
+    if (coldVarianceLines.length > 0) {
+      throw conflict('LOT_UNDER_EXCURSION_REVIEW', 'Stock-count variance lines cannot adjust lots that are under an open cold-storage excursion; disposition the review first', {
+        countId,
+        lots: coldVarianceLines.map((line) => ({ lotId: line.lot_id, excursionIds: pendingExcursionIds(ctx.db, line.lot_id), varianceBase: line.observed_base - line.expected_base })),
+      })
+    }
     const reason = clean(input.reason)
     const stale: Array<{ lineId: string; lotId: string; batchNo: string | null; expectedBase: number; currentSaleableBase: number }> = []
     for (const line of lines) {
@@ -1458,8 +1479,8 @@ export function approveStockCount(ctx: ServiceContext, countId: string, input: {
     }
     const approvedAt = now.toISOString()
     ctx.db
-      .prepare("UPDATE stock_counts SET status = 'approved', reason = ?, approved_by = ?, approved_at = ? WHERE id = ? AND store_id = ? AND status = 'submitted'")
-      .run(reason, ctx.actor.userId, approvedAt, countId, ctx.actor.storeId)
+      .prepare("UPDATE stock_counts SET status = 'approved', reason = ?, approved_by = ?, approved_at = ?, approved_business_date = ? WHERE id = ? AND store_id = ? AND status = 'submitted'")
+      .run(reason, ctx.actor.userId, approvedAt, bd, countId, ctx.actor.storeId)
     const after = getStockCount(ctx, countId)
     if (after.status !== 'approved') throw conflict('COUNT_STALE', 'The count could not be approved; retry after recounting')
     writeAudit(ctx.db, {
@@ -1639,10 +1660,14 @@ export interface ReservationSweepResult {
  *
  * A reservation is stale when (a) its `expires_at` has elapsed against the
  * injected clock, (b) the lot has passed its expiry date for the store business
- * date, or (c) the lot's batch is under an active recall. The stock is never
- * consumed: `reserved -> saleable` moves in the append-only ledger, the row
- * becomes `expired` (released_at = sweep time, consumed_at stays NULL), and an
- * `inventory.reservation.expired` audit row is written. Customer-request holds
+ * date, (c) the lot's batch is under an active recall, or (d) the lot has a
+ * not-yet-dispositioned row in a pending_review cold-chain excursion. The stock
+ * is never consumed: `reserved -> saleable` moves in the append-only ledger for
+ * elapsed/lot-expired holds, recalled-batch holds move to `recalled`, and
+ * cold-excursion holds move to `quarantined`; the row becomes `expired`
+ * (released_at = sweep time, consumed_at stays NULL), and an
+ * `inventory.reservation.expired` audit row is written. Precedence: recall >
+ * cold-chain excursion > elapsed > lot-expired. Customer-request holds
  * also reconcile the request state (ready/partially_ready -> waiting/ready/
  * partially_ready) and emit `customer_request.reservation_expired` audit rows.
  *
@@ -1664,7 +1689,11 @@ export function expireStaleReservations(
     const candidates = db
       .prepare(
         `SELECT r.*, l.expiry_date AS lot_expiry, l.batch_no AS lot_batch, l.rack AS lot_rack, p.default_rack AS product_rack,
-           EXISTS (SELECT 1 FROM recalls rc WHERE rc.store_id = r.store_id AND rc.product_id = r.product_id AND rc.batch_no = l.batch_no AND rc.status = 'active') AS recall_active
+           EXISTS (SELECT 1 FROM recalls rc WHERE rc.store_id = r.store_id AND rc.product_id = r.product_id AND rc.batch_no = l.batch_no AND rc.status = 'active') AS recall_active,
+           EXISTS (SELECT 1 FROM temperature_excursion_lots el JOIN temperature_excursions e ON e.id = el.excursion_id AND e.store_id = el.store_id
+                   WHERE el.lot_id = r.lot_id AND el.store_id = r.store_id AND el.disposition = 'pending' AND e.status = 'pending_review') AS cold_excursion_open,
+           (SELECT el.excursion_id FROM temperature_excursion_lots el JOIN temperature_excursions e ON e.id = el.excursion_id AND e.store_id = el.store_id
+             WHERE el.lot_id = r.lot_id AND el.store_id = r.store_id AND el.disposition = 'pending' AND e.status = 'pending_review' ORDER BY el.rowid ASC LIMIT 1) AS cold_excursion_id
          FROM reservations r
          JOIN lots l ON l.id = r.lot_id
          JOIN products p ON p.id = r.product_id AND p.store_id = r.store_id
@@ -1675,20 +1704,26 @@ export function expireStaleReservations(
          )
          ORDER BY r.created_at ASC, r.rowid ASC`,
       )
-      .all(storeId, nowStr, bd) as unknown as Array<ReservationRow & { lot_expiry: string; lot_batch: string; lot_rack: string | null; product_rack: string | null; recall_active: number }>
+      .all(storeId, nowStr, bd) as unknown as Array<ReservationRow & { lot_expiry: string; lot_batch: string; lot_rack: string | null; product_rack: string | null; recall_active: number; cold_excursion_open: number; cold_excursion_id: string | null }>
     const result: ReservationSweepResult = { sweptAt: nowStr, expiredIds: [], expired: [], releasedQtyBase: 0, customerRequestsUpdated: [] }
     if (candidates.length === 0) return result
     const touchedRequests = new Map<string, string[]>()
     for (const row of candidates) {
       const reservedBalance = stockStateBalance(db, row.lot_id, 'reserved')
       const releaseQty = Math.max(0, Math.min(Number(row.qty_base), reservedBalance))
-      // A recalled batch takes precedence over elapsed/lot-expired triggers: any
-      // released hold on that batch must stay out of saleable stock as `recalled`.
-      const sweepReason = row.recall_active ? 'lot_recalled' : row.expires_at && row.expires_at <= nowStr ? 'expires_at_elapsed' : 'lot_expired'
-      // Reserved units of a recalled batch must stay out of saleable stock. Only
-      // elapsed or lot-expired holds are released back to saleable; a hold removed
-      // because its batch was recalled moves to `recalled` (same as createRecall).
-      const targetState = sweepReason === 'lot_recalled' ? 'recalled' : 'saleable'
+      // Precedence: active recall > open cold excursion > elapsed expiry > lot expiry.
+      // A recalled batch's held units stay out of saleable stock as `recalled`; a
+      // hold on a lot under an open cold excursion is routed to `quarantined`
+      // (never saleable — the lot is under pharmacist review); only elapsed or
+      // lot-expired holds on unrestricted lots return to saleable.
+      const sweepReason = row.recall_active
+        ? 'lot_recalled'
+        : row.cold_excursion_open
+          ? 'cold_chain_excursion'
+          : row.expires_at && row.expires_at <= nowStr
+            ? 'expires_at_elapsed'
+            : 'lot_expired'
+      const targetState: StockState = sweepReason === 'lot_recalled' ? 'recalled' : sweepReason === 'cold_chain_excursion' ? 'quarantined' : 'saleable'
       let movementGroupId: string | null = null
       if (releaseQty > 0) {
         movementGroupId = moveStockState(db, {
@@ -1725,6 +1760,8 @@ export function expireStaleReservations(
           movementGroupId,
           expiresAt: row.expires_at,
           sweepReason,
+          targetState,
+          quarantineExcursionId: sweepReason === 'cold_chain_excursion' ? row.cold_excursion_id ?? null : null,
           sweptAt: nowStr,
           sourceType: row.source_type,
           sourceId: row.source_id,
@@ -1860,6 +1897,10 @@ export function resolveSaleReservations(
     // Never consume expired or recalled stock, even if a hold survived the sweep.
     if (lot.expiry_date < bd) return
     if (activeRecallForBatch(db, storeId, row.product_id, lot.batch_no)) return
+    // INV-08: never consume a hold on a lot under an open temperature excursion.
+    // Excursion detection expires such holds and quarantines the reserved units;
+    // this backstop covers any hold that exists while the review is still open.
+    if (lotHasPendingExcursion(db, row.lot_id)) return
     candidates.push({ reservation: row, lot })
   }
 
@@ -1894,6 +1935,12 @@ export function resolveSaleReservations(
     }
     if (row.source_type === 'customer' && row.source_id !== (input.customerId ?? null)) {
       throw conflict('RESERVATION_CUSTOMER_MISMATCH', 'A customer hold can only be consumed by a sale for the same customer', { reservationId: id, reservationCustomerId: row.source_id, saleCustomerId: input.customerId ?? null })
+    }
+    if (lotHasPendingExcursion(db, row.lot_id)) {
+      throw conflict('LOT_UNDER_EXCURSION_REVIEW', 'This reservation is on a lot under an open temperature excursion and cannot be consumed; a pharmacist must resolve the review first', {
+        reservationId: id,
+        lotId: row.lot_id,
+      })
     }
     addReservation(row)
   }
@@ -1968,6 +2015,13 @@ export function applyReservationConsumption(
     if (row.status !== 'active') {
       throw conflict('RESERVATION_NOT_ACTIVE', `Reservation ${row.id} is ${row.status} and cannot be consumed`, { reservationId: row.id, status: row.status, saleId: input.saleId })
     }
+    if (lotHasPendingExcursion(db, row.lot_id)) {
+      throw conflict('LOT_UNDER_EXCURSION_REVIEW', 'This reservation is on a lot under an open temperature excursion and cannot be consumed', {
+        reservationId: row.id,
+        lotId: row.lot_id,
+        saleId: input.saleId,
+      })
+    }
     const currentQty = Number(row.qty_base)
     if (take.qtyBase > currentQty) {
       throw conflict('RESERVATION_CONFLICT', 'Reservation quantity changed during the sale', { reservationId: row.id, requestedQtyBase: take.qtyBase, availableQtyBase: currentQty, saleId: input.saleId })
@@ -2037,6 +2091,9 @@ export function createReservation(
       throw conflict('LOT_PRODUCT_MISMATCH', 'The selected lot does not belong to the supplied product', { lotId: lot.id, productId: input.productId })
     }
     if (product.status !== 'active') throw conflict('PRODUCT_ARCHIVED', 'Stock for an archived product cannot be reserved')
+    if (lotHasPendingExcursion(ctx.db, lot.id)) {
+      throw conflict('LOT_UNDER_EXCURSION_REVIEW', 'This lot is under an open temperature excursion; stock is quarantined until a pharmacist resolves the review', { lotId: lot.id })
+    }
     const qtyBase = requirePositiveInt(input.qtyBase)
     const sourceType = requireText(input.sourceType, 'sourceType', 40)
     const sourceId = clean(input.sourceId)
@@ -2175,6 +2232,10 @@ export function releaseReservation(
     const bd = businessDate(ctx)
     const before = lotBalances(ctx.db, row.lot_id)
     const reason = clean(input.reason) ?? 'Reservation released'
+    // INV-08 defence-in-depth: a stray hold on a lot under an open cold excursion must
+    // never be released back to saleable — route it to quarantined (pharmacist review).
+    const coldOpen = lotHasPendingExcursion(ctx.db, row.lot_id)
+    const targetState: StockState = coldOpen ? 'quarantined' : 'saleable'
     const movementGroupId = moveStockState(ctx.db, {
       storeId: ctx.actor.storeId,
       lotId: row.lot_id,
@@ -2182,13 +2243,13 @@ export function releaseReservation(
       type: 'reservation_release',
       sourceType: 'reservation',
       sourceId: row.id,
-      reason,
+      reason: coldOpen ? `${reason} (lot under open temperature excursion: routed to quarantine)` : reason,
       actorUserId: ctx.actor.userId,
       businessDate: bd,
       now,
       qtyBase: row.qty_base,
       from: 'reserved',
-      to: 'saleable',
+      to: targetState,
     })
     ctx.db.prepare("UPDATE reservations SET status = 'released', released_at = ? WHERE id = ? AND store_id = ? AND status = 'active'").run(now.toISOString(), reservationId, ctx.actor.storeId)
     // Manually releasing a customer-request hold also reconciles the request's persisted readiness.
@@ -2204,11 +2265,132 @@ export function releaseReservation(
       entityId: reservationId,
       reason,
       before: { status: 'active', balances: before },
-      after: { status: 'released', balances: after, movementGroupId },
+      after: { status: 'released', balances: after, movementGroupId, targetState, sweepReason: coldOpen ? 'cold_chain_excursion' : 'manual_release' },
       now,
     })
     return { reservation: getReservationView(ctx, reservationId), balances: after, movementGroupId }
   })
+}
+
+export interface ColdExcursionHoldQuarantineResult {
+  movedQtyBase: number
+  reservationIds: string[]
+  customerRequestsUpdated: Array<{ id: string; fromStatus: string; toStatus: string; readyQtyBase: number }>
+}
+
+/**
+ * INV-08 cold-excursion quarantine of RESERVED stock.
+ *
+ * Every active reservation hold on the affected lot is suspended and its held
+ * units move `reserved -> quarantined` in the same unit of work as the
+ * excursion's saleable quarantine. The reservation row becomes `expired`
+ * (`released_at` = sweep time; `consumed_at`/`consumed_sale_id` stay NULL) with
+ * audit `inventory.reservation.expired` and `sweepReason='lot_quarantined'`,
+ * and customer-request readiness is reconciled (the request downgrades to
+ * waiting/partially_ready until a pharmacist releases stock — the suspended
+ * hold is NOT automatically restored). Caller (coldchain.ts) must already hold
+ * `inventory.temperature.manage` and be inside the excursion transaction.
+ *
+ * This closes the reserved-stock bypass: a linked/auto-linked sale cannot
+ * consume a hold on an affected lot, a reserved-only lot is still recorded as
+ * affected, and a later release/expiry of a stray hold routes to quarantined
+ * (never back to saleable) while the excursion is open.
+ */
+export function quarantineReservedForColdExcursion(
+  ctx: ServiceContext,
+  input: { lotId: string; excursionId: string; reason: string; now: Date },
+): ColdExcursionHoldQuarantineResult {
+  const db = ctx.db
+  const storeId = ctx.actor.storeId
+  const now = input.now
+  const nowStr = now.toISOString()
+  const bd = businessDate(ctx)
+  const lot = getLot(db, storeId, input.lotId)
+  const rows = db
+    .prepare("SELECT * FROM reservations WHERE store_id = ? AND lot_id = ? AND status = 'active' ORDER BY created_at ASC, rowid ASC")
+    .all(storeId, input.lotId) as unknown as ReservationRow[]
+  let remaining = stockStateBalance(db, input.lotId, 'reserved')
+  let movedQtyBase = 0
+  const reservationIds: string[] = []
+  const requestIds = new Set<string>()
+  for (const row of rows) {
+    if (remaining <= 0) break
+    const suspendQty = Math.min(Number(row.qty_base), remaining)
+    if (suspendQty <= 0) continue
+    const before = lotBalances(db, input.lotId)
+    const movementGroupId = moveStockState(db, {
+      storeId,
+      lotId: input.lotId,
+      productId: row.product_id,
+      type: 'cold_excursion_quarantine',
+      sourceType: 'temperature_excursion',
+      sourceId: input.excursionId,
+      reason: input.reason,
+      actorUserId: ctx.actor.userId,
+      businessDate: bd,
+      now,
+      qtyBase: suspendQty,
+      from: 'reserved',
+      to: 'quarantined',
+    })
+    db.prepare("UPDATE reservations SET status = 'expired', released_at = ? WHERE id = ? AND store_id = ? AND status = 'active'").run(nowStr, row.id, storeId)
+    writeAudit(db, {
+      storeId,
+      actorUserId: ctx.actor.userId,
+      action: 'inventory.reservation.expired',
+      entityType: 'reservation',
+      entityId: row.id,
+      reason: input.reason,
+      before: { status: 'active', qtyBase: Number(row.qty_base), balances: before },
+      after: {
+        status: 'expired',
+        qtyBase: Number(row.qty_base),
+        suspendedQtyBase: suspendQty,
+        releasedQtyBase: 0,
+        targetState: 'quarantined',
+        sweepReason: 'cold_chain_excursion',
+        quarantineExcursionId: input.excursionId,
+        movementGroupId,
+        expiresAt: row.expires_at,
+        sourceType: row.source_type,
+        sourceId: row.source_id,
+        lotId: input.lotId,
+        productId: row.product_id,
+      },
+      now,
+    })
+    movedQtyBase += suspendQty
+    remaining -= suspendQty
+    reservationIds.push(row.id)
+    if (row.source_type === 'customer_request' && row.source_id) requestIds.add(row.source_id)
+  }
+  if (remaining > 0) {
+    // Untracked reserved balance (no active row): quarantine it too so no reserved
+    // units can survive on an affected lot or be released to saleable later.
+    moveStockState(db, {
+      storeId,
+      lotId: input.lotId,
+      productId: lot.product_id,
+      type: 'cold_excursion_quarantine',
+      sourceType: 'temperature_excursion',
+      sourceId: input.excursionId,
+      reason: input.reason,
+      actorUserId: ctx.actor.userId,
+      businessDate: bd,
+      now,
+      qtyBase: remaining,
+      from: 'reserved',
+      to: 'quarantined',
+    })
+    movedQtyBase += remaining
+  }
+  const customerRequestsUpdated = reconcileCustomerRequestHolds(ctx, requestIds, now, 'customer_request.reservation_expired', (requestId) => ({
+    sweepReason: 'lot_quarantined',
+    quarantineExcursionId: input.excursionId,
+    suspendedReservationIds: [...reservationIds],
+    requestId,
+  }))
+  return { movedQtyBase, reservationIds, customerRequestsUpdated }
 }
 
 /** Diagnostic used by tests and reports: sum of every state bucket for a lot. */

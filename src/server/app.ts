@@ -7,8 +7,10 @@ import { requireCsrf } from './auth'
 import { authRouter } from './routes/auth'
 import { platformRouter } from './routes/platform'
 import { backupRouter } from './routes/backup'
+import { updateRouter } from './routes/updates'
 import { inventoryRouter } from './routes/inventory'
 import { catalogRouter } from './routes/catalog'
+import { coldchainRouter } from './routes/coldchain'
 import { reorderRouter } from './routes/reorder'
 import { expiryRouter } from './routes/expiry'
 import { claimsRouter } from './routes/claims'
@@ -21,6 +23,8 @@ import { prescriptionsRouter } from './routes/prescriptions'
 import { financeRouter } from './routes/finance'
 import { ledgerRouter } from './routes/ledger'
 import { reportsRouter } from './routes/reports'
+import { staffOrdersRouter } from './routes/staff-orders'
+import { accountingRouter } from './routes/accounting'
 import { outboxRouter } from './routes/outbox'
 import { UNCONFIGURED_EXTERNAL_GATEWAY, resolveOutboxPolicy, type ExternalGateway, type OutboxPolicy } from './services/outbox'
 
@@ -40,6 +44,8 @@ export interface AppOptions {
   externalGateway?: ExternalGateway
   /** SYS-16: bounded retry/timeout policy for the outbox dispatcher. */
   outboxPolicy?: Partial<OutboxPolicy>
+  /** Override the compiled-in SYS-15 update signing trust anchors (tests/vendor key rotation). */
+  updateTrustAnchors?: readonly import('./services/update-trust').UpdateTrustAnchor[]
 }
 
 const CSRF_EXEMPT_PREFIXES = ['/api/health', '/api/setup', '/api/auth/login', '/api/auth/unlock', '/api/devices/pair']
@@ -83,6 +89,7 @@ export function createApp(options: AppOptions): express.Express {
   })
   app.use('/api', platformRouter())
   app.use('/api', backupRouter({ db, dataDir, now, freeBytes: options.backupFreeBytes }))
+  app.use('/api', updateRouter({ db, dataDir, now, trustAnchors: options.updateTrustAnchors, freeBytes: options.backupFreeBytes }))
   // purchasing + OCR are mounted before inventory/catalog/reorder/...: those
   // routers apply a blanket `router.use(requireAuth)`, while /api/devices/pair
   // is public and /api/ocr/scans authenticates a device Bearer token (no
@@ -102,10 +109,12 @@ export function createApp(options: AppOptions): express.Express {
   )
   app.use('/api', inventoryRouter())
   app.use('/api', catalogRouter())
+  app.use('/api', coldchainRouter())
   app.use('/api', reorderRouter())
   app.use('/api', expiryRouter())
   app.use('/api', claimsRouter())
   app.use('/api', customersRouter())
+  app.use('/api', staffOrdersRouter())
   app.use('/api', importsRouter())
   app.use('/api', salesRouter())
   app.use('/api', prescriptionsRouter())
@@ -116,6 +125,7 @@ export function createApp(options: AppOptions): express.Express {
     '/api',
     outboxRouter({ gateway: options.externalGateway ?? UNCONFIGURED_EXTERNAL_GATEWAY, policy: resolveOutboxPolicy(options.outboxPolicy) }),
   )
+  app.use('/api', accountingRouter())
   app.use('/api', (req: Request, res: Response) => {
     res.status(404).json({ error: { code: 'NOT_FOUND', message: `No API route for ${req.method} ${req.originalUrl}` }, requestId: req.requestId })
   })

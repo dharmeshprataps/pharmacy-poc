@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import * as XLSX from 'xlsx'
 import { test, expect, type Page } from '@playwright/test'
 
 /**
@@ -389,6 +390,118 @@ test.describe('UI phase 2d — FIN-01 follow-up: owner acknowledgement + post-cl
   })
 })
 
+test.describe('UI phase 2d — FIN-06 accounting journals & accountant export', () => {
+  test('owner posts balanced journals from committed sources, maps an unmapped expense category, sees the reconciled trial balance, exports CSV/XLSX and closes/reopens the period; roles are gated', async ({ page }) => {
+    await signIn(page, 'owner', 'Owner#2026')
+
+    // A real committed expense with a free-text category that has no default mapping.
+    await openClosing(page)
+    await ensureOpenShift(page)
+    await page.getByLabel(/Expense category/).fill('Window cleaning')
+    await page.getByLabel(/Expense amount/).fill('25')
+    await page.getByLabel(/Paid to/).fill('Window Works')
+    await page.getByLabel(/Expense note/).fill('E2E: quarter-end window cleaning')
+    await page.getByRole('button', { name: /Record expense/ }).click()
+    await expect(page.getByText('Expense recorded', { exact: true })).toBeVisible()
+
+    // Accounting tab: journals not posted yet; the unmapped category is flagged and export is locked.
+    await page.goto('/reports?tab=accounting')
+    await page.waitForSelector('[data-testid="report-accounting"]')
+    await expect(page.getByRole('heading', { name: /Accounting journals/ })).toBeVisible()
+    await expect(page.getByTestId('accounting-unmapped')).toContainText('Window cleaning')
+    await expect(page.getByTestId('accounting-export-locked')).toBeVisible()
+    await expect(page.locator('[data-testid="accounting-export-xlsx"]')).toHaveCount(0)
+
+    // Post everything mapped: the unmapped expense is NOT posted (no incomplete/suspense journal) and still blocks export.
+    await page.getByTestId('accounting-post-button').click()
+    await expect(page.getByText(/Posted \d+ journal entr/)).toBeVisible()
+    await expect(page.getByTestId('accounting-unmapped')).toContainText('Window cleaning')
+    await expect(page.getByTestId('accounting-export-locked')).toBeVisible()
+    await expect(page.getByText('Trial balance balanced', { exact: true })).toBeVisible()
+
+    // Map the category to Cleaning & Housekeeping (5100) through the UI, then post the remaining journal.
+    await page.getByLabel('Account for Window cleaning').selectOption('5100')
+    await page.getByRole('button', { name: 'Map category' }).click()
+    await expect(page.getByText('Expense category mapped', { exact: true })).toBeVisible()
+    await expect(page.getByTestId('accounting-post-button')).toBeVisible()
+    await page.getByTestId('accounting-post-button').click()
+    await expect(page.getByText(/Posted 1 journal entry/)).toBeVisible()
+
+    // Balanced trial balance, all control accounts reconciled, export links unlocked.
+    await expect(page.locator('[data-testid="accounting-unmapped"]')).toHaveCount(0)
+    await expect(page.getByText('Trial balance balanced', { exact: true })).toBeVisible()
+    await expect(page.getByText('Controls reconcile', { exact: true })).toBeVisible()
+    const tb = page.getByTestId('accounting-trial-balance')
+    await expect(tb).toContainText('Cleaning & Housekeeping')
+    await expect(tb).toContainText('5100')
+    await expect(tb).toContainText('TOTAL')
+    await expect(page.getByTestId('accounting-reconciliation')).toContainText('All controls agree')
+    const reconRows = page.locator('[data-testid="accounting-reconciliation"] tbody tr')
+    const reconCount = await reconRows.count()
+    expect(reconCount).toBeGreaterThanOrEqual(10)
+    for (let i = 0; i < reconCount; i += 1) {
+      await expect(reconRows.nth(i)).toContainText('Reconciles')
+      await expect(reconRows.nth(i)).not.toContainText('Difference')
+    }
+    await expect(page.getByTestId('accounting-journals')).toContainText('Window cleaning')
+    await expect(page.locator('[data-testid="accounting-journal-entry"]').first()).toBeVisible()
+
+    // Download the journal register CSV and the multi-sheet accountant workbook (XLSX).
+    await expect(page.getByTestId('accounting-export-csv')).toBeVisible()
+    const [csvDownload] = await Promise.all([page.waitForEvent('download'), page.getByTestId('accounting-export-csv').click()])
+    expect(csvDownload.suggestedFilename()).toBe('accountant-journal-register-to-2026-12-22.csv')
+    const csvText = readFileSync(await csvDownload.path(), 'utf8')
+    expect(csvText.split('\n')[0]).toContain('entryNo,entryDate,period,sourceType,sourceRef')
+    expect(csvText).toContain('Window cleaning')
+    expect(csvText).toContain('JV-000001')
+
+    const [xlsxDownload] = await Promise.all([page.waitForEvent('download'), page.getByTestId('accounting-export-xlsx').click()])
+    expect(xlsxDownload.suggestedFilename()).toBe('accountant-export-to-2026-12-22.xlsx')
+    const workbook = XLSX.read(readFileSync(await xlsxDownload.path()), { type: 'buffer' })
+    expect(workbook.SheetNames).toEqual(expect.arrayContaining(['Journal', 'JournalLines', 'TrialBalance', 'ChartOfAccounts', 'Reconciliation', 'Mappings', 'Periods']))
+    const lines = XLSX.utils.sheet_to_json<Record<string, unknown>>(workbook.Sheets.JournalLines)
+    expect(lines.some((row) => String(row.accountCode) === '5100' && String(row.entryDescription).includes('Window cleaning'))).toBe(true)
+
+    // Period close → status/export gate → owner-only reopen → open again for downstream journeys.
+    const periodRow = page.getByTestId('accounting-period-2026-12')
+    await expect(periodRow).toContainText('Open')
+    await page.getByTestId('accounting-close-2026-12').click()
+    await expect(page.getByText('Period 2026-12 closed', { exact: true }).first()).toBeVisible()
+    await expect(periodRow).toContainText('Closed')
+    await expect(page.getByText('Current period closed', { exact: true })).toBeVisible()
+    await expect(page.getByTestId('accounting-periods')).toContainText('Closed-period frontier: 2026-12')
+    await expect(page.getByTestId('accounting-reopen-2026-12')).toBeVisible()
+    await page.getByTestId('accounting-reopen-2026-12').click()
+    await expect(page.getByText('Period 2026-12 reopened', { exact: true })).toBeVisible()
+    await expect(periodRow).toContainText('Open')
+    await expect(page.getByTestId('accounting-periods')).not.toContainText('Closed-period frontier: 2026-12')
+    expect(await noHorizontalOverflow(page)).toBe(true)
+    await signOut(page)
+
+    // Accountant: full accounting tab, no owner-only reopen control after close; can manage posting/mapping.
+    await signIn(page, 'accountant', 'Accountant#2026')
+    await page.goto('/reports?tab=accounting')
+    await page.waitForSelector('[data-testid="report-accounting"]')
+    await expect(page.getByRole('tab', { name: /Accounting & journals/ })).toBeVisible()
+    await expect(page.getByTestId('accounting-export-xlsx')).toBeVisible()
+    await page.getByTestId('accounting-close-2026-12').click()
+    await expect(page.getByText('Period 2026-12 closed', { exact: true }).first()).toBeVisible()
+    await expect(page.getByTestId('accounting-reopen-2026-12')).toHaveCount(0)
+    await expect(page.getByTestId('accounting-period-2026-12')).toContainText('Reopen: owner only')
+    await signOut(page)
+
+    // Cashier: no Accounting tab, no accounting report; the server also refuses the endpoints.
+    await signIn(page, 'cashier', 'Cashier#2026')
+    await page.goto('/reports?tab=accounting')
+    await page.waitForSelector('[data-testid="report-dashboard"]')
+    await expect(page.getByRole('tab')).toHaveCount(1)
+    await expect(page.getByRole('tab', { name: /Accounting/ })).toHaveCount(0)
+    await expect(page.getByTestId('report-accounting')).toHaveCount(0)
+    const cashierStatus = await page.evaluate(async () => (await fetch('/api/accounting/overview')).status)
+    expect(cashierStatus).toBe(403)
+  })
+})
+
 test.describe('UI phase 2d — reports & exports (RPT-01..04, FIN-04/05)', () => {
   test('owner reports load from their real endpoints; inventory CSV downloads real rows; date and expiry filters show honest empty states', async ({ page }) => {
     await signIn(page, 'owner', 'Owner#2026')
@@ -402,8 +515,8 @@ test.describe('UI phase 2d — reports & exports (RPT-01..04, FIN-04/05)', () =>
     await page.goto('/reports')
     await page.waitForSelector('[data-testid="report-dashboard"]')
 
-    // Dashboard: full financial view for the owner, all seven report tabs, no redaction notice.
-    await expect(page.getByRole('tab')).toHaveCount(7)
+    // Dashboard: full financial view for the owner, all eight report tabs (incl. FIN-06 Accounting & journals), no redaction notice.
+    await expect(page.getByRole('tab')).toHaveCount(8)
     await expect(page.getByRole('heading', { name: /Today at the counter/ })).toBeVisible()
     await expect(page.getByText('Full financial view')).toBeVisible()
     await expect(page.locator('[data-testid="redaction-notice"]')).toHaveCount(0)

@@ -103,6 +103,7 @@ import {
   type LinkedCustomerRequestInfo,
 } from './inventory'
 import { reconcileCustomerRequestAfterSale } from './customers'
+import { getQuarantineHoldSummary, holdDetails, lotHasPendingExcursion, pendingExcursionIds } from './quarantine-holds'
 import {
   priceBill,
   computeReturnReversal,
@@ -932,6 +933,14 @@ function prepareTenders(
   saleTotalPaise: number,
   customerId: string | null,
   customerRow: CustomerRow | null,
+  /**
+   * Trusted, server-internal cap (paise) on how much of a `credit` tender may be
+   * covered by an existing prepaid customer advance. Only the staff-order
+   * completion path supplies this, and only up to that order's own unapplied
+   * deposit; the public sale API never accepts a client value. Default 0 keeps
+   * the normal approved-credit-limit rules for every other credit sale.
+   */
+  advanceCreditCoverLimitPaise = 0,
 ): PreparedTender[] {
   if (!tenders || tenders.length === 0) throw badRequest('TENDERS_REQUIRED', 'Explicit tender allocations are required to post a sale')
   const seenRefs = new Set<string>()
@@ -1009,21 +1018,39 @@ function prepareTenders(
     if (!customerId || !customerRow) {
       throw conflict('CREDIT_CUSTOMER_REQUIRED', 'A credit sale requires a saved customer with an approved credit limit', { creditTotalPaise: creditTotal })
     }
-    if (customerRow.credit_limit_paise <= 0) {
-      throw conflict('CREDIT_NOT_ALLOWED', 'This customer has no approved credit limit', { customerId: customerRow.id, creditTotalPaise: creditTotal })
-    }
     const outstandingRow = db
       .prepare("SELECT COALESCE(SUM(amount_paise), 0) AS total FROM ledger_entries WHERE store_id = ? AND party_type = 'customer' AND party_id = ?")
       .get(storeId, customerRow.id) as { total: number }
     const outstanding = Number(outstandingRow.total ?? 0)
-    if (outstanding + creditTotal > customerRow.credit_limit_paise) {
-      throw conflict('CREDIT_LIMIT_EXCEEDED', 'The credit sale exceeds the customer credit limit', {
-        customerId: customerRow.id,
-        creditLimitPaise: customerRow.credit_limit_paise,
-        outstandingPaise: outstanding,
-        creditTotalPaise: creditTotal,
-        availablePaise: Math.max(0, customerRow.credit_limit_paise - outstanding),
-      })
+    // A prepaid customer advance (negative ledger balance) can cover a credit tender ONLY
+    // for the trusted staff-order completion path: the order's unapplied deposit is added
+    // as a credit tender for the applied amount and immediately allocated to the new
+    // invoice's ledger entry. `advanceCreditCoverLimitPaise` is server-internal and capped
+    // at that order's own deposit; regular POS credit sales pass 0 and keep the unchanged
+    // approved-credit-limit checks even when the customer happens to hold an advance (so
+    // an advance is never silently netted against an unallocated credit sale).
+    const advanceCoverPaise = Math.min(creditTotal, Math.min(Math.max(0, -outstanding), Math.max(0, advanceCreditCoverLimitPaise)))
+    const unsecuredCreditPaise = Math.max(0, creditTotal - advanceCoverPaise)
+    if (unsecuredCreditPaise > 0) {
+      if (customerRow.credit_limit_paise <= 0) {
+        throw conflict('CREDIT_NOT_ALLOWED', 'This customer has no approved credit limit', {
+          customerId: customerRow.id,
+          creditTotalPaise: creditTotal,
+          advanceCoverPaise,
+          unsecuredCreditPaise,
+        })
+      }
+      if (outstanding + creditTotal > customerRow.credit_limit_paise) {
+        throw conflict('CREDIT_LIMIT_EXCEEDED', 'The credit sale exceeds the customer credit limit', {
+          customerId: customerRow.id,
+          creditLimitPaise: customerRow.credit_limit_paise,
+          outstandingPaise: outstanding,
+          creditTotalPaise: creditTotal,
+          advanceCoverPaise,
+          unsecuredCreditPaise,
+          availablePaise: Math.max(0, customerRow.credit_limit_paise - outstanding),
+        })
+      }
     }
   }
   return prepared
@@ -1033,6 +1060,8 @@ function prepareTenders(
 
 interface PostSaleOptions {
   sourceDraftId?: string
+  /** Internal only: advance-covered credit cap for staff-order deposit application (never from a request body). */
+  advanceCreditCoverPaise?: number
 }
 
 /**
@@ -1062,7 +1091,15 @@ function postSale(ctx: ServiceContext, input: SaleRequest, options: PostSaleOpti
   }
 
   const rxPlan = planPrescriptionConsumption(db, storeId, input.prescriptionId, prep.lines)
-  const tenders = prepareTenders(db, storeId, input.tenders, prep.priced.totals.totalPaise, prep.customerId, prep.customerRow)
+  const tenders = prepareTenders(
+    db,
+    storeId,
+    input.tenders,
+    prep.priced.totals.totalPaise,
+    prep.customerId,
+    prep.customerRow,
+    options.advanceCreditCoverPaise ?? 0,
+  )
 
   // ── Header, lines, lot allocations, movements, tenders, register, audit ──
   const saleId = newId()
@@ -1268,9 +1305,9 @@ function postSale(ctx: ServiceContext, input: SaleRequest, options: PostSaleOpti
     if (t.mode === 'cash' && t.status === 'confirmed') {
       cashConfirmedPaise += t.amountPaise
       db.prepare(
-        `INSERT INTO cash_movements(id, store_id, shift_id, type, amount_paise, reference_type, reference_id, note, created_by, created_at)
-         VALUES (?, ?, ?, 'cash_sale', ?, 'sale', ?, ?, ?, ?)`,
-      ).run(newId(), storeId, prep.shift?.id ?? null, t.amountPaise, saleId, `Cash sale ${invoice.invoiceNo}`, actor.userId, nowStr)
+        `INSERT INTO cash_movements(id, store_id, shift_id, type, amount_paise, reference_type, reference_id, note, created_by, created_at, business_date)
+         VALUES (?, ?, ?, 'cash_sale', ?, 'sale', ?, ?, ?, ?, ?)`,
+      ).run(newId(), storeId, prep.shift?.id ?? null, t.amountPaise, saleId, `Cash sale ${invoice.invoiceNo}`, actor.userId, nowStr, bizDate)
     }
     if (t.mode === 'credit' && t.status === 'confirmed') {
       creditPaise += t.amountPaise
@@ -1401,14 +1438,25 @@ function postSale(ctx: ServiceContext, input: SaleRequest, options: PostSaleOpti
   return { ...view, warnings }
 }
 
-/** POST /api/sales — idempotent atomic sale posting. */
-export function createSale(ctx: ServiceContext, input: SaleRequest): SaleView & { warnings: SaleWarning[] } {
+/**
+ * POST /api/sales — idempotent atomic sale posting.
+ *
+ * `options.advanceCreditCoverPaise` is server-internal (never read from the request
+ * body): only staff-order completion passes it, capped at that order's own unapplied
+ * deposit, so a prepaid advance can settle the advance-covered part of the invoice
+ * without extending unsecured credit. All other callers get the normal credit-limit rules.
+ */
+export function createSale(
+  ctx: ServiceContext,
+  input: SaleRequest,
+  options: { advanceCreditCoverPaise?: number } = {},
+): SaleView & { warnings: SaleWarning[] } {
   assertPermission(ctx, 'sale.create')
   const { idempotencyKey, ...payload } = input
   return withIdempotentOperation(
     ctx.db,
     { storeId: ctx.actor.storeId, key: idempotencyKey, operationType: 'sale.post', payload: { sale: payload }, now: ctx.now() },
-    () => postSale(ctx, input),
+    () => postSale(ctx, input, { advanceCreditCoverPaise: options.advanceCreditCoverPaise ?? 0 }),
   )
 }
 
@@ -1726,6 +1774,15 @@ function postVoid(ctx: ServiceContext, saleId: string, reason: string): SaleView
   const voidId = newId()
   const voidNo = `VOID-${sale.invoice_no}`
   const saleLots = db.prepare('SELECT * FROM sale_line_lots WHERE sale_id = ? ORDER BY rowid').all(saleId) as unknown as SaleLineLotRow[]
+  // INV-08: voiding adds stock directly back to saleable; a lot under an open cold-storage
+  // excursion must not be restocked into saleable until the review dispositions that lot.
+  const coldBlockedLotIds = [...new Set(saleLots.map((lot) => lot.lot_id))].filter((lotId) => lotHasPendingExcursion(db, lotId))
+  if (coldBlockedLotIds.length > 0) {
+    throw conflict('LOT_UNDER_EXCURSION_REVIEW', 'This sale cannot be voided while a lot it contains is under an open cold-storage excursion; disposition the review before voiding', {
+      saleId,
+      lots: coldBlockedLotIds.map((lotId) => ({ lotId, excursionIds: pendingExcursionIds(db, lotId) })),
+    })
+  }
   let restoredQtyBase = 0
   for (const lot of saleLots) {
     appendStockMovement(db, {
@@ -1745,7 +1802,11 @@ function postVoid(ctx: ServiceContext, saleId: string, reason: string): SaleView
     })
     restoredQtyBase += lot.qty_base
   }
-  db.prepare('INSERT INTO sale_voids(id, sale_id, void_no, reason, refund_total_paise, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+  // Persist the store business date of the void; the journal/reversal accounting date is clamped to
+  // max(original sale business date, void business date) so a void can never be dated before its sale
+  // (e.g. 00:30 IST is still the previous UTC day). FIN-06 B1/B3.
+  const voidAccountingDate = bizDate >= sale.business_date ? bizDate : sale.business_date
+  db.prepare('INSERT INTO sale_voids(id, sale_id, void_no, reason, refund_total_paise, created_by, created_at, business_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
     voidId,
     saleId,
     voidNo,
@@ -1753,6 +1814,7 @@ function postVoid(ctx: ServiceContext, saleId: string, reason: string): SaleView
     sale.total_paise,
     ctx.actor.userId,
     nowStr,
+    bizDate,
   )
   db.prepare('UPDATE sales SET status = ?, voided_at = ?, void_reason = ?, voided_by = ? WHERE id = ?').run('voided', nowStr, reason, ctx.actor.userId, saleId)
 
@@ -1760,9 +1822,9 @@ function postVoid(ctx: ServiceContext, saleId: string, reason: string): SaleView
   // digital tender states are handled below.
   for (const t of cashTenders) {
     db.prepare(
-      `INSERT INTO cash_movements(id, store_id, shift_id, type, amount_paise, reference_type, reference_id, note, created_by, created_at)
-       VALUES (?, ?, ?, 'sale_void_refund', ?, 'sale_void', ?, ?, ?, ?)`,
-    ).run(newId(), storeId, openShift!.id, -t.amount_paise, voidId, `Cash refund — void ${sale.invoice_no}: ${reason}`, ctx.actor.userId, nowStr)
+      `INSERT INTO cash_movements(id, store_id, shift_id, type, amount_paise, reference_type, reference_id, note, created_by, created_at, business_date)
+       VALUES (?, ?, ?, 'sale_void_refund', ?, 'sale_void', ?, ?, ?, ?, ?)`,
+    ).run(newId(), storeId, openShift!.id, -t.amount_paise, voidId, `Cash refund — void ${sale.invoice_no}: ${reason}`, ctx.actor.userId, nowStr, voidAccountingDate)
   }
   // Digital tenders: a confirmed UPI/card payment is marked refunded (linked to the
   // void through a tender event); a still-pending one is marked failed. There is no
@@ -2795,10 +2857,13 @@ function postSaleReturn(ctx: ServiceContext, saleId: string, input: SaleReturnRe
   }
 
   if (input.refundMode === 'cash') {
+    // Same accounting date as the return journal: max(sale business date, return business date), so a
+    // (backdated) return can never be dated before the sale. FIN-06 B1/B3.
+    const refundAccountingDate = bizDate >= sale.business_date ? bizDate : sale.business_date
     db.prepare(
-      `INSERT INTO cash_movements(id, store_id, shift_id, type, amount_paise, reference_type, reference_id, note, created_by, created_at)
-       VALUES (?, ?, ?, 'sale_refund', ?, 'sale_return', ?, ?, ?, ?)`,
-    ).run(newId(), storeId, openShift!.id, -refundTotal, returnId, `Cash refund ${returnNo} against ${sale.invoice_no}`, ctx.actor.userId, nowStr)
+      `INSERT INTO cash_movements(id, store_id, shift_id, type, amount_paise, reference_type, reference_id, note, created_by, created_at, business_date)
+       VALUES (?, ?, ?, 'sale_refund', ?, 'sale_return', ?, ?, ?, ?, ?)`,
+    ).run(newId(), storeId, openShift!.id, -refundTotal, returnId, `Cash refund ${returnNo} against ${sale.invoice_no}`, ctx.actor.userId, nowStr, refundAccountingDate)
   } else {
     db.prepare(
       `INSERT INTO ledger_entries(id, store_id, party_type, party_id, entry_type, doc_type, doc_id, doc_no, doc_date, amount_paise, description, created_by, created_at)
@@ -2877,6 +2942,19 @@ export function disposeReturnLot(
       })
     }
     const bizDate = businessDate(ctx)
+    // INV-08 pooled quarantine: `saleable`/`disposed` move stock out of the shared quarantined
+    // bucket. Only FREE quarantine may be consumed. Pending-excursion qty and supplier-return
+    // disposition qty are held for the review / supplier-return flow; supplier-return draft
+    // holds are also protected. (A `supplier_return` marker moves no stock and stays allowed.)
+    const hold = getQuarantineHoldSummary(db, storeId, lot.lot_id)
+    if (input.decision !== 'supplier_return') {
+      if (hold.hasPendingExcursion || hold.hasSupplierReturnDispositionHold) {
+        throw conflict('QUARANTINE_HELD_BY_EXCURSION', 'This returned stock is in a quarantine bucket that also holds stock reserved for an open cold-storage excursion or supplier-return disposition; it cannot be released or disposed until the review/supplier-return flow consumes its hold', holdDetails(hold))
+      }
+      if (hold.hasAnyHold && lot.qty_base > hold.freeQtyBase) {
+        throw conflict('QUARANTINE_HELD_BY_EXCURSION', `Only ${hold.freeQtyBase} free quarantined base unit(s) can be dispositioned; the rest is held by supplier-return/excursion holds`, holdDetails(hold))
+      }
+    }
     const moveInput = {
       storeId,
       lotId: lot.lot_id,
@@ -2911,7 +2989,14 @@ export function disposeReturnLot(
       entityId: returnId,
       reason: input.reason.trim(),
       before: { returnLotId: lot.id, disposition: 'quarantined' },
-      after: { returnLotId: lot.id, disposition: input.decision, lotId: lot.lot_id, productId: lot.product_id, qtyBase: lot.qty_base },
+      after: {
+        returnLotId: lot.id,
+        disposition: input.decision,
+        lotId: lot.lot_id,
+        productId: lot.product_id,
+        qtyBase: lot.qty_base,
+        holdsAtDisposition: holdDetails(hold),
+      },
       metadata: { returnLotId: lot.id, decision: input.decision, financialUnchanged: true },
       now,
     })

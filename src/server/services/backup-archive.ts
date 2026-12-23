@@ -36,8 +36,8 @@ export const BACKUP_AAD_PREFIX = 'pharmacy-backup:v1'
 export const BACKUP_PASSPHRASE_MIN_LENGTH = 10
 export const BACKUP_PASSPHRASE_MAX_LENGTH = 200
 
-export type BackupKind = 'manual' | 'scheduled-daily' | 'scheduled-hourly' | 'pre-restore'
-export const BACKUP_KINDS: readonly BackupKind[] = ['manual', 'scheduled-daily', 'scheduled-hourly', 'pre-restore']
+export type BackupKind = 'manual' | 'scheduled-daily' | 'scheduled-hourly' | 'pre-restore' | 'pre-update'
+export const BACKUP_KINDS: readonly BackupKind[] = ['manual', 'scheduled-daily', 'scheduled-hourly', 'pre-restore', 'pre-update']
 
 export interface BackupKdf {
   name: 'scrypt'

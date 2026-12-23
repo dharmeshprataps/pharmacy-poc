@@ -30,6 +30,7 @@ export function makeHarness(
     /** SYS-16 external-service gateway + outbox retry/timeout policy. */
     externalGateway?: ExternalGateway
     outboxPolicy?: Partial<OutboxPolicy>
+    updateTrustAnchors?: readonly import('../../src/server/services/update-trust').UpdateTrustAnchor[]
   } = {},
 ): TestHarness {
   const dir = options.dataDir ?? mkdtempSync(join(tmpdir(), 'pharmacy-test-'))
@@ -47,6 +48,7 @@ export function makeHarness(
     backupFreeBytes: options.backupFreeBytes,
     externalGateway: options.externalGateway,
     outboxPolicy: options.outboxPolicy,
+    updateTrustAnchors: options.updateTrustAnchors,
   })
   return {
     app,
