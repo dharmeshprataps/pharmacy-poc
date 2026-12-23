@@ -6,6 +6,7 @@ export type IconName =
   | 'invoices'
   | 'catalogue'
   | 'inventory'
+  | 'barcode'
   | 'receiving'
   | 'imports'
   | 'scanner'
@@ -73,6 +74,11 @@ const paths: Record<IconName, React.ReactNode> = {
     <>
       <rect x="3" y="8" width="18" height="8" rx="4" />
       <path d="M12 8v8M7.5 11.2h.01M16.5 12.8h.01" />
+    </>
+  ),
+  barcode: (
+    <>
+      <path d="M4 5v14M7.5 5v14M10.5 5v14M14 5v14M17 5v14M20 5v14" />
     </>
   ),
   inventory: (

@@ -25,13 +25,16 @@ node scripts/agent-board.mjs sync --check
 node scripts/agent-board.mjs show
 ```
 
-- **Board state after the 22 Dec final post-wave audit (main `23a052f`):**
+- **Board state after the 23 Dec full-wave audit (main `2a75dcc`):**
   8 Done (ON-02 #2, INV-05 #14, SYS-06 #76, PUR-02 #35, PUR-04 #37, PUR-07 #40,
-  RX-02 #30, RX-04 #32), 59 In Progress, 21 Todo; `next = [71, 79]` (SYS-01,
-  SYS-09 — the remaining eligible Foundation issues). Everything else becomes
-  eligible as its prerequisites become `done`; the order comes from
+  RX-02 #30, RX-04 #32), **66 In Progress, 14 Todo**; `next = [71, 79]`
+  (SYS-01, SYS-09 — the remaining eligible Foundation issues). The Done list is
+  unchanged; **#17 INV-08, #85 SYS-15, #65 FIN-06, #59 CRM-04, #86 SYS-16,
+  #41 PUR-08 and #3 ON-03 moved Todo → In Progress** in the full wave
+  (#122/#121/#125/#126/#124/#127/#128, migrations v1–v15). Everything else
+  becomes eligible as its prerequisites become `done`; the order comes from
   `ISSUE_INDEX.md`. See
-  [audits/2026-12-22-final-wave-audit.md](audits/2026-12-22-final-wave-audit.md).
+  [audits/2026-12-23-full-wave-audit.md](audits/2026-12-23-full-wave-audit.md).
 - **BLOCK-001 is resolved** (22 Dec 2026): the user granted the `project` scope
   and the GitHub Project is readable/writable (`board.json.projectSync` is
   `active`/`updated: true`). The post-merge audit updated Project Statuses via

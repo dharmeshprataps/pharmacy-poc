@@ -11,6 +11,7 @@ import { updateRouter } from './routes/updates'
 import { inventoryRouter } from './routes/inventory'
 import { catalogRouter } from './routes/catalog'
 import { coldchainRouter } from './routes/coldchain'
+import { labelsRouter } from './routes/labels'
 import { reorderRouter } from './routes/reorder'
 import { expiryRouter } from './routes/expiry'
 import { claimsRouter } from './routes/claims'
@@ -112,6 +113,7 @@ export function createApp(options: AppOptions): express.Express {
   app.use('/api', inventoryRouter())
   app.use('/api', catalogRouter())
   app.use('/api', coldchainRouter())
+  app.use('/api', labelsRouter())
   app.use('/api', reorderRouter())
   app.use('/api', expiryRouter())
   app.use('/api', claimsRouter())
