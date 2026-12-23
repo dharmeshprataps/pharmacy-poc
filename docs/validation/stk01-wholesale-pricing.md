@@ -241,7 +241,7 @@ Error codes added: `WHOLESALE_RATE_UNRESOLVED` (409), `WHOLESALE_RATE_INVALID` (
    events, 1.25–1.30 s** (headless Chromium on the macOS host; includes waits for the 220 ms quote
    debounce; no pointer input). Verified immutable snapshots via API: 10 paid + 1 free, 110 base
    VC-A, PTR ₹33.00/pack, scheme E2E-PACK10+1, policy + reference, total ₹330.00, offers `[]`; retail
-   `/billing` still shows the retail cart and no wholesale fields. 13–14 screens at 1366×768/1024×768
+   `/billing` still shows the retail cart and no wholesale fields. 16 screens at 1366×768/1024×768
    in `docs/agent-ops/screens/pr-<N>/`. **Windows x64 CI / 4 GB hardware timing, 125% scaling,
    physical printer and real accountant/pharmacist validation remain open** (CI only; local VM stays
    stopped per WINDOWS-TESTING.md).
@@ -286,39 +286,54 @@ Error codes added: `WHOLESALE_RATE_UNRESOLVED` (409), `WHOLESALE_RATE_INVALID` (
 - No real patient/shop data; all fixtures synthetic (`Demo Labs Pvt Ltd (synthetic)`, `Synthetic
   Stockist Party`, etc.). No fabricated evidence. Coder does not merge/approve screens.
 
-## Verification commands & evidence (final code head — fill from PR)
+## Verification commands & evidence (code head `1d88ab0`, branch-local v19 placeholder)
 
 ```text
-$ npx tsc --noEmit                         clean
-$ npm run build                            web bundle + dist/server.mjs OK
+$ npx tsc --noEmit                                   clean
+$ npm run build                                      web bundle + dist/server.mjs OK
 
 $ npx vitest run tests/unit/wholesale-pricing.test.ts
-  9 passed (9)   (pure engine: effective dating, precedence, pack/box conversion, paid/free
-                  multiples, scheme reasons, GST policy gate)
+  Test Files  1 passed (1) / Tests  9 passed (9)
 
 $ npx vitest run tests/integration/stk01-wholesale.test.ts
-  4 passed (4)   (management/RBAC/policy; main B2B acceptance + credit/collection/immutability;
-                  failures/override/credit-limit/blocked-lot/rollback; paid/free returns)
+  Test Files  1 passed (1) / Tests  4 passed (4)
 
-$ npx vitest run tests/unit/migrations.test.ts tests/integration/migrations.test.ts tests/integration/backup.test.ts tests/unit/permissions.test.ts
-  14 + migration integration + 3 backup + 13 permissions (see PR for exact final run)
-   (11→19? no: full suite final counts in PR)
+$ npx vitest run --maxWorkers=2 <14 affected suites: wholesale engine/integration, pricing unit, sales,
+  returns, offers engine/integration, migrations unit/integration, backup, permissions, staff-orders,
+  customers, cross-module>
+  Test Files  14 passed (14) / Tests  137 passed (137)
 
-$ npx vitest run --maxWorkers=2 <affected suites: wholesale engine/integration, sales, returns,
-   pricing unit, migrations unit/integration, backup, permissions, offers engine/integration,
-   staff-orders, customers, cross-module> → see PR
+$ npx vitest run --maxWorkers=2 (full suite)
+  Test Files  1 failed | 58 passed (59)
+       Tests  2 failed | 534 passed (536)
+   failures: tests/integration/erp-migration.test.ts (2 ON-03 tests) under concurrent host load.
+   Immediately rerun isolated:
+$ npx vitest run --maxWorkers=2 tests/integration/erp-migration.test.ts
+  Test Files  1 passed (1) / Tests  14 passed (14)
+   (CI verify is the authoritative clean-runner full-suite result; no STK-01/POS-11/wholesale test failed.)
 
-$ npx vitest run --maxWorkers=2 (full suite) → see PR (CI authoritative; shared-host load flakes
-   are reported honestly and rerun isolated)
+$ PHARMACY_E2E_PORT=4331 npx playwright test --reporter=line
+  89 passed (2.0m)        — full Playwright incl. 2 new STK-01 specs
+  STK01_KEYBOARD_JOURNEY keys=61 elapsedMs=1237   (keyboard-only wholesale bill: Tab/type/Enter only)
 
-$ PHARMACY_E2E_PORT=4331 npx playwright test --reporter=line → see PR (full Playwright, incl. 2 new
-   STK-01 specs; STK-01 spec runs last `ui-zzzz-stk01-wholesale` to avoid shared-stock pollution)
+$ PHARMACY_E2E_PORT=4331 npx playwright test tests/e2e/ui-zzzz-stk01-wholesale.spec.ts
+  2 passed (4.4s)         (isolated; full suite passes too after tolerating multi-lot VC-A)
 ```
 
-Notes: the STK-01 e2e spec runs after `ui-zzz-pos11-offers` and consumes 110 VC-A base (10 paid + 1
-free pack). Shared seeded e2e store resets on each full run; specs before it leave ≥ 140 VC-A base.
-Screens: `scripts/capture-ui-stk01-wholesale.mjs` against a fresh seeded server at the final code
-head; manifest via `agent-screens.mjs manifest --pr <N> --dir docs/agent-ops/screens/pr-<N>`.
+Notes: the STK-01 e2e spec runs after `ui-zzz-pos11-offers` and consumes 110 VC-A base (10 paid + 1 free
+pack); the shared seeded e2e store resets on each full run and leaves enough VC-A for it (FEFO may draw
+from more than one same-batch VC-A lot after earlier receipt specs, so the assertion checks the allocation
+total 110 across batch VC-A). The migration unit test count is 14 (includes the new v18→v19 backfill test);
+integration migrations + backup + permissions = 24 tests pass together. Host-load flakes are reported
+honestly and rerun isolated; CI verify is authoritative.
+
+**Screens:** 16 real captures at 1366×768 and 1024×768 (`scripts/capture-ui-stk01-wholesale.mjs` on a fresh
+seeded server): wholesale-rules-empty-1366; wholesale-rule-form-1366; wholesale-rules-list-1366;
+wholesale-rules-list-1024; wholesale-scheme-form-1366; wholesale-schemes-list-1366;
+wholesale-policy-unconfigured-1366; wholesale-billing-empty-1366; wholesale-billing-policy-blocked-1366;
+wholesale-billing-lines-1366; wholesale-billing-lines-table-1024; wholesale-billing-lines-1024;
+wholesale-posted-1366; wholesale-billing-override-1366; wholesale-readonly-accountant-1366 (+ screens.json).
+Manifest at the final code head; conductor per-screen approval requested.
 
 ## Files
 
