@@ -120,6 +120,12 @@ function phoneDigits(phone: string | null | undefined): string {
   return String(phone ?? '').replace(/\D/g, '')
 }
 
+/** True when a DB write hit the one-invoice-one-order unique backstop on staff_order_sales. */
+function isUniqueStaffOrderSaleLinkError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error)
+  return /UNIQUE constraint failed: staff_order_sales/i.test(message)
+}
+
 // ──────────────────────────────── Row shapes ────────────────────────────────
 
 interface StaffOrderRow {
@@ -687,8 +693,32 @@ function reconcileOrder(ctx: ServiceContext, order: StaffOrderRow, now: Date): S
     nextStatus = allReady ? 'ready' : anyReady || anyFulfilled ? 'partially_ready' : 'waiting'
     readyAt = nextStatus === 'ready' ? (order.ready_at ?? nowStr) : null
   }
-  if (nextStatus !== order.status || readyAt !== order.ready_at) {
-    db.prepare('UPDATE staff_orders SET status = ?, ready_at = ?, updated_at = ? WHERE id = ? AND store_id = ?').run(nextStatus, readyAt, nowStr, order.id, storeId)
+  // Header coherence (VOID/RETURN ruling): completed_at / sale_id / linked_at follow the
+  // posted linked invoices. When a linked invoice is voided, fulfilLment is recomputed from
+  // POSTED sales only, so the order reopens (e.g. back to waiting) and the stale completed
+  // stamp + latest-sale pointer are cleared; staff_order_sales keeps the voided-invoice row
+  // as history. A later re-completion links a new invoice and sets the header again.
+  const latestPostedLink = db
+    .prepare(
+      `SELECT sos.sale_id AS sale_id, sos.linked_at AS linked_at FROM staff_order_sales sos
+       JOIN sales s ON s.id = sos.sale_id AND s.store_id = sos.store_id
+       WHERE sos.store_id = ? AND sos.order_id = ? AND s.status = 'posted'
+       ORDER BY sos.linked_at DESC, sos.rowid DESC LIMIT 1`,
+    )
+    .get(storeId, order.id) as { sale_id: string; linked_at: string } | undefined
+  const nextSaleId = latestPostedLink?.sale_id ?? null
+  const nextLinkedAt = latestPostedLink?.linked_at ?? null
+  const nextCompletedAt = nextStatus === 'completed' ? (order.completed_at ?? nowStr) : null
+  if (
+    nextStatus !== order.status ||
+    readyAt !== order.ready_at ||
+    nextSaleId !== order.sale_id ||
+    nextLinkedAt !== order.linked_at ||
+    nextCompletedAt !== order.completed_at
+  ) {
+    db.prepare(
+      'UPDATE staff_orders SET status = ?, ready_at = ?, completed_at = ?, sale_id = ?, linked_at = ?, updated_at = ? WHERE id = ? AND store_id = ?',
+    ).run(nextStatus, readyAt, nextCompletedAt, nextSaleId, nextLinkedAt, nowStr, order.id, storeId)
     return getOrderRow(db, storeId, order.id)
   }
   return order
@@ -706,7 +736,9 @@ function reconcileAllOrders(ctx: ServiceContext): void {
   expireStaleReservations(ctx)
   const db = ctx.db
   const storeId = ctx.actor.storeId
-  const rows = db.prepare("SELECT id FROM staff_orders WHERE store_id = ? AND status NOT IN ('completed','cancelled')").all(storeId) as Array<{ id: string }>
+  // Reconcile every order (including completed ones): if a linked invoice was voided, the
+  // list must reopen/clear it exactly like GET /staff-orders/:id does after voidSale.
+  const rows = db.prepare('SELECT id FROM staff_orders WHERE store_id = ?').all(storeId) as Array<{ id: string }>
   const now = ctx.now()
   for (const r of rows) reconcileOrder(ctx, getOrderRow(db, storeId, r.id), now)
 }
@@ -1890,9 +1922,9 @@ function applyOrderDepositsToSale(
 interface CompleteLinkContext {
   order: StaffOrderRow
   saleId: string
-  saleRow: { id: string; status: string; customer_id: string | null; invoice_no: string; total_paise: number; business_date: string; sold_at: string }
+  saleRow: { id: string; status: string; customer_id: string | null; invoice_no: string; total_paise: number; business_date: string; sold_at: string; prescription_id: string | null }
   qtyByLine: Map<string, number>
-  saleLineByProduct: Map<string, { id: string; qtyBase: number }>
+  saleLineByProduct: Map<string, { id: string; qtyBase: number; prescriptionLineId?: string | null }>
 }
 
 /**
@@ -1939,15 +1971,31 @@ function linkSaleToOrder(
     }
   }
   // 2. Record the invoice link, then recompute cumulative fulfilment from posted linked sales.
-  db.prepare('INSERT INTO staff_order_sales(id, store_id, order_id, sale_id, amount_paise, linked_by, linked_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
-    newId(),
-    storeId,
-    order.id,
-    sale.id,
-    Number(sale.total_paise),
-    ctx.actor.userId,
-    nowStr,
-  )
+  try {
+    db.prepare('INSERT INTO staff_order_sales(id, store_id, order_id, sale_id, amount_paise, linked_by, linked_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+      newId(),
+      storeId,
+      order.id,
+      sale.id,
+      Number(sale.total_paise),
+      ctx.actor.userId,
+      nowStr,
+    )
+  } catch (error) {
+    // DB backstop for the one-invoice-one-order rule (uq_staff_order_sales_store_sale):
+    // map a unique race to the same 409 the pre-check raises (no partial link writes).
+    if (isUniqueStaffOrderSaleLinkError(error)) {
+      const existing = db
+        .prepare('SELECT id AS link_id, order_id FROM staff_order_sales WHERE store_id = ? AND sale_id = ? LIMIT 1')
+        .get(storeId, sale.id) as { link_id: string; order_id: string } | undefined
+      throw conflict('SALE_ALREADY_LINKED', 'This posted invoice is already linked to another staff order and cannot be linked twice', {
+        saleId: sale.id,
+        orderId: order.id,
+        ...(existing ? { existingOrderId: existing.order_id, existingLinkId: existing.link_id } : {}),
+      })
+    }
+    throw error
+  }
   for (const line of lines) {
     const saleLine = saleLineByProduct.get(line.product_id)
     if (saleLine && (qtyByLine.get(line.id) ?? 0) > 0) {
@@ -2058,7 +2106,7 @@ export function completeStaffOrder(ctx: ServiceContext, orderId: string, input: 
       // ── Existing posted invoice: link only ───────────────────────────────
       if (input.saleId) {
         const sale = db
-          .prepare('SELECT id, status, customer_id, invoice_no, total_paise, business_date, sold_at FROM sales WHERE id = ? AND store_id = ?')
+          .prepare('SELECT id, status, customer_id, invoice_no, total_paise, business_date, sold_at, prescription_id FROM sales WHERE id = ? AND store_id = ?')
           .get(input.saleId, storeId) as CompleteLinkContext['saleRow'] | undefined
         if (!sale) throw notFound('Sale')
         if (sale.status !== 'posted') throw conflict('SALE_NOT_POSTED', 'Only a posted sale can be linked to an order', { saleId: sale.id, status: sale.status })
@@ -2073,16 +2121,36 @@ export function completeStaffOrder(ctx: ServiceContext, orderId: string, input: 
         if (existingLink) {
           return { ...buildOrderView(ctx, order), lastSale: null, depositAppliedPaise: 0, duplicate: true }
         }
-        const saleLines = db.prepare('SELECT id, product_id, qty_base FROM sale_lines WHERE sale_id = ? ORDER BY line_no ASC').all(sale.id) as Array<{ id: string; product_id: string; qty_base: number }>
+        // One posted invoice can fulfil at most ONE staff order. Without this guard order B
+        // could link the same invoice after order A, release its own holds and complete with
+        // no sale for its goods (stock/fulfilment integrity bug). The DB also enforces
+        // UNIQUE(sale_id) on staff_order_sales as a backstop.
+        const otherLink = db
+          .prepare(
+            `SELECT sos.id AS link_id, sos.order_id AS order_id, so.order_no AS order_no FROM staff_order_sales sos
+             JOIN staff_orders so ON so.id = sos.order_id AND so.store_id = sos.store_id
+             WHERE sos.store_id = ? AND sos.sale_id = ? AND sos.order_id <> ? LIMIT 1`,
+          )
+          .get(storeId, sale.id, orderId) as { link_id: string; order_id: string; order_no: string } | undefined
+        if (otherLink) {
+          throw conflict('SALE_ALREADY_LINKED', 'This posted invoice is already linked to another staff order and cannot be linked twice', {
+            saleId: sale.id,
+            existingOrderId: otherLink.order_id,
+            existingOrderNo: otherLink.order_no,
+            existingLinkId: otherLink.link_id,
+            orderId,
+          })
+        }
+        const saleLines = db.prepare('SELECT id, product_id, qty_base, prescription_line_id FROM sale_lines WHERE sale_id = ? ORDER BY line_no ASC').all(sale.id) as Array<{ id: string; product_id: string; qty_base: number; prescription_line_id: string | null }>
         const qtyByLine = new Map<string, number>()
-        const saleLineByProduct = new Map<string, { id: string; qtyBase: number }>()
+        const saleLineByProduct = new Map<string, { id: string; qtyBase: number; prescriptionLineId?: string | null }>()
         for (const sl of saleLines) {
           const line = lineByProduct.get(sl.product_id)
           if (!line) {
             throw conflict('ORDER_PRODUCT_MISMATCH', 'The invoice contains a product that is not on this order', { saleId: sale.id, productId: sl.product_id, orderId })
           }
           qtyByLine.set(line.id, (qtyByLine.get(line.id) ?? 0) + Number(sl.qty_base))
-          saleLineByProduct.set(sl.product_id, { id: sl.id, qtyBase: Number(sl.qty_base) })
+          saleLineByProduct.set(sl.product_id, { id: sl.id, qtyBase: Number(sl.qty_base), prescriptionLineId: sl.prescription_line_id })
         }
         if (qtyByLine.size === 0) throw conflict('ORDER_PRODUCT_MISMATCH', 'The invoice does not contain any product from this order', { saleId: sale.id, orderId })
         for (const line of lines) {
@@ -2101,7 +2169,30 @@ export function completeStaffOrder(ctx: ServiceContext, orderId: string, input: 
         }
         const basis = new Map<string, number>()
         for (const [lineId, qty] of qtyByLine) basis.set(lineId, qty)
-        const rxGate = evaluateOrderRx(ctx, order, lines, basis)
+        // A posted invoice already passed the Rx gate at sale commit and carries its own
+        // prescription evidence: a restricted sale line has prescription_line_id set (the
+        // prescription's authorised quantity was consumed by that very sale). For the link,
+        // Rx is satisfied when EVERY restricted line being fulfilled is covered by such an
+        // invoice line — this works even when the order has no prescription link of its own
+        // (e.g. the caller sent the Rx after the call), and without re-checking "remaining"
+        // quantity on a prescription the invoice has already consumed. Without that invoice
+        // evidence, fall back to the order's prescription gate (or the invoice's prescription
+        // id as the linked prescription) and surface its RX_* code.
+        let rxGate = evaluateOrderRx(ctx, { ...order, prescription_id: order.prescription_id ?? sale.prescription_id }, lines, basis)
+        if (!rxGate.ok && (rxGate.code ?? '').startsWith('RX_')) {
+          const restrictedFulfilled = rxGate.lines.filter((l) => l.required && (qtyByLine.get(l.lineId) ?? 0) > 0)
+          const invoiceCoversRx =
+            restrictedFulfilled.length > 0 && restrictedFulfilled.every((l) => Boolean(saleLineByProduct.get(l.productId)?.prescriptionLineId))
+          if (invoiceCoversRx) {
+            rxGate = {
+              ...rxGate,
+              ok: true,
+              code: null,
+              message: null,
+              lines: rxGate.lines.map((l) => (l.required ? { ...l, ok: true, note: 'Covered by the posted invoice prescription line' } : l)),
+            }
+          }
+        }
         if (!rxGate.ok) {
           throw conflict(rxGate.code ?? 'RX_VERIFICATION_REQUIRED', rxGate.message ?? 'Prescription verification is required before this order can be fulfilled', { orderId, rxGate, saleId: sale.id })
         }
@@ -2255,9 +2346,11 @@ export function completeStaffOrder(ctx: ServiceContext, orderId: string, input: 
         shiftId: saleInput.shiftId,
         tenders: finalTenders,
       } as SaleRequest
-      const posted: SaleView & { warnings: Array<Record<string, unknown>> } = createSale(ctx, salePayload)
+      // Server-internal cap: only this order's unapplied deposit (depositToApply) may be
+      // covered by a credit tender; regular POS credit sales never receive this option.
+      const posted: SaleView & { warnings: Array<Record<string, unknown>> } = createSale(ctx, salePayload, { advanceCreditCoverPaise: depositToApply })
       const saleRow = db
-        .prepare('SELECT id, status, customer_id, invoice_no, total_paise, business_date, sold_at FROM sales WHERE id = ?')
+        .prepare('SELECT id, status, customer_id, invoice_no, total_paise, business_date, sold_at, prescription_id FROM sales WHERE id = ?')
         .get(posted.sale.id) as CompleteLinkContext['saleRow']
       const saleLines = db.prepare('SELECT id, product_id, qty_base FROM sale_lines WHERE sale_id = ? ORDER BY line_no ASC').all(saleRow.id) as Array<{ id: string; product_id: string; qty_base: number }>
       const saleLineByProduct = new Map<string, { id: string; qtyBase: number }>()

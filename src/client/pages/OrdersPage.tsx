@@ -1137,7 +1137,7 @@ export default function OrdersPage({ user }: { user: User }) {
                     </div>
                   )}
                   <div className="order-action-strip" style={{ marginTop: 10 }}>
-                    <input className="order-input" aria-label="Posted invoice ID to link" placeholder="Already billed? Paste posted invoice ID" value={linkSaleId} onChange={(e) => setLinkSaleId(e.target.value)} />
+                    <input className="order-input" aria-label="Posted invoice ID to link" placeholder="Paste posted invoice ID" value={linkSaleId} onChange={(e) => setLinkSaleId(e.target.value)} />
                     <button type="button" className="btn btn-secondary btn-sm" onClick={linkSale} disabled={busy || !linkSaleId.trim()}>
                       <Icon name="invoices" size={14} /> Link posted invoice
                     </button>

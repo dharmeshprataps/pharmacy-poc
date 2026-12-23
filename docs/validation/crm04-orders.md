@@ -141,9 +141,9 @@ read-only note and no action controls; deposit controls are hidden without `paym
 | --- | --- |
 | `staff_orders` | header: order no (`SO-0001`… per store), source, caller snapshot, consent, pickup/delivery address/window, prescription link, status, business/order date, lifecycle timestamps, latest linked sale. |
 | `staff_order_lines` | one row per product: unit/qty in units and base units, `ready_qty_base` (reconciled from active holds), `fulfilled_qty_base`, `sale_line_id`, notes. |
-| `staff_order_events` | append-only order timeline (action, actor, note, JSON metadata). |
-| `staff_order_deposits` | links each order to its finance receipt (`payment_id`, `ledger_entry_id`, amount, mode, reference). |
-| `staff_order_sales` | many-to-many invoice links with amount and actor (unique order+sale). |
+| `staff_order_events` | append-only order timeline (action, actor, note, JSON metadata); UPDATE/DELETE abort. |
+| `staff_order_deposits` | links each order to its finance receipt (`payment_id`, `ledger_entry_id`, amount, mode, reference); DELETE aborts. |
+| `staff_order_sales` | invoice links with amount and actor; `UNIQUE(order_id, sale_id)` + `UNIQUE INDEX uq_staff_order_sales_store_sale (store_id, sale_id)` so one posted invoice fulfils at most one order. Append-only: DELETE aborts. |
 
 `reservations.source_type='staff_order'` is used without a schema change (no CHECK on
 source_type). `tests/unit/migrations.test.ts` asserts the contiguous v1–v12 list, the upgrade
@@ -154,6 +154,84 @@ v9 placeholder. After #122 (INV-08 v9), #121 (SYS-15 v10) and #125 (FIN-06 v11) 
 main `6f314bd`, the migration was renumbered to the next free slot, **v12** (constant, SQL
 comment, `MIGRATIONS` entry and tests updated); v5–v11 are untouched. Main also brings the
 earlier branches' tests (cold storage, offline updates, accounting journals), all kept.
+
+## Review follow-up — architect ruling at PR #126 (implemented on the v12 head)
+
+The reviewer's blocking finding and the architect's ruling (task-118) were implemented before
+the final capture; the 17 screens were recaptured at the new code head.
+
+1. **One posted invoice → at most one staff order (blocking integrity fix).**
+   `completeStaffOrder({saleId})` now rejects a posted invoice already linked to a different
+   order with **409 `SALE_ALREADY_LINKED`** (`details`: `saleId`, `existingOrderId`,
+   `existingOrderNo`, `existingLinkId`, `orderId`) before any link, hold release, status
+   change or deposit allocation. Same-order replay stays idempotent (`duplicate: true`).
+   DB backstop: `CREATE UNIQUE INDEX uq_staff_order_sales_store_sale ON
+   staff_order_sales(store_id, sale_id)` in v12; the service maps a unique race on the link
+   insert to the same 409 (no partial writes). Tests: A links 200 → B links the same invoice
+   409 → B stays `ready`, `fulfilledQtyBase` 0, 10-base hold reserved, no link/event/audit,
+   raw duplicate insert throws UNIQUE, B then completes with its own invoice; deleting link
+   rows aborts.
+2. **Advance-covered credit tender scoped to the trusted staff-order path.**
+   `prepareTenders` has a server-internal `advanceCreditCoverPaise` cap (default 0; never read
+   from a request body). Only `completeStaffOrder` passes it, capped at that order's own
+   unapplied deposit (`depositToApply`); a credit tender is covered up to
+   `min(existing negative ledger balance, cap)` and any uncovered remainder keeps the
+   unchanged approved-credit-limit checks (`credit_limit > 0`, `outstanding + creditTotal <=
+   limit`). Ordinary POS credit tenders get the old rules exactly — a limit-0 customer with
+   an advance is still `409 CREDIT_NOT_ALLOWED`, and extra body fields
+   (`advanceCreditCoverPaise`/`allowAdvanceCover`) on `POST /api/sales` are ignored and do not
+   opt in. Tests: deposit fully covers a limit-0 invoice → 200 (single credit tender, advance
+   allocated, ledger 0); partial deposit + caller-approved credit: limit ₹15 → 409
+   `CREDIT_LIMIT_EXCEEDED`, limit ₹50 → 200 with ₹10 advance + ₹20 approved credit; older
+   dues + advance: a ₹35 deposit auto-allocates ₹25 to older dues, only the ₹10 unapplied
+   remainder covers the new invoice's credit tender (allocations ₹20 + ₹5 + ₹10 = ₹35,
+   ledger 0); public POS advance/limit-0 regression → 409. **General advance settlement
+   (advance allocation for arbitrary POS credit sales) remains a future item**, not part of
+   CRM-04.
+3. **Void / return after completion — state coherence + chosen contract.**
+   `reconcileOrder` now also reconciles **completed** orders and is run for every order on
+   list/get (`reconcileAllOrders` no longer skips completed): fulfilment comes from **posted**
+   linked sales only, and when no longer fulfilled the order reopens to the derived status
+   (`waiting`/`partially_ready`/`ready`) while **`completed_at`, header `sale_id` and
+   `linked_at` are cleared** to the latest posted link (or null). `staff_order_sales` history
+   is retained and the list shows the voided invoice with `status: 'voided'`. Voiding a
+   completed order's invoice therefore reopens it; re-`ready` reserves stock again (void
+   restores stock; consumed reservations are not auto-restored) and it can be re-completed
+   with a **new** invoice; the one-invoice-one-order guard still applies. **Deposit
+   allocation is not auto-unwound**: the receipt remains allocated to the voided invoice
+   (so `unappliedPaise` is truthfully 0, never shown as available again), the void's negative
+   ledger entry leaves the customer with the equivalent credit — identical to voiding any
+   paid credit invoice in the existing finance model — and a later completion can never
+   apply the same advance twice (allocations stay 1 × ₹10, ledger −₹10 after re-completion,
+   second invoice `depositAppliedPaise: 0`). Clearing allocations on void was considered but
+   not done: it would deviate from the existing sales/finance void convention (allocations
+   untouched, `sale_void` credit left on account). Documented POC gap; general advance
+   re-settlement is a future item. **Sales return contract:** a return on a linked invoice
+   is an after-sales event — the order stays `completed` with the same link, fulfilment and
+   H1 evidence; the return/refund/COGS reversal lives on the invoice and ledger (tested).
+   Test: deposit order → invoice DEMO0001 (₹20 cash + ₹10 deposit credit) → owner void →
+   GET/list both show `waiting`, `completedAt`/`saleId` null, voided link retained, 0
+   fulfilled, hold 0, allocations 1, ledger −₹10 → re-ready → new invoice DEMO0002 (cash
+   ₹30, `depositAppliedPaise` 0) → `completed`, links `[voided, posted]`, allocations still
+   1 × ₹10, ledger −₹10, exactly one posted sale.
+4. **Link-existing Rx gate uses the invoice's verified Rx evidence.**
+   A posted invoice already passed the commit Rx gate and its restricted sale lines carry
+   `prescription_line_id` (authorised quantity consumed by that sale). For `saleId` linking,
+   Rx is satisfied when every restricted line being fulfilled has such an invoice line —
+   this works even when the order has no prescription link of its own (caller sent the Rx
+   after the call) and without re-checking "remaining" quantity on a prescription the
+   invoice already consumed. Without invoice Rx evidence the order's prescription gate (or
+   the invoice's prescription id as linked prescription) applies and its `RX_*` code is
+   returned. Test: verified Rx → counter H1 sale (prescription fulfilled, H1 row 1) → phone
+   order for the pack with no Rx link (`RX_REQUIRED`) → link posted invoice 200 → completed,
+   hold released without double deduction, one H1 register row, prescription stays fulfilled.
+5. **v12 migration hardening.** Added `uq_staff_order_sales_store_sale`; append-only history
+   triggers: `staff_order_events_no_update` / `staff_order_events_no_delete` (UPDATE/DELETE
+   abort), `staff_order_sales_no_delete`, `staff_order_deposits_no_delete` (DELETE aborts;
+   link/receipt history retained on void). Migration tests: contiguous v1–v12, fresh DB,
+   v5→latest upgrade incl. v12 objects, new **v11→v12** upgrade (rows v1–v11 preserved), v12
+   slot/guard assertions; backup archive schema-version test pins **12**
+   (`MIGRATIONS.length` and explicit 12); `docs/architecture/ARCHITECTURE.md` updated.
 
 ## API summary (all under `/api`, authenticated + store-scoped)
 
@@ -195,11 +273,27 @@ model.
   happens against the invoice's customer ledger entry (credit tenders).
 - **Dispatched orders cannot be cancelled** (handled by completing the delivery or a sales
   return); pickup orders have no dispatch step.
-- **Credit-tender change (small, deliberate).** `prepareTenders` now allows a credit tender
-  only up to an existing negative customer ledger balance (prepaid advance) and applies the
-  unchanged credit-limit checks to any remainder. Without an advance the behaviour is
-  identical; existing sales/credit tests remain green. This is required to apply a deposit
-  to an invoice without extending unsecured credit.
+- **Credit-tender change (small, scoped, deliberate).** `prepareTenders` accepts a
+  server-internal advance-cover cap (default 0) that only staff-order completion sets, capped
+  at that order's unapplied deposit; a credit tender is covered up to the existing negative
+  customer ledger balance within that cap, and the unchanged credit-limit checks apply to any
+  remainder. Ordinary POS credit tenders keep the old rules exactly (no advance netting;
+  limit-0 + advance → `CREDIT_NOT_ALLOWED`; public route cannot set the flag). General
+  advance settlement for arbitrary credit sales is a future item. This lets a staff-order
+  deposit settle its invoice without extending unsecured credit.
+- **Void / return contract.** Voiding a linked invoice reopens the order (completed/sale
+  header cleared, voided link retained, re-completable with a new invoice; consumed holds
+  are not auto-restored — re-ready reserves again). Deposit allocation is not auto-unwound
+  (receipt stays allocated to the voided invoice; the void credit remains on the customer
+  ledger; never double-applied) — documented POC gap consistent with the existing
+  void-of-paid-credit-invoice model; clearing allocations on void is left as a future
+  finance-wide improvement. A sales return on a linked invoice is after-sales: the order
+  stays completed with the same fulfilment/link.
+- **One posted invoice → one order.** Link-existing refuses a sale already linked to another
+  order (`409 SALE_ALREADY_LINKED`, with existing order/link ids) before any write; DB
+  `UNIQUE INDEX uq_staff_order_sales_store_sale (store_id, sale_id)` is the backstop and a
+  unique race maps to the same 409. Same-order replay remains idempotent. Link-existing Rx
+  accepts the invoice's verified prescription-line consumption as Rx evidence.
 - **Schedule X / NDPS and unverified classifications** remain hard-blocked at intake and at
   billing; no workaround via orders.
 - **Platforms.** All automated evidence is from the macOS development host (Node/SQLite +

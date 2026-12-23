@@ -148,6 +148,9 @@ describe('CRM-04 staff order intake, consent, validation and RBAC', () => {
       saleLineId: null,
     })
     expect(first.body.events.map((e: { action: string }) => e.action)).toEqual(['created'])
+    // Append-only history: order events cannot be updated or deleted at the DB level.
+    expect(() => h.db.prepare("UPDATE staff_order_events SET note = 'tampered' WHERE order_id = ?").run(first.body.id)).toThrow(/append-only/)
+    expect(() => h.db.prepare('DELETE FROM staff_order_events WHERE order_id = ?').run(first.body.id)).toThrow(/append-only/)
     expect(first.body.reservations).toEqual([])
     expect(first.body.sales).toEqual([])
     expect(first.body.deposits).toEqual([])
@@ -651,6 +654,52 @@ describe('CRM-04 prescription gate before fulfilment (RX-02 / RX-04)', () => {
     expect(otcPatched.body).toMatchObject({ rxRequired: false, rxOk: true, prescriptionId: shortRx.rxId })
     expect((await complete(otcWithRx.body.id, { idempotencyKey: 'otc-rx-bill', sale: { tenders: [{ mode: 'cash', amountPaise: 3000 }] } })).status).toBe(200)
   })
+
+  it('links a validly Rx-verified posted invoice to a phone order that has no prescription link of its own (invoice Rx evidence fallback)', async () => {
+    const h1 = COLD_H1()
+    const h1Lot = lotIdByBatch(h, 'CC-H1-A')
+    const rx = await createRx({ productId: h1, authorizedQtyBase: 10, reference: 'RX-CRM04-LINK-1', patientName: 'Synthetic Link Rx Patient' })
+    // A normal counter sale under the verified prescription: the invoice carries prescription_id = rx.
+    const sale = await request(h.app).post('/api/sales').set(authHeaders(cashier)).send({
+      idempotencyKey: 'rx-link-sale',
+      items: [{ productId: h1, unitCode: 'pack', qtyUnits: 1 }],
+      prescriptionId: rx.rxId,
+      tenders: [{ mode: 'cash', amountPaise: 6500 }],
+    })
+    expect(sale.status).toBe(200)
+    expect(sale.body.sale.prescription_id).toBe(rx.rxId)
+    expect(sale.body.lines[0]).toMatchObject({ schedule: 'h1', prescription_line_id: rx.lineId, qty_base: 10 })
+
+    // Phone order for the same H1 pack captured with no prescription link (caller sent the Rx later).
+    const order = await postOrder(cashier, orderBody({
+      idempotencyKey: 'rx-link-order',
+      customerName: 'Synthetic Rx Link Caller',
+      customerPhone: '9000000243',
+      lines: [{ productId: h1, unitCode: 'pack', qtyUnits: 1 }],
+    }))
+    expect(order.status).toBe(200)
+    expect((await ready(order.body.id)).body.status).toBe('ready')
+    const before = await getOrder(order.body.id)
+    expect(before.body).toMatchObject({ rxRequired: true, rxOk: false, prescriptionId: null })
+    expect(before.body.rxGate.code).toBe('RX_REQUIRED')
+
+    // Linking the posted invoice uses the invoice's own verified prescription as Rx evidence.
+    const linked = await complete(order.body.id, { idempotencyKey: 'rx-link-complete', saleId: sale.body.sale.id })
+    expect(linked.status).toBe(200)
+    expect(linked.body.status).toBe('completed')
+    expect(linked.body.lastSale).toMatchObject({ id: sale.body.sale.id, invoiceNo: 'DEMO0001', totalPaise: 6500, status: 'posted' })
+    expect(linked.body.lines[0]).toMatchObject({ fulfilledQtyBase: 10, remainingQtyBase: 0, readyQtyBase: 0, rxVerified: true })
+    // The counter sale consumed saleable stock; linking released the order's 10-base hold without double deduction.
+    expect(stateQty(h, h1Lot, 'reserved')).toBe(0)
+    expect(stateQty(h, h1Lot, 'saleable')).toBe(40)
+    expect(countRows(h, 'SELECT COUNT(*) FROM sales')).toBe(1)
+    expect(linked.body.sales).toHaveLength(1)
+    // H1 register has only the sale's row (no double count via the order link).
+    expect(countRows(h, 'SELECT COUNT(*) FROM h1_register')).toBe(1)
+    const rxAfter = await request(h.app).get(`/api/prescriptions/${rx.rxId}`).set(authHeaders(pharmacist))
+    expect(rxAfter.body.status).toBe('fulfilled')
+    expect(rxAfter.body.lines[0]).toMatchObject({ fulfilled_qty_base: 10, remaining_qty_base: 0 })
+  })
 })
 
 describe('CRM-04 deposits and completion against finance (FIN-02 / FIN-04)', () => {
@@ -691,6 +740,8 @@ describe('CRM-04 deposits and completion against finance (FIN-02 / FIN-04)', () 
       appliedToOrderPaise: 0,
     })
     expect(dep.body.depositPayment).toMatchObject({ amountPaise: 1000, mode: 'cash', reference: 'CASH-DEP-1', unappliedPaise: 1000 })
+    // Deposit receipt links cannot be deleted at the DB level (append-only history).
+    expect(() => h.db.prepare('DELETE FROM staff_order_deposits WHERE order_id = ?').run(orderId)).toThrow(/append-only|retain deposit receipt links/i)
     const paymentId = dep.body.depositPayment.paymentId as string
     // Finance rows: payment receipt, negative ledger entry, cash movement on the open shift.
     const payment = h.db.prepare('SELECT * FROM payments WHERE id = ?').get(paymentId) as Record<string, any>
@@ -774,13 +825,35 @@ describe('CRM-04 deposits and completion against finance (FIN-02 / FIN-04)', () 
 
     // Cancelling an order does not move money: the receipt remains an unapplied customer advance.
     const third = await postOrder(cashier, orderBody({ idempotencyKey: 'deposit-order-3', customerName: 'Deposit Cancel Caller', customerPhone: '9000000252' }))
-    const dep3 = await request(h.app).post(`/api/staff-orders/${third.body.id}/deposits`).set(authHeaders(cashier)).send({ idempotencyKey: 'deposit-3', amountPaise: 300, mode: 'cash' })
+    const dep3 = await request(h.app).post(`/api/staff-orders/${third.body.id}/deposits`).set(authHeaders(cashier)).send({ idempotencyKey: 'deposit-3', amountPaise: 3000, mode: 'cash' })
     expect(dep3.status).toBe(200)
     const cancelled = await request(h.app).post(`/api/staff-orders/${third.body.id}/cancel`).set(authHeaders(cashier)).send({ reason: 'Caller cancelled' })
     expect(cancelled.status).toBe(200)
-    expect(cancelled.body.unappliedDepositPaise).toBe(300)
+    expect(cancelled.body.unappliedDepositPaise).toBe(3000)
     expect(countRows(h, 'SELECT COUNT(*) FROM staff_order_deposits WHERE order_id = ?', third.body.id)).toBe(1)
     expect(countRows(h, 'SELECT COUNT(*) FROM payments WHERE id = ?', dep3.body.depositPayment.paymentId)).toBe(1)
+    // The advance-covered credit-tender allowance is scoped to the trusted staff-order
+    // completion path only (internal cap = that order's unapplied deposit): a regular POS
+    // credit sale for this customer must NOT silently net the ₹30 advance — it keeps the
+    // unchanged approved-credit-limit checks and is refused, with ledger/sales untouched.
+    const advanceCustomerId = cancelled.body.customerId as string
+    expect(advanceCustomerId).toBeTruthy()
+    // The public sale route cannot opt into the internal advance-cover flag: extra body fields
+    // (advanceCreditCoverPaise / allowAdvanceCover) are ignored by the public schema and the
+    // advance-covered credit cap remains 0 for every public POST /api/sales.
+    const posCredit = await request(h.app).post('/api/sales').set(authHeaders(cashier)).send({
+      idempotencyKey: 'pos-credit-with-advance',
+      customerId: advanceCustomerId,
+      items: [{ productId: paraId, unitCode: 'pack', qtyUnits: 1 }],
+      tenders: [{ mode: 'credit', amountPaise: 3000 }],
+      advanceCreditCoverPaise: 3000,
+      allowAdvanceCover: true,
+    })
+    expect(posCredit.status).toBe(409)
+    expect(posCredit.body.error.code).toBe('CREDIT_NOT_ALLOWED')
+    expect(posCredit.body.error.details).toMatchObject({ creditTotalPaise: 3000, advanceCoverPaise: 0, unsecuredCreditPaise: 3000 })
+    expect(countRows(h, 'SELECT COUNT(*) FROM sales')).toBe(2)
+    expect(countRows(h, "SELECT COALESCE(SUM(amount_paise), 0) FROM ledger_entries WHERE party_type = 'customer' AND party_id = ?", advanceCustomerId)).toBe(-3000)
     // A deposit on a closed order is rejected.
     expect((await request(h.app).post(`/api/staff-orders/${third.body.id}/deposits`).set(authHeaders(cashier)).send({ idempotencyKey: 'deposit-closed', amountPaise: 100, mode: 'cash' })).body.error.code).toBe('ORDER_CANCELLED')
     // Cash deposit with no open shift is refused by the finance receipt boundary (409 NO_OPEN_SHIFT, no rows).
@@ -916,4 +989,270 @@ describe('CRM-04 linking an existing posted invoice and reconciliation guards', 
     // A sale that does not belong to this store/order is a 404 (no cross-store linkage).
     expect((await complete(orderId, { idempotencyKey: 'link-missing', saleId: 'no-such-sale' })).status).toBe(404)
   })
+
+  it('never links one posted invoice to two orders: the second link is 409 SALE_ALREADY_LINKED, the order stays ready and its hold intact', async () => {
+    const paraId = PARA()
+    const paraLot = lotIdByBatch(h, 'DP500-A')
+    const orderA = await postOrder(cashier, orderBody({ idempotencyKey: 'multi-link-a', customerName: 'Multi Link Caller A', customerPhone: '9000000270' }))
+    const orderB = await postOrder(cashier, orderBody({ idempotencyKey: 'multi-link-b', customerName: 'Multi Link Caller B', customerPhone: '9000000271' }))
+    expect(orderA.status).toBe(200)
+    expect(orderB.status).toBe(200)
+    expect((await ready(orderA.body.id)).body.status).toBe('ready')
+    expect((await ready(orderB.body.id)).body.status).toBe('ready')
+    expect(stateQty(h, paraLot, 'reserved')).toBe(20)
+
+    // ONE cash invoice for one pack of Para, billed from saleable stock (no reservationIds).
+    const sale = await request(h.app).post('/api/sales').set(authHeaders(cashier)).send({
+      idempotencyKey: 'multi-link-sale',
+      items: [{ productId: paraId, unitCode: 'pack', qtyUnits: 1 }],
+      tenders: [{ mode: 'cash', amountPaise: 3000 }],
+    })
+    expect(sale.status).toBe(200)
+    const saleId = sale.body.sale.id as string
+
+    const first = await complete(orderA.body.id, { idempotencyKey: 'multi-link-1', saleId })
+    expect(first.status).toBe(200)
+    expect(first.body.status).toBe('completed')
+    expect(first.body.sales).toHaveLength(1)
+
+    // Order B attempts to reuse the same posted invoice — rejected before any hold/link write.
+    const second = await complete(orderB.body.id, { idempotencyKey: 'multi-link-2', saleId })
+    expect(second.status).toBe(409)
+    expect(second.body.error.code).toBe('SALE_ALREADY_LINKED')
+    expect(second.body.error.details).toMatchObject({ saleId, existingOrderId: orderA.body.id, existingOrderNo: orderA.body.orderNo, orderId: orderB.body.id })
+    expect(second.body.error.details.existingLinkId).toBeTruthy()
+
+    // B is untouched: still ready with its 10-base hold, nothing fulfilled, no link/event/audit written.
+    const b = await getOrder(orderB.body.id)
+    expect(b.body).toMatchObject({ status: 'ready', fulfilledQtyBase: 0, readyQtyBase: 10, remainingQtyBase: 10, saleId: null, allFulfilled: false })
+    expect(b.body.sales).toEqual([])
+    expect(b.body.events.map((e: { action: string }) => e.action)).toEqual(['created', 'ready_updated'])
+    expect(stateQty(h, paraLot, 'reserved')).toBe(10)
+    expect(stateQty(h, paraLot, 'saleable')).toBe(100) // 120 − 10 A hold − 10 sold − 10 B hold + 10 A hold released
+    expect(countRows(h, 'SELECT COUNT(*) FROM staff_order_sales WHERE order_id = ?', orderB.body.id)).toBe(0)
+    expect(countRows(h, 'SELECT COUNT(*) FROM staff_order_sales WHERE sale_id = ?', saleId)).toBe(1)
+    expect(AUDIT('staff_order.sale_linked', orderB.body.id)).toBe(0)
+    expect(AUDIT('staff_order.completed', orderB.body.id)).toBe(0)
+    expect(countRows(h, 'SELECT COUNT(*) FROM sales')).toBe(1)
+    // DB backstop: a raw duplicate link for the same sale is refused by the unique (store_id, sale_id) index.
+    expect(() =>
+      h.db
+        .prepare('INSERT INTO staff_order_sales(id, store_id, order_id, sale_id, amount_paise, linked_by, linked_at) VALUES (?, ?, ?, ?, 3000, ?, ?)')
+        .run('raw-dup-link', storeIdOf(h), orderB.body.id, saleId, userIdByUsername(h, 'cashier'), '2026-12-22T09:00:00.000Z'),
+    ).toThrow(/UNIQUE/i)
+    // Invoice-link history cannot be deleted (append-only history trigger).
+    expect(() => h.db.prepare('DELETE FROM staff_order_sales WHERE sale_id = ?').run(saleId)).toThrow(/append-only|retain invoice link history/i)
+
+    // B can still be fulfilled properly with its own invoice (and only consumes its own hold).
+    const bBill = await complete(orderB.body.id, { idempotencyKey: 'multi-link-3', sale: { tenders: [{ mode: 'cash', amountPaise: 3000 }] } })
+    expect(bBill.status).toBe(200)
+    expect(bBill.body.status).toBe('completed')
+    expect(bBill.body.lastSale).toMatchObject({ invoiceNo: 'DEMO0002', totalPaise: 3000, status: 'posted' })
+    expect(bBill.body.sales).toHaveLength(1)
+    expect(stateQty(h, paraLot, 'reserved')).toBe(0)
+    expect(countRows(h, 'SELECT COUNT(*) FROM staff_order_sales WHERE sale_id = ?', saleId)).toBe(1)
+  })
 })
+
+describe('CRM-04 advance-covered credit scoping (architect ruling: trusted staff-order path only)', () => {
+  it('applies a deposit that fully covers the invoice for a limit-0 customer (no credit limit needed)', async () => {
+    const order = await postOrder(cashier, orderBody({ idempotencyKey: 'full-cover-order', customerName: 'Full Cover Caller', customerPhone: '9000000280' }))
+    expect(order.status).toBe(200)
+    const orderId = order.body.id as string
+    expect((await ready(orderId)).body.status).toBe('ready')
+    const dep = await request(h.app).post(`/api/staff-orders/${orderId}/deposits`).set(authHeaders(cashier)).send({ idempotencyKey: 'full-cover-dep', amountPaise: 3000, mode: 'cash', reference: 'FULL-DEP-1' })
+    expect(dep.status).toBe(200)
+    expect(dep.body.unappliedDepositPaise).toBe(3000)
+    const customerId = dep.body.customerId as string
+    expect(countRows(h, 'SELECT credit_limit_paise FROM customers WHERE id = ?', customerId)).toBe(0)
+
+    // No caller tenders: the ₹30 advance covers the whole ₹30 invoice as a credit tender.
+    const billed = await complete(orderId, { idempotencyKey: 'full-cover-complete', sale: {} })
+    expect(billed.status).toBe(200)
+    expect(billed.body.status).toBe('completed')
+    expect(billed.body.lastSale).toMatchObject({ invoiceNo: 'DEMO0001', totalPaise: 3000, tendersTotalPaise: 3000, depositAppliedPaise: 3000 })
+    expect(billed.body.depositPaise).toBe(3000)
+    expect(billed.body.unappliedDepositPaise).toBe(0)
+    expect(billed.body.depositAppliedToOrderPaise).toBe(3000)
+    const tenders = h.db.prepare('SELECT mode, amount_paise, status FROM tenders WHERE sale_id = ? ORDER BY rowid').all(billed.body.lastSale.id) as Array<Record<string, any>>
+    expect(tenders.map((t) => [t.mode, t.amount_paise, t.status])).toEqual([['credit', 3000, 'confirmed']])
+    const paymentId = dep.body.depositPayment.paymentId as string
+    expect(countRows(h, 'SELECT COUNT(*) FROM allocations WHERE payment_id = ?', paymentId)).toBe(1)
+    expect(countRows(h, 'SELECT COALESCE(SUM(amount_paise), 0) FROM allocations WHERE payment_id = ?', paymentId)).toBe(3000)
+    // Ledger: advance receipt −₹30 + sale credit +₹30, fully allocated → customer balance 0.
+    expect(countRows(h, "SELECT COALESCE(SUM(amount_paise), 0) FROM ledger_entries WHERE party_type = 'customer' AND party_id = ?", customerId)).toBe(0)
+  })
+
+  it('uses a partial deposit plus caller-approved credit within the limit, and refuses unsecured credit beyond the limit', async () => {
+    const order = await postOrder(cashier, orderBody({ idempotencyKey: 'partial-limit-order', customerName: 'Partial Limit Caller', customerPhone: '9000000281' }))
+    const orderId = order.body.id as string
+    expect((await ready(orderId)).body.status).toBe('ready')
+    const dep = await request(h.app).post(`/api/staff-orders/${orderId}/deposits`).set(authHeaders(cashier)).send({ idempotencyKey: 'partial-limit-dep', amountPaise: 1000, mode: 'cash' })
+    expect(dep.status).toBe(200)
+    const customerId = dep.body.customerId as string
+
+    // Credit limit ₹15: the caller wants to put the ₹20 balance on credit → unsecured ₹20 exceeds it.
+    h.db.prepare('UPDATE customers SET credit_limit_paise = 1500 WHERE id = ?').run(customerId)
+    const over = await complete(orderId, { idempotencyKey: 'partial-limit-over', sale: { tenders: [{ mode: 'credit', amountPaise: 2000 }] } })
+    expect(over.status).toBe(409)
+    expect(over.body.error.code).toBe('CREDIT_LIMIT_EXCEEDED')
+    expect(over.body.error.details).toMatchObject({ creditLimitPaise: 1500, creditTotalPaise: 3000, outstandingPaise: -1000, advanceCoverPaise: 1000, unsecuredCreditPaise: 2000 })
+    expect(countRows(h, 'SELECT COUNT(*) FROM sales')).toBe(0)
+    expect(stateQty(h, lotIdByBatch(h, 'DP500-A'), 'reserved')).toBe(10) // hold preserved after the refusal
+
+    // With a ₹50 limit the same split is accepted: ₹10 deposit advance + ₹20 approved caller credit.
+    h.db.prepare('UPDATE customers SET credit_limit_paise = 5000 WHERE id = ?').run(customerId)
+    const ok = await complete(orderId, { idempotencyKey: 'partial-limit-ok', sale: { tenders: [{ mode: 'credit', amountPaise: 2000 }] } })
+    expect(ok.status).toBe(200)
+    expect(ok.body.status).toBe('completed')
+    expect(ok.body.lastSale).toMatchObject({ invoiceNo: 'DEMO0001', totalPaise: 3000, tendersTotalPaise: 3000, depositAppliedPaise: 1000 })
+    const tenders = h.db.prepare('SELECT mode, amount_paise FROM tenders WHERE sale_id = ? ORDER BY rowid').all(ok.body.lastSale.id) as Array<Record<string, any>>
+    expect(tenders.map((t) => [t.mode, t.amount_paise])).toEqual([['credit', 2000], ['credit', 1000]])
+    // ₹20 remains on the customer's ledger as approved credit; the ₹10 advance is allocated to this invoice.
+    expect(countRows(h, "SELECT COALESCE(SUM(amount_paise), 0) FROM ledger_entries WHERE party_type = 'customer' AND party_id = ?", customerId)).toBe(2000)
+    expect(countRows(h, 'SELECT COUNT(*) FROM allocations WHERE payment_id = ?', dep.body.depositPayment.paymentId)).toBe(1)
+    expect(ok.body.depositAppliedToOrderPaise).toBe(1000)
+    expect(ok.body.unappliedDepositPaise).toBe(0)
+  })
+
+  it('uses only the unapplied advance when older dues were auto-allocated, then applies the remainder to the new invoice', async () => {
+    // Order 1: ₹5 deposit + ₹25 caller credit, approved limit ₹50 → ₹25 left outstanding.
+    const first = await postOrder(cashier, orderBody({ idempotencyKey: 'adv-dues-order-1', customerName: 'Advance Dues Caller', customerPhone: '9000000282' }))
+    const firstId = first.body.id as string
+    expect((await ready(firstId)).body.status).toBe('ready')
+    const firstDep = await request(h.app).post(`/api/staff-orders/${firstId}/deposits`).set(authHeaders(cashier)).send({ idempotencyKey: 'adv-dues-dep-1', amountPaise: 500, mode: 'cash' })
+    expect(firstDep.status).toBe(200)
+    const customerId = firstDep.body.customerId as string
+    h.db.prepare('UPDATE customers SET credit_limit_paise = 5000 WHERE id = ?').run(customerId)
+    const firstBill = await complete(firstId, { idempotencyKey: 'adv-dues-complete-1', sale: { tenders: [{ mode: 'credit', amountPaise: 2500 }] } })
+    expect(firstBill.status).toBe(200)
+    expect(firstBill.body.status).toBe('completed')
+    expect(countRows(h, "SELECT COALESCE(SUM(amount_paise), 0) FROM ledger_entries WHERE party_type = 'customer' AND party_id = ?", customerId)).toBe(2500)
+
+    // Order 2: ₹35 deposit auto-allocates ₹25 to the older dues, leaving ₹10 unapplied advance.
+    const second = await postOrder(cashier, orderBody({ idempotencyKey: 'adv-dues-order-2', customerName: 'Advance Dues Caller', customerPhone: '9000000282' }))
+    const secondId = second.body.id as string
+    expect(second.body.customerId).toBe(customerId) // auto-linked unique customer by phone
+    expect((await ready(secondId)).body.status).toBe('ready')
+    const secondDep = await request(h.app).post(`/api/staff-orders/${secondId}/deposits`).set(authHeaders(cashier)).send({ idempotencyKey: 'adv-dues-dep-2', amountPaise: 3500, mode: 'cash', reference: 'ADV-DUES-2' })
+    expect(secondDep.status).toBe(200)
+    expect(secondDep.body.unappliedDepositPaise).toBe(1000)
+    expect(secondDep.body.deposits[0].appliedToOrderPaise).toBe(0)
+    const secondPaymentId = secondDep.body.depositPayment.paymentId as string
+    expect(countRows(h, 'SELECT COALESCE(SUM(amount_paise), 0) FROM allocations WHERE payment_id = ?', secondPaymentId)).toBe(2500)
+
+    // Completion: ₹10 of the advance covers the credit tender, ₹20 collected in cash. No unsecured credit.
+    const secondBill = await complete(secondId, { idempotencyKey: 'adv-dues-complete-2', sale: { tenders: [{ mode: 'cash', amountPaise: 2000 }] } })
+    expect(secondBill.status).toBe(200)
+    expect(secondBill.body.status).toBe('completed')
+    expect(secondBill.body.lastSale).toMatchObject({ invoiceNo: 'DEMO0002', totalPaise: 3000, tendersTotalPaise: 3000, depositAppliedPaise: 1000 })
+    expect(secondBill.body.depositAppliedToOrderPaise).toBe(1000)
+    expect(secondBill.body.unappliedDepositPaise).toBe(0)
+    // The second payment (₹35) covers what remains of the older dues (₹20 on the caller-credit entry
+    // + ₹5 on the earlier auto-credit entry, whose ₹5 was already covered by the first advance) plus
+    // this invoice's ₹10 advance-covered credit = ₹35; the ledger nets to 0.
+    const allocs = h.db.prepare('SELECT amount_paise FROM allocations WHERE payment_id = ? ORDER BY amount_paise ASC').all(secondPaymentId) as Array<{ amount_paise: number }>
+    expect(allocs.map((a) => a.amount_paise)).toEqual([500, 1000, 2000])
+    expect(countRows(h, "SELECT COALESCE(SUM(amount_paise), 0) FROM ledger_entries WHERE party_type = 'customer' AND party_id = ?", customerId)).toBe(0)
+    expect(countRows(h, 'SELECT COUNT(*) FROM allocations WHERE payment_id = ?', firstDep.body.depositPayment.paymentId)).toBe(1)
+  })
+})
+
+describe('CRM-04 void / return after completion and state coherence (architect ruling)', () => {
+  it('voiding a linked invoice reopens the order, clears completed/sale header, keeps the voided link, and re-completion never double-applies the deposit', async () => {
+    const order = await postOrder(cashier, orderBody({ idempotencyKey: 'void-reopen-order', customerName: 'Void Deposit Caller', customerPhone: '9000000283' }))
+    const orderId = order.body.id as string
+    expect((await ready(orderId)).body.status).toBe('ready')
+    const dep = await request(h.app).post(`/api/staff-orders/${orderId}/deposits`).set(authHeaders(cashier)).send({ idempotencyKey: 'void-reopen-dep', amountPaise: 1000, mode: 'cash', reference: 'VOID-DEP-1' })
+    expect(dep.status).toBe(200)
+    const paymentId = dep.body.depositPayment.paymentId as string
+    const firstBill = await complete(orderId, { idempotencyKey: 'void-reopen-bill', sale: { tenders: [{ mode: 'cash', amountPaise: 2000 }] } })
+    expect(firstBill.status).toBe(200)
+    expect(firstBill.body.status).toBe('completed')
+    const customerId = firstBill.body.customerId as string
+    const saleId = firstBill.body.lastSale.id as string
+    expect(countRows(h, 'SELECT COUNT(*) FROM allocations WHERE payment_id = ?', paymentId)).toBe(1)
+    expect(countRows(h, "SELECT COALESCE(SUM(amount_paise), 0) FROM ledger_entries WHERE party_type = 'customer' AND party_id = ?", customerId)).toBe(0)
+
+    // Owner voids the linked invoice (confirmed cash tender → open shift exists in the seed).
+    const voidRes = await request(h.app).post(`/api/sales/${saleId}/void`).set(authHeaders(owner)).send({ idempotencyKey: 'void-reopen-void', reason: 'Billed to the wrong order' })
+    expect(voidRes.status).toBe(200)
+
+    // (a) GET reconciles: no longer fulfilled → reopened to waiting; completed_at/sale_id/linked_at cleared.
+    const reopened = await getOrder(orderId)
+    expect(reopened.status).toBe(200)
+    expect(reopened.body).toMatchObject({ status: 'waiting', completedAt: null, saleId: null, linkedAt: null, fulfilledQtyBase: 0, readyQtyBase: 0, remainingQtyBase: 10 })
+    // staff_order_sales history is retained and shows the voided invoice.
+    expect(reopened.body.sales).toHaveLength(1)
+    expect(reopened.body.sales[0]).toMatchObject({ saleId, invoiceNo: 'DEMO0001', status: 'voided' })
+    expect(reopened.body.sales[0].linkId).toBeTruthy()
+    // Deposit allocation is NOT auto-unwound (documented POC gap): the ₹10 receipt stays allocated to the
+    // voided invoice, so unapplied is truthfully 0 and a later completion can never apply it twice.
+    expect(reopened.body.depositPaise).toBe(1000)
+    expect(reopened.body.unappliedDepositPaise).toBe(0)
+    expect(reopened.body.depositAppliedToOrderPaise).toBe(1000)
+    expect(countRows(h, 'SELECT COUNT(*) FROM allocations WHERE payment_id = ?', paymentId)).toBe(1)
+    // The void's negative ledger entry leaves the customer with a ₹10 credit (same as any voided paid credit invoice).
+    expect(countRows(h, "SELECT COALESCE(SUM(amount_paise), 0) FROM ledger_entries WHERE party_type = 'customer' AND party_id = ?", customerId)).toBe(-1000)
+
+    // (b) The list reconciles completed/voided orders too — list and GET agree.
+    const listed = await request(h.app).get('/api/staff-orders?limit=200').set(authHeaders(cashier))
+    const listedRow = listed.body.items.find((o: { id: string }) => o.id === orderId)
+    expect(listedRow).toMatchObject({ status: 'waiting', completedAt: null, saleId: null, linkedAt: null, fulfilledQtyBase: 0, remainingQtyBase: 10 })
+    expect(listedRow.sales[0].status).toBe('voided')
+
+    // (c) Re-ready (void restores stock; consumed holds are not auto-restored) and re-complete with a NEW invoice.
+    expect((await ready(orderId)).body.status).toBe('ready')
+    const rebilled = await complete(orderId, { idempotencyKey: 'void-reopen-rebill', sale: { tenders: [{ mode: 'cash', amountPaise: 3000 }] } })
+    expect(rebilled.status).toBe(200)
+    expect(rebilled.body.status).toBe('completed')
+    expect(rebilled.body.lastSale).toMatchObject({ invoiceNo: 'DEMO0002', totalPaise: 3000, depositAppliedPaise: 0, tendersTotalPaise: 3000 })
+    expect(rebilled.body.saleId).toBe(rebilled.body.lastSale.id)
+    expect(rebilled.body.completedAt).toBeTruthy()
+    expect(rebilled.body.sales.map((s: { status: string }) => s.status)).toEqual(['voided', 'posted'])
+    // No double-apply: the same advance is still allocated exactly once (₹10) and unapplied stays 0.
+    expect(rebilled.body.depositAppliedToOrderPaise).toBe(1000)
+    expect(rebilled.body.unappliedDepositPaise).toBe(0)
+    expect(countRows(h, 'SELECT COUNT(*) FROM allocations WHERE payment_id = ?', paymentId)).toBe(1)
+    expect(countRows(h, 'SELECT COALESCE(SUM(amount_paise), 0) FROM allocations WHERE payment_id = ?', paymentId)).toBe(1000)
+    expect(countRows(h, "SELECT COALESCE(SUM(amount_paise), 0) FROM ledger_entries WHERE party_type = 'customer' AND party_id = ?", customerId)).toBe(-1000)
+    expect(countRows(h, 'SELECT COUNT(*) FROM sales WHERE status = ?', 'posted')).toBe(1)
+    expect(countRows(h, 'SELECT COUNT(*) FROM staff_order_sales WHERE order_id = ?', orderId)).toBe(2)
+    expect(stateQty(h, lotIdByBatch(h, 'DP500-A'), 'reserved')).toBe(0)
+  })
+
+  it('a sales return on a linked invoice is an after-sales event: the order stays completed and its fulfilment/link are unchanged', async () => {
+    const order = await postOrder(cashier, orderBody({ idempotencyKey: 'return-contract-order', customerName: 'Return Contract Caller', customerPhone: '9000000284' }))
+    const orderId = order.body.id as string
+    expect((await ready(orderId)).body.status).toBe('ready')
+    const billed = await complete(orderId, { idempotencyKey: 'return-contract-bill', sale: { tenders: [{ mode: 'cash', amountPaise: 3000 }] } })
+    expect(billed.status).toBe(200)
+    expect(billed.body.status).toBe('completed')
+    const saleId = billed.body.lastSale.id as string
+    const saleLineId = billed.body.lines[0].saleLineId as string
+    expect(saleLineId).toBeTruthy()
+
+    const ret = await request(h.app).post(`/api/sales/${saleId}/returns`).set(authHeaders(cashier)).send({
+      idempotencyKey: 'return-contract-1',
+      items: [{ saleLineId, qtyBase: 10 }],
+      reason: 'Customer returned the sealed strip',
+      refundMode: 'cash',
+    })
+    expect(ret.status).toBe(200)
+    expect(countRows(h, 'SELECT COUNT(*) FROM sale_returns WHERE sale_id = ?', saleId)).toBe(1)
+
+    // Chosen contract: a return is after-sales and does not reopen the order (the sale remains posted;
+    // the return is tracked on the invoice/ledger and the customer's money is refunded there).
+    const after = await getOrder(orderId)
+    expect(after.status).toBe(200)
+    expect(after.body).toMatchObject({ status: 'completed', fulfilledQtyBase: 10, remainingQtyBase: 0, allFulfilled: true })
+    expect(after.body.completedAt).toBeTruthy()
+    expect(after.body.saleId).toBe(saleId)
+    expect(after.body.sales).toHaveLength(1)
+    expect(after.body.sales[0]).toMatchObject({ saleId, status: 'posted' })
+    expect(countRows(h, 'SELECT COUNT(*) FROM staff_order_sales WHERE order_id = ?', orderId)).toBe(1)
+    const listed = await request(h.app).get('/api/staff-orders?limit=200').set(authHeaders(cashier))
+    expect(listed.body.items.find((o: { id: string }) => o.id === orderId)).toMatchObject({ status: 'completed', fulfilledQtyBase: 10 })
+  })
+})
+

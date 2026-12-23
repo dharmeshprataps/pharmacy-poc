@@ -1748,6 +1748,23 @@ CREATE TABLE staff_order_sales (
 );
 CREATE INDEX idx_staff_order_sales_order ON staff_order_sales(order_id);
 CREATE INDEX idx_staff_order_sales_sale ON staff_order_sales(sale_id);
+-- One posted invoice can fulfil at most one staff order (partial invoices = many sales per
+-- order, never one sale across two orders). Service rejects with 409 SALE_ALREADY_LINKED;
+-- this unique index is the DB backstop (and the service maps a unique race to the same 409).
+CREATE UNIQUE INDEX uq_staff_order_sales_store_sale ON staff_order_sales(store_id, sale_id);
+
+-- Append-only history: order events can never be edited or deleted; invoice links and
+-- deposit receipt links can never be deleted (voids keep the history row; receipts stay on
+-- the customer ledger). A direct UPDATE on staff_order_events aborts; DELETE aborts on all
+-- three history tables. (UPDATES to staff_order_sales/deposits are not part of any service path.)
+CREATE TRIGGER staff_order_events_no_update BEFORE UPDATE ON staff_order_events
+BEGIN SELECT RAISE(ABORT, 'staff_order_events is append-only'); END;
+CREATE TRIGGER staff_order_events_no_delete BEFORE DELETE ON staff_order_events
+BEGIN SELECT RAISE(ABORT, 'staff_order_events is append-only'); END;
+CREATE TRIGGER staff_order_sales_no_delete BEFORE DELETE ON staff_order_sales
+BEGIN SELECT RAISE(ABORT, 'staff_order_sales is append-only; retain invoice link history'); END;
+CREATE TRIGGER staff_order_deposits_no_delete BEFORE DELETE ON staff_order_deposits
+BEGIN SELECT RAISE(ABORT, 'staff_order_deposits is append-only; retain deposit receipt links'); END;
 `
 
 export const MIGRATIONS: Migration[] = [
