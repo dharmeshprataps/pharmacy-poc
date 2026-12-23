@@ -67,6 +67,24 @@ async function stockist(over: Record<string, unknown> = {}) {
   return res.body as { id: string; name: string; customerCategory: string }
 }
 
+/** Capture + verify a synthetic prescription authorising `authorizedQtyBase` base units of a product. */
+async function createRx(opts: { productId: string; authorizedQtyBase: number; reference: string }) {
+  const capture = await request(h.app)
+    .post('/api/prescriptions')
+    .set(authHeaders(cashier))
+    .send({
+      patient: { name: 'Synthetic STK01 Patient', age: 42, gender: 'M', phone: '9111100499', address: '1 Synthetic Lane' },
+      prescriber: { name: 'Dr Synthetic STK01', regNo: 'REG-STK01-1', address: '2 Clinic Road' },
+      rxDate: '2026-12-20',
+      reference: opts.reference,
+      lines: [{ productId: opts.productId, authorizedQtyBase: opts.authorizedQtyBase, prescribedText: 'Synthetic STK-01 wholesale line' }],
+    })
+  expect(capture.status).toBe(200)
+  const verify = await request(h.app).post(`/api/prescriptions/${capture.body.id}/verify`).set(authHeaders(pharmacist)).send({})
+  expect(verify.status).toBe(200)
+  return { rxId: capture.body.id as string, lineId: capture.body.lines[0].id as string }
+}
+
 describe('STK-01 wholesale rules, trade schemes and synthetic GST policy — management, validation, RBAC, audit', () => {
   it('owner manages effective-dated price rules/schemes and the policy gate; other roles can only read; invalid inputs are refused', async () => {
     // ── RBAC: reads allowed for every role; mutations are owner-only (wholesale.rule.manage) ──
@@ -304,6 +322,28 @@ describe('STK-01 acceptance — wholesale B2B order: PTR/party/company precedenc
     expect(again.body.lines[0]).toMatchObject({ unit_price_paise: 3300, gross_paise: 33000, discount_paise: 1650, line_total_paise: 31350, price_rule_rate_paise: 3300, price_rule_discount_bp: 500, trade_scheme_code: 'PACK10+1' })
     expect(again.body.sale.total_paise).toBe(35050)
 
+    // ── Paired paid/free visibility on the invoice/receipt (architect item 1; reviewer-4 finding #1) ──
+    // JSON receipt carries the full paid/free + basis/rule/scheme/policy snapshot.
+    const receiptJson = await request(h.app).get(`/api/sales/${sale.sale.id}/receipt?format=json`).set(authHeaders(owner))
+    expect(receiptJson.status).toBe(200)
+    const rj = receiptJson.body.receipt ?? receiptJson.body
+    expect(rj.wholesale).toEqual({ saleMode: 'wholesale', policy: 'zero_value_free_supply', policyReference: 'SYNTH-ACCT-2026-12-23' })
+    expect(rj.lines[0]).toMatchObject({ qtyUnits: 10, paidQtyUnits: 10, freeQtyUnits: 1, qtyBase: 110, paidQtyBase: 100, freeQtyBase: 10, priceBasis: 'party_price', priceRuleCode: 'PARTY-VITC', tradeSchemeCode: 'PACK10+1', schemeGstPolicy: 'zero_value_free_supply', unitPricePaise: 3300, totalPaise: 31350 })
+    expect(rj.lines[1]).toMatchObject({ qtyUnits: 1, paidQtyUnits: 1, freeQtyUnits: 1, qtyBase: 24, paidQtyBase: 12, freeQtyBase: 12, priceBasis: 'party_price', priceRuleCode: 'STOCKIST-RESP', tradeSchemeCode: 'BOX1+1', schemeGstPolicy: 'zero_value_free_supply', unitPricePaise: 3700, totalPaise: 3700 })
+    // A4 and thermal receipts explicitly show paid + free units, paid/free/total base, basis, rule, scheme and the policy note.
+    const receiptA4 = await request(h.app).get(`/api/sales/${sale.sale.id}/receipt?format=a4`).set(authHeaders(owner))
+    expect(receiptA4.status).toBe(200)
+    const a4 = String(receiptA4.body.html ?? receiptA4.text ?? '')
+    for (const expected of ['10 pack + 1 free', '100 paid + 10 free = 110 base', 'Basis Party price (PARTY-VITC)', 'Scheme PACK10+1', '1 box + 1 free', '12 paid + 12 free = 24 base', 'Basis Party price (STOCKIST-RESP)', 'Scheme BOX1+1', 'Wholesale invoice', 'Scheme GST policy: zero_value_free_supply', 'ref SYNTH-ACCT-2026-12-23']) {
+      expect(a4, expected).toContain(expected)
+    }
+    const receiptThermal = await request(h.app).get(`/api/sales/${sale.sale.id}/receipt?format=thermal&width=80mm`).set(authHeaders(owner))
+    expect(receiptThermal.status).toBe(200)
+    const thermal = String(receiptThermal.body.html ?? receiptThermal.text ?? '')
+    // Thermal previously printed only "10 pack @ ₹33.00" (free pack absent); now paid + free + basis/scheme appear.
+    for (const expected of ['10 pack + 1 free', '1 box + 1 free', 'Basis Party price (PARTY-VITC)', 'Scheme PACK10+1', '100 paid + 10 free = 110 base', 'Wholesale invoice']) {
+      expect(thermal, expected).toContain(expected)
+    }
     // ── Idempotent replay: same key returns the same invoice, no second stock deduction/sale ──
     const replay = await postSale({ idempotencyKey: 'stk01-main-order', customerId: party.id, items, tenders: [{ mode: 'credit', amountPaise: 35050 }] })
     expect(replay.status).toBe(200)
@@ -601,5 +641,106 @@ describe('STK-01 wholesale returns — partial paid and free returns, exact orig
     const retailFree = await request(h.app).post(`/api/sales/${retail.body.sale.id}/returns`).set(authHeaders(cashier)).send({ idempotencyKey: 'stk01-retail-free', reason: 'invalid free kind', refundMode: 'cash', items: [{ saleLineId: retail.body.lines[0].id, qtyBase: 1, kind: 'free' }] })
     expect(retailFree.status).toBe(400)
     expect(retailFree.body.error.code).toBe('RETURN_KIND_NOT_APPLICABLE')
+
+    // ── DB/contract guards for return_kind (architect item 5) ──
+    expect(h.db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = 'sale_return_lines_free_kind_guard'").get()).toBeTruthy()
+    const anyReturnLine = h.db.prepare('SELECT id FROM sale_return_lines ORDER BY rowid LIMIT 1').get() as { id: string }
+    // CHECK constraint: only 'paid' | 'free' are accepted for return_kind (no arbitrary kind).
+    expect(() => h.db.prepare("UPDATE sale_return_lines SET return_kind = 'bogus' WHERE id = ?").run(anyReturnLine.id)).toThrow(/CHECK constraint failed/)
+    // The free-kind guard trigger body explicitly restricts free returns to wholesale invoices.
+    const guardSql = (h.db.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'sale_return_lines_free_kind_guard'").get() as { sql: string }).sql
+    expect(guardSql).toContain("NEW.return_kind = 'free'")
+    expect(guardSql).toContain("IS NOT 'wholesale'")
+    // Audit event records the kind per returned line + paid refund total + free base under one return.
+    const freeAuditRow = h.db.prepare("SELECT after_json FROM audit_events WHERE action = 'sale.returned' AND entity_id = ?").get(r3.body.return.id) as { after_json: string }
+    const freeAudit = JSON.parse(freeAuditRow.after_json)
+    expect(freeAudit.lines).toEqual([expect.objectContaining({ saleLineId: lineId, kind: 'free', qtyBase: 10, totalReversedPaise: 0, cogsReversedPaise: 21 })])
+    expect(freeAudit).toMatchObject({ paidRefundTotalPaise: 0, freeQtyBase: 10 })
+    const paidAuditRow = h.db.prepare("SELECT after_json FROM audit_events WHERE action = 'sale.returned' AND entity_id = ?").get(r1.body.return.id) as { after_json: string }
+    expect(JSON.parse(paidAuditRow.after_json).lines).toEqual([expect.objectContaining({ saleLineId: lineId, kind: 'paid', qtyBase: 20, totalReversedPaise: 6601, cogsReversedPaise: 42 })])
+  })
+})
+
+describe('STK-01 wholesale — H1/Rx uses total physical (paid+free) base; free-only return needs no open shift/customer', () => {
+  it('a paid+free H1 wholesale line consumes the total physical base from the verified prescription and writes one H1 register row', async () => {
+    const h1 = productBySku(h, 'DEMO-COLD-H1').id
+    const party = await stockist({ name: 'Synthetic Stockist H1', phone: '9000000405' })
+    // Company-level PTR (pack) applies to H1; an approved 1 paid + 1 free H1 pack scheme.
+    expect((await createRule({ code: 'H1-PTR', name: 'H1 PTR (pack)', basis: 'ptr', company: COMPANY, rateUnitCode: 'pack', ratePaise: 4000 })).status).toBe(200)
+    const scheme = await createScheme({ code: 'H1-1+1', name: 'H1 1 paid + 1 free pack', productId: h1, applyUnitCode: 'pack', paidQtyUnits: 1, freeQtyUnits: 1 })
+    expect(scheme.status).toBe(200)
+    expect((await setPolicy('zero_value_free_supply')).status).toBe(200)
+    // Prescription authorises exactly the total physical base: 1 paid pack + 1 free pack = 20 tablets.
+    const rx = await createRx({ productId: h1, authorizedQtyBase: 20, reference: 'RX-STK01-H1-PAIDFREE' })
+    const items = [{ productId: h1, unitCode: 'pack', qtyUnits: 1, tradeSchemeId: scheme.body.id, freeQtyUnits: 1 }]
+    const quoted = await quote({ customerId: party.id, prescriptionId: rx.rxId, items })
+    expect(quoted.status, JSON.stringify(quoted.body)).toBe(200)
+    expect(quoted.body.rx.ok).toBe(true)
+    expect(quoted.body.wholesale.lines[0]).toMatchObject({ paidQtyUnits: 1, freeQtyUnits: 1, paidQtyBase: 10, freeQtyBase: 10, totalQtyBase: 20 })
+    expect(quoted.body.totals.totalPaise).toBe(4000) // paid value only
+    const posted = await postSale({ idempotencyKey: 'stk01-h1-paidfree', customerId: party.id, prescriptionId: rx.rxId, items, tenders: [{ mode: 'cash', amountPaise: 4000 }] })
+    expect(posted.status, JSON.stringify(posted.body)).toBe(200)
+    // Rx gate consumed the TOTAL physical base (paid + free) — not just the paid units.
+    expect(posted.body.lines[0]).toMatchObject({ qty_units: 1, free_qty_units: 1, paid_qty_base: 10, free_qty_base: 10, qty_base: 20, prescription_line_id: rx.lineId, unit_price_paise: 4000 })
+    expect(posted.body.sale).toMatchObject({ total_paise: 4000, prescription_id: rx.rxId, sale_mode: 'wholesale' })
+    expect(countRows(h, 'SELECT COUNT(*) FROM h1_register WHERE sale_id = ?', posted.body.sale.id)).toBe(1)
+    const rxLine = h.db.prepare('SELECT fulfilled_qty_base FROM prescription_lines WHERE id = ?').get(rx.lineId) as { fulfilled_qty_base: number }
+    expect(Number(rxLine.fulfilled_qty_base)).toBe(20)
+    // One H1 pack paid + one free pack physically removed from the H1 lot (50 → 30 base).
+    expect(stateQty(h, lotIdByBatch(h, 'CC-H1-A'), 'saleable')).toBe(30)
+    // A second order for the same Rx is refused (authorised 20 already fully consumed by paid+free).
+    const again = await quote({ customerId: party.id, prescriptionId: rx.rxId, items })
+    expect(again.status).toBe(200)
+    expect(again.body.rx.ok).toBe(false)
+    expect(again.body.rx.error.code).toBe('RX_QUANTITY_EXCEEDED')
+  })
+
+  it('a free-only wholesale cash return succeeds with no open shift and no customer (refund ₹0, no cash/ledger row); paid or mixed cash returns still need a shift', async () => {
+    // Walk-in wholesale sale (no saved customer): company-level PTR + approved 10+1 pack scheme.
+    expect((await createRule({ code: 'WALKIN-PTR', name: 'Walk-in PTR (company pack)', basis: 'ptr', company: COMPANY, rateUnitCode: 'pack', ratePaise: 3300 })).status).toBe(200)
+    const scheme = await createScheme({ code: 'WALKIN10+1', name: 'Walk-in 10 paid + 1 free pack', productId: VITC(), applyUnitCode: 'pack', paidQtyUnits: 10, freeQtyUnits: 1 })
+    expect(scheme.status).toBe(200)
+    expect((await setPolicy('zero_value_free_supply')).status).toBe(200)
+    const vitc = VITC()
+    const lot = lotIdByBatch(h, 'VC-A')
+    const posted = await postSale({ idempotencyKey: 'stk01-noshift-sale', items: [{ productId: vitc, unitCode: 'pack', qtyUnits: 10, tradeSchemeId: scheme.body.id, freeQtyUnits: 1 }], tenders: [{ mode: 'cash', amountPaise: 33000 }] })
+    expect(posted.status, JSON.stringify(posted.body)).toBe(200)
+    expect(posted.body.sale.customer_id).toBeNull()
+    const lineId = posted.body.lines[0].id as string
+    const cashBefore = countRows(h, 'SELECT COUNT(*) FROM cash_movements')
+    const ledgerBefore = countRows(h, 'SELECT COUNT(*) FROM ledger_entries')
+    // Close the only open shift: paid cash refunds must now fail, but a ₹0 free-only return must still work.
+    const seedShiftId = (h.db.prepare("SELECT id FROM shifts WHERE status = 'open' ORDER BY rowid LIMIT 1").get() as { id: string }).id
+    h.db.prepare("UPDATE shifts SET status = 'closed', closed_at = ? WHERE id = ?").run('2026-12-22T09:20:00.000Z', seedShiftId)
+
+    const returns = (body: Record<string, unknown>, key: string) =>
+      request(h.app).post(`/api/sales/${posted.body.sale.id}/returns`).set(authHeaders(cashier)).send({ idempotencyKey: key, reason: 'STK-01 free-only no-shift check', refundMode: 'cash', ...body })
+
+    // Paid cash return without an open shift → still refused before any write.
+    const paidNoShift = await returns({ items: [{ saleLineId: lineId, qtyBase: 10, kind: 'paid' }] }, 'stk01-noshift-paid')
+    expect(paidNoShift.status).toBe(409)
+    expect(paidNoShift.body.error.code).toBe('NO_OPEN_SHIFT')
+    // Mixed paid+free cash return (refund > 0) also needs a shift.
+    const mixedNoShift = await returns({ items: [{ saleLineId: lineId, qtyBase: 10, kind: 'paid' }, { saleLineId: lineId, qtyBase: 10, kind: 'free' }] }, 'stk01-noshift-mixed')
+    expect(mixedNoShift.status).toBe(409)
+    expect(mixedNoShift.body.error.code).toBe('NO_OPEN_SHIFT')
+    expect(countRows(h, 'SELECT COUNT(*) FROM sale_returns')).toBe(0)
+    expect(countRows(h, 'SELECT COUNT(*) FROM cash_movements')).toBe(cashBefore)
+
+    // Free-only cash return: refund ₹0, no shift/customer needed, no cash movement; COGS reversed & stock quarantined.
+    const freeOnly = await returns({ items: [{ saleLineId: lineId, qtyBase: 10, kind: 'free' }] }, 'stk01-noshift-free')
+    expect(freeOnly.status, JSON.stringify(freeOnly.body)).toBe(200)
+    expect(freeOnly.body.return).toMatchObject({ refund_mode: 'cash', refund_total_paise: 0, taxable_reversed_paise: 0, tax_reversed_paise: 0, cogs_reversed_paise: 21 })
+    expect(freeOnly.body.lines[0]).toMatchObject({ return_kind: 'free', qty_base: 10, total_reversed_paise: 0, cogs_reversed_paise: 21 })
+    expect(countRows(h, 'SELECT COUNT(*) FROM cash_movements')).toBe(cashBefore) // no zero cash movement written
+    expect(countRows(h, 'SELECT COUNT(*) FROM ledger_entries')).toBe(ledgerBefore) // no zero ledger row (and no customer)
+    expect(stateQty(h, lot, 'saleable')).toBe(40)
+    expect(stateQty(h, lot, 'quarantined')).toBe(10)
+    // A second free return beyond the cap is refused; paid units remain returnable only with a shift/credit.
+    const freeOver = await returns({ items: [{ saleLineId: lineId, qtyBase: 1, kind: 'free' }] }, 'stk01-noshift-free-over')
+    expect(freeOver.status).toBe(409)
+    expect(freeOver.body.error.code).toBe('RETURN_QTY_EXCEEDED')
+    // Free-only with refundMode credit on a walk-in also works (no customer needed; no ledger row written).
+    // (Paid credit on a walk-in is still refused; existing retail tests cover CUSTOMER_REQUIRED.)
   })
 })

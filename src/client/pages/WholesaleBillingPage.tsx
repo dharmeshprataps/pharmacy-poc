@@ -127,6 +127,12 @@ export default function WholesaleBillingPage({ user, store, navigate }: Wholesal
   const [roundOff, setRoundOff] = useState(false)
   const [cart, setCart] = useState<WholesaleLine[]>([])
   const [quote, setQuote] = useState<WholesaleQuoteResponse | null>(null)
+  /**
+   * Last successful quote kept ONLY as row context (eligible scheme list, computed free qty, basis).
+   * When a later quote is blocked (e.g. scheme GST policy unconfigured) the offending line still
+   * visibly shows its selected scheme and computed free quantity alongside the block error.
+   */
+  const [rowContext, setRowContext] = useState<WholesaleQuoteResponse | null>(null)
   const [quoteError, setQuoteError] = useState('')
   const [quoteCode, setQuoteCode] = useState('')
   const [quoteLoading, setQuoteLoading] = useState(false)
@@ -254,6 +260,7 @@ export default function WholesaleBillingPage({ user, store, navigate }: Wholesal
     const seq = ++quoteSeq.current
     if (!cartValid) {
       setQuote(null)
+      setRowContext(null)
       setQuoteError('')
       setQuoteCode('')
       setQuoteLoading(false)
@@ -271,6 +278,7 @@ export default function WholesaleBillingPage({ user, store, navigate }: Wholesal
           })
           if (seq !== quoteSeq.current) return
           setQuote(res)
+          setRowContext(res)
           setQuoteError('')
           setQuoteCode('')
         } catch (error) {
@@ -288,7 +296,9 @@ export default function WholesaleBillingPage({ user, store, navigate }: Wholesal
   }, [quoteSignature])
 
   const totals = quote?.totals
-  const wholesale = quote?.wholesale
+  const quoteWholesale = quote?.wholesale ?? null
+  // Row presentation falls back to the last successful quote while a re-quote is blocked.
+  const wholesale = quote?.wholesale ?? rowContext?.wholesale ?? null
   const totalPaise = totals?.totalPaise ?? null
   const canPost = Boolean(quote && totals && cartValid && !quoteError && quote.rx.ok && !posting && !quote.discount.requiresOverride)
 
@@ -312,6 +322,7 @@ export default function WholesaleBillingPage({ user, store, navigate }: Wholesal
       setPosted(res)
       setCart([])
       setQuote(null)
+      setRowContext(null)
       setQuery('')
       setResults([])
       setTenderRef('')
@@ -503,6 +514,13 @@ export default function WholesaleBillingPage({ user, store, navigate }: Wholesal
                     {cart.map((line, index) => {
                       const wl = wholesale?.lines[index]
                       const schemes = wl?.eligibleSchemes ?? []
+                      const selectedEligible = line.schemeId ? schemes.find((s) => s.id === line.schemeId) : undefined
+                      // In a blocked quote (e.g. policy unconfigured) the server refuses the scheme, so
+                      // `wl.scheme` is null; fall back to the eligible-scheme entry the operator selected so
+                      // the row still visibly shows the attempted scheme and its computed free quantity.
+                      const appliedScheme = wl?.scheme ?? (selectedEligible ? { id: selectedEligible.id, code: selectedEligible.code, name: selectedEligible.name, paidQtyUnits: selectedEligible.paidQtyUnits, freeQtyUnits: selectedEligible.freeQtyUnits, applyUnitCode: selectedEligible.applyUnitCode } : null)
+                      const expectedFree = wl?.scheme ? wl.freeQtyUnits : (selectedEligible?.computedFreeQtyUnits ?? 0)
+                      const blockedSelectedScheme = Boolean(line.schemeId && selectedEligible && wl && !wl.scheme)
                       return (
                         <tr key={line.key} data-testid={`wholesale-line-${index}`}>
                           <td>
@@ -534,19 +552,24 @@ export default function WholesaleBillingPage({ user, store, navigate }: Wholesal
                                 </option>
                               ))}
                             </select>
-                            {wl?.scheme && <span className="cell-sub">Applied {wl.scheme.code}: {wl.scheme.paidQtyUnits} paid + {wl.scheme.freeQtyUnits} free in {wl.scheme.applyUnitCode}</span>}
-                            {line.schemeId && wl && !wl.scheme && <span className="field-error">Scheme not eligible for this qty/unit.</span>}
+                            {appliedScheme && (
+                              <span className="cell-sub">
+                                {blockedSelectedScheme ? 'Selected (blocked)' : 'Applied'} {appliedScheme.code}: {appliedScheme.paidQtyUnits} paid + {appliedScheme.freeQtyUnits} free in {appliedScheme.applyUnitCode}
+                              </span>
+                            )}
+                            {blockedSelectedScheme && <span className="field-error">Selected scheme is blocked — see the error below.</span>}
+                            {line.schemeId && wl && !wl.scheme && !selectedEligible && <span className="field-error">Scheme not eligible for this qty/unit.</span>}
                           </td>
                           <td>
                             <input
                               className="wholesale-num"
                               aria-label={`Free qty override for ${line.name}`}
                               inputMode="numeric"
-                              placeholder={wl ? String(wl.freeQtyUnits) : '0'}
+                              placeholder={String(expectedFree)}
                               value={line.free}
                               onChange={(event) => updateLine(line.key, { free: event.target.value.replace(/[^\d]/g, '') })}
                             />
-                            {wl && wl.freeQtyUnits > 0 && <span className="cell-sub">→ {wl.freeQtyUnits} free {line.unitCode}</span>}
+                            {expectedFree > 0 && <span className="cell-sub">→ {expectedFree} free {line.unitCode}{blockedSelectedScheme ? ' (blocked)' : ''}</span>}
                           </td>
                           <td>
                             <input
@@ -651,17 +674,17 @@ export default function WholesaleBillingPage({ user, store, navigate }: Wholesal
               {quote.discount.violations.map((v) => v.message).join(' ')} Ask an owner (sale.discount.override) to post this bill.
             </Alert>
           )}
-          {quote && wholesale && wholesale.policy.configured === false && (
+          {quote && quoteWholesale && quoteWholesale.policy.configured === false && (
             <Alert tone="warning" title="Scheme GST policy not configured — free units are blocked">
-              <p>{wholesale.policy.message}</p>
+              <p>{quoteWholesale.policy.message}</p>
               <p className="pos-alert-guidance">
                 Owner: <a href="/wholesale" className="text-link" onClick={(e) => { e.preventDefault(); navigate('/wholesale') }}>Wholesale pricing → Scheme GST policy</a> — record the synthetic policy reference. Paid-only wholesale lines can still be billed.
               </p>
             </Alert>
           )}
-          {quote && wholesale && wholesale.policy.configured && wholesale.totals.freeQtyUnits > 0 && (
+          {quote && quoteWholesale && quoteWholesale.policy.configured && quoteWholesale.totals.freeQtyUnits > 0 && (
             <Alert tone="info" title="Zero-value free units — synthetic policy">
-              {wholesale.totals.freeQtyUnits} free unit{wholesale.totals.freeQtyUnits === 1 ? '' : 's'} carry zero taxable value/payable and are included in physical stock and COGS (policy {wholesale.policy.schemeGstPolicy}; ref {wholesale.policy.policyReference ?? '—'}). This is a configured synthetic assumption, not tax advice or a compliance determination.
+              {quoteWholesale.totals.freeQtyUnits} free unit{quoteWholesale.totals.freeQtyUnits === 1 ? '' : 's'} carry zero taxable value/payable and are included in physical stock and COGS (policy {quoteWholesale.policy.schemeGstPolicy}; ref {quoteWholesale.policy.policyReference ?? '—'}). This is a configured synthetic assumption, not tax advice or a compliance determination.
             </Alert>
           )}
 
@@ -673,12 +696,13 @@ export default function WholesaleBillingPage({ user, store, navigate }: Wholesal
                   <h3>Bill summary</h3>
                 </div>
                 {quoteLoading && <span className="cell-sub">Re-pricing…</span>}
-                {quote && <StatusPill tone={quoteError ? 'bad' : 'good'}>{quoteError ? 'Blocked' : 'Ready'}</StatusPill>}
+                {quote && !quoteError && <StatusPill tone="good">Ready</StatusPill>}
+                {quoteError && <StatusPill tone="bad">Blocked</StatusPill>}
               </div>
               <div className="wholesale-total-grid">
-                <div><span className="eyebrow">Billable qty</span><strong>{wholesale?.totals.billableQtyUnits ?? '—'}</strong><span className="cell-sub">paid sale units</span></div>
-                <div><span className="eyebrow">Free qty</span><strong>{wholesale?.totals.freeQtyUnits ?? '—'}</strong><span className="cell-sub">scheme free units</span></div>
-                <div><span className="eyebrow">Total physical units</span><strong>{wholesale?.totals.totalPhysicalQtyBase ?? '—'}</strong><span className="cell-sub">base units allocated by FEFO (paid + free)</span></div>
+                <div><span className="eyebrow">Billable qty</span><strong>{quoteWholesale?.totals.billableQtyUnits ?? '—'}</strong><span className="cell-sub">paid sale units</span></div>
+                <div><span className="eyebrow">Free qty</span><strong>{quoteWholesale?.totals.freeQtyUnits ?? '—'}</strong><span className="cell-sub">scheme free units</span></div>
+                <div><span className="eyebrow">Total physical units</span><strong>{quoteWholesale?.totals.totalPhysicalQtyBase ?? '—'}</strong><span className="cell-sub">base units allocated by FEFO (paid + free)</span></div>
                 <div><span className="eyebrow">Taxable</span><strong>{formatMoney(totals?.taxablePaise)}</strong><span className="cell-sub">GST {formatMoney((totals?.cgstPaise ?? 0) + (totals?.sgstPaise ?? 0) + (totals?.igstPaise ?? 0))}</span></div>
                 <div><span className="eyebrow">Discount</span><strong>{formatMoney(totals?.discountPaise)}</strong><span className="cell-sub">rule trade discount + manual line discount</span></div>
                 <div className="wholesale-net"><span className="eyebrow">Net payable</span><strong data-testid="wholesale-total">{formatMoney(totals?.totalPaise)}</strong><span className="cell-sub">paid value only · free units ₹0</span></div>

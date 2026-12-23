@@ -188,7 +188,7 @@ try {
     if (el) window.scrollTo({ top: Math.max(0, el.getBoundingClientRect().top + window.scrollY - 180), behavior: 'instant' })
   })
   await page.waitForTimeout(250)
-  await shot('wholesale-billing-policy-blocked-1366', 'Wholesale billing — selecting an approved 10+1 scheme while the scheme GST policy is unconfigured is blocked with actionable guidance (no free units posted)', '/billing?mode=wholesale', '1366x768', 'Cashier has a wholesale line Demo Vitamin C 10 paid packs with scheme STK-PACK10+1 selected and the quote is blocked: “Wholesale quote blocked — WHOLESALE_SCHEME_GST_POLICY_UNCONFIGURED … Free trade-scheme units are blocked because the scheme GST valuation / credit-note policy is not configured. An owner must record the synthetic policy …”. No posting is possible; paid-only wholesale lines remain available without a scheme.')
+  await shot('wholesale-billing-policy-blocked-1366', 'Wholesale billing — selecting an approved 10+1 scheme while the scheme GST policy is unconfigured is blocked with actionable guidance (no free units posted)', '/billing?mode=wholesale', '1366x768', 'Cashier has a wholesale line Demo Vitamin C 10 paid packs with scheme STK-PACK10+1 selected. The row visibly keeps the selection and computed free quantity — SCHEME “STK-PACK10+1 · 10+1 pack → 1 free”, “Selected (blocked) STK-PACK10+1: 10 paid + 1 free in pack”, free qty placeholder 1 / “→ 1 free pack”, PTR basis + rule STK-VITC-PTR — while the red block explains: “Wholesale quote blocked — WHOLESALE_SCHEME_GST_POLICY_UNCONFIGURED … Free trade-scheme units are blocked because the scheme GST valuation / credit-note policy is not configured. An owner must record the synthetic policy …”. The net payable is not quoted (—) and Post is disabled: no free units can be posted until the policy is recorded. Paid-only lines remain available without a scheme.')
 
   await signOut()
   await signIn('owner', 'Owner#2026')
@@ -244,6 +244,55 @@ try {
   await success.waitFor({ timeout: 20000 })
   await page.evaluate(() => window.scrollTo(0, 0))
   await shot('wholesale-posted-1366', 'Wholesale invoice posted — immutable snapshot summary (paid/free, PTR rules + schemes, COGS incl. free, policy reference) with invoice/receipt link', '/billing?mode=wholesale', '1366x768', 'After “Post wholesale sale”: one normal posted invoice (FEFO consumed 110 VC-A + 24 SY-A base atomically; paid+free), success panel shows invoice total ₹350.50 (gross ₹367.00, discount ₹16.50, taxable ₹312.95), COGS incl. free, and the immutable basis/scheme snapshot per line: Demo Vitamin C 10 paid + 1 free · PTR (STK-VITC-PTR) · scheme STK-PACK10+1; Demo Cough Syrup 1 paid + 1 free · PTR (STK-SYRUP-BOX) · scheme STK-BOX1+1. Links to invoice/receipt and “New wholesale bill”.')
+
+
+  /* 4b. Invoice detail, paid/free return UI (free ₹0) and A4 receipt (architect items 1–3; conductor screen request) */
+  const postedText = await success.innerText()
+  const postedInvoiceNo = /DEMO\d+/.exec(postedText)?.[0]
+  if (!postedInvoiceNo) throw new Error('Could not parse posted invoice number')
+  const salesList = await apiCall(`/sales?invoiceNo=${encodeURIComponent(postedInvoiceNo)}`)
+  const postedSaleId = salesList.items.find((x) => x.invoice_no === postedInvoiceNo)?.id
+  if (!postedSaleId) throw new Error('Posted wholesale sale not found via API')
+
+  await page.goto(`${base}/invoices?invoice=${encodeURIComponent(postedInvoiceNo)}`)
+  await page.getByTestId('returns-section').waitFor({ timeout: 15000 })
+  await page.getByText('10 pack + 1 free', { exact: true }).waitFor()
+  await page.getByText('100 paid + 10 free = 110 base total').waitFor()
+  await page.waitForTimeout(300)
+  await page.evaluate(() => {
+    const el = [...document.querySelectorAll('section')].find((s) => s.textContent?.includes('10 pack + 1 free'))
+    if (el) window.scrollTo({ top: Math.max(0, el.getBoundingClientRect().top + window.scrollY - 80), behavior: 'instant' })
+  })
+  await page.waitForTimeout(250)
+  await shot('wholesale-invoice-detail-1366', 'Invoice detail for the wholesale invoice — paid + free lines (“10 pack + 1 free”, “100 paid + 10 free = 110 base total”), PTR badge/rule, scheme and free-units-₹0 policy', '/invoices?invoice=DEMO0001', '1366x768', 'The posted wholesale invoice opened from the success panel on Invoices & returns: Demo Vitamin C now reads “10 pack + 1 free” with “100 paid + 10 free = 110 base total” (previously only “10 pack / 110 base” — paid units presented as total), a PTR basis pill with rule STK-VITC-PTR, scheme STK-PACK10+1 and “free units ₹0 (zero_value_free_supply)”; Demo Cough Syrup reads “1 box + 1 free”, “12 paid + 12 free = 24 base total”, PTR STK-SYRUP-BOX and scheme STK-BOX1+1. Lot batches, tax and totals reconcile to the immutable invoice snapshot; the returns section below carries paid/free return controls.')
+  await page.evaluate(() => {
+    const form = document.querySelector('form[aria-label="Create a return"]')
+    if (form) window.scrollTo({ top: Math.max(0, form.getBoundingClientRect().top + window.scrollY - 70), behavior: 'instant' })
+  })
+  await page.waitForTimeout(250)
+  await shot('wholesale-return-form-1366', 'Wholesale return form — separate paid / free return quantities with per-kind sold/returned/returnable caps and the ₹0 free-refund rule', '/invoices?invoice=DEMO0001', '1366x768', 'The wholesale return form (Invoices & returns → Create a linked return): separate columns for Paid sold / Paid returned / Paid returnable and Free sold / Free returned / Free returnable (10 paid packs = 100 base; 1 free pack = 10 base), separate paid and free return-qty inputs, and the note “Free units: refund ₹0.00, taxable/tax reversed ₹0.00; only the original lot COGS is reversed and stock is quarantined (original invoice lot allocations). Cumulative caps are enforced separately for paid and free base units.” Refund-mode hint adds that a free-unit-only return needs neither an open shift nor a customer.')
+  // Free-only return: 1 free pack (10 base) → refund ₹0.00, COGS reversed ₹0.21; no cash movement.
+  await page.locator('input[aria-label="Free return quantity for Demo Vitamin C"]').fill('10')
+  await page.locator('#return-reason').fill('Synthetic free-unit return — zero refund')
+  await page.getByRole('button', { name: 'Create return' }).click()
+  await page.getByText(/created for free units · refund ₹0\.00/).waitFor({ timeout: 15000 })
+  await page.getByText('Free units · refund ₹0').first().waitFor()
+  // Paid return: 2 paid packs (20 base) → refund ₹62.70 (taxable/discount/tax reversed proportionally; COGS ₹0.42).
+  await page.locator('input[aria-label="Return quantity for Demo Vitamin C"]').fill('20')
+  await page.locator('#return-reason').fill('Synthetic paid return — 2 packs')
+  await page.getByRole('button', { name: 'Create return' }).click()
+  await page.getByText(/refund ₹62\.70 by cash/).waitFor({ timeout: 15000 })
+  await page.waitForTimeout(350)
+  await scrollTo('[data-testid="returns-section"]', -70)
+  await shot('wholesale-returns-posted-1366', 'Wholesale returns — free return refunds ₹0.00 (COGS ₹0.21 reversed, stock quarantined) and paid return refunds ₹62.70 proportionally (COGS ₹0.42), with per-kind kind pills and caps', '/invoices?invoice=DEMO0001', '1366x768', 'Returns & quarantine disposition after two returns on the wholesale invoice: (1) free return of 1 free pack = 10 base — pill “Free units · refund ₹0”, refund ₹0.00 with “₹0 — nothing was charged for free units”, COGS reversed ₹0.21, stock quarantined against the original invoice lot allocation, no cash movement/ledger row; (2) paid return of 2 paid packs = 20 base — pill “Paid units”, refund ₹62.70 cash (taxable ₹55.98, tax ₹6.72, COGS reversed ₹0.42), refund bound to the cashier’s open shift. The return form below now shows free returnable 0 (free cap exhausted, free input disabled) and paid returnable 80; same-key replays are idempotent and over-cap returns are refused.')
+  // A4 receipt showing paid/free + basis/rule/scheme/policy.
+  await page.goto(`${base}/api/sales/${postedSaleId}/receipt?format=a4`)
+  await page.locator('.receipt').waitFor({ timeout: 15000 })
+  await page.waitForTimeout(350)
+  await shot('wholesale-receipt-a4-1366', 'A4 tax invoice for the wholesale sale — paid/free qty and base split, PTR basis + rule + scheme per line, and the synthetic scheme GST policy note', `/api/sales/${postedSaleId}/receipt?format=a4`, '1366x768', 'The printable A4 tax invoice (same receipt endpoint/print pipeline as retail): lines show “10 pack + 1 free” / “100 paid + 10 free = 110 base”, “Basis PTR (STK-VITC-PTR) · Scheme STK-PACK10+1 · … free units ₹0 (zero-value free supply)” and the boxed syrup line “1 box + 1 free” / “12 paid + 12 free = 24 base” / STK-SYRUP-BOX / STK-BOX1+1; the footer note records “Wholesale invoice · Paid + free trade scheme · Scheme GST policy: zero_value_free_supply · ref SYNTH-ACCT-2026-12-23 · Free units carry zero taxable value/payable and are included in physical stock/COGS (synthetic policy assumption; not tax advice).” The thermal receipt carries the same paid/free + basis/scheme text (integration-tested).')
+  await page.goto(`${base}/wholesale`)
+  await page.getByRole('heading', { name: 'Wholesale pricing & schemes' }).waitFor()
+
 
   /* 5. Owner manual override on a wholesale line (audited; basis badge Manual override) */
   await signOut()

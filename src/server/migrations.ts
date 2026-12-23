@@ -2315,8 +2315,15 @@ ALTER TABLE sale_lines ADD COLUMN override_reason TEXT;
 ALTER TABLE sale_lines ADD COLUMN override_by TEXT;
 UPDATE sale_lines SET paid_qty_units = qty_units, paid_qty_base = qty_base WHERE paid_qty_units IS NULL;
 
-ALTER TABLE sale_return_lines ADD COLUMN return_kind TEXT NOT NULL DEFAULT 'paid';
+ALTER TABLE sale_return_lines ADD COLUMN return_kind TEXT NOT NULL DEFAULT 'paid' CHECK (return_kind IN ('paid','free'));
 CREATE INDEX idx_sale_return_lines_kind ON sale_return_lines(sale_line_id, return_kind);
+-- Free-unit return kind is valid only on an explicit wholesale invoice; retail invoices can only
+-- return paid quantities (the service layer also enforces this with RETURN_KIND_NOT_APPLICABLE).
+CREATE TRIGGER sale_return_lines_free_kind_guard BEFORE INSERT ON sale_return_lines
+WHEN NEW.return_kind = 'free' AND (SELECT sale_mode FROM sales WHERE id = NEW.sale_id) IS NOT 'wholesale'
+BEGIN
+  SELECT RAISE(ABORT, 'free return kind applies only to wholesale invoices');
+END;
 `
 
 export const MIGRATIONS: Migration[] = [

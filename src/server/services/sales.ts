@@ -3211,18 +3211,24 @@ function postSaleReturn(ctx: ServiceContext, saleId: string, input: SaleReturnRe
   if (!sale) throw notFound('Sale')
   if (sale.status === 'voided') throw conflict('SALE_VOIDED', 'A voided sale cannot be returned', { saleId })
   if (!input.reason || !input.reason.trim()) throw badRequest('VALIDATION_ERROR', 'A return reason is required')
-  if (input.refundMode === 'credit' && !sale.customer_id) {
+  if (!input.items || input.items.length === 0) throw badRequest('EMPTY_RETURN', 'At least one sale line is required for a return')
+  // STK-01: a free-unit-only wholesale return refunds ₹0 (no cash movement, no ledger entry, no
+  // COGS credit note). It therefore needs neither an open cash shift nor a customer on the sale;
+  // the shift/customer requirements apply only when the return actually refunds money (paid or
+  // mixed paid+free returns). Free return still needs the normal return.create permission.
+  const allFreeReturn = sale.sale_mode === 'wholesale' && input.items.every((item) => item.kind === 'free')
+  if (input.refundMode === 'credit' && !sale.customer_id && !allFreeReturn) {
     throw conflict('CUSTOMER_REQUIRED', 'A credit refund requires a customer on the original sale', { saleId })
   }
   // Cash refunds must land in an open shift (finance computes expected drawer
   // cash strictly from `cash_movements.shift_id`); reject before writing any
   // return/stock/quarantine rows. Credit refunds (negative customer ledger
-  // entry) need no shift.
-  const openShift = input.refundMode === 'cash' ? findOpenShift(db, storeId, ctx.actor.userId) : undefined
-  if (input.refundMode === 'cash' && !openShift) {
+  // entry) need no shift. A ₹0 free-only return writes no cash movement.
+  const requiresCashShift = input.refundMode === 'cash' && !allFreeReturn
+  const openShift = requiresCashShift ? findOpenShift(db, storeId, ctx.actor.userId) : undefined
+  if (requiresCashShift && !openShift) {
     throw conflict('NO_OPEN_SHIFT', 'Open a cash shift before processing a cash refund', { saleId, refundMode: 'cash' })
   }
-  if (!input.items || input.items.length === 0) throw badRequest('EMPTY_RETURN', 'At least one sale line is required for a return')
   const seen = new Set<string>()
   for (const item of input.items) {
     if (seen.has(item.saleLineId)) throw badRequest('DUPLICATE_RETURN_LINE', 'A sale line can appear only once per return', { saleLineId: item.saleLineId })
@@ -3488,7 +3494,9 @@ function postSaleReturn(ctx: ServiceContext, saleId: string, input: SaleReturnRe
       taxableReversedPaise: taxableReversed,
       taxReversedPaise: taxReversed,
       cogsReversedPaise: cogsReversed,
-      lines: plans.map((p) => ({ saleLineId: p.line.id, qtyBase: p.item.qtyBase, totalReversedPaise: p.reversal.totalPaise })),
+      lines: plans.map((p) => ({ saleLineId: p.line.id, kind: p.returnKind, qtyBase: p.item.qtyBase, totalReversedPaise: p.reversal.totalPaise, cogsReversedPaise: p.cogsReversedPaise })),
+      paidRefundTotalPaise: plans.filter((p) => p.returnKind === 'paid').reduce((sum, p) => sum + p.reversal.totalPaise, 0),
+      freeQtyBase: plans.filter((p) => p.returnKind === 'free').reduce((sum, p) => sum + p.item.qtyBase, 0),
     },
     metadata: { quarantineOnly: true, roundoffReversedPaise: roundoffReversal, refundTotalReconciles: refundTotal === returnLineTotal + roundoffReversal },
     now,

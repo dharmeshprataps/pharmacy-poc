@@ -192,6 +192,43 @@ test.describe('STK-01 wholesale pricing, paid/free schemes and keyboard wholesal
     expect(detail.lines[0].lots.every((l) => l.batch_snapshot === 'VC-A')).toBe(true)
     expect(detail.lines[0].lots.reduce((sum, l) => sum + l.qty_base, 0)).toBe(110)
 
+    // ── Invoice detail shows paid + free, paid/free/total base and basis/rule/scheme; returns UI has a paid/free split ──
+    await page.goto(`/invoices?invoice=${encodeURIComponent(invoiceNo!)}`)
+    await expect(page.getByTestId('returns-section')).toBeVisible({ timeout: 15000 })
+    await expect(page.getByText('10 pack + 1 free', { exact: true })).toBeVisible()
+    await expect(page.getByText('100 paid + 10 free = 110 base total')).toBeVisible()
+    await expect(page.getByText(/Rule E2E-WS-VITC/)).toBeVisible()
+    await expect(page.getByText(/scheme E2E-PACK10\+1/)).toBeVisible()
+    await expect(page.getByText(/free units ₹0 \(zero_value_free_supply\)/)).toBeVisible()
+    // The historic "10 pack / 110 base" presented paid units as the total; invoice detail now separates paid/free/total.
+
+    // Wholesale return form: split paid/free inputs with per-kind caps + ₹0-free note.
+    await page.getByTestId('returns-section').scrollIntoViewIfNeeded()
+    const freeInput = page.getByLabel('Free return quantity for Demo Vitamin C', { exact: true })
+    const paidInput = page.getByLabel('Return quantity for Demo Vitamin C', { exact: true })
+    await expect(freeInput).toBeVisible()
+    await expect(paidInput).toBeVisible()
+    await expect(page.getByText(/free-unit returns refund ₹0/)).toBeVisible()
+
+    // Free-only return: refund ₹0, COGS reversed, stock quarantined, no cash movement.
+    await freeInput.fill('10')
+    await page.getByLabel('Return reason').fill('Synthetic free-unit return — no refund')
+    await page.getByRole('button', { name: 'Create return' }).click()
+    await expect(page.getByText(/created for free units · refund ₹0\.00/)).toBeVisible({ timeout: 15000 })
+    await expect(page.getByText('Free units · refund ₹0').first()).toBeVisible()
+    await expect(page.getByText(/₹0 — nothing was charged for free units/).first()).toBeVisible()
+    await expect(page.getByText(/COGS reversed ₹0\.21/).first()).toBeVisible()
+
+    // Paid return of 2 packs (20 base) then refunds the paid value proportionally (₹66.01) and reverses COGS.
+    await expect(page.getByLabel('Free return quantity for Demo Vitamin C', { exact: true })).toBeDisabled() // free cap exhausted
+    await page.getByLabel('Return quantity for Demo Vitamin C', { exact: true }).fill('20')
+    await page.getByLabel('Return reason').fill('Synthetic paid return — 2 packs')
+    await page.getByRole('button', { name: 'Create return' }).click()
+    await expect(page.getByText(/refund ₹66\.01 by cash/)).toBeVisible({ timeout: 15000 })
+    await expect(page.getByText('Paid units').first()).toBeVisible()
+    await expect(page.getByText('₹66.01').first()).toBeVisible()
+    await expect(page.getByText(/COGS reversed ₹0\.42/).first()).toBeVisible()
+
     // Retail billing is the unchanged default mode at /billing (no wholesale fields, retail cart + offers still there).
     await page.goto('/billing')
     await expect(page.getByRole('heading', { name: 'Counter billing' })).toBeVisible()

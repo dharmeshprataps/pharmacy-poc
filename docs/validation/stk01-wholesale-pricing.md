@@ -113,6 +113,25 @@ recorded on issue #137 + task-148; `board.dependsOn` was not edited. Final slot 
    - Caps are per kind: cumulative paid returns ≤ paid qty base, cumulative free ≤ free qty base
      (`409 RETURN_QTY_EXCEEDED` with kind/remaining details); no duplicate refund/stock; same-key
      replay is idempotent; lot COGS reversal is cumulative-exact.
+   - **UI (Invoices & returns):** the invoice detail line shows `10 pack + 1 free`, `100 paid + 10 free
+     = 110 base total`, the basis pill + rule code, scheme code and `free units ₹0` policy. The return
+     form on a wholesale invoice renders **separate paid / free return quantities** with per-kind
+     sold / returned / returnable columns (paid base vs free base), separate caps, a `refund ₹0` note
+     for free units and a refund-mode hint that a free-unit-only return needs neither an open shift nor
+     a customer. Return cards show `Free units · refund ₹0` / `Paid units`, refund (₹0 for free),
+     `COGS reversed` and quarantine disposition per lot. No kind picker is shown on retail invoices
+     (free return is API-refused for retail).
+   - **Free-only returns need no shift/customer:** the cash-shift and credit-customer requirements are
+     evaluated only when the return actually refunds money (paid or mixed paid+free). A free-only
+     wholesale return with `refundMode:'cash'` (or `credit`) succeeds with no open shift and no customer
+     on the sale; it writes no cash movement and no zero ledger entry. Paid or mixed cash returns still
+     require an open shift (`409 NO_OPEN_SHIFT`); paid credit on a walk-in still `CUSTOMER_REQUIRED`.
+   - **DB/contract guards:** `sale_return_lines.return_kind TEXT NOT NULL DEFAULT 'paid' CHECK
+     (return_kind IN ('paid','free'))`; trigger `sale_return_lines_free_kind_guard` refuses a `'free'`
+     return line on any non-wholesale sale (`free return kind applies only to wholesale invoices`); the
+     service additionally returns `400 RETURN_KIND_NOT_APPLICABLE` for retail free kind. The
+     `sale.returned` audit event records `kind`, `totalReversedPaise`, `cogsReversedPaise` per return
+     line plus `paidRefundTotalPaise` and `freeQtyBase` for the return.
    - A wholesale invoice can be voided via the normal owner void (restores all physical base, refunds
      the paid total); the sale is marked voided as usual.
 6. **UI**
@@ -131,7 +150,16 @@ recorded on issue #137 + task-148; `board.dependsOn` was not edited. Final slot 
      company); Paid + free trade schemes tab (list + create/edit/archive form); Scheme GST policy tab
      (unconfigured warning, supported synthetic policy, reference + attestation, configured status,
      owner-only, limits). Read-only roles see a read-only note and no management controls.
-   - Responsive captures at 1366×768 and 1024×768 in `docs/agent-ops/screens/pr-<N>/`.
+   - **Invoice, receipt & returns (architect items 1–3):** `receipts.ts` `ReceiptLine`/`ReceiptModel`
+     carry paid/free units + paid/free/total base + price basis + rule + scheme + scheme GST policy;
+     **A4 and thermal** receipts print e.g. `10 pack + 1 free`, `100 paid + 10 free = 110 base`,
+     `Basis PTR (STK-VITC-PTR) · Scheme STK-PACK10+1 · free units ₹0 (zero-value free supply)`, and a
+     `Wholesale invoice · Scheme GST policy: zero_value_free_supply · ref …` note. InvoicesPage detail
+     shows paid + free + total base with basis/rule/scheme/policy and the receipt preview lines use
+     the same paid/free text. Retail receipts keep the historical plain format. H1/Rx consumption
+     continues to use the **total physical base** (paid + free): a 1 paid + 1 free H1 pack sale consumes
+     20 authorised tablets, writes one H1 register row and fulfils `fulfilled_qty_base = 20`.
+   - Responsive captures at 1366×768 and 1024×768 in `docs/agent-ops/screens/pr-<N>/` (20 screens).
 7. **RBAC / audit**
    - `wholesale.rule.manage` — **owner only** (price rules, trade schemes, policy).
    - `wholesale.override` — **owner only** (manual rate override).
@@ -144,9 +172,10 @@ recorded on issue #137 + task-148; `board.dependsOn` was not edited. Final slot 
      `wholesale_price_rules`, `wholesale_trade_schemes`, `wholesale_settings`, no-delete triggers on
      rules/schemes; `sales.sale_mode` (default `'retail'`, CHECK), `sales.wholesale_policy`,
      `sales.wholesale_policy_reference`, index `idx_sales_store_mode`; `sale_lines` paid/free qty/base
-     + 13 snapshot columns; `sale_return_lines.return_kind` (default `'paid'`), index on
-     `(sale_line_id, return_kind)`; backfill `paid_qty_units = qty_units`, `paid_qty_base = qty_base`
-     for all existing (retail) lines. Additive only; v1–v18 untouched. Renumber to **v21** on sync
+     + 13 snapshot columns; `sale_return_lines.return_kind` (`TEXT NOT NULL DEFAULT 'paid' CHECK
+     ('paid'|'free')`), index on `(sale_line_id, return_kind)`, and trigger
+     `sale_return_lines_free_kind_guard` (free kind only on wholesale invoices); backfill
+     `paid_qty_units = qty_units`, `paid_qty_base = qty_base` for all existing (retail) lines. Additive only; v1–v18 untouched. Renumber to **v21** on sync
      after #134 (v19) / #133 (v20) merge; tests + docs updated then.
 9. **Small shared-engine changes**: `priceBill` accepts `freeQtyUnits` (expected allocated base =
    `(qtyUnits + freeQtyUnits) × unitFactor`; gross stays `unitPrice × paid qty`; COGS/allocations
@@ -231,7 +260,18 @@ Error codes added: `WHOLESALE_RATE_UNRESOLVED` (409), `WHOLESALE_RATE_INVALID` (
    total 33000 exactly. Return free 10 base (credit): refund 0, taxable/tax 0, COGS 21, no cash or
    ledger row; original lot VC-A, qty 10 quarantined; free cap + paid cap → 409 `RETURN_QTY_EXCEEDED`;
    total quarantined 110, cogs reversed 231, refunds 33000; `kind:'free'` on retail → 400
-   `RETURN_KIND_NOT_APPLICABLE`.
+   `RETURN_KIND_NOT_APPLICABLE`. DB guards verified: CHECK constraint rejects an arbitrary
+   `return_kind`, the free-kind guard trigger exists and restricts free to wholesale, and the
+   `sale.returned` audit records per-line kind/COGS. H1/Rx total-base test: paid+free H1 sale consumes
+   the total 20 base from the verified prescription, single H1 register row, `fulfilled_qty_base = 20`,
+   second attempt `RX_QUANTITY_EXCEEDED`. Free-only no-shift test: after closing the only shift, paid and
+   mixed cash returns → 409 `NO_OPEN_SHIFT` with no writes, while free-only cash return succeeds
+   (`refund_total 0`, COGS 21, no cash/ledger row, quarantined 10). **Receipt/invoice tests:** JSON
+   receipt has paid/free/basis/rule/scheme/policy fields; A4 + thermal HTML contain `10 pack + 1 free`,
+   `100 paid + 10 free = 110 base`, `Basis Party price (PARTY-VITC)`, `Scheme PACK10+1`,
+   `Scheme GST policy: zero_value_free_supply`, `ref SYNTH-ACCT-2026-12-23`; e2e UI covers InvoicesPage
+   detail (`10 pack + 1 free`, `100 paid + 10 free = 110 base total`), the paid/free return form and a
+   free-only return (₹0 refund, COGS reversed ₹0.21) followed by a paid return (₹66.01).
 5. **Keyboard-only journey with time/keystroke count; Windows runtime evidence; 1366/1024 populated
    screens.**
    `tests/e2e/ui-zzzz-stk01-wholesale.spec.ts`: owner creates rule + scheme + policy through the real
@@ -241,8 +281,11 @@ Error codes added: `WHOLESALE_RATE_UNRESOLVED` (409), `WHOLESALE_RATE_INVALID` (
    events, 1.25–1.30 s** (headless Chromium on the macOS host; includes waits for the 220 ms quote
    debounce; no pointer input). Verified immutable snapshots via API: 10 paid + 1 free, 110 base
    VC-A, PTR ₹33.00/pack, scheme E2E-PACK10+1, policy + reference, total ₹330.00, offers `[]`; retail
-   `/billing` still shows the retail cart and no wholesale fields. 16 screens at 1366×768/1024×768
-   in `docs/agent-ops/screens/pr-<N>/`. **Windows x64 CI / 4 GB hardware timing, 125% scaling,
+   `/billing` still shows the retail cart and no wholesale fields. The e2e also covers the posted
+   invoice detail (`10 pack + 1 free` / `100 paid + 10 free = 110 base total`), the paid/free-split
+   return form, a free-only return (₹0, COGS ₹0.21) and a paid return (₹66.01). **20 screens** at
+   1366×768/1024×768 in `docs/agent-ops/screens/pr-<N>/` (adds invoice detail, return form,
+   returns-posted and A4 receipt). **Windows x64 CI / 4 GB hardware timing, 125% scaling,
    physical printer and real accountant/pharmacist validation remain open** (CI only; local VM stays
    stopped per WINDOWS-TESTING.md).
 
@@ -261,10 +304,17 @@ Error codes added: `WHOLESALE_RATE_UNRESOLVED` (409), `WHOLESALE_RATE_INVALID` (
 - **Lot/batch:** wholesale posting allocates the **total** paid+free quantity by current FEFO; explicit
   lot pinning is not supported in wholesale mode (rejected with a clear error). Insufficient stock for
   free units blocks the whole posting; no partial posting.
-- **Returns UI:** paid/free return kinds are implemented and tested on the returns API; the existing
-  invoice/returns UI does not yet expose a paid-vs-free picker for wholesale invoices — returns for
-  wholesale lines must use the API `kind` field for now (honest gap; follow-up UI wiring). The normal
-  void path works for wholesale invoices.
+- **Returns UI:** wholesale invoices expose separate paid/free return inputs and per-kind caps on
+  Invoices & returns; return cards show kind, ₹0 free refund and COGS reversed. The normal void path
+  works for wholesale invoices. Retail invoices keep the original single-quantity return form (no kind
+  picker; free kind is refused).
+
+- **Receipts/invoice detail:** A4 + thermal receipts and InvoicesPage show paid/free + base split +
+  basis/rule/scheme/policy for wholesale lines; the `receipt?format=json` model carries the same
+  fields. H1/Rx consumption uses the total physical base. Retail receipt formatting is unchanged.
+  Reports/dashboards use `qty_base` (total physical units) and `qty_units` (paid/billable) as before —
+  no report was rewritten for this slice; their existing total-base semantics already count paid+free
+  physical stock (COGS uses total base).
 - **Price rules do not override classification / Rx / MRP:** controls, schedules and MRP ceiling still
   apply; wholesale rate must be ≤ derived unit MRP (no above-MRP pricing).
 - **Scheme selection in UI is explicit via picker/type-ahead; free qty cell is editable but must equal
@@ -313,8 +363,8 @@ $ npx vitest run --maxWorkers=2 tests/integration/erp-migration.test.ts
    (CI verify is the authoritative clean-runner full-suite result; no STK-01/POS-11/wholesale test failed.)
 
 $ PHARMACY_E2E_PORT=4331 npx playwright test --reporter=line
-  89 passed (2.0m)        — full Playwright incl. 2 new STK-01 specs
-  STK01_KEYBOARD_JOURNEY keys=61 elapsedMs=1237   (keyboard-only wholesale bill: Tab/type/Enter only)
+  (see PR/final note for the final v21-head full-run count; STK-01 spec includes the keyboard
+   wholesale bill — keys=61, ~1.3 s — plus invoice-detail / paid+free returns UI journey)
 
 $ PHARMACY_E2E_PORT=4331 npx playwright test tests/e2e/ui-zzzz-stk01-wholesale.spec.ts
   2 passed (4.4s)         (isolated; full suite passes too after tolerating multi-lot VC-A)
@@ -327,12 +377,15 @@ total 110 across batch VC-A). The migration unit test count is 14 (includes the 
 integration migrations + backup + permissions = 24 tests pass together. Host-load flakes are reported
 honestly and rerun isolated; CI verify is authoritative.
 
-**Screens:** 16 real captures at 1366×768 and 1024×768 (`scripts/capture-ui-stk01-wholesale.mjs` on a fresh
+**Screens:** 20 real captures at 1366×768 and 1024×768 (`scripts/capture-ui-stk01-wholesale.mjs` on a fresh
 seeded server): wholesale-rules-empty-1366; wholesale-rule-form-1366; wholesale-rules-list-1366;
 wholesale-rules-list-1024; wholesale-scheme-form-1366; wholesale-schemes-list-1366;
-wholesale-policy-unconfigured-1366; wholesale-billing-empty-1366; wholesale-billing-policy-blocked-1366;
-wholesale-billing-lines-1366; wholesale-billing-lines-table-1024; wholesale-billing-lines-1024;
-wholesale-posted-1366; wholesale-billing-override-1366; wholesale-readonly-accountant-1366 (+ screens.json).
+wholesale-policy-unconfigured-1366; wholesale-billing-empty-1366; wholesale-billing-policy-blocked-1366
+(selected STK-PACK10+1 + computed free qty visible with the block error); wholesale-billing-lines-1366;
+wholesale-billing-lines-table-1024 (all columns incl. basis/scheme/line totals, no clipping);
+wholesale-billing-lines-1024; wholesale-posted-1366; wholesale-invoice-detail-1366;
+wholesale-return-form-1366; wholesale-returns-posted-1366; wholesale-receipt-a4-1366;
+wholesale-billing-override-1366; wholesale-readonly-accountant-1366 (+ screens.json).
 Manifest at the final code head; conductor per-screen approval requested.
 
 ## Files
@@ -344,13 +397,17 @@ Manifest at the final code head; conductor per-screen approval requested.
   resolution (price rule or permitted override, explicit scheme, eligible schemes, policy gate).
 - `src/server/routes/wholesale.ts`, `src/server/app.ts` — REST routes + mount.
 - `src/server/services/sales.ts` — `saleMode:'wholesale'` pricing path, paid+free FEFO posting,
-  immutable snapshots, `quote.wholesale`, overrides audit, paid/free return kinds/caps/zero refunds;
-  non-splittable whole-multiple bulk units allowed. `src/server/services/pricing.ts` — `freeQtyUnits`
-  support in `priceBill`.
+  immutable snapshots, `quote.wholesale`, overrides audit, paid/free return kinds/caps/zero refunds,
+  free-only no-shift/customer rule, audit kind per return line; non-splittable whole-multiple bulk
+  units allowed. `src/server/services/pricing.ts` — `freeQtyUnits` support in `priceBill`.
+  `src/server/services/receipts.ts` — ReceiptLine/ReceiptModel paid/free/basis/rule/scheme/policy +
+  A4/thermal templates + wholesale policy note.
 - `src/shared/permissions.ts` — `wholesale.rule.manage`, `wholesale.override` (owner only).
-- `src/client/pages/WholesaleBillingPage.tsx`, `src/client/pages/WholesalePricingPage.tsx`,
-  `src/client/pages/BillingPage.tsx` (mode wrapper/tabs), `src/client/routes.ts`, `src/client/App.tsx`,
-  `src/client/styles.css`.
+- `src/client/pages/WholesaleBillingPage.tsx` (blocked policy state keeps selected scheme + computed
+  free qty visible), `src/client/pages/WholesalePricingPage.tsx`, `src/client/pages/BillingPage.tsx`
+  (mode wrapper/tabs), `src/client/pages/InvoicesPage.tsx` (paid/free invoice detail, receipt preview,
+  paid/free return form + per-kind caps + return cards kind/₹0/COGS), `src/client/pos.ts` types,
+  `src/client/routes.ts`, `src/client/App.tsx`, `src/client/styles.css`.
 - `tests/unit/wholesale-pricing.test.ts`, `tests/integration/stk01-wholesale.test.ts`,
   `tests/e2e/ui-zzzz-stk01-wholesale.spec.ts`, migrations/permissions/backup tests.
 - `scripts/capture-ui-stk01-wholesale.mjs`, `docs/agent-ops/screens/pr-<N>/`, this doc,

@@ -13,10 +13,35 @@ import {
   titleCase,
   type ReturnLot,
   type SaleDetail,
+  type SaleLine,
   type SaleListItem,
   type SaleReturnView,
 } from '../pos'
 
+
+const WHOLESALE_BASIS_LABELS: Record<string, string> = {
+  ptr: 'PTR',
+  wholesale_rate: 'Wholesale rate',
+  party_price: 'Party price',
+  manual_override: 'Manual override',
+}
+
+/** STK-01: readable basis label for wholesale invoice lines. */
+function basisText(basis: string | null | undefined): string {
+  return basis ? (WHOLESALE_BASIS_LABELS[basis] ?? basis) : '—'
+}
+
+/** STK-01: paid vs free quantities and physical base split for a sale line (retail: paid = qty, free = 0). */
+function lineQtyMeta(line: SaleLine): { wholesale: boolean; paidUnits: number; freeUnits: number; paidBase: number; freeBase: number } {
+  const freeUnits = Number(line.free_qty_units ?? 0)
+  return {
+    wholesale: freeUnits > 0 || Boolean(line.price_basis),
+    paidUnits: Number(line.paid_qty_units ?? line.qty_units ?? 0),
+    freeUnits,
+    paidBase: Number(line.paid_qty_base ?? line.qty_base ?? 0),
+    freeBase: Number(line.free_qty_base ?? 0),
+  }
+}
 
 const RX_APPROVAL_METHOD_LABELS: Record<string, string> = {
   phone: 'phone call',
@@ -96,6 +121,8 @@ export default function InvoicesPage({ user, store, navigate }: InvoicesPageProp
   const [actionError, setActionError] = useState<{ code: string; message: string } | null>(null)
 
   const [returnQty, setReturnQty] = useState<Record<string, string>>({})
+  /** STK-01: free-unit return quantities (base) for wholesale invoices; refund is always ₹0. */
+  const [returnFreeQty, setReturnFreeQty] = useState<Record<string, string>>({})
   const [returnMode, setReturnMode] = useState<'cash' | 'credit'>('cash')
   const [returnReason, setReturnReason] = useState('')
   const [returnError, setReturnError] = useState('')
@@ -162,6 +189,7 @@ export default function InvoicesPage({ user, store, navigate }: InvoicesPageProp
     setNotice('')
     setActionError(null)
     setReturnQty({})
+    setReturnFreeQty({})
     setReturnMode('cash')
     setReturnReason('')
     setReturnError('')
@@ -222,18 +250,30 @@ export default function InvoicesPage({ user, store, navigate }: InvoicesPageProp
     void runList(next)
   }
 
-  // ── Return helpers ────────────────────────────────────────────────────────
-  function returnedQty(lineId: string): number {
+  // ── Return helpers (STK-01: wholesale paid/free kinds are capped independently) ────────
+  function isWholesaleInvoice(): boolean {
+    return detail?.sale?.sale_mode === 'wholesale'
+  }
+  function soldBaseByKind(line: SaleLine): { paid: number; free: number } {
+    if (!isWholesaleInvoice()) return { paid: Number(line.qty_base ?? 0), free: 0 }
+    return {
+      paid: Number(line.paid_qty_base ?? line.qty_base ?? 0),
+      free: Number(line.free_qty_base ?? 0),
+    }
+  }
+  function returnedQtyByKind(lineId: string, kind: 'paid' | 'free'): number {
     return (detail?.returns ?? [])
       .flatMap((ret) => ret.lines)
-      .filter((line) => line.sale_line_id === lineId)
+      .filter((line) => line.sale_line_id === lineId && (line.return_kind ?? 'paid') === kind)
       .reduce((sum, line) => sum + Number(line.qty_base ?? 0), 0)
   }
-
+  function returnableFor(line: SaleLine, kind: 'paid' | 'free'): number {
+    return Math.max(0, soldBaseByKind(line)[kind] - returnedQtyByKind(line.id, kind))
+  }
   function returnableQty(lineId: string): number {
     const line = detail?.lines.find((entry) => entry.id === lineId)
     if (!line) return 0
-    return Math.max(0, Number(line.qty_base) - returnedQty(lineId))
+    return returnableFor(line, 'paid') + returnableFor(line, 'free')
   }
 
   async function submitReturn(event: FormEvent) {
@@ -242,21 +282,34 @@ export default function InvoicesPage({ user, store, navigate }: InvoicesPageProp
     setReturnError('')
     setActionError(null)
     const saleId = String(detail.sale.id)
-    const chosen: Array<{ saleLineId: string; qtyBase: number }> = []
+    const wholesale = isWholesaleInvoice()
+    const chosen: Array<{ saleLineId: string; qtyBase: number; kind?: 'paid' | 'free' }> = []
     for (const line of detail.lines) {
-      const raw = (returnQty[line.id] ?? '').trim()
-      if (!raw) continue
-      const qty = Number(raw)
-      const max = returnableQty(line.id)
-      if (!Number.isInteger(qty) || qty <= 0) {
-        setReturnError(`Return quantity for ${line.product?.name ?? 'this line'} must be a whole number of base units.`)
+      const rawPaid = (returnQty[line.id] ?? '').trim()
+      const rawFree = wholesale ? (returnFreeQty[line.id] ?? '').trim() : ''
+      const name = line.product?.name ?? 'this line'
+      const paidQty = rawPaid ? Number(rawPaid) : 0
+      const freeQty = rawFree ? Number(rawFree) : 0
+      if (rawPaid && (!Number.isInteger(paidQty) || paidQty <= 0)) {
+        setReturnError(`Paid return quantity for ${name} must be a whole number of base units.`)
         return
       }
-      if (qty > max) {
-        setReturnError(`Only ${max} base units remain returnable for ${line.product?.name ?? 'this line'}.`)
+      if (rawFree && (!Number.isInteger(freeQty) || freeQty <= 0)) {
+        setReturnError(`Free return quantity for ${name} must be a whole number of base units.`)
         return
       }
-      chosen.push({ saleLineId: line.id, qtyBase: qty })
+      const maxPaid = returnableFor(line, 'paid')
+      const maxFree = wholesale ? returnableFor(line, 'free') : 0
+      if (paidQty > maxPaid) {
+        setReturnError(`Only ${maxPaid} paid base units remain returnable for ${name}.`)
+        return
+      }
+      if (freeQty > maxFree) {
+        setReturnError(`Only ${maxFree} free base units remain returnable for ${name}.`)
+        return
+      }
+      if (paidQty > 0) chosen.push(wholesale ? { saleLineId: line.id, qtyBase: paidQty, kind: 'paid' } : { saleLineId: line.id, qtyBase: paidQty })
+      if (freeQty > 0) chosen.push({ saleLineId: line.id, qtyBase: freeQty, kind: 'free' })
     }
     if (chosen.length === 0) {
       setReturnError('Enter a return quantity for at least one line.')
@@ -266,7 +319,11 @@ export default function InvoicesPage({ user, store, navigate }: InvoicesPageProp
       setReturnError('A return reason is required.')
       return
     }
-    if (returnMode === 'credit' && !detail.sale.customer_id) {
+    const hasPaidReturn = chosen.some((item) => (item.kind ?? 'paid') === 'paid')
+    // A free-only wholesale return refunds ₹0: the API needs neither an open cash shift nor a
+    // customer on the sale. The client mirrors that rule and only asks for a customer when money
+    // actually moves (paid or mixed returns, credit mode).
+    if (returnMode === 'credit' && !detail.sale.customer_id && hasPaidReturn) {
       setReturnError('A credit refund requires a customer on the original sale. This is a walk-in invoice — use a cash refund.')
       return
     }
@@ -279,10 +336,14 @@ export default function InvoicesPage({ user, store, navigate }: InvoicesPageProp
         body: { idempotencyKey: key, items: chosen, reason: returnReason.trim(), refundMode: returnMode },
       })
       returnIdemRef.current = null
+      const freeOnly = !hasPaidReturn
       setNotice(
-        `Return ${res.return.return_no} created · refund ${formatMoney(res.return.refund_total_paise)} by ${res.return.refund_mode}. Returned stock is quarantined until a pharmacist records its disposition.`,
+        freeOnly
+          ? `Return ${res.return.return_no} created for free units · refund ₹0.00 (nothing was charged for free units); original lot COGS reversed and stock quarantined until a pharmacist records disposition.`
+          : `Return ${res.return.return_no} created · refund ${formatMoney(res.return.refund_total_paise)} by ${res.return.refund_mode}. Returned stock is quarantined until a pharmacist records its disposition.`,
       )
       setReturnQty({})
+      setReturnFreeQty({})
       setReturnReason('')
       setReturnMode('cash')
       await refreshDetail(saleId)
@@ -682,10 +743,37 @@ export default function InvoicesPage({ user, store, navigate }: InvoicesPageProp
                         )}
                       </td>
                       <td>
-                        {line.qty_units} × {line.product?.unitLabel ?? line.unit_code}
-                        <div className="pos-muted">
-                          {line.qty_base} {line.product?.baseUnitLabel ?? 'base'}
-                        </div>
+                        {(() => {
+                          const m = lineQtyMeta(line)
+                          if (!m.wholesale) {
+                            return (
+                              <>
+                                {line.qty_units} × {line.product?.unitLabel ?? line.unit_code}
+                                <div className="pos-muted">
+                                  {line.qty_base} {line.product?.baseUnitLabel ?? 'base'}
+                                </div>
+                              </>
+                            )
+                          }
+                          return (
+                            <>
+                              <strong>
+                                {m.paidUnits} {line.unit_code}
+                                {m.freeUnits > 0 ? ` + ${m.freeUnits} free` : ''}
+                              </strong>
+                              <div className="pos-muted">
+                                {m.paidBase} paid{m.freeBase > 0 ? ` + ${m.freeBase} free` : ''} = {line.qty_base} base total
+                              </div>
+                              <div className="pos-muted">
+                                <StatusPill tone="info">{basisText(line.price_basis)}</StatusPill>
+                                {line.price_rule_code ? ` Rule ${line.price_rule_code}` : ''}
+                                {line.override_reason ? ` · override: ${line.override_reason}` : ''}
+                                {line.trade_scheme_code ? ` · scheme ${line.trade_scheme_code}` : ''}
+                                {m.freeUnits > 0 ? ` · free units ₹0 (${line.scheme_gst_policy ?? 'zero-value'})` : ''}
+                              </div>
+                            </>
+                          )
+                        })()}
                       </td>
                       <td>
                         {line.lots.map((lot) => (
@@ -845,11 +933,16 @@ export default function InvoicesPage({ user, store, navigate }: InvoicesPageProp
                                     <div className="pos-muted">
                                       {line.qty_units} × {line.unit_code}
                                     </div>
+                                    <StatusPill tone={line.return_kind === 'free' ? 'info' : 'neutral'}>
+                                      {line.return_kind === 'free' ? 'Free units · refund ₹0' : 'Paid units'}
+                                    </StatusPill>
+                                    <div className="pos-muted">COGS reversed {formatMoney(Number(line.cogs_reversed_paise ?? 0))}</div>
                                   </td>
                                 )}
                                 {index === 0 && (
                                   <td className="pos-num" rowSpan={line.lots.length}>
                                     {formatMoney(line.total_reversed_paise)}
+                                    {line.return_kind === 'free' && <div className="pos-muted">₹0 — nothing was charged for free units</div>}
                                   </td>
                                 )}
                                 <td>
@@ -921,55 +1014,141 @@ export default function InvoicesPage({ user, store, navigate }: InvoicesPageProp
               <form className="pos-return-form" onSubmit={submitReturn} noValidate aria-label="Create a return">
                 <h4>Create a linked return</h4>
                 <p className="pos-hint">
-                  Enter quantities in base units. Returned stock always moves to quarantine first; a pharmacist then records its disposition. Refunds reverse tax, discount and COGS
-                  proportionally and are linked to this invoice.
+                  {isWholesaleInvoice()
+                    ? 'Enter paid and/or free quantities in base units. Paid returns refund the paid value proportionally (tax, discount and COGS reversed); free-unit returns refund ₹0 — they were never charged — and reverse only the original lot COGS while quarantining stock. A free-unit-only return needs no open cash shift or customer. Returned stock always moves to quarantine first for pharmacist disposition.'
+                    : 'Enter quantities in base units. Returned stock always moves to quarantine first; a pharmacist then records its disposition. Refunds reverse tax, discount and COGS proportionally and are linked to this invoice.'}
                 </p>
-                <div className="table-wrap">
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>Item</th>
-                        <th>Sold</th>
-                        <th>Already returned</th>
-                        <th>Returnable</th>
-                        <th>Return qty (base)</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {detail.lines
-                        .filter((line) => returnableQty(line.id) > 0)
-                        .map((line) => (
-                          <tr key={line.id}>
-                            <td>
-                              <strong>{line.product?.name}</strong>
-                              <div className="pos-muted">
-                                {line.qty_units} × {line.product?.unitLabel ?? line.unit_code} = {line.qty_base} {line.product?.baseUnitLabel ?? 'base'}
-                              </div>
-                            </td>
-                            <td>{line.qty_base}</td>
-                            <td>{returnedQty(line.id)}</td>
-                            <td>{returnableQty(line.id)}</td>
-                            <td>
-                              <input
-                                className="pos-inline-input"
-                                aria-label={`Return quantity for ${line.product?.name}`}
-                                type="number"
-                                min={1}
-                                max={returnableQty(line.id)}
-                                step={1}
-                                inputMode="numeric"
-                                value={returnQty[line.id] ?? ''}
-                                onChange={(event) => {
-                                  setReturnQty((prev) => ({ ...prev, [line.id]: event.target.value }))
-                                  returnIdemRef.current = null
-                                }}
-                              />
-                            </td>
-                          </tr>
-                        ))}
-                    </tbody>
-                  </table>
-                </div>
+                {isWholesaleInvoice() ? (
+                  <div className="table-wrap">
+                    <table className="data-table" aria-label="Wholesale paid and free return quantities">
+                      <thead>
+                        <tr>
+                          <th>Item</th>
+                          <th>Paid sold</th>
+                          <th>Paid returned</th>
+                          <th>Paid returnable</th>
+                          <th>Free sold</th>
+                          <th>Free returned</th>
+                          <th>Free returnable</th>
+                          <th>Paid return qty (base)</th>
+                          <th>Free return qty (base) · refund ₹0</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {detail.lines
+                          .filter((line) => returnableQty(line.id) > 0)
+                          .map((line) => {
+                            const sold = soldBaseByKind(line)
+                            const maxPaid = returnableFor(line, 'paid')
+                            const maxFree = returnableFor(line, 'free')
+                            return (
+                              <tr key={line.id}>
+                                <td>
+                                  <strong>{line.product?.name}</strong>
+                                  <div className="pos-muted">
+                                    {line.paid_qty_units ?? line.qty_units} × {line.unit_code} paid
+                                    {Number(line.free_qty_units ?? 0) > 0 ? ` + ${line.free_qty_units} free` : ''} = {line.qty_base} {line.product?.baseUnitLabel ?? 'base'}
+                                  </div>
+                                </td>
+                                <td>{sold.paid}</td>
+                                <td>{returnedQtyByKind(line.id, 'paid')}</td>
+                                <td>{maxPaid}</td>
+                                <td>{sold.free}</td>
+                                <td>{returnedQtyByKind(line.id, 'free')}</td>
+                                <td>{maxFree}</td>
+                                <td>
+                                  <input
+                                    className="pos-inline-input"
+                                    aria-label={`Return quantity for ${line.product?.name}`}
+                                    type="number"
+                                    min={1}
+                                    max={Math.max(0, maxPaid)}
+                                    step={1}
+                                    inputMode="numeric"
+                                    disabled={maxPaid <= 0}
+                                    placeholder={maxPaid <= 0 ? '0' : undefined}
+                                    value={returnQty[line.id] ?? ''}
+                                    onChange={(event) => {
+                                      setReturnQty((prev) => ({ ...prev, [line.id]: event.target.value }))
+                                      returnIdemRef.current = null
+                                    }}
+                                  />
+                                </td>
+                                <td>
+                                  <input
+                                    className="pos-inline-input"
+                                    aria-label={`Free return quantity for ${line.product?.name}`}
+                                    type="number"
+                                    min={1}
+                                    max={Math.max(0, maxFree)}
+                                    step={1}
+                                    inputMode="numeric"
+                                    disabled={maxFree <= 0}
+                                    placeholder={maxFree <= 0 ? '0' : undefined}
+                                    value={returnFreeQty[line.id] ?? ''}
+                                    onChange={(event) => {
+                                      setReturnFreeQty((prev) => ({ ...prev, [line.id]: event.target.value }))
+                                      returnIdemRef.current = null
+                                    }}
+                                  />
+                                </td>
+                              </tr>
+                            )
+                          })}
+                      </tbody>
+                    </table>
+                    <p className="pos-hint">
+                      Free units: refund ₹0.00, taxable/tax reversed ₹0.00; only the original lot COGS is reversed and stock is quarantined (original invoice lot allocations). Cumulative caps are enforced separately for paid and free base units.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="table-wrap">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>Item</th>
+                          <th>Sold</th>
+                          <th>Already returned</th>
+                          <th>Returnable</th>
+                          <th>Return qty (base)</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {detail.lines
+                          .filter((line) => returnableQty(line.id) > 0)
+                          .map((line) => (
+                            <tr key={line.id}>
+                              <td>
+                                <strong>{line.product?.name}</strong>
+                                <div className="pos-muted">
+                                  {line.qty_units} × {line.product?.unitLabel ?? line.unit_code} = {line.qty_base} {line.product?.baseUnitLabel ?? 'base'}
+                                </div>
+                              </td>
+                              <td>{line.qty_base}</td>
+                              <td>{returnedQtyByKind(line.id, 'paid')}</td>
+                              <td>{returnableQty(line.id)}</td>
+                              <td>
+                                <input
+                                  className="pos-inline-input"
+                                  aria-label={`Return quantity for ${line.product?.name}`}
+                                  type="number"
+                                  min={1}
+                                  max={returnableQty(line.id)}
+                                  step={1}
+                                  inputMode="numeric"
+                                  value={returnQty[line.id] ?? ''}
+                                  onChange={(event) => {
+                                    setReturnQty((prev) => ({ ...prev, [line.id]: event.target.value }))
+                                    returnIdemRef.current = null
+                                  }}
+                                />
+                              </td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
                 <div className="pos-return-fields">
                   <div className="field">
                     <label htmlFor="return-mode">Refund mode</label>
@@ -984,7 +1163,9 @@ export default function InvoicesPage({ user, store, navigate }: InvoicesPageProp
                       <option value="cash">Cash refund</option>
                       <option value="credit">Credit to customer account</option>
                     </select>
-                    <span className="field-hint">Cash refunds need an open shift for this operator. Credit refunds need a customer on the invoice and create a ledger credit.</span>
+                    <span className="field-hint">
+                      Cash refunds need an open shift for this operator; credit refunds need a customer on the invoice and create a ledger credit. A free-unit-only return refunds ₹0 and needs neither an open shift nor a customer.
+                    </span>
                   </div>
                   <div className="field">
                     <label htmlFor="return-reason">Return reason</label>
@@ -1217,7 +1398,32 @@ function ReceiptModelView({ model }: { model: ReceiptModel }) {
                 </td>
                 <td>{line.batchNo ?? '—'}</td>
                 <td>
-                  {line.qtyUnits} × {line.unitLabel ?? line.unitCode} <span className="pos-muted">({line.qtyBase} base)</span>
+                  {(() => {
+                    const freeU = Number(line.freeQtyUnits ?? 0)
+                    const paidU = Number(line.paidQtyUnits ?? line.qtyUnits ?? 0)
+                    const wholesaleLine = freeU > 0 || Boolean(line.priceBasis)
+                    if (!wholesaleLine) {
+                      return (
+                        <>
+                          {line.qtyUnits} × {line.unitLabel ?? line.unitCode} <span className="pos-muted">({line.qtyBase} base)</span>
+                        </>
+                      )
+                    }
+                    return (
+                      <>
+                        {paidU} × {line.unitCode}
+                        {freeU > 0 ? ` + ${freeU} free` : ''}{' '}
+                        <span className="pos-muted">
+                          ({Number(line.paidQtyBase ?? 0)} paid{Number(line.freeQtyBase ?? 0) > 0 ? ` + ${line.freeQtyBase} free` : ''} = {line.qtyBase} base)
+                        </span>
+                        <div className="pos-muted">
+                          {basisText(line.priceBasis)}
+                          {line.priceRuleCode ? ` · ${line.priceRuleCode}` : ''}
+                          {line.tradeSchemeCode ? ` · ${line.tradeSchemeCode}` : ''}
+                        </div>
+                      </>
+                    )
+                  })()}
                 </td>
                 <td className="pos-num">{formatMoney(line.unitPricePaise)}</td>
                 <td className="pos-num">{formatMoney(Number(line.cgstPaise) + Number(line.sgstPaise) + Number(line.igstPaise))}</td>

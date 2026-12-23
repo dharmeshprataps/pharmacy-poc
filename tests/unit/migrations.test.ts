@@ -845,6 +845,8 @@ describe('database migration list', () => {
     expect(v19?.sql).toContain('ALTER TABLE sale_return_lines ADD COLUMN return_kind')
     expect(v19?.sql).toContain('CREATE TRIGGER wholesale_price_rules_no_delete')
     expect(v19?.sql).toContain('CREATE TRIGGER wholesale_trade_schemes_no_delete')
+    expect(v19?.sql).toContain("CHECK (return_kind IN ('paid','free'))")
+    expect(v19?.sql).toContain('CREATE TRIGGER sale_return_lines_free_kind_guard')
     // v16–v18 keep their merged slots; STK-01 v19 is additive only (final slot renumbered at wave merge).
     expect(MIGRATIONS.find((migration) => migration.version === 16)?.name).toBe('composition_reference_and_rx_substitution')
     expect(MIGRATIONS.find((migration) => migration.version === 17)?.name).toBe('expiry_followup_tasks')
