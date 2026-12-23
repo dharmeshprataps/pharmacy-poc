@@ -1,0 +1,101 @@
+{
+  "artifact": "canonical-parity-9a4262f-vs-4d525ce.json",
+  "purpose": "Records reviewer-2's requested canonical report parity hashes for SYS-10 #155 (memory optimisation): reports must be byte/value-identical before (#155 baseline) and after (#155 merge), excluding generatedAt. Folded into the #80 import/OCR follow-up PR as requested.",
+  "git": {
+    "baselineCode": "9a4262f3864643b8ee3491632cc4c27ea8119253",
+    "afterCode": "4d525ce8e77a1167a9e6b0f2c44400b1819aedce (PR #155 merge; reports.ts unchanged since)",
+    "capturedAtHead": "5803b56fe3d59fe221a736e51950dcb04955e77f",
+    "baselineReportsTsSha256": "ae1d23eecc606f3424c6101e914edcebd889a69f601ee5a568d62a048e8d9ba3",
+    "afterReportsTsSha256": "e83c4ac2517cb86735bef84a03859556160bb0ac40ff40ff6fcd65f6769e8abb"
+  },
+  "database": {
+    "state": "Copy of benchmark-data/full/pharmacy.db immediately after the clean-head full benchmark at 5803b56 (server stopped; single-file checkpointed copy)",
+    "dbSha256": "ff90216e5d0ef4df5e21f1eeea8cdecf3a73c1c5048a6f2167ce5d42da485bf0",
+    "dbBytes": 534294528,
+    "fixtureSeed": 20261222,
+    "fixtureContentHash": "82a4d6c47c75fb8e09d142d40e48b4bdb4028c43fbe86f8717f60acd9bedfaf9",
+    "fixtureCounts": {
+      "skus": 25000,
+      "lots": 50000,
+      "invoices": 100000,
+      "denseBills": 10000,
+      "denseBillLines": 120000,
+      "otherInvoices": 90000,
+      "saleLines": 326074,
+      "saleLineLots": 326074,
+      "tenders": 100000,
+      "customersAdded": 240,
+      "b2bCustomers": 192,
+      "creditInvoices": 22635,
+      "ledgerDueEntries": 22635,
+      "productsTotal": 25010,
+      "lotsTotal": 50011,
+      "salesTotal": 100000,
+      "saleLinesTotal": 326074,
+      "ledgerEntriesTotal": 22635
+    },
+    "fixtureDbSizeMb": null
+  },
+  "method": "For each endpoint, run the real built server on the same copied DB, login as owner, GET JSON; status + raw bytes + canonical JSON (generatedAt removed recursively) compared. Baseline server built from git 9a4262f reports.ts; after server built from 5803b56 (reports.ts unchanged since 4d525ce). No query/payload edits in this follow-up.",
+  "endpoints": {
+    "dashboard": "GET /api/reports/dashboard?date=2026-12-22",
+    "sales": "GET /api/reports/sales?from=2026-11-22&to=2026-12-22",
+    "tax": "GET /api/reports/tax?from=2026-11-22&to=2026-12-22&format=json",
+    "profit": "GET /api/reports/profit?from=2026-11-22&to=2026-12-22&format=json",
+    "abc": "GET /api/reports/abc?from=2026-09-23&to=2026-12-22"
+  },
+  "reports": {
+    "dashboard": {
+      "status": 200,
+      "rawBytes": 10627,
+      "canonicalBytes": 10586,
+      "baselineCanonicalSha256": "a228cd3d6167438eba859904f81f33d536b93c67463cb5f9e256879269066025",
+      "afterCanonicalSha256": "a228cd3d6167438eba859904f81f33d536b93c67463cb5f9e256879269066025",
+      "canonicalMatch": true,
+      "rawBytesMatch": true,
+      "statusMatch": true
+    },
+    "sales": {
+      "status": 200,
+      "rawBytes": 9444,
+      "canonicalBytes": 9403,
+      "baselineCanonicalSha256": "acb785839b0d6f1623b9cf47f45b5572eb16d45fe0de821962ef5d73369944c5",
+      "afterCanonicalSha256": "acb785839b0d6f1623b9cf47f45b5572eb16d45fe0de821962ef5d73369944c5",
+      "canonicalMatch": true,
+      "rawBytesMatch": true,
+      "statusMatch": true
+    },
+    "tax": {
+      "status": 200,
+      "rawBytes": 53768817,
+      "canonicalBytes": 53768776,
+      "baselineCanonicalSha256": "19ff50d01c44a9913856f7b0ccdd7ec73c7ec4c8b701beb703e42890e7c852f0",
+      "afterCanonicalSha256": "19ff50d01c44a9913856f7b0ccdd7ec73c7ec4c8b701beb703e42890e7c852f0",
+      "canonicalMatch": true,
+      "rawBytesMatch": true,
+      "statusMatch": true
+    },
+    "profit": {
+      "status": 200,
+      "rawBytes": 27175048,
+      "canonicalBytes": 27175007,
+      "baselineCanonicalSha256": "f7abb760787e9c129c55ffefccf1d7bfb28f8acf38b2b111be256e220686821c",
+      "afterCanonicalSha256": "f7abb760787e9c129c55ffefccf1d7bfb28f8acf38b2b111be256e220686821c",
+      "canonicalMatch": true,
+      "rawBytesMatch": true,
+      "statusMatch": true
+    },
+    "abc": {
+      "status": 200,
+      "rawBytes": 7206317,
+      "canonicalBytes": 7206276,
+      "baselineCanonicalSha256": "bfbf511c52bd18c9fc69b1264d1aed69d6d4b9786118b79770ace62c103e8ca7",
+      "afterCanonicalSha256": "bfbf511c52bd18c9fc69b1264d1aed69d6d4b9786118b79770ace62c103e8ca7",
+      "canonicalMatch": true,
+      "rawBytesMatch": true,
+      "statusMatch": true
+    }
+  },
+  "allMatch": true,
+  "note": "These hashes cover the #155 parity request; the import/OCR follow-up changes only db/import/catalog paths and leaves report output untouched (this artifact re-confirms it on the post-benchmark full fixture)."
+}
