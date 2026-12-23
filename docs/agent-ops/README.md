@@ -18,7 +18,8 @@ This is process tooling — no application code or app architecture lives here
 | [LABELS.md](LABELS.md) | Issue `status:*` and PR evidence label taxonomy + lifecycle |
 | [BLOCKERS.md](BLOCKERS.md) | `BLOCK-001` (resolved) and the blocker/incident protocol |
 | [`.agents/README.md`](../../.agents/README.md) | Spawnable role briefs + task-packet template + exact `subagent(...)` invocation |
-| [board.json](board.json) | Durable work board: all 88 issues from `ISSUE_INDEX.md` + workflow state + `next` + blockers |
+| [STOCKIST-PILOT.md](STOCKIST-PILOT.md) | Owner-directed delivery priority waves and stockist acceptance gates |
+| [board.json](board.json) | Durable work board: all 91 issues from `ISSUE_INDEX.md` + workflow state + `next` + blockers |
 | [config.json](config.json) | Gate policy: repo, base branch, required checks, label names, manifest path |
 | [labels.json](labels.json) | Machine-readable label taxonomy (`agent-labels.mjs ensure`) |
 | [screens/](screens/README.md) | Manifest/approval/registry schemas, illustrative example (not evidence), durable registry |
