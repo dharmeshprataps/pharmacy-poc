@@ -1,6 +1,6 @@
 # SYS-07 optional mobile owner reports and sync status — verification evidence (task-127)
 
-Status: implemented on branch `feat/mobile-owner-reports` (base main `7477168`); **#77 stays In
+Status: implemented on branch `feat/mobile-owner-reports` (base main `749fda0`, after #143 SYS-02 UX); **#77 stays In
 Progress** until real-phone/LAN/hardware acceptance and owner sign-off. This file records what was
 run locally and what was not.
 
@@ -10,7 +10,7 @@ Operator guide: [docs/operations/MOBILE-OWNER-REPORTS.md](../operations/MOBILE-O
 
 - macOS (Darwin, arm64), Node v26.8.1, built-in `node:sqlite`, local filesystem; synthetic seeded
   store/users/products; no internet or cloud calls.
-- Base: main `7477168` (after #131 v16 MD-06, #132 v17 EXP-05, #135 v18 POS-11, #134 v19 MD-05); branch adds **migration v20 `mobile_owner_reports_access`** (final wave-2 slot after v19, renumbered from branch-local v16; v1–v19 untouched), `report.mobile` (owner-only permission),
+- Base: main `749fda0` (after #131 v16 MD-06, #132 v17 EXP-05, #135 v18 POS-11, #134 v19 MD-05 and #143 SYS-02 UX); branch adds **migration v20 `mobile_owner_reports_access`** (final wave-2 slot after v19, renumbered from branch-local v16; v1–v19 untouched), `report.mobile` (owner-only permission),
   mobile service/routes, `/m` phone page, Settings → Mobile reports panel, tests, docs.
 - Phone evidence: a separate **390×844 Chromium browser context with no desktop session** opening
   `/m` on the local server — not a real phone. Desktop evidence at 1366×768 and 1024×768.
@@ -23,11 +23,11 @@ Operator guide: [docs/operations/MOBILE-OWNER-REPORTS.md](../operations/MOBILE-O
 | Unit — SYS-07 permission/contract guards | `npx vitest run tests/unit/mobile-reports.test.ts` | **4 passed** |
 | Integration — pairing/token/RBAC/snapshot/sync/revocation | `npx vitest run tests/integration/mobile-reports.test.ts` | **3 passed** |
 | Migration integrity incl. v20 | `npx vitest run tests/unit/migrations.test.ts tests/integration/migrations.test.ts` | **22 passed** (fresh DB, v5→v20 upgrade, v14→v15…v20, v19→v20 dedicated upgrade, v20 tables/indexes, name/contiguity guards; backup schema 20 test also passes) |
-| Unit + integration (full) | `npx vitest run --maxWorkers=2` | **60 files / 537 tests** at the final v20 head; main `7477168` baseline 58 files / 530 tests; this slice +2 files / +7 tests and extends migration/backup expectations for v20. On the shared host under concurrent load, two `--maxWorkers=2` runs each had 2–3 **unrelated existing** specs fail with login-401/parse/socket errors (`catalog`, `claims`, `reports`, `purchasing`), each passing on immediate isolated rerun (35/35, 22/22); no SYS-07 assertion failed. CI `verify` at the PR head is authoritative. |
+| Unit + integration (full) | `npx vitest run --maxWorkers=2` | **60 files / 538 tests** at the final v20 head synced with `749fda0`; main `749fda0` baseline 58 files / 531 tests; this slice +2 files / +7 tests and extends migration/backup expectations for v20. On the shared host under concurrent load, `--maxWorkers=2` runs each had 2–3 **unrelated existing** specs fail with login-401/parse/socket errors (`catalog`, `claims`, `reports`, `purchasing`, `accounting`, `desktop-ocr`), each passing on immediate isolated rerun (35/35, 22/22, 22/22); no SYS-07 assertion failed. CI `verify` at the PR head is authoritative. |
 | Build | `npm run build` | Vite client + `dist/server.mjs` built |
 | Playwright — SYS-07 UI | `PHARMACY_E2E_PORT=4373 npx playwright test tests/e2e/ui-mobile-reports.spec.ts` | **2 passed** (pair→snapshot→offline stale→reconnect→revoke; unavailable/no-cache, non-owner, 1024) |
-| Playwright — full | `PHARMACY_E2E_PORT=4377 npx playwright test` | **91 passed** (2.0m; 21 spec files, incl. the new `ui-mobile-reports.spec.ts` with 2 SYS-07 journeys plus all merged wave-2 journeys; a stale orphan node server on port 4323 from an earlier failed setup run was killed before the clean rerun) |
-| Screenshot capture | `node scripts/capture-ui-mobile-reports.mjs …` + `node scripts/agent-screens.mjs manifest --pr <N>` | **12 real captures at the final v20 code head** (fresh seeded server schema v20, synthetic sale + verified external backup + applied config update, 390×844 phone context); manifest validates at the final head; conductor approval pending at final head |
+| Playwright — full | `PHARMACY_E2E_PORT=4377 npx playwright test` | **99 passed** (2.3m; 22 spec files, incl. the new `ui-mobile-reports.spec.ts` with 2 SYS-07 journeys plus all merged wave-2 and SYS-02 pilot journeys; an orphan node server on port 4323 was killed before the clean rerun) |
+| Screenshot capture | `node scripts/capture-ui-mobile-reports.mjs …` + `node scripts/agent-screens.mjs manifest --pr <N>` | **12 real captures at the final v20 code head synced with 749fda0** (fresh seeded server schema v20, synthetic sale + verified external backup + applied config update, 390×844 phone context); manifest validates at the final head; conductor approval pending at final head |
 
 Shared-host note: under high parallel agent load, the default high-parallelism `npm test` can show
 an unrelated existing spec failing by `ETIMEDOUT` / socket hang up / login 401 (seen in earlier
