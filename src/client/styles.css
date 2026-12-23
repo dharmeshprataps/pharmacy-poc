@@ -11746,6 +11746,7 @@ kbd {
   .mig-recon-table th:nth-child(4), .mig-recon-table td:nth-child(4) { width: 12%; }
   .mig-recon-table th:nth-child(5), .mig-recon-table td:nth-child(5) { width: 13%; }
   .mig-recon-table th:nth-child(6), .mig-recon-table td:nth-child(6) { width: 25%; }
+}
 
 /* FIN-06 — Accounting journals, trial balance & accountant export     */
 /* ------------------------------------------------------------------ */
