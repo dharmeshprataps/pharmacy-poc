@@ -250,9 +250,10 @@ try {
   /* 7. 1024×768 text-PDF review workspace (PDF source card + rows) ---------- */
   await narrow.page.locator('input[name="desktopExtractFile"]').setInputFiles(join(FIX, 'synthetic-a-text.pdf'))
   await narrow.page.getByRole('heading', { name: 'Review invoice against the source' }).waitFor({ timeout: 30000 })
-  await narrow.page.locator('.ocrw-source-pdf').waitFor({ timeout: 10000 })
+  // At 1024 the source panel starts collapsed; open it via the toggle before asserting/seeing the PDF card.
   const sourceToggle = narrow.page.locator('.ocrw-source-toggle')
   if ((await sourceToggle.getAttribute('aria-expanded')) === 'false') await sourceToggle.click()
+  await narrow.page.locator('.ocrw-source-pdf').waitFor({ timeout: 10000 })
   await narrow.page.waitForTimeout(450)
   await scrollTo(narrow.page, '.ocrw', 70)
   await shot(narrow.page, {
