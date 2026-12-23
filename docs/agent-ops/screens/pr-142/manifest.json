@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "pr": 142,
-  "head": "23ee4fa0823e1e0f96f5122608cbb2e6ce0e7fc9",
-  "generatedAt": "2026-12-23T10:30:04.666Z",
+  "head": "7d591ef56fc5511d2ea8fb3be60d74a9d0174b69",
+  "generatedAt": "2026-12-23T12:09:02.895Z",
   "generator": "scripts/agent-screens.mjs manifest",
   "screens": [
     {
@@ -11,10 +11,10 @@
       "route": "/print",
       "viewport": "1366x768",
       "image": "print-templates-1366.png",
-      "capturedAt": "2026-12-23T10:28:40.837Z",
-      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4608 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
+      "capturedAt": "2026-12-23T12:07:54.801Z",
+      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4610 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
       "notes": "Owner view of the “Templates & paper” tab: built-in templates for every document type/paper (counts, margins T/R/B/L, columns, default) with Edit/preview; New template only for print.manage (owner). Real seeded demo, synthetic data; scroll position at the template table.",
-      "sha256": "9e612b7ffdb04283a40315880e82ce164a515d3b7b98ba1c4e71848f894b385d"
+      "sha256": "c985d3d74eed6fec51747d3684a2ee5641b008bf9cb3e1e38e9775c4623bb9ae"
     },
     {
       "id": "print-template-editor-1366",
@@ -22,10 +22,10 @@
       "route": "/print",
       "viewport": "1366x768",
       "image": "print-template-editor-1366.png",
-      "capturedAt": "2026-12-23T10:28:43.472Z",
-      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4608 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
+      "capturedAt": "2026-12-23T12:07:57.349Z",
+      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4610 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
       "notes": "Owner creates “Owner trial — stockist invoice 10×6 (2 copies)”: paper 10 × 6 in (254 × 152 mm), copies 2, 5 mm margins, Expiry/MRP columns removed, printer hint “TVS RP 3230 — counter (trial)”. The right-hand preview is the same HTML that would be sent to the print dialog, with a 10 mm ruler scale; it shows 2 copy sheets and the reduced column set.",
-      "sha256": "696fd0efb8d86d94e5a612a20c7e6d832c10d04477c6698d4fd58c3c6c8dafe8"
+      "sha256": "ff856b7aa616b5eb47f94a1630184462338d790393a28127872b8473dbd52973"
     },
     {
       "id": "print-templates-saved-1366",
@@ -33,10 +33,10 @@
       "route": "/print",
       "viewport": "1366x768",
       "image": "print-templates-saved-1366.png",
-      "capturedAt": "2026-12-23T10:28:44.566Z",
-      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4608 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
+      "capturedAt": "2026-12-23T12:07:58.408Z",
+      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4610 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
       "notes": "After saving: notice “Template “Owner trial — stockist invoice 10×6 (2 copies)” created.” The template list now includes the custom 10×6 invoice template next to the built-ins; built-ins cannot be deleted, custom templates can. The saved template becomes selectable in Print & reprint.",
-      "sha256": "2e4d98b46d2e78a1292c4937e051f5b5c449a0e6b1508ea1c50ea11654ab84aa"
+      "sha256": "1c068d59b5458ab81c88486d6307cc9a80f7d6616a3685001888274ab8d5732c"
     },
     {
       "id": "print-invoice-preview-1366",
@@ -44,10 +44,10 @@
       "route": "/print",
       "viewport": "1366x768",
       "image": "print-invoice-preview-1366.png",
-      "capturedAt": "2026-12-23T10:28:47.019Z",
-      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4608 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
+      "capturedAt": "2026-12-23T12:08:00.878Z",
+      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4610 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
       "notes": "Walk-in invoice DEMO0001 (Demo Para 500 pack) selected with the built-in stockist 10×12 template: 254 × 305 mm page, 6 mm margins, 2 copies, columns #/item/batch/expiry/qty/free/rate/disc/GST/amount, batch + expiry, grand total and amount in words. Preview is the exact printable HTML at CSS 96 dpi with a 10 mm ruler; printing has not been attempted yet.",
-      "sha256": "a19e63bc5d69ddf4481a45d7686b82c2bddb4ea0fc6ae7e5333001629cdcf29a"
+      "sha256": "ade43f59cdb5406c13a8243e6010819a4efab275d6c7bccd3867990d4f43d150"
     },
     {
       "id": "print-attempt-dialog-1366",
@@ -55,10 +55,10 @@
       "route": "/print",
       "viewport": "1366x768",
       "image": "print-attempt-dialog-1366.png",
-      "capturedAt": "2026-12-23T10:28:48.142Z",
-      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4608 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
+      "capturedAt": "2026-12-23T12:08:02.038Z",
+      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4610 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
       "notes": "Attempt #1 prepared for DEMO0001; the hidden print frame called window.print() and the attempt is recorded “Dialog opened — confirm”. The page states the browser limit: it cannot observe paper-out/cancel — staff click “It printed” or “Printer error or paper out”. No sale/stock/ledger change.",
-      "sha256": "226cdbcc55dce688033d4e16065314cb48488d097f934430cf71fff47ff8a8b0"
+      "sha256": "76141d7840cf3ae03277b5c44f424d4469c194e5f896c8ae13c79fd661cf2dce"
     },
     {
       "id": "print-confirmed-1366",
@@ -66,10 +66,10 @@
       "route": "/print",
       "viewport": "1366x768",
       "image": "print-confirmed-1366.png",
-      "capturedAt": "2026-12-23T10:28:49.646Z",
-      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4608 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
+      "capturedAt": "2026-12-23T12:08:03.577Z",
+      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4610 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
       "notes": "Staff confirmed the original paper copy. Attempt #1 shows “Confirmed printed” with template/paper/copies, time and actor; the invoice number and total are unchanged and no re-billing occurred. The attempt is mirrored into the append-only print_events log (kind invoice) and audit_events.",
-      "sha256": "00bdecdca01cf3eb77c7e6595f2b52f2e3590ca3185a25bb760d06afe993b8fe"
+      "sha256": "3659c766162d2bbc7f4bc93442526dedcf214f6e6a4401eb1e2c6a5f749304e8"
     },
     {
       "id": "print-paper-out-1366",
@@ -77,10 +77,10 @@
       "route": "/print",
       "viewport": "1366x768",
       "image": "print-paper-out-1366.png",
-      "capturedAt": "2026-12-23T10:28:51.335Z",
-      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4608 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
+      "capturedAt": "2026-12-23T12:08:05.252Z",
+      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4610 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
       "notes": "Reprint attempt #2 (reason “Customer lost the first copy”) is marked “Printer error or paper out” (failure “Printer offline / paper out”). The alert says the invoice is unchanged; the reprint reason is prefilled “Printer offline / paper out” and the primary button becomes “Reprint original after printer fix”. No new invoice/sale/stock movement was created.",
-      "sha256": "837c6ec1e1c100508a02289e50b1184c76360c74a739c170882231dd3649fa7c"
+      "sha256": "4354e3b1071e0bc22af19f85b20da5df60fab08b21b8cb30c9b73e2c5b7731b5"
     },
     {
       "id": "print-reprint-confirmed-1366",
@@ -88,10 +88,10 @@
       "route": "/print",
       "viewport": "1366x768",
       "image": "print-reprint-confirmed-1366.png",
-      "capturedAt": "2026-12-23T10:28:53.029Z",
-      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4608 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
+      "capturedAt": "2026-12-23T12:08:06.924Z",
+      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4610 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
       "notes": "After the printer fix: attempt #3 “Reprint original” (reprint of original print attempt #1) is confirmed printed. The per-document table lists 3 attempts for DEMO0001: #1 Print confirmed, #2 Reprint failed/paper-out, #3 Reprint confirmed — same invoice number, same totals, same original snapshot (template snapshot retained), zero new sales/stock/ledger rows.",
-      "sha256": "cb998741ab45ac4de42cca888425600fa65dbe99686d3aec27a380e018bb3f50"
+      "sha256": "fd03e21f77a86d116e8c6ee346f18972f228e203be4ba9d869e2636a21f7c8ec"
     },
     {
       "id": "print-history-1366",
@@ -99,10 +99,10 @@
       "route": "/print",
       "viewport": "1366x768",
       "image": "print-history-1366.png",
-      "capturedAt": "2026-12-23T10:28:53.931Z",
-      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4608 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
+      "capturedAt": "2026-12-23T12:08:07.826Z",
+      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4610 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
       "notes": "History tab lists all print/reprint attempts (newest first) with document, template/paper, copies, action, status, actor, reason/failure and “Open to reprint”. Includes the 3 invoice attempts and the earlier paper-out failure; “Open to reprint” loads the document back into Print & reprint. Header note states the browser-dialog limit.",
-      "sha256": "a691582182ceebfd1078840abbe624da2347b4564c8a6b0d76f4a3ad268d8890"
+      "sha256": "7ef40bf47d0ba57181dcd3cdc3bab1aba0ec500f8f493f77715c6c9293a7d4be"
     },
     {
       "id": "print-challan-1366",
@@ -110,10 +110,10 @@
       "route": "/print",
       "viewport": "1366x768",
       "image": "print-challan-1366.png",
-      "capturedAt": "2026-12-23T10:28:56.562Z",
-      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4608 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
+      "capturedAt": "2026-12-23T12:08:10.423Z",
+      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4610 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
       "notes": "Delivery challan for invoice DEMO0001 from the same immutable sale snapshot: “DELIVERY CHALLAN · NOT A TAX INVOICE”, against-invoice reference, party, batch/expiry/qty columns only (no rates, totals or amount in words), receiver signature line and the note that no second stock/tax/ledger posting happens.",
-      "sha256": "7ce1478ac58b73a5a2c7f6a0de72234cfab2906b17cd6bba451f1a1a7433ac0a"
+      "sha256": "fea3f8583a4f1977692f2f8017830fb1c54a04e054a375035f4431476c7653db"
     },
     {
       "id": "print-order-1366",
@@ -121,10 +121,10 @@
       "route": "/print",
       "viewport": "1366x768",
       "image": "print-order-1366.png",
-      "capturedAt": "2026-12-23T10:28:58.769Z",
-      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4608 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
+      "capturedAt": "2026-12-23T12:08:12.616Z",
+      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4610 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
       "notes": "Sale order SO-0001 from the existing staff-order view: SALE ORDER · NOT A TAX INVOICE, order/date/status/source, customer, items with Qty/Free columns, “Fulfilment: pickup at the shop” line and the note that prices/tax/stock are confirmed at billing. No rates or totals are invented on the order.",
-      "sha256": "85143e2bd625e704c0da8983e95bea307ec8f465823fa8c4073daeeb8ba7caaa"
+      "sha256": "41f6f217938de12a7f1edc8ab4f025be4030cd28f3883366455ed44ca32b2ffd"
     },
     {
       "id": "print-collection-statement-1366",
@@ -132,10 +132,10 @@
       "route": "/print",
       "viewport": "1366x768",
       "image": "print-collection-statement-1366.png",
-      "capturedAt": "2026-12-23T10:29:00.964Z",
-      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4608 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
+      "capturedAt": "2026-12-23T12:08:14.809Z",
+      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4610 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
       "notes": "Collection statement for Demo Customer from the party ledger: debit invoice DEMO0002, credit receipt RCPT-SYN-001 (partial ₹12.00), running balance, closing balance/outstanding, statement no. and “as on” date. Ledger-gated: only owner/pharmacist/accountant (ledger.read) can print it; the cashier does not see this document type.",
-      "sha256": "84fb29ec1a7897cbb5e49307f502fcaa675ef78ea99f6d735a643a800032df26"
+      "sha256": "d8d284c6baf1df7289bfd7ea31e53525b1c74574b9f85b8dc6a4c4ca97c47ed3"
     },
     {
       "id": "print-scanner-barcode-1366",
@@ -143,10 +143,10 @@
       "route": "/print",
       "viewport": "1366x768",
       "image": "print-scanner-barcode-1366.png",
-      "capturedAt": "2026-12-23T10:29:32.512Z",
-      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4608 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
+      "capturedAt": "2026-12-23T12:08:46.411Z",
+      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4610 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
       "notes": "Owner/owner-scanner test: wedge-style typing of manufacturer barcode 8900000000011 (Demo Para 500) into the focused “Scan barcode or label” box. The server resolves the EXACT barcode to one product variant (Demo Para 500 · 500 mg · Strip of 10 tablets) with a “confirm the pack” message; nothing is billed or reserved by the lookup. Recent scans panel lists the resolution from the audit trail.",
-      "sha256": "afd1bdc3d39fc01def0f4c927d040bfebac856790093a415d2e7c9ad32224d4a"
+      "sha256": "d896b44dd6cbc6bea6f13eeabb01cc51590facff85d6b1363d5217b9c2c651c6"
     },
     {
       "id": "print-scanner-unknown-1366",
@@ -154,10 +154,10 @@
       "route": "/print",
       "viewport": "1366x768",
       "image": "print-scanner-unknown-1366.png",
-      "capturedAt": "2026-12-23T10:29:34.212Z",
-      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4608 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
+      "capturedAt": "2026-12-23T12:08:48.142Z",
+      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4610 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
       "notes": "Unknown code NOT-A-REAL-CODE-999: explicit “Unknown code — nothing was selected” panel with the scanned code, the server’s plain recovery message, action buttons “Scan again” and “Search by name instead”, and an audited scan.code.unknown event. No product was silently chosen; the scan input keeps focus for a retry.",
-      "sha256": "2785469b699c54c45707ce1233486638f629295379681379840d8c6671c1def8"
+      "sha256": "6c7acc8637ba5160bb636538f5aba6b01dd1580192fee45116da64e077522eb1"
     },
     {
       "id": "print-scanner-manual-search-1366",
@@ -165,10 +165,10 @@
       "route": "/print",
       "viewport": "1366x768",
       "image": "print-scanner-manual-search-1366.png",
-      "capturedAt": "2026-12-23T10:29:36.158Z",
-      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4608 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
+      "capturedAt": "2026-12-23T12:08:50.080Z",
+      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4610 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
       "notes": "Recovery path after an unknown code: the operator searches “Demo Para 650”, sees matching products (name, strength, SKU, pack, barcode) and explicitly selects one — the page confirms the selection and reminds that pack/batch must be confirmed and billed from Counter billing. Scanning/selection never creates a sale, stock movement or reservation.",
-      "sha256": "2670899281d1685878596f99d6abbb41d7a64f1482d9a8b651ccac6a9e6eca7d"
+      "sha256": "6ef5873bb7287c85992fd11f980c8ff3dae31637a1eaaeface07ba559ef21873"
     },
     {
       "id": "print-scanner-sku-label-1366",
@@ -176,10 +176,10 @@
       "route": "/print",
       "viewport": "1366x768",
       "image": "print-scanner-sku-label-1366.png",
-      "capturedAt": "2026-12-23T10:29:37.980Z",
-      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4608 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
+      "capturedAt": "2026-12-23T12:08:51.917Z",
+      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4610 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
       "notes": "Canonical internal SKU label payload pharmapoc://label/v1/sku/<productId> is resolved through the existing INV-07 label resolver: SKU label → product-level only (candidate lots listed with batch/expiry/MRP/saleable; the label does not select a lot). Manufacturer barcodes are never treated as labels and vice versa. Labelled “SKU label” and audited.",
-      "sha256": "05c33f57591834dc718c2bf24b3a2eb9e0390a452b612f913762a312f3344c4a"
+      "sha256": "8f83d459ddf5c470bf91ad03d57f6e6b42c2373a1ee29b291368e71780b0a95d"
     },
     {
       "id": "print-scanner-history-1366",
@@ -187,10 +187,10 @@
       "route": "/print",
       "viewport": "1366x768",
       "image": "print-scanner-history-1366.png",
-      "capturedAt": "2026-12-23T10:29:39.547Z",
-      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4608 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
+      "capturedAt": "2026-12-23T12:08:53.479Z",
+      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4610 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
       "notes": "Recent scans panel built from audit_events (scan.code.resolved / scan.code.unknown): barcode hit, unknown NOT-A-REAL-CODE-999, SKU label entry and actor. This is a recovery aid only — not a sale, stock or label print record; all scanner actions at 1024/1366 remain read-only.",
-      "sha256": "05c33f57591834dc718c2bf24b3a2eb9e0390a452b612f913762a312f3344c4a"
+      "sha256": "8f83d459ddf5c470bf91ad03d57f6e6b42c2373a1ee29b291368e71780b0a95d"
     },
     {
       "id": "print-print-1024",
@@ -198,10 +198,10 @@
       "route": "/print",
       "viewport": "1024x768",
       "image": "print-print-1024.png",
-      "capturedAt": "2026-12-23T10:29:42.069Z",
-      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4608 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
+      "capturedAt": "2026-12-23T12:08:56.033Z",
+      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4610 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
       "notes": "Pilot minimum 1024×768 viewport: the print layout collapses to one column (print controls, document list, reprint/confirm panel, attempt history, then the physical-mm preview) with no horizontal page overflow. The same invoice and default 10×12 template are selected; print/reprint/confirm controls are keyboard reachable.",
-      "sha256": "94f60120eb0531feffe626b2d19b4ebda8d1239c4647adecacf87d4f908ba655"
+      "sha256": "9ff937adbb77baf89c03e72c95903c157b90f9c30807e251c513c961252a0434"
     },
     {
       "id": "print-scanner-1024",
@@ -209,10 +209,10 @@
       "route": "/print",
       "viewport": "1024x768",
       "image": "print-scanner-1024.png",
-      "capturedAt": "2026-12-23T10:29:44.052Z",
-      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4608 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
+      "capturedAt": "2026-12-23T12:08:58.059Z",
+      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4610 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
       "notes": "At 1024×768 the scanner panel fits in a single column with no horizontal overflow; the Scan barcode or label input has focus and the exact-barcode result card is readable (product, SKU, pack, barcode, confirmation message, Scan next code).",
-      "sha256": "3e2fba59d2af85dc19e0b89b31b87f4a9a5c1ca942b2d943fac44e923de218b8"
+      "sha256": "d74019436d0c6b45a6bb0bbaac3d1618574fbeb4b936dd8b2946549b5241158a"
     },
     {
       "id": "print-cashier-readonly-1366",
@@ -220,10 +220,10 @@
       "route": "/print",
       "viewport": "1366x768",
       "image": "print-cashier-readonly-1366.png",
-      "capturedAt": "2026-12-23T10:29:45.304Z",
-      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4608 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
+      "capturedAt": "2026-12-23T12:08:59.492Z",
+      "evidence": "node scripts/capture-ui-sys12-print.mjs --out docs/agent-ops/screens/pr-142 --port 4610 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server built at the capture head; synthetic demo data; real UI: template edit, physical-mm preview, print/confirm/paper-out/reprint, scanner keyboard-wedge input)",
       "notes": "Cashier (print.use + sale.reprint, no print.manage/ledger.read): the Templates tab shows the read-only note, no “New template” button and no delete actions; opening a template shows a disabled Save button. In Print & reprint the Document type list omits the ledger-gated collection statement. Server-side checks enforce the same gates (403).",
-      "sha256": "5cfee58fc356d22c1dc29cf692e7e8405a24d7513831af9da0d793be6d902206"
+      "sha256": "e880c0fccfa5a0b3896ce229d65c8c37f9b59504f50a310fef3a9eb68e47b3ea"
     }
   ]
 }
