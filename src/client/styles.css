@@ -13390,7 +13390,8 @@ kbd {
 @media (max-width: 1180px) {
   .wholesale-lines-table { min-width: 0; width: 100%; }
   .wholesale-lines-table th, .wholesale-lines-table td { padding: 6px 4px; font-size: 11px; }
-  .wholesale-lines-table select, .wholesale-lines-table input { max-width: 92px; font-size: 11px; }
+  .wholesale-lines-table select, .wholesale-lines-table input { max-width: 86px; font-size: 11px; }
+  .wholesale-lines-table td { vertical-align: top; }
   .wholesale-num { width: 54px; padding: 4px 4px; }
   .wholesale-total-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .wholesale-setup-grid, .wholesale-search-row { grid-template-columns: minmax(0, 1fr); }

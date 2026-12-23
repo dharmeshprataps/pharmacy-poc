@@ -79,7 +79,7 @@ interface WholesaleQuoteLine {
 }
 interface WholesaleQuoteResponse {
   totals: { grossPaise: number; discountPaise: number; offerDiscountPaise: number; taxablePaise: number; cgstPaise: number; sgstPaise: number; igstPaise: number; roundoffPaise: number; totalPaise: number }
-  lines: Array<{ index: number; unitPricePaise: number; grossPaise: number; lineTotalPaise: number }>
+  lines: Array<{ index: number; unitPricePaise: number; grossPaise: number; discountPaise?: number; lineTotalPaise: number }>
   warnings: Array<{ code: string; message: string }>
   discount: { requiresOverride: boolean; violations: Array<{ message: string }> }
   rx: { ok: boolean; error: { code: string; message: string } | null }
@@ -493,7 +493,7 @@ export default function WholesaleBillingPage({ user, store, navigate }: Wholesal
                       <th>Scheme</th>
                       <th>Free qty</th>
                       <th>Rate ₹ / unit</th>
-                      <th>Discount ₹</th>
+                      <th className="ops-hide-narrow">Discount ₹</th>
                       <th>Resolved basis / rule</th>
                       <th>Line</th>
                       <th />
@@ -560,7 +560,7 @@ export default function WholesaleBillingPage({ user, store, navigate }: Wholesal
                             />
                             {windicator(wholesale?.lines[index]?.override)}
                           </td>
-                          <td>
+                          <td className="ops-hide-narrow">
                             <input
                               className="wholesale-num"
                               aria-label={`Line discount for ${line.name}`}
@@ -575,7 +575,7 @@ export default function WholesaleBillingPage({ user, store, navigate }: Wholesal
                               <>
                                 <span className={`wholesale-basis-badge basis-${wl.basis}`}>{wl.basisLabel}</span>
                                 <span className="cell-sub">{wl.rule ? `Rule ${wl.rule.code}${wl.rule.discountBp ? ` · ${wl.rule.discountBp / 100}% trade disc` : ''}` : 'No rule'}</span>
-                                <span className="cell-sub">{wl.why}</span>
+                                <span className="cell-sub ops-hide-narrow">{wl.why}</span>
                               </>
                             ) : (
                               <span className="cell-sub">Resolve rate…</span>
@@ -586,6 +586,7 @@ export default function WholesaleBillingPage({ user, store, navigate }: Wholesal
                               <>
                                 <strong>{formatMoney(quote.lines[index].lineTotalPaise)}</strong>
                                 <span className="cell-sub">gross {formatMoney(quote.lines[index].grossPaise)}</span>
+                                <span className="cell-sub ops-narrow-only">disc {formatMoney(quote.lines[index].discountPaise ?? 0)}</span>
                               </>
                             ) : (
                               <span className="cell-sub">—</span>
