@@ -28,53 +28,54 @@ Follow [STOCKIST-PILOT.md](STOCKIST-PILOT.md) for the three end-to-end workflows
 | [labels.json](labels.json) | Machine-readable label taxonomy (`agent-labels.mjs ensure`) |
 | [screens/](screens/README.md) | Manifest/approval/registry schemas, illustrative example (not evidence), durable registry |
 
-## Current state (delivery-focus board sync, 23 Dec 2026)
+## Current state (post-wave delivery-focus board fold, 23 Dec 2026)
 
-- **92 issues** from [ISSUE_INDEX.md](../../ISSUE_INDEX.md) with dependency IDs;
-  `board.next = [71, 79]` (SYS-01, SYS-09) after **#145 ON-04 was claimed**
-  (`task-161`, coder-integration), **#82 SYS-12 → in-review** (PR #142) and
-  **#137 STK-01 → in-review** (PR #144). Board sync at main `1f82cd1` (after
-  #133 merged and the owner-directed delivery-focus update `03e5117`):
-  **8 Done (ON-02 #2, INV-05 #14, SYS-06 #76, PUR-02 #35, PUR-04 #37,
-  PUR-07 #40, RX-02 #30, RX-04 #32) · 3 In Progress (#82, #137, #145) ·
-  81 Todo**. Done list unchanged. **WIP limit: max three active slices, one
-  per workflow** (A migration first, B wholesale billing/printing/collections,
-  C Windows/install/receiving/OCR/backup). Active: **#145 ON-04** (first
-  priority; `task-161`), **#144 STK-01** (v21 after #133 sync) and
-  **#142 SYS-12** (v22 after STK-01). Merged partials are queued in Todo with
-  `pilot:queued-partial` (#77 SYS-07 after PR #133, #83/#84/#85, #8/#9/#28/
-  #55/#72 …); **#80 SYS-10 is paused**. Board `mergeState` main `1f82cd1`,
-  merged through #133, `inReview = ['#142', '#144']`, `projectSync.lastAudit`
-  snapshot **8/3/81**. Historical detail:
-  [audits/2026-12-23-full-wave-audit.md](audits/2026-12-23-full-wave-audit.md),
-  [audits/2026-12-22-final-wave-audit.md](audits/2026-12-22-final-wave-audit.md),
-  [audits/2026-12-22-post-ux-followup-audit.md](audits/2026-12-22-post-ux-followup-audit.md),
-  [audits/2026-12-22-owner-ux-acceptance-update.md](audits/2026-12-22-owner-ux-acceptance-update.md)
-  and [audits/2026-12-22-post-merge-refresh.md](audits/2026-12-22-post-merge-refresh.md).
-- **GitHub Project sync active (BLOCK-001 resolved):** the user granted the
-  `project` scope; the Project is readable/writable. `board.json.projectSync`
-  is `active`/`updated: true`; after the delivery-focus reconciliation all
-  **92** Project items were re-read and **8 / 3 / 81** verified (writes:
-  #145 → In Progress; #82/#137 stay In Progress while PRs are open;
-  #77/#83/#84/#85 → Todo, with `pilot:queued-partial` on #77/#84). Issue
-  labels + `board.json` remain the durable mirror;
-  **never claim a GitHub Project update without an actual verified write**.
-  See [BLOCKERS.md](BLOCKERS.md).
+- **92 issues** from [ISSUE_INDEX.md](../../ISSUE_INDEX.md) with dependency IDs.
+  Board fold at main `69f8c17` after **all three active PRs merged**: #144 STK-01
+  v21 (`043be26`), #147 ON-04 (`44868a8`), #142 SYS-12 v22 (`69f8c17`); no
+  open PRs (`inReview []`). `board.next = [71, 79]` (SYS-01, SYS-09).
+  Project re-read all 92 items: **8 Done (ON-02 #2, INV-05 #14, SYS-06 #76,
+  PUR-02 #35, PUR-04 #37, PUR-07 #40, RX-02 #30, RX-04 #32) · 1 In Progress
+  (#145 ON-04) · 83 Todo**. Done list unchanged.
+  **WIP status:** only **#145 ON-04** is active (actual-backup trial
+  installation, owner+accountant review, same-date source report, 4 GB Windows
+  target; `task-161`). **#82 SYS-12 and #137 STK-01** merged partials →
+  **Todo + `pilot:queued-partial`** (no active slice); #77/#83/#84/#85 and
+  other merged partials queued. **WIP slots are open** (max 3 active slices,
+  one per workflow). `mergeState` main `69f8c17`, merged += #144,#147,#142,
+  `inReview []`, `notCoveredByAudit` #130–#136,#141–#145,#147;
+  `projectSync.lastAudit` snapshot **8/1/83**.
+- **#145 actual-backup outcome:** lead ran the merged read-only PKS pipeline
+  with `--keep-trial` into a **LOCAL-ONLY trial store outside the repo**
+  (4.6 MB; staged PKS migration + local exception sidecar; synthetic demo
+  seed; nothing posted; source unchanged; all controls matched; dry run 6.6 s,
+  RSS 457 MB; local handoff note README-TRIAL.md). Raw/family data stays local
+  only. **Actual approved ON-03 opening commit remains blocked** on
+  owner+accountant acknowledgements, same-date outstanding/valuation reports
+  (BL_AMT all zero), classification/cost/GST review and 4 GB Windows target
+  evidence.
+- **GitHub Project sync active (BLOCK-001 resolved):** the `project` scope is
+  granted and the Project is readable/writable. `board.json.projectSync` is
+  `active`/`updated: true`; after the fold all **92** items were re-read and
+  **8 / 1 / 83** verified (writes: #82/#137 → Todo + `pilot:queued-partial`;
+  #145 stays In Progress). Issue labels + `board.json` remain the durable
+  mirror; **never claim a GitHub Project update without an actual verified
+  write**. See [BLOCKERS.md](BLOCKERS.md).
 - **Owner-directed stockist pilot overlay (23 Dec 2026):** see
   [STOCKIST-PILOT.md](STOCKIST-PILOT.md) — **35 `pilot:stockist-must`** and
-  **9 `pilot:stockist-next`** issues recorded in `board.json.pilotStockist`.
+  **9 `pilot:stockist-next`** issues in `board.json.pilotStockist`;
   **#145 ON-04 is first priority** (`pilot:stockist-first`), then the three
-  documented workflows; do not bypass evidence gates. Max three active slices,
-  one per workflow.
-- **Merged history and open PRs:** all earlier code/UI slices landed on
-  `2a75dcc` (v1–v15); the wave-2 PRs then merged: **#131 MD-06 (v16),
-  #132 EXP-05 (v17), #135 POS-11 (v18), #134 MD-05 (v19), #133 SYS-07 (v20),
-  #136 packaging (#79 installer, draft), #143 SYS-02 UX**; #129/#130/#140/
-  #141/#145 are docs/ops. Main `1f82cd1` is green. Open PRs: **#144 STK-01**
-  (20 screens; needs sync → v21 + architect fixes/recapture) and **#142 SYS-12**
-  (20 screens; sync → v22 after STK-01); both need conductor screen re-approval
-  at their final heads. **#138 STK-02** is queued after #137. Migrations
-  v1–v20 are contiguous. See the audits above for independent full-suite counts.
+  documented workflows (A migration first, B wholesale billing/printing/
+  collections, C Windows/install/receiving/OCR/backup); max three active
+  slices, one per workflow. Do not bypass evidence gates.
+- **Merged history and open PRs:** all earlier slices landed on `2a75dcc`
+  (v1–v15); the wave-2 PRs then merged: **#131 MD-06 (v16), #132 EXP-05 (v17),
+  #135 POS-11 (v18), #134 MD-05 (v19), #133 SYS-07 (v20), #144 STK-01 (v21),
+  #142 SYS-12 (v22)**; #143 SYS-02 UX, #136 packaging (#79 installer draft),
+  #141/#145/#146 docs/audits. Main `69f8c17` is green; no open PRs. Migrations
+  v1–v22 are contiguous. Next slice is chosen after this fold (see STOCKIST-PILOT
+  and the next round report); no new claim yet. See the historical audits
+  below for independent full-suite counts.
 - **Historical — owner-directed chemist UX acceptance update (19:00Z 22 Dec 2026):**
   mandatory criteria were added to **17 requirements** (#7, #13, #18, #19, #23,
   #24, #35, #43, #44, #45, #46, #48, #51, #60, #67, #72, #80; #72 is the

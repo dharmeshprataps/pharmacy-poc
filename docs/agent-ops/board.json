@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "project": "pharmacy-poc",
   "source": "ISSUE_INDEX.md",
-  "generatedAt": "2026-12-23T11:38:30Z",
+  "generatedAt": "2026-12-23T12:32:00Z",
   "sourceIssueCount": 92,
   "statusModel": {
     "open": "No status label. Not claimed; may or may not have satisfied prerequisites (eligibility is computed in `next`).",
@@ -18,11 +18,11 @@
     "previousBlocker": "BLOCK-001",
     "mode": "github-project+labels+board.json",
     "updated": true,
-    "lastSyncedAt": "2026-12-23T11:38:30Z",
-    "note": "Verified owner-directed delivery-focus WIP reset: 8 Done, 3 In Progress (#82, #137, #145), 81 Todo (92 issues). #77 merged (#133) but queued-partial (pilot follow-up residuals); #83/#84/#85 queued partials; #145 ON-04 first priority (task-161); WIP limit 3 active slices one per workflow; #145 overlay/rule retained.",
+    "lastSyncedAt": "2026-12-23T12:32:00Z",
+    "note": "Verified delivery-focus state after #144/#147/#142 merged: 8 Done, 1 In Progress (#145 ON-04), 83 Todo (92 items); #82/#137 queued partials (Todo + pilot:queued-partial, no active slice); #145 ON-04 first priority / In Progress pending actual-backup trial install + owner/accountant review + same-date report + 4 GB Windows target; WIP limit 3 active slices one per workflow; slots open. #145 actual-backup reconciled trial installation staged locally with --keep-trial (local-only, outside repo; nothing posted; source unchanged; controls matched; dry run 6.6 s / RSS 457 MB; owner+accountant review pending; same-date reports, classification/cost/GST review and 4 GB Windows target remain blockers).",
     "lastAudit": {
-      "at": "2026-12-23T11:38:30Z",
-      "mainCommit": "1f82cd1299015b5c8a689e5eefe347a26420b89a",
+      "at": "2026-12-23T12:32:00Z",
+      "mainCommit": "69f8c178b7f290945762048cd6205228e7036f4e",
       "previousReport": "docs/agent-ops/audits/2026-12-23-full-wave-audit.md",
       "report": "docs/agent-ops/audits/2026-12-23-full-wave-audit.md",
       "done": [
@@ -36,8 +36,6 @@
         76
       ],
       "inProgress": [
-        82,
-        137,
         145
       ],
       "todo": [
@@ -114,21 +112,23 @@
         79,
         80,
         81,
+        82,
         83,
         84,
         85,
         86,
         87,
         88,
+        137,
         138,
         139
       ],
       "statusCounts": {
         "done": 8,
-        "in-progress": 3,
-        "todo": 81
+        "in-progress": 1,
+        "todo": 83
       },
-      "note": "Owner-directed delivery-focus reconciliation at main 1f82cd1 (WIP limit 3, one per workflow; #145 ON-04 first priority): actual Project re-read of all 92 items = 8 Done / 3 In Progress (#82 SYS-12 PR #142, #137 STK-01 PR #144, #145 ON-04 task-161) / 81 Todo. #77 SYS-07 merged in #133 but stays OPEN (pilot follow-up residuals) -> Todo + pilot:queued-partial; #83/#84/#85 -> Todo (#84 pilot:queued-partial); #145 -> In Progress; #82/#137 remain In Progress while PRs are open. Done list unchanged. Historical full-wave audit lists at 2a75dcc remain in fullWaveAudit; lastAudit counts are a snapshot."
+      "note": "Delivery-focus reconciliation at main 69f8c17 after #144/#147/#142 merged (all three active PRs drained): actual Project re-read of all 92 items = 8 Done / 1 In Progress (#145 ON-04, task-161) / 83 Todo. #82 SYS-12 and #137 STK-01 -> Todo + pilot:queued-partial (merged partials, no active slice); #83/#84/#85/#77 and other merged partials queued; #145 stays In Progress pending actual-backup trial installation (actual family stockist data, explicit exceptions, original backup preserved), owner+accountant review, same-date source report and 4 GB Windows target evidence; #3 ON-03 queued-partial. WIP limit 3 slices one per workflow; slots now open. Historical full-wave audit lists remain in fullWaveAudit; lastAudit counts are a snapshot. Actual-backup outcome: lead ran the merged read-only pipeline with --keep-trial into a LOCAL-ONLY trial store (outside repo; 4.6 MB; staged PKS migration + local exception sidecar; synthetic demo seed; nothing posted; source unchanged; all controls matched; dry run 6.6 s, RSS 457 MB; handoff note local-only README-TRIAL.md). Raw/family data stays local only; actual approved ON-03 opening commit still blocked on owner+accountant acknowledgements, same-date outstanding/valuation reports (BL_AMT all zero), classification/cost/GST review and 4 GB Windows target evidence."
     }
   },
   "next": [
@@ -1277,17 +1277,17 @@
         "SYS-09"
       ],
       "prerequisiteNote": null,
-      "status": "in-review",
-      "owner": "coder-platform",
+      "status": "open",
+      "owner": null,
       "taskId": null,
-      "pr": 142,
+      "pr": null,
       "blockedBy": [],
       "blockedFrom": null,
       "blockedNote": null,
       "startedAt": null,
-      "inReviewAt": "2026-12-23T11:37:16.285Z",
+      "inReviewAt": null,
       "completedAt": null,
-      "updatedAt": "2026-12-23T11:37:16.285Z"
+      "updatedAt": null
     },
     {
       "issue": 14,
@@ -2791,17 +2791,17 @@
         "FIN-05"
       ],
       "prerequisiteNote": null,
-      "status": "in-review",
-      "owner": "coder-sales",
+      "status": "open",
+      "owner": null,
       "taskId": null,
-      "pr": 144,
+      "pr": null,
       "blockedBy": [],
       "blockedFrom": null,
       "blockedNote": null,
       "startedAt": null,
-      "inReviewAt": "2026-12-23T11:37:21.916Z",
+      "inReviewAt": null,
       "completedAt": null,
-      "updatedAt": "2026-12-23T11:37:21.916Z"
+      "updatedAt": null
     },
     {
       "issue": 138,
@@ -2893,15 +2893,15 @@
     }
   ],
   "mergeState": {
-    "recordedAt": "2026-12-23T11:38:30Z",
-    "mainCommit": "1f82cd1299015b5c8a689e5eefe347a26420b89a",
+    "recordedAt": "2026-12-23T12:32:00Z",
+    "mainCommit": "69f8c178b7f290945762048cd6205228e7036f4e",
     "auditSnapshot": {
-      "mainCommit": "1f82cd1299015b5c8a689e5eefe347a26420b89a",
-      "recordedAt": "2026-12-23T11:38:30Z"
+      "mainCommit": "69f8c178b7f290945762048cd6205228e7036f4e",
+      "recordedAt": "2026-12-23T12:32:00Z"
     },
     "previousAudit": {
-      "mainCommit": "36f28bc188530c77b98c7da86691095c38f5c666",
-      "recordedAt": "2026-12-23T09:07:50Z"
+      "mainCommit": "1f82cd1299015b5c8a689e5eefe347a26420b89a",
+      "recordedAt": "2026-12-23T11:38:30Z"
     },
     "merged": [
       "#90",
@@ -2954,12 +2954,12 @@
       "#141",
       "#143",
       "#145",
-      "#133"
+      "#133",
+      "#144",
+      "#147",
+      "#142"
     ],
-    "inReview": [
-      "#142",
-      "#144"
-    ],
+    "inReview": [],
     "notCoveredByAudit": [
       "#130",
       "#131",
@@ -2969,11 +2969,14 @@
       "#135",
       "#136",
       "#141",
+      "#142",
       "#143",
-      "#145"
+      "#144",
+      "#145",
+      "#147"
     ],
-    "note": "Post-#133 delivery-focus board sync at main 1f82cd1 (after #145 ON-04 priority docs 03e5117, #133 SYS-07 v20 merge 1f82cd1, and the owner-directed WIP reset): 92 issues; Project re-read all 92 items = 8 Done / 3 In Progress (#82 SYS-12 PR #142, #137 STK-01 PR #144, #145 ON-04 task-161) / 81 Todo. WIP rule: max 3 active slices, one per workflow; #145 ON-04 is first priority. #77 SYS-07 merged (PR #133) but remains OPEN as pilot follow-up with residuals -> Todo + pilot:queued-partial; #83/#84/#85 merged partials queued (Todo; #84 pilot:queued-partial); all other merged partials Todo. Done list unchanged (8). Board state transitions recorded: #145 claimed (coder-integration, task-161), #82 in-review (PR #142), #137 in-review (PR #144); board.next = [71,79]. inReview PRs #142/#144; merged tail adds #131/#132/#134/#135/#136/#141/#143/#145/#133. Full-wave audit lists at 2a75dcc remain in fullWaveAudit; notCoveredByAudit lists merged PRs since that full audit (next audit pass).",
-    "updatedAt": "2026-12-23T11:38:30Z"
+    "note": "Post-wave delivery-focus board fold at main 69f8c17 (after #144 STK-01 v21 043be26, #147 ON-04 44868a8, #142 SYS-12 v22 69f8c17; prior board refresh #146 9509310): 92 issues; Project re-read all 92 items = 8 Done / 1 In Progress (#145 ON-04, task-161) / 83 Todo. All three active PRs merged; no open PRs (inReview []). #82 SYS-12 and #137 STK-01 merged partials return to Todo + pilot:queued-partial (no active slice); #145 stays In Progress for actual-backup trial install, owner+accountant review, same-date source report and 4 GB Windows target evidence; #3 ON-03 queued-partial. WIP rule kept: max 3 active slices one per workflow; owner expects reconciled trial installation with actual stockist data, explicit exceptions and preserved original backup. merged += #144,#147,#142; notCoveredByAudit lists merged PRs since last full audit (2a75dcc). Board state transitions recorded: #82/#137 in-review -> open (queued partial), #145 in-progress. Full-wave audit lists remain in fullWaveAudit. Actual-backup outcome: lead ran the merged read-only pipeline with --keep-trial into a LOCAL-ONLY trial store (outside repo; 4.6 MB; staged PKS migration + local exception sidecar; synthetic demo seed; nothing posted; source unchanged; all controls matched; dry run 6.6 s, RSS 457 MB; handoff note local-only README-TRIAL.md). Raw/family data stays local only; actual approved ON-03 opening commit still blocked on owner+accountant acknowledgements, same-date outstanding/valuation reports (BL_AMT all zero), classification/cost/GST review and 4 GB Windows target evidence.",
+    "updatedAt": "2026-12-23T12:32:00Z"
   },
   "ownerUxUpdate": {
     "recordedAt": "2026-12-22T19:31:44.722Z",
