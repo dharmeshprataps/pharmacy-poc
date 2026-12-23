@@ -220,6 +220,7 @@ try {
   await page.getByRole('button', { name: 'New quotation' }).click()
   await page.getByRole('heading', { name: 'Create an institutional quotation' }).waitFor()
   await page.locator('select[name="quoteCustomer"]').selectOption(clinicId)
+  await page.locator('input[name="quoteValidUntil"]').fill('2026-12-31')
   const productSelect = page.locator('select[name^="quoteProduct-"]').first()
   await productSelect.locator('option', { hasText: 'Demo Vitamin C' }).waitFor({ state: 'attached' })
   await productSelect.selectOption({ label: 'Demo Vitamin C — DEMO-VITC-500' })
