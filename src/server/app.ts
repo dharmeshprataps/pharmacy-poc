@@ -10,6 +10,7 @@ import { backupRouter } from './routes/backup'
 import { updateRouter } from './routes/updates'
 import { inventoryRouter } from './routes/inventory'
 import { catalogRouter } from './routes/catalog'
+import { catalogueProvenanceRouter } from './routes/catalogue-provenance'
 import { coldchainRouter } from './routes/coldchain'
 import { labelsRouter } from './routes/labels'
 import { reorderRouter } from './routes/reorder'
@@ -113,6 +114,7 @@ export function createApp(options: AppOptions): express.Express {
   )
   app.use('/api', inventoryRouter())
   app.use('/api', catalogRouter())
+  app.use('/api', catalogueProvenanceRouter({ trustAnchors: options.updateTrustAnchors }))
   app.use('/api', coldchainRouter())
   app.use('/api', labelsRouter())
   app.use('/api', reorderRouter())
