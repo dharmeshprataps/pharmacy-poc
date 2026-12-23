@@ -1,7 +1,7 @@
 # Retail pharmacy operating system — POC requirements and research
 
 **Research date:** 22 December 2026  
-**Target:** Independent licensed retail chemist in India  
+**Target:** Independent licensed retail chemist in India, with a first pilot covering a single-site stockist’s wholesale/retail workflows
 **Status:** Desk research and proposed requirements for field validation (updated with offline Android invoice scanning)
 
 ## 1. Executive brief
@@ -182,6 +182,19 @@ One person can hold multiple roles at a small shop. Associate pharmacist identit
 | SYS-16 | Platform | P0 | Graceful degradation of web-dependent integrations and payment verification. | Connection loss does not freeze the counter. External operations are marked pending/unavailable with manual workflows; reconnect or retry does not duplicate a sale, payment or outgoing request. |
 | SYS-17 | Platform | P0 | Local access and kiosk-style workflow using individual staff accounts with appropriate permissions. | Cashier signs in offline, owner changes local credentials and permissions, and lock/switch-user protects patient records on a shared PC. |
 | SYS-18 | Platform | P1 | Optional owner cloud backup or read-only dashboard with resumable encrypted sync. | An interrupted upload resumes without duplicating records; local billing performance and availability remain independent of the cloud. |
+
+
+### Owner-directed stockist pilot requirements (23 December 2026)
+
+The first pilot operates a 4 GB Windows PC running PKS Stockist 26.03.00 with wholesale/retail sales, customer credit and stockist reporting. The owner reports paying approximately ₹3,000 per year for PKS. This is a pilot benchmark; market rates and eventual commercial pricing require separate validation.
+
+Pilot priorities are recorded in the [stockist delivery plan](docs/agent-ops/STOCKIST-PILOT.md). The migration target is a direct offline PKS ZIP/DBF preflight using verified table-format evidence and the authoritative opening-import/reconciliation flow. Prioritize a dense keyboard B2B counter, PTR/party rates and paid/free goods, bill-wise collections, existing paper invoice sizes, purchase invoice OCR with verification, actionable stock/expiry and company-wise reporting. A supervised shadow trial on the actual shop hardware is the goal; PKS stays operational until a separately approved reconciled cutover. Use synthetic or approved de-identified fixtures and preserve safety gates. All original requirements and stable IDs remain in scope.
+
+| ID | Module | Priority | Requirement | Acceptance criteria |
+| --- | --- | --- | --- | --- |
+| STK-01 | Billing | P0 | Explicit authorised PTR/party/company wholesale rates, pack/case quantities and paid/free trade schemes using shared stock and payment posting. | Keyboard B2B quote with verified price/tax and paid/free receipt-layer allocation reconciles physical stock, COGS, credit and invoice; partial return and retry cannot double-post. |
+| STK-02 | Billing | P0 | Persistent customer sale orders, linked delivery challans and partial/full stockist invoice conversion with traceable fulfilment. | Synthetic partial fulfilment, cancellation, retry and subsequent collection reconcile remaining ordered quantities, eligible lots, posted invoice and ledger exactly. |
+| STK-03 | Inventory | P1 | Same-business internal counter/godown stock balances and authorised receipt-layer transfers in one local database, conditional on owner-confirmed need. | Two local locations reconcile lot balances, shared valuation, internal transfer and sale; blocked/negative/duplicate transfer is rejected without changing whole-store totals. |
 
 ## 5. Workflow design
 

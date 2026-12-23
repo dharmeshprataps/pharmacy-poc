@@ -15,6 +15,10 @@ Read README.md, pharmacy-poc-requirements.md and the GitHub issue before impleme
 - Record reproducible test commands, outputs, fixtures and any unmet acceptance criteria in the PR. Include actual Windows/Android hardware evidence when an issue requires it. A test on another platform cannot establish compatibility. Mark a requirement complete once mandatory acceptance conditions pass.
 - Keep changes focused. Follow the existing project conventions once implementation begins. Preserve unrelated product scope.
 
+## Owner-directed stockist pilot priority
+
+Read [docs/agent-ops/STOCKIST-PILOT.md](docs/agent-ops/STOCKIST-PILOT.md) before selecting the next development round. The first supervised pilot is a single-site PKS Stockist business on a 4 GB Windows PC. After safely finishing active review/merge work, prioritize eligible `pilot:stockist-must` issues in the documented waves before elective `pilot:stockist-next` or unrelated integrations. Resolve actual prerequisite gaps first; the existing workflow and evidence gates apply. Three stockist-specific requirements (STK-01 through STK-03) extend the original 88 to 91 stable IDs. PKS remains authoritative during a supervised shadow trial. Never commit shop or patient records; only synthetic/de-identified fixtures and sanitized evidence. The incumbent price is an owner-reported pilot benchmark, not a commercial pricing decision.
+
 ## Windows test environment
 
 Read [docs/agent-ops/WINDOWS-TESTING.md](docs/agent-ops/WINDOWS-TESTING.md) before planning Windows tests. The existing Windows ARM UTM guest is on One Touch but the user reported the Mac unexpectedly restarted while the 6 GiB guest was active. **Keep it stopped and use GitHub Actions Windows x64 CI by default.** Start or resume the VM only for a specific user-approved interactive test. No automated UTM access is verified. Real low-end Windows hardware and real Android phone acceptance criteria remain pending where not demonstrated. Continue independent coding/test work without the local VM.
