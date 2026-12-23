@@ -19,6 +19,7 @@ import ExpiryPage from './pages/ExpiryPage'
 import InventoryPage from './pages/InventoryPage'
 import LabelsPage from './pages/LabelsPage'
 import PrintScanPage from './pages/PrintScanPage'
+import SaleOrdersPage from './pages/SaleOrdersPage'
 import InvoicesPage from './pages/InvoicesPage'
 import OpeningImportPage from './pages/OpeningImportPage'
 import ErpMigrationPage from './pages/ErpMigrationPage'
@@ -351,6 +352,8 @@ export default function App() {
       page = <PrintScanPage user={auth.user} navigate={navigate} />
     } else if (path === '/customers') {
       page = <CustomersPage user={auth.user} />
+    } else if (path === '/sale-orders') {
+      page = <SaleOrdersPage user={auth.user} navigate={navigate} />
     } else if (path === '/orders') {
       page = <OrdersPage user={auth.user} />
     } else if (path === '/offers') {

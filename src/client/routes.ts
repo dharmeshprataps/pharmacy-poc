@@ -274,6 +274,23 @@ export const MODULES: ModuleDefinition[] = [
     ],
   },
   {
+    path: '/sale-orders',
+    navLabel: 'Sale orders & challans',
+    title: 'Sale orders & challans',
+    kicker: 'STK-02 · P0 · pilot',
+    icon: 'orders',
+    permissions: ['catalog.read'],
+    implemented: true,
+    summary: 'B2B customer sale orders, FEFO picking/reservations, optional delivery challans (NOT A TAX INVOICE) and partial or full invoicing from the order/challan, linked to the normal STK-01 sale, credit and returns path.',
+    requirements: ['STK-02'],
+    capabilities: [
+      'Persistent per-store SO-#### orders with party, paid+free quantities, approved PTR/party basis & scheme snapshot, requested date/expiry, reference and delivery/pickup note',
+      'Hold/resume/edit draft → confirm → partially fulfilled → completed / cancelled / expired; shared FEFO reservations released on cancel/expiry/release',
+      'Immutable DC-#### delivery challans with picked lot snapshots, clearly labelled NOT A TAX INVOICE; delivery document only — stock, tax and ledger move once at the invoice',
+      'Partial or full invoices from the order/challan with price/authorisation/credit/stock revalidation, over-fulfilment + double-invoice guards, linked void/returns and SYS-12 print preview/reprint',
+    ],
+  },
+  {
     path: '/orders',
     navLabel: 'Phone orders',
     title: 'Phone & message orders',
@@ -430,7 +447,7 @@ export function visibleNav(permissions: string[]): NavSection[] {
   const sections: Array<{ label: string; paths: string[] }> = [
     { label: 'Workspace', paths: ['/', '/billing', '/invoices'] },
     { label: 'Stock', paths: ['/catalogue', '/catalogue-provenance', '/inventory', '/cold-chain', '/labels', '/print', '/receiving', '/imports', '/migrations', '/scanner'] },
-    { label: 'Operations', paths: ['/reorder', '/expiry', '/customers', '/orders', '/offers', '/wholesale', '/prescriptions', '/composition-reference', '/suppliers'] },
+    { label: 'Operations', paths: ['/reorder', '/expiry', '/customers', '/orders', '/sale-orders', '/offers', '/wholesale', '/prescriptions', '/composition-reference', '/suppliers'] },
     { label: 'Finance', paths: ['/closing', '/reports'] },
     { label: 'Administration', paths: ['/settings'] },
   ]
