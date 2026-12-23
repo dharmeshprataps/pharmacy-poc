@@ -6,7 +6,7 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "desktop-ocr-entry-1366.png",
-      "capturedAt": "2026-12-22T23:02:28.396Z",
+      "capturedAt": "2026-12-23T01:07:55.115Z",
       "evidence": "node scripts/capture-ui-pur08-desktop-ocr.mjs --base-url http://127.0.0.1:4541 --out docs/agent-ops/screens/pr-127",
       "notes": "Synthetic demo seed data + synthetic PUR-08 fixtures only (fictional DEMO DISTRIBUTORS invoice; 5×7 bitmap-rendered pages); local SQLite; no remote assets; no real scanner/hardware accuracy claim. Fresh capture server, no scans/jobs yet. The scans tab now has a local-only desktop fallback panel: “Extract from PDF / image” file picker (PDF/PNG/JPEG ≤8 MB), “Enter bill manually” link to /receiving, and an honest note that PDF text layers are read directly, scanned pages use CPU-only local OCR with no internet, the bundled recogniser is a synthetic-layout fallback (real scanner accuracy pending) and uncertain/faded fields are flagged, never guessed. Extraction only prepares a scan for the shared review workspace — it never creates a draft or posts stock."
     },
@@ -16,7 +16,7 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "desktop-ocr-review-pdf-1366.png",
-      "capturedAt": "2026-12-22T23:02:32.462Z",
+      "capturedAt": "2026-12-23T01:07:59.234Z",
       "evidence": "node scripts/capture-ui-pur08-desktop-ocr.mjs --base-url http://127.0.0.1:4541 --out docs/agent-ops/screens/pr-127",
       "notes": "Synthetic demo seed data + synthetic PUR-08 fixtures only (fictional DEMO DISTRIBUTORS invoice; 5×7 bitmap-rendered pages); local SQLite; no remote assets; no real scanner/hardware accuracy claim. synthetic-a-text.pdf was uploaded through the desktop fallback panel (no phone/Wi-Fi). The local extractor read the PDF text layer (pdf-text-v1, evidence v1) and auto-opened the existing OCR review workspace: the source panel shows “Original invoice PDF” with an Open source PDF link (encrypted, audited read), the badges show Desktop PDF text layer, both rows are mapped to the demo catalogue and editable with per-row verification. No draft/stock/ledger was created by extraction."
     },
@@ -26,7 +26,7 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "desktop-ocr-review-pdf-evidence-1366.png",
-      "capturedAt": "2026-12-22T23:02:33.561Z",
+      "capturedAt": "2026-12-23T01:08:00.350Z",
       "evidence": "node scripts/capture-ui-pur08-desktop-ocr.mjs --base-url http://127.0.0.1:4541 --out docs/agent-ops/screens/pr-127",
       "notes": "Synthetic demo seed data + synthetic PUR-08 fixtures only (fictional DEMO DISTRIBUTORS invoice; 5×7 bitmap-rendered pages); local SQLite; no remote assets; no real scanner/hardware accuracy claim. Same text-PDF review; the first row’s “Observed OCR evidence” is expanded. Each field keeps the observed text, confidence (100% = PDF text layer, not an OCR guess) and source position (x, y · w × h in top-left PDF page units), plus the page/y-centre/source-block provenance. Corrections are kept beside this evidence and the reviewer still has to verify each row and tick the final confirmation."
     },
@@ -36,7 +36,7 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "desktop-ocr-running-1366.png",
-      "capturedAt": "2026-12-22T23:02:34.941Z",
+      "capturedAt": "2026-12-23T01:08:01.748Z",
       "evidence": "node scripts/capture-ui-pur08-desktop-ocr.mjs --base-url http://127.0.0.1:4541 --out docs/agent-ops/screens/pr-127",
       "notes": "Synthetic demo seed data + synthetic PUR-08 fixtures only (fictional DEMO DISTRIBUTORS invoice; 5×7 bitmap-rendered pages); local SQLite; no remote assets; no real scanner/hardware accuracy claim. synthetic-a-scanned.pdf (image-only PDF, no text layer) is being extracted by the bounded in-process worker (one job at a time, paced for the capture via PHARMACY_DESKTOP_OCR_PACE_MS). The job row shows the PDF tag, engine label, progress bar + Cancel, and the info notice says checkout stays available; a cash sale posted while a paced OCR job ran succeeded in 5 ms (integration test). No scan/draft/stock exists yet."
     },
@@ -46,7 +46,7 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "desktop-ocr-review-scanned-pdf-1366.png",
-      "capturedAt": "2026-12-22T23:02:39.512Z",
+      "capturedAt": "2026-12-23T01:08:06.363Z",
       "evidence": "node scripts/capture-ui-pur08-desktop-ocr.mjs --base-url http://127.0.0.1:4541 --out docs/agent-ops/screens/pr-127",
       "notes": "Synthetic demo seed data + synthetic PUR-08 fixtures only (fictional DEMO DISTRIBUTORS invoice; 5×7 bitmap-rendered pages); local SQLite; no remote assets; no real scanner/hardware accuracy claim. The image-only PDF had no text layer, so the automatic OCR fallback (pdf-image-ocr-v1) decoded its embedded FlateDecode grayscale page image and ran the local bitmap OCR. The PDF source card explains the scanned-PDF path; the parsed rows/evidence come from OCR positions (image pixels) and both rows map to the demo catalogue. The original PDF stays encrypted; no draft or stock was created automatically."
     },
@@ -56,7 +56,7 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "desktop-ocr-low-confidence-1366.png",
-      "capturedAt": "2026-12-22T23:02:43.810Z",
+      "capturedAt": "2026-12-23T01:08:10.719Z",
       "evidence": "node scripts/capture-ui-pur08-desktop-ocr.mjs --base-url http://127.0.0.1:4541 --out docs/agent-ops/screens/pr-127",
       "notes": "Synthetic demo seed data + synthetic PUR-08 fixtures only (fictional DEMO DISTRIBUTORS invoice; 5×7 bitmap-rendered pages); local SQLite; no remote assets; no real scanner/hardware accuracy claim. synthetic-a-low-ink.png renders every glyph at gray 150 (recognisable but faint). The local OCR reads the text but computes low field confidence; the scan records LOW_CONFIDENCE exceptions for the uncertain fields, shown here as non-blocking “Warnings — review but not blocking” in the review workspace (and in the scan detail job issue list). The reviewer must still inspect the evidence and explicitly verify every row + the final confirmation before any draft can be created; nothing is auto-drafted or posted."
     },
@@ -66,7 +66,7 @@
       "route": "/scanner",
       "viewport": "1366x768",
       "image": "desktop-ocr-failure-1366.png",
-      "capturedAt": "2026-12-22T23:02:47.090Z",
+      "capturedAt": "2026-12-23T01:08:14.049Z",
       "evidence": "node scripts/capture-ui-pur08-desktop-ocr.mjs --base-url http://127.0.0.1:4541 --out docs/agent-ops/screens/pr-127",
       "notes": "Synthetic demo seed data + synthetic PUR-08 fixtures only (fictional DEMO DISTRIBUTORS invoice; 5×7 bitmap-rendered pages); local SQLite; no remote assets; no real scanner/hardware accuracy claim. A corrupt PDF (no readable PDF objects) was uploaded. The job fails with PDF_PARSE_FAILED and an actionable “re-export or enter the bill manually” hint; the UI shows the failure alert, the job error code/message, Retry, and “Enter bill manually” (/receiving). No scan row, draft, lot, movement or ledger entry was created; the encrypted original is kept only for diagnostics/retry. A scanned PDF attempted in text-only mode similarly fails with PDF_TEXT_LAYER_EMPTY and a “Retry with OCR” action (integration-tested)."
     },
@@ -76,9 +76,19 @@
       "route": "/scanner",
       "viewport": "1024x768",
       "image": "desktop-ocr-entry-1024.png",
-      "capturedAt": "2026-12-22T23:02:48.630Z",
+      "capturedAt": "2026-12-23T01:08:15.522Z",
       "evidence": "node scripts/capture-ui-pur08-desktop-ocr.mjs --base-url http://127.0.0.1:4541 --out docs/agent-ops/screens/pr-127",
       "notes": "Synthetic demo seed data + synthetic PUR-08 fixtures only (fictional DEMO DISTRIBUTORS invoice; 5×7 bitmap-rendered pages); local SQLite; no remote assets; no real scanner/hardware accuracy claim. 1024×768 viewport: the local fallback panel and recent desktop extractions list (showing this capture run’s failed corrupt-PDF job with Retry + Enter bill manually) wrap without horizontal overflow. No scanner hardware or Windows benchmark is implied."
+    },
+    {
+      "id": "desktop-ocr-review-pdf-1024",
+      "title": "PUR-08 text-PDF review at 1024×768 — PDF source card (Open source PDF), desktop provenance and parsed rows wrap without overflow",
+      "route": "/scanner",
+      "viewport": "1024x768",
+      "image": "desktop-ocr-review-pdf-1024.png",
+      "capturedAt": "2026-12-23T01:08:19.598Z",
+      "evidence": "node scripts/capture-ui-pur08-desktop-ocr.mjs --base-url http://127.0.0.1:4541 --out docs/agent-ops/screens/pr-127",
+      "notes": "Synthetic demo seed data + synthetic PUR-08 fixtures only (fictional DEMO DISTRIBUTORS invoice; 5×7 bitmap-rendered pages); local SQLite; no remote assets; no real scanner/hardware accuracy claim. 1024×768 review workspace for the same synthetic text PDF (content dedupes to the existing scan). The source panel is opened via “Show source document”: PDF source card + Open source PDF, extraction provenance (PDF text layer · evidence v1), source meta and the editable rows remain usable at this width with no horizontal overflow. Nothing is drafted or posted here."
     }
   ]
 }
