@@ -28,42 +28,60 @@ Follow [STOCKIST-PILOT.md](STOCKIST-PILOT.md) for the three end-to-end workflows
 | [labels.json](labels.json) | Machine-readable label taxonomy (`agent-labels.mjs ensure`) |
 | [screens/](screens/README.md) | Manifest/approval/registry schemas, illustrative example (not evidence), durable registry |
 
-## Current state (final post-#155 fold, 23 Dec 2026)
+## Current state (final post-#157 fold, 23 Dec 2026)
 
 - **92 issues** from [ISSUE_INDEX.md](../../ISSUE_INDEX.md) with dependency IDs.
-  Final board fold at main `4d525ce` (post-#155) — all three workflow slices
-  merged: **#149 SYS-10 benchmark harness** (`60958e7`), **#152 SYS-14 backup/
-  restore drill** (`f5c996a`), **#151 STK-02 sale orders/challans/partial
-  invoicing v23** (`24a2857`), **#153 final post-wave board fold**
-  (`cb066a3`), **#154 PKS ON-04 sanitized owner+accountant review pack**
-  (`9a4262f`), **#155 SYS-10 memory optimisation** (`4d525ce`); #150 board
-  fold (`58fc028`). No open PRs (`inReview []`). `board.next = [71, 79]`
-  (mechanical eligibility: SYS-01, SYS-09).
+  Final board fold at main `566f365` (post-#157): workflow slices merged —
+  **#149 SYS-10 benchmark harness** (`60958e7`), **#152 SYS-14 backup/restore
+  drill** (`f5c996a`), **#151 STK-02 sale orders/challans/partial invoicing
+  v23** (`24a2857`), **#153 post-wave fold** (`cb066a3`), **#154 PKS ON-04
+  sanitized owner+accountant review pack** (`9a4262f`), **#155 SYS-10 memory
+  optimisation** (`4d525ce`), **#156 post-#155 fold** (`c80a1a1`), **#157
+  SYS-10 import/OCR memory follow-up** (`566f365`); #150 fold (`58fc028`).
+  No open PRs (`inReview []`); `board.next = [71, 79]` (mechanical: SYS-01,
+  SYS-09).
   Project re-read all 92 items: **8 Done (ON-02 #2, INV-05 #14, SYS-06 #76,
   PUR-02 #35, PUR-04 #37, PUR-07 #40, RX-02 #30, RX-04 #32) · 1 In Progress
   (#145 ON-04) · 83 Todo**. Done list unchanged.
   **NO ACTIVE CLAIMS / WIP 0 ACTIVE slices after this fold** — only **#145
   ON-04** is In Progress (task-161 + conductor task-170 tracking the local
-  kept trial; blocked on owner/accountant/hardware). **#80 SYS-10** merged in
-  #155 but stays OPEN with residual targets → **Todo + `pilot:queued-partial`**
-  (`status:in-progress` removed); **#138 STK-02**, **#84 SYS-14**,
-  **#82 SYS-12**, **#137 STK-01**, **#77** and all other merged partials are
-  Todo + `pilot:queued-partial`. `mergeState` main `4d525ce`,
-  merged += #154,#155, `inReview []`, `notCoveredByAudit` adds #154,#155;
+  kept trial; blocked on owner/accountant/hardware). **#80 SYS-10** stays
+  OPEN with residual targets → **Todo + `pilot:queued-partial`**
+  (`status:in-progress` removed; tasks 183/184/185 completed); **#138 STK-02**,
+  **#84 SYS-14**, **#82 SYS-12**, **#137 STK-01**, **#77** and all other merged
+  partials are Todo + `pilot:queued-partial`. `mergeState` main `566f365`,
+  merged += #156,#157, `inReview []`, `notCoveredByAudit` adds #156,#157;
   `projectSync.lastAudit` snapshot **8/1/83**.
-- **#80 SYS-10 memory optimisation (#155) — measured improvements + residual:**
-  same-host full fixture (clean baseline `9a4262f` vs `8b0f991`; same seed/
-  contentHash, same WAL+`synchronous=FULL`, same attribution/budgets):
-  **steady 663.4→552.0 MB** (−111.4); **imports/OCR 799.0→721.0 MB** (−78.0);
-  **report-phase app 1,817.3→1,264.8 MB** (server 1,411.9→830.9); **overall
-  peak 1,817.3→1,330.5 MB** (now nav); search P95 120.6 ms and durable bill
-  P95 10.55 ms pass. **Targets still over:** steady +152 MB (browser floor
-  ~408–412 MB = blank Chromium 256.6 + idle server 151–156 on this Mac),
-  imports/OCR +121 MB, report server 830.9 MB; **4 GB Windows/HDD target
-  PENDING_TARGET_HARDWARE**. Next levers: chunked/streamed XLSX parsing + lazy
-  XLSX (~34 MB), OCR buffer release/worker isolation, bounded/paginated report
-  data + streaming exports, lighter browser shell (WebView2/Tauri) / page
-  lifecycle. #80 stays OPEN/queued partial.
+- **#80 SYS-10 memory work — final state after #155 + #157:**
+  - **#155 (steady/report):** steady 663.4→**552.0 MB**; imports/OCR
+    799.0→**721.0 MB**; report-phase app 1,817.3→**1,264.8 MB** (server
+    1,411.9→830.9); overall peak 1,817.3→**1,330.5 MB** (nav).
+  - **#157 (bounded import/OCR follow-up; same-host clean-head full fixture,
+    baseline #155 code `8b0f991` vs after `5803b56`/`0be1a40`):**
+    **imports/OCR comparator 721.0→656.3 MB** (−64.7; **residual +56.3 MB vs
+    ≤600 — target NOT met**); import phase 696.4→656.3 (server 320.7→**262.1**;
+    browser 382.9→402.1 variance); OCR 721.0→656.3 (server 345.3→**262.1**;
+    browser 375.7→394.2 variance); **import request 5,241.9→1,077.7 ms
+    (−79.4%)**; steady 552.0→571.3 (browser +20.3 variance, not chased);
+    report phase 1,264.8→1,052.6 / server 830.9→600.9 (observed, not a
+    target); overall peak 1,330.5→1,192.1; search P95 102.99 ms; bill P95
+    8.23 ms; startup 680.7/681.0 ms; CI guards pass;
+    **PENDING_TARGET_HARDWARE**. Changes: prepared-statement cache (LRU
+    512), import-preview-only `temp_store=FILE` (WAL+`synchronous=FULL`
+    unchanged), staging-buffer release, cached SAVEPOINTs, dryRun-only
+    history-write skip (approval unchanged); runner/fixture/attribution/
+    budgets unchanged. **#155 canonical parity folded**:
+    `canonical-parity-9a4262f-vs-4d525ce.json` — all 5 report endpoints
+    byte/canonical identical + DB sha256/fixture identity. Preview dry-run
+    parity: normalized JSON 2,270,725 bytes old=new (sha `2cd46f19…`,
+    reviewer-2 independently confirmed; prose-only artifact noted
+    non-blocking). Next levers: fast validation-only preview without 2,000
+    real inserts, XLSX parse worker/lazy xlsx, lighter browser shell/page
+    lifecycle.
+  - **Recommendation: HOLD at #145 owner-review** (no owner reply yet) and
+    **schedule the 4 GB Windows target-PC run**; **no further #80 slice
+    unless the owner wants it**. No target is claimed met; #80 stays OPEN /
+    queued partial.
 - **#145 ON-04 state + blocker:** preflight/actual-backup dry run merged
   (#147); **sanitized owner + accountant review pack merged (#154 at
   `9a4262f`) and posted on #145** (comment 7995978024: source 2026-12-21,
@@ -84,30 +102,23 @@ Follow [STOCKIST-PILOT.md](STOCKIST-PILOT.md) for the three end-to-end workflows
     pack (#147/#154), local kept trial staged; #2 opening import Done; #3
     ON-03 guided migration merged (#128) queued-partial; #84 backup/restore
     drill merged (#152); #79 installer merged (#136 draft); #72 UX merged
-    (#143). Blocked on owner/accountant reports/acks + 4 GB target.
+    (#143). **Primary next step: owner+accountant review/acks + same-date
+    reports; then 4 GB Windows target.**
   - **B — Stockist billing & collections:** #28 POS-11 merged (#135), #137
-    STK-01 wholesale PTR/paid-free/returns merged (#144, v21), #138 STK-02
-    orders→challans→partial invoicing merged (#151, v23), #82 SYS-12 print/
-    scanner merged (#142, v22). Queued partial for pilot acceptance: real
-    paper/printer/scanner, owner-witnessed 12-line invoice/collection demo,
-    accountant sign-off on scheme GST/PTR/party rates/invoice profile, actual
-    trial evidence.
-  - **C — Windows reliability & receiving:** #149 SYS-10 harness + #155
-    memory optimisation merged (above; targets still over, 4 GB pending),
-    #84 drill (#152), #82, #72, #79, #73, #83/#85/#86 partials; #43–#45 OCR/
+    STK-01 v21 (#144), #138 STK-02 v23 (#151), #82 SYS-12 v22 (#142). Queued
+    partial for pilot acceptance: real paper/printer/scanner, owner-witnessed
+    12-line invoice/collection demo, accountant sign-off on scheme GST/PTR/
+    party rates/invoice profile, actual trial evidence.
+  - **C — Windows reliability & receiving:** #149 harness + #155 optimisation
+    + #157 import/OCR follow-up merged (residuals above; 4 GB pending), #84
+    drill (#152), #82, #72, #79, #73, #83/#85/#86 partials; #43–#45 OCR/
     receiving need real phone + printed distributor invoice + Windows pairing
     (hardware/owner blocked); #83 crash/power needs real Windows power-cut/
     disk-full target. All Open in Todo + `pilot:queued-partial`.
-  - **Next:** **hold at #145 owner-review** (no owner/accountant reply yet) —
-    the only unblocked work is owner/accountant/hardware evidence. If lead
-    wants one more local C slice while waiting, the recommended bounded scope
-    is **import/OCR memory** (chunked/streamed XLSX + lazy XLSX, OCR buffer
-    release/worker isolation; formal ≤600 MB comparator at 721 MB) and,
-    separately, bounded/paginated report data + streaming exports (report
-    server 830.9 MB; overall peak now nav 1,330.5 MB). **Do not** chase the
-    400 MB steady target with app code alone: browser floor ~408–412 MB on
-    this Mac — that needs a browser-shell/runtime (WebView2/Tauri) decision
-    and the 4 GB target-PC floor first. No new claim made; WIP 0 active.
+  - **Next:** **hold at #145 owner-review** (no owner reply) and **schedule
+    the 4 GB Windows target-PC run**; **no further #80 slice unless owner
+    wants**. `board.next = [71, 79]` is mechanical only — lead/plan decision,
+    no new claim; WIP 0 active.
 - **GitHub Project sync active (BLOCK-001 resolved):** the `project` scope is
   granted. After this fold all **92** items were re-read and **8/1/83**
   verified (writes: #80 → Todo + `pilot:queued-partial`; #145 stays In
@@ -123,11 +134,11 @@ Follow [STOCKIST-PILOT.md](STOCKIST-PILOT.md) for the three end-to-end workflows
   (v1–v15); wave-2 merges: **#131 MD-06 (v16), #132 EXP-05 (v17), #135 POS-11
   (v18), #134 MD-05 (v19), #133 SYS-07 (v20), #144 STK-01 (v21), #142 SYS-12
   (v22), #151 STK-02 (v23)**; #143 SYS-02 UX, #136 packaging (#79 installer
-  draft), #141/#145/#146/#148/#150 docs/audits, **#149 SYS-10 harness, #152
-  SYS-14 drill, #153 final post-wave board fold, #154 PKS ON-04 review pack,
-  #155 SYS-10 memory optimisation**. Main `4d525ce` is green; no open PRs.
-  Migrations v1–v23 are contiguous. See the historical audits below for
-  independent full-suite counts.
+  draft), #141/#145/#146/#148/#150/#153/#156 docs/audits, **#149 SYS-10
+  harness, #152 SYS-14 drill, #154 PKS ON-04 review pack, #155 SYS-10 memory
+  optimisation, #157 SYS-10 import/OCR memory follow-up**. Main `566f365` is
+  green; no open PRs. Migrations v1–v23 are contiguous. See the historical
+  audits below for independent full-suite counts.
 - **Historical — owner-directed chemist UX acceptance update (19:00Z 22 Dec 2026):**
   mandatory criteria were added to **17 requirements** (#7, #13, #18, #19, #23,
   #24, #35, #43, #44, #45, #46, #48, #51, #60, #67, #72, #80; #72 is the

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "project": "pharmacy-poc",
   "source": "ISSUE_INDEX.md",
-  "generatedAt": "2026-12-23T15:15:00Z",
+  "generatedAt": "2026-12-23T15:48:00Z",
   "sourceIssueCount": 92,
   "statusModel": {
     "open": "No status label. Not claimed; may or may not have satisfied prerequisites (eligibility is computed in `next`).",
@@ -18,11 +18,11 @@
     "previousBlocker": "BLOCK-001",
     "mode": "github-project+labels+board.json",
     "updated": true,
-    "lastSyncedAt": "2026-12-23T15:15:00Z",
-    "note": "Final post-#155 state verified: 8 Done / 1 In Progress (#145) / 83 Todo; NO ACTIVE CLAIMS / WIP 0 ACTIVE (#80 merged in #155 -> Todo + pilot:queued-partial with residual targets; #138/#84/#82/#137/#77 queued partials); #145 In Progress blocked on owner/accountant/hardware (review pack #154 merged; no owner reply). #80 residual after #155: steady 552.0 (+152 over 400), imports/OCR 721.0 (+121 over 600), report server 830.9, overall peak 1,330.5 nav; browser floor ~408–412; pending 4 GB target. Next: hold at #145 owner-review; if a new C slice is approved, focus on import/OCR memory (chunked XLSX/OCR buffers) and report pagination/streaming; browser-shell decision needs 4 GB target floor. board.next [71,79] mechanical.",
+    "lastSyncedAt": "2026-12-23T15:48:00Z",
+    "note": "Final post-#157 state verified: 8 Done / 1 In Progress (#145) / 83 Todo; NO ACTIVE CLAIMS / WIP 0 ACTIVE; no open PRs; #80 merged in #157 -> Todo + pilot:queued-partial with residual targets (imports/OCR 656.3 vs <=600, +56.3; steady 571.3 not targeted; 4GB target pending). #145 In Progress blocked on owner/accountant/hardware (review pack #154 merged; no owner reply). Recommendation: hold at #145 owner-review + schedule 4GB Windows target; no further #80 slice unless owner wants. board.next [71,79] mechanical.",
     "lastAudit": {
-      "at": "2026-12-23T15:15:00Z",
-      "mainCommit": "4d525ce8e77a1167a9e6b0f2c44400b1819aedce",
+      "at": "2026-12-23T15:48:00Z",
+      "mainCommit": "566f36561ea344826c6d974eb44863edacc24cd1",
       "previousReport": "docs/agent-ops/audits/2026-12-23-full-wave-audit.md",
       "report": "docs/agent-ops/audits/2026-12-23-full-wave-audit.md",
       "done": [
@@ -128,7 +128,7 @@
         "in-progress": 1,
         "todo": 83
       },
-      "note": "Final post-#155 reconciliation at main 4d525ce: 92 items re-read = 8 Done / 1 In Progress (#145 ON-04, task-161) / 83 Todo. #80 SYS-10 merged in #155 (4d525ce) but stays OPEN with residual targets -> Todo + pilot:queued-partial (status:in-progress removed; no active claim); #138/#84/#82/#137/#77 and other merged partials queued. NO ACTIVE CLAIMS / WIP 0 ACTIVE after fold (only #145 In Progress, blocked on owner/accountant/hardware; task-170 + task-161). #80 after #155: steady 663.4→552.0 MB, imports/OCR 799.0→721.0 MB, report app 1,817.3→1,264.8 MB (server 830.9), overall peak 1,817.3→1,330.5 MB (nav); targets still over (+152 steady / +121 imports-OCR); browser floor ~408–412 MB; pending 4 GB Windows target; next levers: chunked XLSX/OCR buffers, paginated report + streaming exports, browser shell/WebView2. #154 PKS review pack merged (9a4262f); #145 owner/accountant review pending. next=[71,79] mechanical; no new claim."
+      "note": "Final post-#157 reconciliation at main 566f365: 92 items re-read = 8 Done / 1 In Progress (#145 ON-04, task-161) / 83 Todo. #80 SYS-10 stays OPEN with residual targets -> Todo + pilot:queued-partial (status:in-progress removed; no active claim; tasks 183/184/185 completed); #138/#84/#82/#137/#77 and other merged partials queued. NO ACTIVE CLAIMS / WIP 0 ACTIVE after fold (only #145 In Progress, blocked on owner/accountant/hardware; task-170 + task-161). #157 after #155: imports/OCR 721.0→656.3 MB (residual +56.3 vs <=600, NOT met); import request 5,241.9→1,077.7 ms; import/OCR server 320.7/345.3→262.1; steady 552.0→571.3 (browser variance, not chased); report server 830.9→600.9 observed; overall peak 1,330.5→1,192.1; canonical parity #155 folded all 5 match; PENDING_TARGET_HARDWARE. Next levers: fast validation-only preview, XLSX worker/lazy xlsx, lighter browser shell. Recommendation: hold at #145 owner-review + schedule 4GB target; no further #80 slice unless owner wants. next=[71,79] mechanical; no new claim."
     }
   },
   "next": [
@@ -2893,15 +2893,15 @@
     }
   ],
   "mergeState": {
-    "recordedAt": "2026-12-23T15:15:00Z",
-    "mainCommit": "4d525ce8e77a1167a9e6b0f2c44400b1819aedce",
+    "recordedAt": "2026-12-23T15:48:00Z",
+    "mainCommit": "566f36561ea344826c6d974eb44863edacc24cd1",
     "auditSnapshot": {
-      "mainCommit": "4d525ce8e77a1167a9e6b0f2c44400b1819aedce",
-      "recordedAt": "2026-12-23T15:15:00Z"
+      "mainCommit": "566f36561ea344826c6d974eb44863edacc24cd1",
+      "recordedAt": "2026-12-23T15:48:00Z"
     },
     "previousAudit": {
-      "mainCommit": "24a28575eb79da97b11cd162847e278b0de01cbc",
-      "recordedAt": "2026-12-23T13:46:00Z"
+      "mainCommit": "4d525ce8e77a1167a9e6b0f2c44400b1819aedce",
+      "recordedAt": "2026-12-23T15:15:00Z"
     },
     "merged": [
       "#90",
@@ -2963,7 +2963,9 @@
       "#152",
       "#151",
       "#154",
-      "#155"
+      "#155",
+      "#156",
+      "#157"
     ],
     "inReview": [],
     "notCoveredByAudit": [
@@ -2985,10 +2987,12 @@
       "#151",
       "#152",
       "#154",
-      "#155"
+      "#155",
+      "#156",
+      "#157"
     ],
-    "note": "Final post-#155 delivery-focus board fold at main 4d525ce. Since the #153 fold: #154 PKS ON-04 sanitized owner+accountant review pack merged (9a4262f; comment on #145); #155 SYS-10 memory optimisation merged (4d525ce; code 8b0f991). 92 issues; Project re-read = 8 Done / 1 In Progress (#145 ON-04, task-161) / 83 Todo. #80 SYS-10 merged in #155 but stays OPEN with residual targets -> Todo + pilot:queued-partial (status:in-progress removed; no active claim); #138/#84/#82/#137/#77 and other merged partials Todo + pilot:queued-partial. NO ACTIVE CLAIMS / WIP 0 ACTIVE slices after this fold (only #145 In Progress, blocked on owner/accountant/hardware; task-170 conductor tracking + task-161). inReview [] (no open PRs). merged += #154,#155; notCoveredByAudit adds #154,#155. #80 measured improvements (same-host full fixture, clean baseline 9a4262f vs 8b0f991): steady 663.4→552.0 MB; imports/OCR 799.0→721.0 MB; report-phase app 1,817.3→1,264.8 MB (server 1,411.9→830.9); overall peak 1,817.3→1,330.5 MB (now nav); search P95 120.6 ms & durable bill P95 10.55 ms pass. Targets still over: steady +152 MB, imports/OCR +121 MB, report server 830.9 MB; browser floor ~408–412 MB (blank Chromium 256.6 + idle server 151–156) on this host; 4 GB Windows/HDD target PENDING_TARGET_HARDWARE. Next levers: chunked/streamed XLSX parsing + lazy XLSX (~34 MB), OCR buffer release/worker isolation, bounded/paginated report data + streaming exports, lighter browser shell (WebView2/Tauri) / page lifecycle. #145 review pack merged (9a4262f), no owner reply yet; owner-review pack comment 7995978024; blockers unchanged (owner+accountant acks, same-date PKS outstanding/valuation reports with BL_AMT all zero, classification/cost/GST, pre-import backup, 4 GB Windows target). Full-wave audit lists remain in fullWaveAudit.",
-    "updatedAt": "2026-12-23T15:15:00Z"
+    "note": "Final post-#157 delivery-focus board fold at main 566f365. Since the #155 fold: #156 post-#155 board fold merged (c80a1a1); #157 SYS-10 import/OCR memory follow-up merged (566f365; code 0be1a40). 92 issues; Project re-read = 8 Done / 1 In Progress (#145 ON-04, task-161) / 83 Todo. #80 SYS-10 stays OPEN with residual targets -> Todo + pilot:queued-partial (status:in-progress removed; no active claim; task-183/184/185 completed); #138/#84/#82/#137/#77 and other merged partials Todo + pilot:queued-partial. NO ACTIVE CLAIMS / WIP 0 ACTIVE slices after this fold (only #145 In Progress, blocked on owner/accountant/hardware; task-170 conductor tracking + task-161). inReview [] (no open PRs). merged += #156,#157; notCoveredByAudit adds #156,#157. #157 measured result (same-host clean-head full fixture; #155 baseline archived at code 8b0f991 vs after 5803b56/0be1a40): imports/OCR comparator 721.0→656.3 MB (−64.7; residual +56.3 vs <=600, target NOT met); import phase 696.4→656.3 (server 320.7→262.1; browser 382.9→402.1 variance); OCR 721.0→656.3 (server 345.3→262.1; browser 375.7→394.2 variance); import request 5,241.9→1,077.7 ms (−79.4%); steady 552.0→571.3 (browser variance, not chased); report phase 1,264.8→1,052.6/server 830.9→600.9 (observed, not target); overall peak 1,330.5→1,192.1; search P95 102.99 ms, bill P95 8.23 ms, startup 680.7/681.0 ms; CI guards pass; target PENDING_TARGET_HARDWARE. Changes: statement cache (LRU 512), import-preview-only temp_store=FILE (WAL+FULL unchanged), staging buffer release, cached SAVEPOINTs, dryRun-only history-write skip (approval unchanged); runner/fixture/WAL+FULL/attribution/budgets unchanged. #155 canonical parity hashes folded: all 5 reports identical (canonical-parity-9a4262f-vs-4d525ce.json). Preview parity: normalized JSON 2,270,725 bytes old=new (sha 2cd46f19..., reviewer-2 independently confirmed; prose-only artifact noted non-blocking). Next levers: fast validation-only preview, XLSX worker/lazy xlsx, lighter browser shell/page lifecycle. Recommendation: HOLD at #145 owner-review (no owner reply) and schedule the 4 GB Windows target; no further #80 slice unless owner wants. #145 review pack merged (#154; comment 7995978024); blockers unchanged (owner+accountant acks, same-date PKS outstanding/valuation reports with BL_AMT all zero, classification/cost/GST, pre-import backup, 4 GB Windows target). Full-wave audit lists remain in fullWaveAudit.",
+    "updatedAt": "2026-12-23T15:48:00Z"
   },
   "ownerUxUpdate": {
     "recordedAt": "2026-12-22T19:31:44.722Z",
