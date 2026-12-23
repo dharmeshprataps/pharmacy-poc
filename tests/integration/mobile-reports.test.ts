@@ -7,6 +7,8 @@ import { DEMO, authHeaders, login, makeHarness } from '../helpers/app'
 import { count, para80 } from './sales-fixtures'
 import { sha256Hex } from '../../src/server/db'
 import { buildSignedUpdatePackage } from '../../src/server/services/update-package'
+import { MOBILE_READ_PERMISSIONS, mobileContextFromToken } from '../../src/server/services/mobile-reports'
+import { UPDATE_PENDING_FILE } from '../../src/server/services/updates'
 
 vi.setConfig({ testTimeout: 120000, hookTimeout: 120000 })
 
@@ -118,6 +120,13 @@ describe('SYS-07 optional mobile owner reports — pairing, read-only snapshot, 
     expect(tokenRow.token_hash).toBe(sha256Hex(`pharmacy-mobile-token:${token}`))
     expect(tokenRow.token_hash).not.toBe(token)
     expect(JSON.stringify(tokenRow)).not.toContain(token)
+    // The bearer context carries ONLY read-only permissions the owner still has — no mutating updates.apply.
+    const resolvedBearer = mobileContextFromToken(h.db, h.now(), h.dir, 'test-mobile-context', token)
+    expect([...resolvedBearer.ctx.actor.permissions].sort()).toEqual([...MOBILE_READ_PERMISSIONS].sort())
+    expect(resolvedBearer.ctx.actor.permissions.has('report.mobile')).toBe(true)
+    for (const forbiddenPermission of ['updates.apply', 'backup.manage', 'sale.create', 'payment.manage', 'inventory.adjust', 'store.manage'] as const) {
+      expect(resolvedBearer.ctx.actor.permissions.has(forbiddenPermission), forbiddenPermission).toBe(false)
+    }
     expect(tokenRow).toMatchObject({ store_id: owner.body.store.id, label: 'Owner phone', revoked_at: null, last_synced_at: null })
     expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE action='mobile.pairing.created' AND entity_id = ?", challenge.challengeId)).toBe(1)
     expect(count(h.db, "SELECT COUNT(*) FROM audit_events WHERE action='mobile.paired' AND entity_id = ?", paired.body.tokenId)).toBe(1)
@@ -207,6 +216,12 @@ describe('SYS-07 optional mobile owner reports — pairing, read-only snapshot, 
     expect((await request(h.app).post('/api/backups').set(bearer(token)).send({})).status).toBe(401)
     expect((await request(h.app).post('/api/mobile/pairing').set(bearer(token)).send({})).status).toBe(401)
     expect((await request(h.app).get('/api/mobile/devices').set(bearer(token))).status).toBe(401)
+    // SYS-15 update routes keep requiring updates.apply for real sessions and never accept a phone bearer token.
+    expect((await request(h.app).get('/api/updates/status').set(bearer(token))).status).toBe(401)
+    expect((await request(h.app).post('/api/updates/apply').set(bearer(token)).send({ packagePath: '/tmp/nope.phup', preflightToken: 'x'.repeat(24), confirmation: 'UPDATE' })).status).toBe(401)
+    expect((await request(h.app).post('/api/updates/preflight').set(bearer(token)).send({ packagePath: '/tmp/nope.phup' })).status).toBe(401)
+    // ... while the owner session still reads update status normally.
+    expect((await request(h.app).get('/api/updates/status').set(authHeaders(owner))).status).toBe(200)
     // There is no mobile snapshot write route: the bearer token cannot POST it (rejected, not accepted as a write).
     expect([401, 404]).toContain((await request(h.app).post('/api/mobile/reports/snapshot').set(bearer(token)).send({})).status)
 
@@ -303,6 +318,50 @@ describe('SYS-07 optional mobile owner reports — pairing, read-only snapshot, 
     const devices = (await request(h.app).get('/api/mobile/devices').set(authHeaders(owner))).body
     expect(devices.items.find((item: { id: string }) => item.id === tokenId).lastSyncedAt).toBeTruthy()
     expect(devices.lastSyncedAt).toBeTruthy()
+
+    // Read-only update sync also reports rejected attempts, an active validation and a pending marker (same update status as desktop).
+    const tamperedPath = join(pkgDir, 'mobile-sync-config-tampered.phup')
+    const envelope = JSON.parse(readFileSync(pkgPath, 'utf8')) as { payload: { configuration: { settings: Array<{ value: unknown }> } } }
+    envelope.payload.configuration.settings[0].value = 9
+    writeFileSync(tamperedPath, JSON.stringify(envelope))
+    const rejected = await request(h.app).post('/api/updates/preflight').set(authHeaders(owner)).send({ packagePath: tamperedPath })
+    expect(rejected.status).toBe(422)
+    const afterRejected = await request(h.app).get('/api/mobile/reports/snapshot').set(bearer(token))
+    expect(afterRejected.status).toBe(200)
+    expect(afterRejected.body.sync.update.lastRejectedAt).toBeTruthy()
+    expect(afterRejected.body.sync.update.lastAppliedPackage).toMatchObject({ packageId: 'mobile-sync-config', packageVersion: '1.0.0' })
+
+    const pendingPkg = join(pkgDir, 'mobile-sync-pending.phup')
+    writeFileSync(pendingPkg, buildSignedUpdatePackage({ ...pkgPayload, packageId: 'mobile-sync-pending', version: '1.0.1', configuration: { settings: [{ key: 'rx.retentionMonths', value: 25 }] } }, PRIVATE_KEY).buffer)
+    const pendingPf = await request(h.app).post('/api/updates/preflight').set(authHeaders(owner)).send({ packagePath: pendingPkg })
+    expect(pendingPf.status, JSON.stringify(pendingPf.body)).toBe(200)
+    // A durable pending marker exists while an apply was interrupted (not actually applied here).
+    writeFileSync(
+      join(h.dir, UPDATE_PENDING_FILE),
+      JSON.stringify({
+        jobId: pendingPf.body.jobId,
+        packageId: 'mobile-sync-pending',
+        packageVersion: '1.0.1',
+        packagePath: pendingPkg,
+        packageSha256: pendingPf.body.summary.package.packageSha256,
+        fromSchemaVersion: 16,
+        toSchemaVersion: 16,
+        backupRunId: applied.body.backup.runId,
+        backupPath: applied.body.backup.path,
+        backupSha256: applied.body.backup.sha256,
+        startedAt: h.now().toISOString(),
+        storeId: owner.body.store.id,
+      }),
+    )
+    const withPending = await request(h.app).get('/api/mobile/reports/snapshot').set(bearer(token))
+    expect(withPending.status, JSON.stringify(withPending.body)).toBe(200)
+    expect(withPending.body.sync.update.pendingUpdate).toMatchObject({ jobId: pendingPf.body.jobId, packageId: 'mobile-sync-pending', packageVersion: '1.0.1' })
+    expect(withPending.body.sync.update.activeJob).toMatchObject({ id: pendingPf.body.jobId, packageId: 'mobile-sync-pending', packageVersion: '1.0.1' })
+    expect(withPending.body.sync.update.lastAppliedPackage).toMatchObject({ packageId: 'mobile-sync-config' })
+    expect(withPending.body.sync.update.lastFailureAt).toBeNull()
+    // Pending marker does not change business totals or write business rows.
+    expect(withPending.body.sales.totalPaise).toBe(withUpdate.body.sales.totalPaise)
+    rmSync(join(h.dir, UPDATE_PENDING_FILE), { force: true })
   })
 
   it('rejects expired/used/invalid pairing codes and expired tokens; deactivated or demoted owners lose mobile access immediately', async () => {

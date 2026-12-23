@@ -76,11 +76,24 @@ are reused only after a fresh generate; there is no way to list or recover a pla
 
 - Unknown/tampered token → `401 MOBILE_ACCESS_INVALID`; revoked → `401 MOBILE_ACCESS_REVOKED`;
   expired → `401 MOBILE_ACCESS_EXPIRED`; empty bearer → no snapshot.
-- The token acts as its creating owner, but with a **narrow read-only permission set** (see §7)
-  and only via the snapshot GET. If the owner account is deactivated, removed from the store, or
-  loses the owner role/`report.mobile` (demotion), the token is refused with `403
-  MOBILE_ACCESS_FORBIDDEN` — immediate, no restart. The owner session itself is also invalidated
-  (deactivated user → 401; demoted user → 403 on the snapshot).
+- The token acts as its creating owner, but with a **narrow read-only permission set intersected
+  with the owner's current effective permissions** and only via the snapshot GET. The mobile
+  allow-list is `{report.mobile, report.dashboard, report.financial, report.inventory}` — every
+  entry is in the canonical `READ_ONLY_PERMISSIONS` classification (`src/shared/permissions.ts`)
+  and **no mutating permission is ever present** (`updates.apply`, `backup.manage`, `sale.create`,
+  `payment.manage`, `inventory.adjust`, `store.manage`, `catalog.manage`, … are absent). The token
+  context is built as `mobilePermissionsForOwner(permissionsForRoles(ownerRoles))` — if a report
+  permission is removed from the owner's effective roles, the token loses it on the next request;
+  the token never carries anything the owner no longer has. If the owner account is deactivated,
+  removed from the store, or loses the owner role/`report.mobile` (demotion), the token is refused
+  with `403 MOBILE_ACCESS_FORBIDDEN` — immediate, no restart. The owner session itself is also
+  invalidated (deactivated user → 401; demoted user → 403 on the snapshot).
+- **Update sync status is read through a read-only SYS-15 helper**, not by granting `updates.apply`:
+  `getUpdateStatus(ctx)` (used by `/api/updates/*`) still requires the mutating `updates.apply`;
+  the snapshot calls `getUpdateStatusForReport(ctx)`, guarded by `report.mobile`/`report.dashboard`,
+  which exposes the same composed status view read-only and cannot preflight/apply/recover. A
+  phone bearer token is not accepted by `/api/updates/*` (GET status / preflight / apply → 401);
+  those routes keep requiring an owner session with `updates.apply`.
 - Store identity: the snapshot only contains the token's store; the phone also caches its paired
   `storeId` and refuses/clears a snapshot from another store (`STORE_MISMATCH`). There is no
   cross-store aggregation.
@@ -229,10 +242,10 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/api/mobile/reports/snapshot?dat
 | `mobile_pairing_challenges` (migration **v16**) | Short-lived pairing codes: store, `code_hash` unique, `expires_at`, `used_at`, `token_id`, `created_by`, `created_at`. No plaintext. |
 | `mobile_access_tokens` (v16) | Read-only phone pairings: store, `token_hash` unique, label, creator, timestamps, `expires_at`, `last_used_at`, `last_synced_at` (only sync telemetry), `revoked_at`, `revoked_by`, `pairing_challenge_id`. |
 | `audit_events` | `mobile.pairing.created`, `mobile.paired`, `mobile.revoked` (actor = owner; metadata label/expiry/challenge; no token/code). Snapshot GET does not write audit/business rows. |
-| `src/server/services/mobile-reports.ts` | Pairing/token lifecycle, revocation, `mobileContextFromToken` (narrow read context), `getMobileSnapshot` reusing dashboard/inventory/backup/update, `recordMobileSync`. |
+| `src/server/services/mobile-reports.ts` | Pairing/token lifecycle, revocation, `mobileContextFromToken` (read-only context = read-only allow-list ∩ owner's current effective permissions via `mobilePermissionsForOwner`), `getMobileSnapshot` reusing dashboard/inventory/backup/`getUpdateStatusForReport`, `recordMobileSync`. |
 | `src/server/routes/mobile-reports.ts` | `/api/mobile/*` routes; GET snapshot bearer-or-owner-session; `Cache-Control: no-store`. |
 | `src/server/app.ts` | Mounts mobile router; `/api/mobile/pair` CSRF-exempt like `/api/devices/pair`. |
-| `src/shared/permissions.ts` | Adds owner-only `report.mobile`. |
+| `src/shared/permissions.ts` | Adds owner-only `report.mobile` and the canonical `READ_ONLY_PERMISSIONS` / `isReadOnlyPermission` classification used by the mobile bearer contract and tests. |
 | `src/server/migrations.ts` | **v16 `mobile_owner_reports_access`** — branch-local placeholder (v1–v15 untouched; final slot assigned by wave merge order). |
 | `src/client/pages/MobileOwnerPage.tsx` | Standalone `/m` page (no shell): pair, snapshot, date, sync card, stale/offline/unavailable/revoked states, forget; localStorage cache key `pharmacy.mobile.owner.v1`. |
 | `src/client/pages/MobileReportsPanel.tsx`, `SettingsPage.tsx`, `App.tsx`, `styles.css` | Settings → Mobile reports (owner tab, code/URL, paired phones/revoke); `/m` route handling; mobile-first CSS. |

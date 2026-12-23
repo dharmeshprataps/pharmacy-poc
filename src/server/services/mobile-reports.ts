@@ -32,7 +32,7 @@ import { rolesForUserStore } from '../auth'
 import { getBackupStatus } from './backup'
 import { getPairingInfo, type PairingInfo } from './pairing-info'
 import { dashboardReport, inventoryReport } from './reports'
-import { getUpdateStatus } from './updates'
+import { getUpdateStatusForReport } from './updates'
 
 export const MOBILE_REPORTS_PATH = '/m'
 export const MOBILE_SNAPSHOT_SCHEMA = 'pharmacy-mobile-owner-snapshot'
@@ -47,10 +47,27 @@ export const MOBILE_READ_PERMISSIONS: readonly Permission[] = [
   'report.dashboard',
   'report.financial',
   'report.inventory',
-  // `updates.apply` is only needed because the reused SYS-15 status reader checks it; the
-  // mobile routes expose no update-apply path. No sale/payment/stock/catalog/store/user/backup write permission.
-  'updates.apply',
 ]
+
+/**
+ * SYS-07 least privilege (permission intersection): a phone token may only carry
+ * read-only permissions that its creating owner still effectively has right now.
+ * If a role/permission change removes one (or a custom role never had it), the
+ * token loses it on the next request; without `report.mobile` the token is
+ * refused outright by `mobileAccessAllowed`. The token can never gain a
+ * permission the owner lacks (e.g. `updates.apply`) nor any mutating permission
+ * (the allow-list contains read-only report permissions only).
+ */
+export function mobilePermissionsForOwner(ownerEffective: ReadonlySet<Permission>): Set<Permission> {
+  const out = new Set<Permission>()
+  // Without the owner-only report.mobile permission there is no mobile token
+  // access at all (mobileAccessAllowed refuses first); the intersection is empty.
+  if (!ownerEffective.has('report.mobile')) return out
+  for (const permission of MOBILE_READ_PERMISSIONS) {
+    if (ownerEffective.has(permission)) out.add(permission)
+  }
+  return out
+}
 
 interface MobileTokenRow {
   id: string
@@ -370,15 +387,21 @@ export function mobileContextFromToken(db: ServiceContext['db'], now: Date, data
   if (!access) {
     throw new AppError(403, 'MOBILE_ACCESS_FORBIDDEN', 'The owner account for this pairing is no longer active or no longer has mobile report access. Ask an active owner to pair again.')
   }
+  // Least privilege + intersection: only read-only mobile permissions the owner
+  // still effectively holds (never a write/mutating permission, never more than
+  // the owner's current roles grant). `report.mobile` is guaranteed by
+  // mobileAccessAllowed above; every other entry is filtered by the effective set.
+  const permissions = mobilePermissionsForOwner(permissionsForRoles(access.roles))
+  if (!permissions.has('report.mobile')) {
+    throw new AppError(403, 'MOBILE_ACCESS_FORBIDDEN', 'The owner account for this pairing no longer has mobile report access. Ask an active owner to pair again.')
+  }
   const actor: Actor = {
     userId: access.user.id,
     username: access.user.username,
     displayName: access.user.display_name,
     storeId: row.store_id,
     roles: access.roles,
-    // Least privilege: a phone token may only read what the snapshot reuses —
-    // it never carries write permissions (sale.create, backup etc. absent).
-    permissions: new Set(MOBILE_READ_PERMISSIONS),
+    permissions,
     sessionId: `mobile:${row.id}`,
   }
   return { ctx: { db, actor, now: () => now, requestId, dataDir }, token: row }
@@ -396,7 +419,7 @@ export interface MobileSnapshotInput {
 /**
  * Read-only owner snapshot: daily sales/collections/dues, stock summary, pending
  * acknowledgements and sync status (last backup, last update, as-of). Reuses
- * dashboardReport + inventoryReport + getBackupStatus + getUpdateStatus so the
+ * dashboardReport + inventoryReport + getBackupStatus + getUpdateStatusForReport so the
  * mobile totals are the authoritative desktop numbers.
  */
 export function getMobileSnapshot(ctx: ServiceContext, input: MobileSnapshotInput = {}): Record<string, unknown> {
@@ -412,7 +435,7 @@ export function getMobileSnapshot(ctx: ServiceContext, input: MobileSnapshotInpu
   const dashboard = dashboardReport(ctx, { date }) as Record<string, any>
   const inventory = inventoryReport(ctx, { asOf: date }) as Record<string, any>
   const backup = getBackupStatus({ db, dataDir: ctx.dataDir, storeId, now })
-  const update = getUpdateStatus(ctx)
+  const update = getUpdateStatusForReport(ctx)
   const store = dashboard.store as Record<string, any>
 
   const aggregate = db
