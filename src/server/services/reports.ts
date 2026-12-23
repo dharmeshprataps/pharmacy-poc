@@ -1600,7 +1600,7 @@ export function profitReport(ctx: ServiceContext, input: ProfitReportInput = {})
   const format = input.format ?? 'json'
   if (format !== 'json' && format !== 'csv') throw badRequest('VALIDATION_ERROR', 'format must be json or csv')
 
-  const soldLines = all<{
+  interface ProfitSaleLineRow {
     sale_line_id: string
     sale_id: string
     invoice_no: string
@@ -1611,19 +1611,8 @@ export function profitReport(ctx: ServiceContext, input: ProfitReportInput = {})
     cogs_paise: number
     product_name: string | null
     sku_code: string | null
-  }>(
-    db,
-    `SELECT sl.id AS sale_line_id, sl.sale_id AS sale_id, s.invoice_no AS invoice_no, s.business_date AS business_date,
-            sl.product_id AS product_id, sl.qty_base AS qty_base, sl.taxable_paise AS taxable_paise, sl.cogs_paise AS cogs_paise,
-            p.name AS product_name, p.sku_code AS sku_code
-     FROM sale_lines sl JOIN sales s ON s.id = sl.sale_id LEFT JOIN products p ON p.id = sl.product_id
-     WHERE s.store_id = ? AND s.status = 'posted' AND s.business_date BETWEEN ? AND ?
-     ORDER BY s.business_date ASC, s.invoice_no ASC, sl.line_no ASC`,
-    storeId,
-    from,
-    to,
-  )
-  const returnLines = all<{
+  }
+  interface ProfitReturnLineRow {
     return_line_id: string
     return_id: string
     return_no: string
@@ -1636,35 +1625,22 @@ export function profitReport(ctx: ServiceContext, input: ProfitReportInput = {})
     cogs_reversed_paise: number
     product_name: string | null
     sku_code: string | null
-  }>(
-    db,
-    `SELECT srl.id AS return_line_id, r.id AS return_id, r.return_no AS return_no, srl.sale_id AS sale_id, s.invoice_no AS invoice_no,
-            r.business_date AS business_date, srl.product_id AS product_id, srl.qty_base AS qty_base,
-            srl.taxable_reversed_paise AS taxable_reversed_paise, srl.cogs_reversed_paise AS cogs_reversed_paise,
-            p.name AS product_name, p.sku_code AS sku_code
-     FROM sale_return_lines srl JOIN sale_returns r ON r.id = srl.return_id JOIN sales s ON s.id = srl.sale_id
-     LEFT JOIN products p ON p.id = srl.product_id
-     WHERE r.store_id = ? AND r.business_date BETWEEN ? AND ?
-     ORDER BY r.business_date ASC, r.return_no ASC, srl.id ASC`,
-    storeId,
-    from,
-    to,
-  )
-
-  const salesTaxable = soldLines.reduce((s, r) => s + num(r.taxable_paise), 0)
-  const salesCogs = soldLines.reduce((s, r) => s + num(r.cogs_paise), 0)
-  const returnsTaxable = returnLines.reduce((s, r) => s + num(r.taxable_reversed_paise), 0)
-  const returnsCogs = returnLines.reduce((s, r) => s + num(r.cogs_reversed_paise), 0)
-  const revenueExTaxPaise = salesTaxable - returnsTaxable
-  const cogsPaise = salesCogs - returnsCogs
-  const grossProfitPaise = revenueExTaxPaise - cogsPaise
-  const grossMarginBp = revenueExTaxPaise > 0 ? roundHalfUp(BigInt(grossProfitPaise) * 10000n, BigInt(revenueExTaxPaise)) : null
-
-  /* ---- by product ---- */
+  }
   interface ProductAgg {
     productId: string
     skuCode: string | null
     productName: string | null
+    qtySoldBase: number
+    qtyReturnedBase: number
+    salesTaxablePaise: number
+    returnsTaxablePaise: number
+    salesCogsPaise: number
+    returnsCogsPaise: number
+  }
+  interface InvoiceAgg {
+    saleId: string
+    invoiceNo: string
+    businessDate: string
     qtySoldBase: number
     qtyReturnedBase: number
     salesTaxablePaise: number
@@ -1681,18 +1657,85 @@ export function profitReport(ctx: ServiceContext, input: ProfitReportInput = {})
     }
     return agg
   }
-  for (const r of soldLines) {
-    const agg = ensureProduct(r.product_id, r.sku_code, r.product_name)
-    agg.qtySoldBase += num(r.qty_base)
-    agg.salesTaxablePaise += num(r.taxable_paise)
-    agg.salesCogsPaise += num(r.cogs_paise)
+  const invoiceMap = new Map<string, InvoiceAgg>()
+  const ensureInvoice = (saleId: string, invoiceNo: string, businessDate: string): InvoiceAgg => {
+    let agg = invoiceMap.get(saleId)
+    if (!agg) {
+      agg = { saleId, invoiceNo, businessDate, qtySoldBase: 0, qtyReturnedBase: 0, salesTaxablePaise: 0, returnsTaxablePaise: 0, salesCogsPaise: 0, returnsCogsPaise: 0 }
+      invoiceMap.set(saleId, agg)
+    }
+    return agg
   }
-  for (const r of returnLines) {
-    const agg = ensureProduct(r.product_id, r.sku_code, r.product_name)
-    agg.qtyReturnedBase += num(r.qty_base)
-    agg.returnsTaxablePaise += num(r.taxable_reversed_paise)
-    agg.returnsCogsPaise += num(r.cogs_reversed_paise)
-  }
+  let salesTaxable = 0
+  let salesCogs = 0
+  let salesLineCount = 0
+  let returnsTaxable = 0
+  let returnsCogs = 0
+  let returnsLineCount = 0
+  const missingCostLines: Array<{ saleLineId: string; saleId: string; invoiceNo: string; productId: string; qtyBase: number; taxablePaise: number }> = []
+  // Stream 111k sale lines: accumulate product/invoice aggregates and missing-cost evidence without retaining the
+  // full raw row array (or the full line list) alongside them.
+  eachRow<ProfitSaleLineRow>(
+    db,
+    `SELECT sl.id AS sale_line_id, sl.sale_id AS sale_id, s.invoice_no AS invoice_no, s.business_date AS business_date,
+            sl.product_id AS product_id, sl.qty_base AS qty_base, sl.taxable_paise AS taxable_paise, sl.cogs_paise AS cogs_paise,
+            p.name AS product_name, p.sku_code AS sku_code
+     FROM sale_lines sl JOIN sales s ON s.id = sl.sale_id LEFT JOIN products p ON p.id = sl.product_id
+     WHERE s.store_id = ? AND s.status = 'posted' AND s.business_date BETWEEN ? AND ?
+     ORDER BY s.business_date ASC, s.invoice_no ASC, sl.line_no ASC`,
+    [storeId, from, to],
+    (r) => {
+      const qty = num(r.qty_base)
+      const taxable = num(r.taxable_paise)
+      const cogs = num(r.cogs_paise)
+      salesLineCount += 1
+      salesTaxable += taxable
+      salesCogs += cogs
+      const product = ensureProduct(r.product_id, r.sku_code, r.product_name)
+      product.qtySoldBase += qty
+      product.salesTaxablePaise += taxable
+      product.salesCogsPaise += cogs
+      const invoice = ensureInvoice(r.sale_id, r.invoice_no, r.business_date)
+      invoice.qtySoldBase += qty
+      invoice.salesTaxablePaise += taxable
+      invoice.salesCogsPaise += cogs
+      if (cogs === 0 && qty > 0) missingCostLines.push({ saleLineId: r.sale_line_id, saleId: r.sale_id, invoiceNo: r.invoice_no, productId: r.product_id, qtyBase: qty, taxablePaise: taxable })
+    },
+  )
+  eachRow<ProfitReturnLineRow>(
+    db,
+    `SELECT srl.id AS return_line_id, r.id AS return_id, r.return_no AS return_no, srl.sale_id AS sale_id, s.invoice_no AS invoice_no,
+            r.business_date AS business_date, srl.product_id AS product_id, srl.qty_base AS qty_base,
+            srl.taxable_reversed_paise AS taxable_reversed_paise, srl.cogs_reversed_paise AS cogs_reversed_paise,
+            p.name AS product_name, p.sku_code AS sku_code
+     FROM sale_return_lines srl JOIN sale_returns r ON r.id = srl.return_id JOIN sales s ON s.id = srl.sale_id
+     LEFT JOIN products p ON p.id = srl.product_id
+     WHERE r.store_id = ? AND r.business_date BETWEEN ? AND ?
+     ORDER BY r.business_date ASC, r.return_no ASC, srl.id ASC`,
+    [storeId, from, to],
+    (r) => {
+      const qty = num(r.qty_base)
+      const taxable = num(r.taxable_reversed_paise)
+      const cogs = num(r.cogs_reversed_paise)
+      returnsLineCount += 1
+      returnsTaxable += taxable
+      returnsCogs += cogs
+      const product = ensureProduct(r.product_id, r.sku_code, r.product_name)
+      product.qtyReturnedBase += qty
+      product.returnsTaxablePaise += taxable
+      product.returnsCogsPaise += cogs
+      const invoice = ensureInvoice(r.sale_id, r.invoice_no, r.business_date)
+      invoice.qtyReturnedBase += qty
+      invoice.returnsTaxablePaise += taxable
+      invoice.returnsCogsPaise += cogs
+    },
+  )
+
+  const revenueExTaxPaise = salesTaxable - returnsTaxable
+  const cogsPaise = salesCogs - returnsCogs
+  const grossProfitPaise = revenueExTaxPaise - cogsPaise
+  const grossMarginBp = revenueExTaxPaise > 0 ? roundHalfUp(BigInt(grossProfitPaise) * 10000n, BigInt(revenueExTaxPaise)) : null
+
   const byProduct = [...productMap.values()]
     .map((a) => {
       const qtyNetBase = a.qtySoldBase - a.qtyReturnedBase
@@ -1718,32 +1761,6 @@ export function profitReport(ctx: ServiceContext, input: ProfitReportInput = {})
     .sort((a, b) => b.revenuePaise - a.revenuePaise || String(a.skuCode ?? '').localeCompare(String(b.skuCode ?? '')))
 
   /* ---- by invoice ---- */
-  interface InvoiceAgg {
-    saleId: string
-    invoiceNo: string
-    businessDate: string
-    qtySoldBase: number
-    qtyReturnedBase: number
-    salesTaxablePaise: number
-    returnsTaxablePaise: number
-    salesCogsPaise: number
-    returnsCogsPaise: number
-  }
-  const invoiceMap = new Map<string, InvoiceAgg>()
-  for (const r of soldLines) {
-    const agg = invoiceMap.get(r.sale_id) ?? { saleId: r.sale_id, invoiceNo: r.invoice_no, businessDate: r.business_date, qtySoldBase: 0, qtyReturnedBase: 0, salesTaxablePaise: 0, returnsTaxablePaise: 0, salesCogsPaise: 0, returnsCogsPaise: 0 }
-    agg.qtySoldBase += num(r.qty_base)
-    agg.salesTaxablePaise += num(r.taxable_paise)
-    agg.salesCogsPaise += num(r.cogs_paise)
-    invoiceMap.set(r.sale_id, agg)
-  }
-  for (const r of returnLines) {
-    const agg = invoiceMap.get(r.sale_id) ?? { saleId: r.sale_id, invoiceNo: r.invoice_no, businessDate: r.business_date, qtySoldBase: 0, qtyReturnedBase: 0, salesTaxablePaise: 0, returnsTaxablePaise: 0, salesCogsPaise: 0, returnsCogsPaise: 0 }
-    agg.qtyReturnedBase += num(r.qty_base)
-    agg.returnsTaxablePaise += num(r.taxable_reversed_paise)
-    agg.returnsCogsPaise += num(r.cogs_reversed_paise)
-    invoiceMap.set(r.sale_id, agg)
-  }
   const byInvoice = [...invoiceMap.values()]
     .map((a) => {
       const revenuePaise = a.salesTaxablePaise - a.returnsTaxablePaise
@@ -1796,26 +1813,36 @@ export function profitReport(ctx: ServiceContext, input: ProfitReportInput = {})
     }
     return agg
   }
-  const lotSoldGroups = new Map<string, typeof soldLotRows>()
-  const soldLotRows = all<{ lot_id: string; sale_line_id: string; qty_base: number; cogs_paise: number; taxable_paise: number; batch_no: string; expiry_date: string; product_id: string; supplier_id: string | null; sku_code: string | null; product_name: string | null }>(
-    db,
-    `SELECT sll.lot_id AS lot_id, sll.sale_line_id AS sale_line_id, sll.qty_base AS qty_base, sll.cogs_paise AS cogs_paise,
-            sl.taxable_paise AS taxable_paise, l.batch_no AS batch_no, l.expiry_date AS expiry_date, l.product_id AS product_id,
-            l.supplier_id AS supplier_id, p.sku_code AS sku_code, p.name AS product_name
-     FROM sale_line_lots sll JOIN sale_lines sl ON sl.id = sll.sale_line_id JOIN sales s ON s.id = sll.sale_id
-     JOIN lots l ON l.id = sll.lot_id LEFT JOIN products p ON p.id = l.product_id
-     WHERE s.store_id = ? AND s.status = 'posted' AND s.business_date BETWEEN ? AND ?
-     ORDER BY sll.sale_line_id, sll.id`,
-    storeId,
-    from,
-    to,
-  )
-  for (const row of soldLotRows) {
-    const list = lotSoldGroups.get(row.sale_line_id) ?? []
-    list.push(row)
-    lotSoldGroups.set(row.sale_line_id, list)
+  interface ProfitLotRow {
+    lot_id: string
+    sale_line_id: string
+    qty_base: number
+    cogs_paise: number
+    taxable_paise: number
+    batch_no: string
+    expiry_date: string
+    product_id: string
+    supplier_id: string | null
+    sku_code: string | null
+    product_name: string | null
   }
-  for (const group of lotSoldGroups.values()) {
+  interface ProfitReturnLotRow {
+    lot_id: string
+    return_line_id: string
+    qty_base: number
+    cogs_reversed_paise: number
+    taxable_reversed_paise: number
+    batch_no: string
+    expiry_date: string
+    product_id: string
+    supplier_id: string | null
+    sku_code: string | null
+    product_name: string | null
+  }
+  // Rows are ordered by sale_line_id / return_line_id: process one line's lot allocation group at a time.
+  // This replaces the 100k-row soldLotRows array + per-line Map with a single streaming group buffer.
+  const flushSoldLotGroup = (group: ProfitLotRow[]): void => {
+    if (group.length === 0) return
     const weights = group.map((r) => num(r.qty_base))
     const shares = allocateByWeights(num(group[0].taxable_paise), weights)
     group.forEach((r, i) => {
@@ -1825,26 +1852,30 @@ export function profitReport(ctx: ServiceContext, input: ProfitReportInput = {})
       agg.cogsPaise += num(r.cogs_paise)
     })
   }
-  const lotReturnRows = all<{ lot_id: string; return_line_id: string; qty_base: number; cogs_reversed_paise: number; taxable_reversed_paise: number; batch_no: string; expiry_date: string; product_id: string; supplier_id: string | null; sku_code: string | null; product_name: string | null }>(
+  let soldLotGroup: ProfitLotRow[] = []
+  let soldLotGroupLine = ''
+  eachRow<ProfitLotRow>(
     db,
-    `SELECT srl.lot_id AS lot_id, srl.return_line_id AS return_line_id, srl.qty_base AS qty_base, srl.cogs_reversed_paise AS cogs_reversed_paise,
-            sl.taxable_reversed_paise AS taxable_reversed_paise, l.batch_no AS batch_no, l.expiry_date AS expiry_date, l.product_id AS product_id,
+    `SELECT sll.lot_id AS lot_id, sll.sale_line_id AS sale_line_id, sll.qty_base AS qty_base, sll.cogs_paise AS cogs_paise,
+            sl.taxable_paise AS taxable_paise, l.batch_no AS batch_no, l.expiry_date AS expiry_date, l.product_id AS product_id,
             l.supplier_id AS supplier_id, p.sku_code AS sku_code, p.name AS product_name
-     FROM sale_return_lots srl JOIN sale_return_lines sl ON sl.id = srl.return_line_id JOIN sale_returns r ON r.id = srl.return_id
-     JOIN lots l ON l.id = srl.lot_id LEFT JOIN products p ON p.id = l.product_id
-     WHERE r.store_id = ? AND r.business_date BETWEEN ? AND ?
-     ORDER BY srl.return_line_id, srl.id`,
-    storeId,
-    from,
-    to,
+     FROM sale_line_lots sll JOIN sale_lines sl ON sl.id = sll.sale_line_id JOIN sales s ON s.id = sll.sale_id
+     JOIN lots l ON l.id = sll.lot_id LEFT JOIN products p ON p.id = l.product_id
+     WHERE s.store_id = ? AND s.status = 'posted' AND s.business_date BETWEEN ? AND ?
+     ORDER BY sll.sale_line_id, sll.id`,
+    [storeId, from, to],
+    (row) => {
+      if (row.sale_line_id !== soldLotGroupLine) {
+        flushSoldLotGroup(soldLotGroup)
+        soldLotGroup = []
+        soldLotGroupLine = row.sale_line_id
+      }
+      soldLotGroup.push(row)
+    },
   )
-  const lotReturnGroups = new Map<string, typeof lotReturnRows>()
-  for (const row of lotReturnRows) {
-    const list = lotReturnGroups.get(row.return_line_id) ?? []
-    list.push(row)
-    lotReturnGroups.set(row.return_line_id, list)
-  }
-  for (const group of lotReturnGroups.values()) {
+  flushSoldLotGroup(soldLotGroup)
+  const flushReturnLotGroup = (group: ProfitReturnLotRow[]): void => {
+    if (group.length === 0) return
     const weights = group.map((r) => num(r.qty_base))
     const shares = allocateByWeights(num(group[0].taxable_reversed_paise), weights)
     group.forEach((r, i) => {
@@ -1854,6 +1885,28 @@ export function profitReport(ctx: ServiceContext, input: ProfitReportInput = {})
       agg.cogsPaise -= num(r.cogs_reversed_paise)
     })
   }
+  let returnLotGroup: ProfitReturnLotRow[] = []
+  let returnLotGroupLine = ''
+  eachRow<ProfitReturnLotRow>(
+    db,
+    `SELECT srl.lot_id AS lot_id, srl.return_line_id AS return_line_id, srl.qty_base AS qty_base, srl.cogs_reversed_paise AS cogs_reversed_paise,
+            sl.taxable_reversed_paise AS taxable_reversed_paise, l.batch_no AS batch_no, l.expiry_date AS expiry_date, l.product_id AS product_id,
+            l.supplier_id AS supplier_id, p.sku_code AS sku_code, p.name AS product_name
+     FROM sale_return_lots srl JOIN sale_return_lines sl ON sl.id = srl.return_line_id JOIN sale_returns r ON r.id = srl.return_id
+     JOIN lots l ON l.id = srl.lot_id LEFT JOIN products p ON p.id = l.product_id
+     WHERE r.store_id = ? AND r.business_date BETWEEN ? AND ?
+     ORDER BY srl.return_line_id, srl.id`,
+    [storeId, from, to],
+    (row) => {
+      if (row.return_line_id !== returnLotGroupLine) {
+        flushReturnLotGroup(returnLotGroup)
+        returnLotGroup = []
+        returnLotGroupLine = row.return_line_id
+      }
+      returnLotGroup.push(row)
+    },
+  )
+  flushReturnLotGroup(returnLotGroup)
   const byLot = [...lotMap.values()]
     .map((a) => ({
       lotId: a.lotId,
@@ -1886,9 +1939,7 @@ export function profitReport(ctx: ServiceContext, input: ProfitReportInput = {})
   }
   const bySupplier = [...supplierMap.values()].sort((a, b) => b.revenuePaise - a.revenuePaise)
 
-  const missingCostLines = soldLines
-    .filter((r) => num(r.cogs_paise) === 0 && num(r.qty_base) > 0)
-    .map((r) => ({ saleLineId: r.sale_line_id, saleId: r.sale_id, invoiceNo: r.invoice_no, productId: r.product_id, qtyBase: num(r.qty_base), taxablePaise: num(r.taxable_paise) }))
+  // missingCostLines is accumulated while streaming sale lines above (cogs=0 on positive qty).
   // Q5b ruling: cogs=0 lines stay in revenue/COGS/GP (excluding them would break reconciliation to sales/tax) and
   // are flagged; expose whether COGS is complete and the sales value affected by the missing cost.
   const missingCostAffectedPaise = missingCostLines.reduce((sum, l) => sum + l.taxablePaise, 0)
@@ -1924,10 +1975,10 @@ export function profitReport(ctx: ServiceContext, input: ProfitReportInput = {})
       inventoryValuation: `/api/reports/inventory?asOf=${to}`,
       operatorAudit: `/api/reports/audit?from=${from}&to=${to}`,
     },
-    sales: { lineCount: soldLines.length, taxablePaise: salesTaxable, cogsPaise: salesCogs },
+    sales: { lineCount: salesLineCount, taxablePaise: salesTaxable, cogsPaise: salesCogs },
     returns: {
       count: num(returnsAgg?.c),
-      lineCount: returnLines.length,
+      lineCount: returnsLineCount,
       taxableReversedPaise: returnsTaxable,
       cogsReversedPaise: returnsCogs,
       taxReversedPaise: num(returnsAgg?.tax),
