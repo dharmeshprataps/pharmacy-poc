@@ -9,7 +9,7 @@ import { newId, withImmediate, pagination, type Db } from '../db'
 import type { ServiceContext } from '../context'
 import { assertPermission, businessDate } from '../context'
 import { writeAudit } from '../audit'
-import { badRequest, conflict, notFound } from '../../shared/errors'
+import { AppError, badRequest, conflict, notFound } from '../../shared/errors'
 import { isIsoDate } from '../../shared/dates'
 import { normalizeCustomerCategory } from './customers'
 import {
@@ -940,7 +940,7 @@ export function resolveWholesaleLinePricing(db: Db, args: ResolveWholesaleLineAr
   let override: { reason: string; by: string } | null = null
   if (overrideRequested) {
     if (!args.actorPermissions.has('wholesale.override')) {
-      throw conflict('WHOLESALE_OVERRIDE_FORBIDDEN', 'Manual wholesale rate override needs the wholesale.override permission (owner only). Ask the owner to approve/adjust the rate or create a price rule.', { productId: product.id })
+      throw new AppError(403, 'WHOLESALE_OVERRIDE_FORBIDDEN', 'Manual wholesale rate override needs the wholesale.override permission (owner only). Ask the owner to approve/adjust the rate or create a price rule.', { productId: product.id, permission: 'wholesale.override' })
     }
     const reason = (fields.overrideReason ?? '').trim()
     if (!reason) throw conflict('WHOLESALE_OVERRIDE_REASON_REQUIRED', 'A manual wholesale rate override requires a traceable rationale (overrideReason)', { productId: product.id })

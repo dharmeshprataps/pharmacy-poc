@@ -318,3 +318,288 @@ describe('STK-01 acceptance — wholesale B2B order: PTR/party/company precedenc
     expect(stateQty(h, vitcLot, 'saleable')).toBe(40)
   })
 })
+
+describe('STK-01 wholesale — invalid transactions, overrides, credit limit, blocked stock and rollback leave state unchanged', () => {
+  it('blocks unresolved/ambiguous rates, scheme/policy violations, unauthorized or bad overrides, credit-limit excess and stock-for-free; only valid owner override posts', async () => {
+    const party = await stockist({ name: 'Synthetic Stockist B', phone: '9000000402', creditLimitPaise: 500000 })
+    const acctBefore = () => ({
+      sales: countRows(h, 'SELECT COUNT(*) FROM sales'),
+      stock: stateQty(h, lotIdByBatch(h, 'VC-A'), 'saleable'),
+      ledger: countRows(h, 'SELECT COUNT(*) FROM ledger_entries'),
+      cash: countRows(h, 'SELECT COUNT(*) FROM cash_movements'),
+    })
+    const initial = acctBefore()
+    const vitc = VITC()
+    const syrup = SYRUP()
+
+    // (a) No rule → blocked, never an MRP fallback.
+    let res = await quote({ customerId: party.id, items: [{ productId: vitc, unitCode: 'pack', qtyUnits: 1 }] })
+    expect(res.status).toBe(409)
+    expect(res.body.error.code).toBe('WHOLESALE_RATE_UNRESOLVED')
+    // A rule whose rate unit is not available for this product is not usable → still unresolved.
+    const badUnit = await createRule({ code: 'WELL-BOX', name: 'Wellness priced per box', basis: 'ptr', productCategory: 'Wellness', rateUnitCode: 'box', ratePaise: 30000 })
+    expect(badUnit.status).toBe(200)
+    res = await quote({ customerId: party.id, items: [{ productId: vitc, unitCode: 'pack', qtyUnits: 1 }] })
+    expect(res.status).toBe(409)
+    expect(res.body.error.code).toBe('WHOLESALE_RATE_UNRESOLVED')
+    await request(h.app).post(`/api/wholesale/price-rules/${badUnit.body.id}/archive`).set(authHeaders(owner)).send({})
+
+    // Valid company-level pack PTR (applies to any Demo Labs product with a pack unit).
+    const companyRule = await createRule({ code: 'COMPANY-PACK', name: 'Company PTR (pack)', basis: 'ptr', company: COMPANY, rateUnitCode: 'pack', ratePaise: 3300 })
+    expect(companyRule.status).toBe(200)
+    res = await quote({ customerId: party.id, items: [{ productId: vitc, unitCode: 'pack', qtyUnits: 1 }] })
+    expect(res.status).toBe(200)
+    expect(res.body.wholesale.lines[0]).toMatchObject({ basis: 'ptr', basisLabel: 'PTR', unitPricePaise: 3300, ruleDiscountPaise: 0, freeQtyUnits: 0 })
+    expect(res.body.wholesale.lines[0].rule).toMatchObject({ code: 'COMPANY-PACK', basis: 'ptr', ratePaise: 3300, rateUnitCode: 'pack' })
+
+    // (b) Retail/wholesale separation & unsupported wholesale inputs.
+    const scheme = await createScheme({ code: 'PACK10+1', name: 'VITC 10 paid + 1 free (pack)', productId: vitc, applyUnitCode: 'pack', paidQtyUnits: 10, freeQtyUnits: 1 })
+    expect(scheme.status).toBe(200)
+    // Retail mode must not accept wholesale-only line fields.
+    res = await request(h.app).post('/api/sales/quote').set(authHeaders(cashier)).send({ customerId: party.id, items: [{ productId: vitc, unitCode: 'pack', qtyUnits: 1, tradeSchemeId: scheme.body.id }] })
+    expect(res.status).toBe(400)
+    expect(res.body.error.code).toBe('WHOLESALE_MODE_REQUIRED')
+    // Retail offers do not apply in wholesale mode.
+    res = await quote({ customerId: party.id, items: [{ productId: vitc, unitCode: 'pack', qtyUnits: 1 }], offerIds: ['any-offer'] })
+    expect(res.status).toBe(409)
+    expect(res.body.error.code).toBe('WHOLESALE_OFFERS_NOT_APPLICABLE')
+    res = await quote({ customerId: party.id, items: [{ productId: vitc, unitCode: 'pack', qtyUnits: 1 }], billDiscountPaise: 100 })
+    expect(res.status).toBe(409)
+    expect(res.body.error.code).toBe('WHOLESALE_BILL_DISCOUNT_NOT_ALLOWED')
+    res = await quote({ customerId: party.id, items: [{ productId: vitc, unitCode: 'pack', qtyUnits: 1, unitPricePaise: 3000 }] })
+    expect(res.status).toBe(400)
+    expect(res.body.error.code).toBe('WHOLESALE_RATE_INPUT_NOT_SUPPORTED')
+    // Explicit lots are not accepted for paid/free lines (FEFO only).
+    const lotA = lotIdByBatch(h, 'VC-A')
+    res = await quote({ customerId: party.id, items: [{ productId: vitc, unitCode: 'pack', qtyUnits: 1, lots: [{ lotId: lotA, qtyBase: 10 }] }] })
+    expect(res.status).toBe(409)
+    expect(res.body.error.code).toBe('WHOLESALE_EXPLICIT_LOTS_NOT_SUPPORTED')
+    // Free units are never added silently: an explicit scheme is required, and free must equal the multiple.
+    res = await quote({ customerId: party.id, items: [{ productId: vitc, unitCode: 'pack', qtyUnits: 1, freeQtyUnits: 1 }] })
+    expect(res.status).toBe(409)
+    expect(res.body.error.code).toBe('TRADE_SCHEME_REQUIRED_FOR_FREE')
+    res = await quote({ customerId: party.id, items: [{ productId: vitc, unitCode: 'pack', qtyUnits: 10 }] })
+    expect(res.status).toBe(200)
+    expect(res.body.wholesale.lines[0]).toMatchObject({ paidQtyUnits: 10, freeQtyUnits: 0, totalQtyBase: 100 })
+    expect(res.body.wholesale.lines[0].scheme).toBeNull()
+    // Scheme below minimum paid quantity / wrong free quantity / policy unconfigured.
+    res = await quote({ customerId: party.id, items: [{ productId: vitc, unitCode: 'pack', qtyUnits: 5, tradeSchemeId: scheme.body.id }] })
+    expect(res.status).toBe(409)
+    expect(res.body.error.code).toBe('TRADE_SCHEME_NOT_ELIGIBLE')
+    expect(res.body.error.details.reasons).toEqual(['scheme_min_paid_not_met'])
+    res = await quote({ customerId: party.id, items: [{ productId: vitc, unitCode: 'pack', qtyUnits: 10, tradeSchemeId: scheme.body.id, freeQtyUnits: 2 }] })
+    expect(res.status).toBe(409)
+    expect(res.body.error.code).toBe('TRADE_SCHEME_FREE_MISMATCH')
+    expect(res.body.error.details).toMatchObject({ expectedFreeQtyUnits: 1, requestedFreeQtyUnits: 2 })
+    res = await quote({ customerId: party.id, items: [{ productId: vitc, unitCode: 'pack', qtyUnits: 10, tradeSchemeId: scheme.body.id }] })
+    expect(res.status).toBe(409)
+    expect(res.body.error.code).toBe('WHOLESALE_SCHEME_GST_POLICY_UNCONFIGURED')
+    // Unknown/ambiguous sell unit → existing unit gate (unknown unit; never guess a pack).
+    res = await quote({ customerId: party.id, items: [{ productId: vitc, unitCode: 'box', qtyUnits: 1 }] })
+    expect(res.status).toBe(409)
+    expect(res.body.error.code).toBe('UNKNOWN_UNIT')
+
+    // (c) Manual override: permissioned (owner only) + traceable rationale; never above MRP.
+    res = await quote({ customerId: party.id, items: [{ productId: vitc, unitCode: 'pack', qtyUnits: 1, manualRatePaise: 3000, overrideReason: 'Counter request' }] }, cashier)
+    expect(res.status).toBe(403)
+    expect(res.body.error.code).toBe('WHOLESALE_OVERRIDE_FORBIDDEN')
+    res = await quote({ customerId: party.id, items: [{ productId: vitc, unitCode: 'pack', qtyUnits: 1, manualRatePaise: 3000 }] }, owner)
+    expect(res.status).toBe(409)
+    expect(res.body.error.code).toBe('WHOLESALE_OVERRIDE_REASON_REQUIRED')
+    res = await quote({ customerId: party.id, items: [{ productId: vitc, unitCode: 'pack', qtyUnits: 1, manualRatePaise: 5000, overrideReason: 'Too high' }] }, owner)
+    expect(res.status).toBe(400)
+    expect(res.body.error.code).toBe('PRICE_ABOVE_MRP')
+    res = await quote({ customerId: party.id, items: [{ productId: vitc, unitCode: 'pack', qtyUnits: 1, manualRatePaise: 0, overrideReason: 'zero' }] }, owner)
+    expect(res.status).toBe(400)
+
+    // Enable the synthetic policy + archive a scheme → archived scheme is explicitly ineligible.
+    expect((await setPolicy('zero_value_free_supply')).status).toBe(200)
+    const tempScheme = await createScheme({ code: 'TEMP1+1', name: 'Temp scheme', productId: vitc, applyUnitCode: 'pack', paidQtyUnits: 1, freeQtyUnits: 1 })
+    await request(h.app).post(`/api/wholesale/schemes/${tempScheme.body.id}/archive`).set(authHeaders(owner)).send({})
+    res = await quote({ customerId: party.id, items: [{ productId: vitc, unitCode: 'pack', qtyUnits: 10, tradeSchemeId: tempScheme.body.id }] })
+    expect(res.status).toBe(409)
+    expect(res.body.error.code).toBe('TRADE_SCHEME_NOT_ELIGIBLE')
+    expect(res.body.error.details.reasons).toEqual(['scheme_archived'])
+    res = await quote({ customerId: party.id, items: [{ productId: vitc, unitCode: 'pack', qtyUnits: 10, tradeSchemeId: 'no-such-scheme' }] })
+    expect(res.status).toBe(409)
+    expect(res.body.error.details.reasons).toEqual(['scheme_not_found'])
+
+    // Everything above must have written nothing.
+    expect(acctBefore()).toEqual(initial)
+
+    // (d) Valid owner override posts with manual_override snapshots + audit, paying at the override rate.
+    const overrideItems = [{ productId: vitc, unitCode: 'pack', qtyUnits: 1, manualRatePaise: 3000, overrideReason: 'Owner-approved counter negotiation' }]
+    const overrideQuote = await quote({ customerId: party.id, items: overrideItems }, owner)
+    expect(overrideQuote.status).toBe(200)
+    expect(overrideQuote.body.wholesale.lines[0]).toMatchObject({ basis: 'manual_override', basisLabel: 'Manual override', unitPricePaise: 3000, ruleDiscountPaise: 0 })
+    expect(overrideQuote.body.wholesale.lines[0].override).toMatchObject({ reason: 'Owner-approved counter negotiation' })
+    expect(overrideQuote.body.wholesale.lines[0].why).toContain('manual override ₹30.00/pack')
+    const overrideSale = await postSale({ idempotencyKey: 'stk01-override-sale', customerId: party.id, items: overrideItems, tenders: [{ mode: 'cash', amountPaise: 3000 }] }, owner)
+    expect(overrideSale.status, JSON.stringify(overrideSale.body)).toBe(200)
+    expect(overrideSale.body.sale).toMatchObject({ total_paise: 3000, sale_mode: 'wholesale' })
+    expect(overrideSale.body.lines[0]).toMatchObject({ unit_price_paise: 3000, price_basis: 'manual_override', price_rule_code: 'COMPANY-PACK', price_rule_rate_paise: 3300, price_rule_discount_bp: 0, override_reason: 'Owner-approved counter negotiation' })
+    expect(overrideSale.body.lines[0].override_by).toBeTruthy()
+    const overrideAudit = h.db.prepare("SELECT * FROM audit_events WHERE action = 'wholesale.rate_overridden'").all() as Array<Record<string, any>>
+    expect(overrideAudit).toHaveLength(1)
+    expect(JSON.parse(overrideAudit[0].metadata_json)).toMatchObject({ invoiceNo: 'DEMO0001', productId: vitc, manualRatePaise: 3000, overrideReason: 'Owner-approved counter negotiation', basis: 'manual_override', ruleCode: 'COMPANY-PACK' })
+    expect(stateQty(h, lotA, 'saleable')).toBe(140)
+
+    // (e) Credit limit: credit tender above the customer's limit is refused; no sale/stock/ledger rows.
+    const lowLimit = await createCustomer({ name: 'Synthetic Low Limit Party', phone: '9000000403', type: 'business', customerCategory: 'stockist', creditLimitPaise: 100 })
+    expect(lowLimit.status).toBe(200)
+    const lowQuote = await quote({ customerId: lowLimit.body.id, items: [{ productId: vitc, unitCode: 'pack', qtyUnits: 1 }] })
+    expect(lowQuote.status).toBe(200)
+    const beforeCredit = acctBefore()
+    res = await postSale({ idempotencyKey: 'stk01-credit-over', customerId: lowLimit.body.id, items: [{ productId: vitc, unitCode: 'pack', qtyUnits: 1 }], tenders: [{ mode: 'credit', amountPaise: 3300 }] })
+    expect(res.status).toBe(409)
+    expect(res.body.error.code).toBe('CREDIT_LIMIT_EXCEEDED')
+    expect(acctBefore()).toEqual(beforeCredit)
+
+    // (f) Insufficient stock for FREE units blocks the whole posting; paid-only fits.
+    const syrupRule = await createRule({ code: 'SYRUP-BOX', name: 'Syrup box PTR', basis: 'ptr', productId: syrup, rateUnitCode: 'box', ratePaise: 3700 })
+    expect(syrupRule.status).toBe(200)
+    const boxScheme = await createScheme({ code: 'BOX1+1', name: 'Syrup 1 box paid + 1 free', productId: syrup, applyUnitCode: 'box', paidQtyUnits: 1, freeQtyUnits: 1 })
+    expect(boxScheme.status).toBe(200)
+    const syrupLot = lotIdByBatch(h, 'SY-A')
+    const beforeSyrup = acctBefore()
+    res = await quote({ customerId: party.id, items: [{ productId: syrup, unitCode: 'box', qtyUnits: 2, tradeSchemeId: boxScheme.body.id, freeQtyUnits: 2 }] })
+    expect(res.status).toBe(409)
+    expect(['INSUFFICIENT_STOCK', 'STOCK_CONFLICT']).toContain(res.body.error.code)
+    const paidOnlySyrup = await quote({ customerId: party.id, items: [{ productId: syrup, unitCode: 'box', qtyUnits: 2 }] })
+    expect(paidOnlySyrup.status).toBe(200)
+    res = await postSale({ idempotencyKey: 'stk01-free-short', customerId: party.id, items: [{ productId: syrup, unitCode: 'box', qtyUnits: 2, tradeSchemeId: boxScheme.body.id, freeQtyUnits: 2 }], tenders: [{ mode: 'cash', amountPaise: 7400 }] })
+    expect(res.status).toBe(409)
+    expect(['INSUFFICIENT_STOCK', 'STOCK_CONFLICT']).toContain(res.body.error.code)
+    expect(stateQty(h, syrupLot, 'saleable')).toBe(24)
+    expect(acctBefore()).toEqual(beforeSyrup)
+
+    // (g) Blocked (quarantined) lot cannot be allocated; releasing it restores availability.
+    const q = await request(h.app).post(`/api/inventory/lots/${lotA}/quarantine`).set(authHeaders(owner)).send({ qtyBase: 140, reason: 'STK-01 blocked-lot check' })
+    expect(q.status, JSON.stringify(q.body)).toBe(200)
+    res = await quote({ customerId: party.id, items: [{ productId: vitc, unitCode: 'pack', qtyUnits: 1 }] })
+    expect(res.status).toBe(409)
+    expect(['INSUFFICIENT_STOCK', 'STOCK_CONFLICT']).toContain(res.body.error.code)
+    const rel = await request(h.app).post(`/api/inventory/lots/${lotA}/quarantine/release`).set(authHeaders(owner)).send({ qtyBase: 140, reason: 'STK-01 blocked-lot release' })
+    expect(rel.status, JSON.stringify(rel.body)).toBe(200)
+    res = await quote({ customerId: party.id, items: [{ productId: vitc, unitCode: 'pack', qtyUnits: 1 }] })
+    expect(res.status).toBe(200)
+
+    // (h) Tender mismatch rolls the whole wholesale posting back: no sale, no stock movement, no ledger.
+    const beforeRollback = acctBefore()
+    res = await postSale({ idempotencyKey: 'stk01-bad-tender', customerId: party.id, items: [{ productId: vitc, unitCode: 'pack', qtyUnits: 1 }], tenders: [{ mode: 'cash', amountPaise: 100 }] })
+    expect(res.status).toBeGreaterThanOrEqual(400)
+    expect(['TENDER_MISMATCH', 'TENDER_TOTAL_MISMATCH', 'TENDER_SUM_MISMATCH']).toContain(res.body.error.code)
+    expect(acctBefore()).toEqual(beforeRollback)
+
+    // Final invariants: only the valid override sale exists; state reconciles.
+    expect(countRows(h, 'SELECT COUNT(*) FROM sales')).toBe(1)
+    expect(countRows(h, "SELECT COUNT(*) FROM sales WHERE sale_mode = 'wholesale'")).toBe(1)
+    expect(countRows(h, "SELECT COUNT(*) FROM stock_movements WHERE type = 'sale' AND source_id = (SELECT id FROM sales LIMIT 1)")).toBe(1)
+    expect(stateQty(h, lotA, 'saleable')).toBe(140)
+    expect(stateQty(h, syrupLot, 'saleable')).toBe(24)
+  })
+})
+
+describe('STK-01 wholesale returns — partial paid and free returns, exact original snapshots, no double refund/stock', () => {
+  it('refunds paid returns proportionally, refunds nothing for free returns (COGS/stock only), caps paid/free cumulatively and replays idempotently', async () => {
+    const party = await stockist({ name: 'Synthetic Stockist Returns', phone: '9000000404' })
+    const vitc = VITC()
+    const lot = lotIdByBatch(h, 'VC-A')
+    expect((await createRule({ code: 'RET-PARTY-VITC', name: 'Party VITC PTR', basis: 'party_price', customerId: party.id, productId: vitc, rateUnitCode: 'pack', ratePaise: 3300 })).status).toBe(200)
+    const scheme = await createScheme({ code: 'PACK10+1', name: 'VITC 10 paid + 1 free (pack)', productId: vitc, applyUnitCode: 'pack', paidQtyUnits: 10, freeQtyUnits: 1 })
+    expect(scheme.status).toBe(200)
+    expect((await setPolicy('zero_value_free_supply', { reference: 'SYNTH-ACCT-RETURNS' })).status).toBe(200)
+
+    const posted = await postSale({ idempotencyKey: 'stk01-returns-sale', customerId: party.id, items: [{ productId: vitc, unitCode: 'pack', qtyUnits: 10, tradeSchemeId: scheme.body.id, freeQtyUnits: 1 }], tenders: [{ mode: 'cash', amountPaise: 33000 }] })
+    expect(posted.status, JSON.stringify(posted.body)).toBe(200)
+    const sale = posted.body
+    // 10 paid + 1 free pack: 110 base removed; paid value ₹330.00 incl. 12% GST (taxable 29464, CGST 1768, SGST 1768); COGS 231.
+    expect(sale.sale).toMatchObject({ total_paise: 33000, gross_paise: 33000, taxable_paise: 29464, cgst_paise: 1768, sgst_paise: 1768, cogs_paise: 231 })
+    expect(sale.lines[0]).toMatchObject({ qty_units: 10, qty_base: 110, paid_qty_units: 10, free_qty_units: 1, paid_qty_base: 100, free_qty_base: 10, line_total_paise: 33000 })
+    const lineId = sale.lines[0].id as string
+    const cashBefore = countRows(h, 'SELECT COUNT(*) FROM cash_movements')
+    const ledgerBefore = countRows(h, 'SELECT COUNT(*) FROM ledger_entries WHERE party_type = ?', 'customer')
+    expect(stateQty(h, lot, 'saleable')).toBe(40)
+
+    const returns = (body: Record<string, unknown>, key: string) =>
+      request(h.app).post(`/api/sales/${sale.sale.id}/returns`).set(authHeaders(cashier)).send({ idempotencyKey: key, reason: 'STK-01 synthetic paid/free return test', refundMode: 'cash', ...body })
+    // ── Return 1: paid 2 packs (20 base) — refund proportional to the PAID value only; cash refund ──
+    const r1 = await returns({ items: [{ saleLineId: lineId, qtyBase: 20, kind: 'paid' }] }, 'stk01-ret-paid-1')
+    expect(r1.status, JSON.stringify(r1.body)).toBe(200)
+    expect(r1.body.return).toMatchObject({ refund_mode: 'cash', refund_total_paise: 6601, taxable_reversed_paise: 5893, tax_reversed_paise: 708, cogs_reversed_paise: 42 })
+    expect(r1.body.lines[0]).toMatchObject({ sale_line_id: lineId, qty_base: 20, return_kind: 'paid', taxable_reversed_paise: 5893, cgst_reversed_paise: 354, sgst_reversed_paise: 354, total_reversed_paise: 6601, cogs_reversed_paise: 42 })
+    expect(r1.body.lines[0].lots).toHaveLength(1)
+    expect(r1.body.lines[0].lots[0]).toMatchObject({ lot_id: lot, qty_base: 20, disposition: 'quarantined' })
+    expect(countRows(h, "SELECT COUNT(*) FROM cash_movements WHERE reference_id = ? AND amount_paise = -6601", r1.body.return.id)).toBe(1)
+    // Idempotent replay: same key → same return, no additional refund/stock/cash row.
+    const replay1 = await returns({ items: [{ saleLineId: lineId, qtyBase: 20, kind: 'paid' }] }, 'stk01-ret-paid-1')
+    expect(replay1.status).toBe(200)
+    expect(replay1.body.return.id).toBe(r1.body.return.id)
+    expect(countRows(h, 'SELECT COUNT(*) FROM sale_returns WHERE sale_id = ?', sale.sale.id)).toBe(1)
+    expect(countRows(h, 'SELECT COUNT(*) FROM cash_movements WHERE reference_id = ?', r1.body.return.id)).toBe(1)
+
+    // ── Return 2: remaining paid 8 packs (80 base) by CREDIT — exactly completes the paid refund (sum 33000) ──
+    const r2 = await returns({ items: [{ saleLineId: lineId, qtyBase: 80, kind: 'paid' }], refundMode: 'credit' }, 'stk01-ret-paid-2')
+    expect(r2.status, JSON.stringify(r2.body)).toBe(200)
+    expect(r2.body.return).toMatchObject({ refund_mode: 'credit', refund_total_paise: 26399, taxable_reversed_paise: 23571, tax_reversed_paise: 2828, cogs_reversed_paise: 168 })
+    expect(r2.body.lines[0]).toMatchObject({ return_kind: 'paid', qty_base: 80, total_reversed_paise: 26399, cogs_reversed_paise: 168 })
+    // Paid refunds cumulatively equal exactly the paid line value; no cash movement for the credit refund.
+    expect(6601 + 26399).toBe(33000)
+    expect(countRows(h, 'SELECT COUNT(*) FROM cash_movements WHERE reference_id = ?', r2.body.return.id)).toBe(0)
+    const creditReturnEntries = h.db.prepare("SELECT * FROM ledger_entries WHERE party_type = 'customer' AND party_id = ? AND doc_type = 'sale_return' AND doc_id = ?").all(party.id, r2.body.return.id) as Array<Record<string, any>>
+    expect(creditReturnEntries).toHaveLength(1)
+    expect(creditReturnEntries[0]).toMatchObject({ amount_paise: -26399, doc_no: r2.body.return.return_no })
+    // Paid cap reached: one more paid base unit is refused.
+    const paidOver = await returns({ items: [{ saleLineId: lineId, qtyBase: 1, kind: 'paid' }] }, 'stk01-ret-paid-over')
+    expect(paidOver.status).toBe(409)
+    expect(paidOver.body.error.code).toBe('RETURN_QTY_EXCEEDED')
+    expect(paidOver.body.error.details).toMatchObject({ kind: 'paid', soldPaidQtyBase: 100, soldFreeQtyBase: 10, alreadyReturnedQtyBase: 100, remainingQtyBase: 0 })
+
+    // ── Return 3: 1 free pack (10 base) — refunds NOTHING, reverses only the original lot COGS (21) and quarantines stock ──
+    const cashBeforeFree = countRows(h, 'SELECT COUNT(*) FROM cash_movements')
+    const ledgerBeforeFree = countRows(h, "SELECT COUNT(*) FROM ledger_entries WHERE doc_type = 'sale_return'")
+    const r3 = await returns({ items: [{ saleLineId: lineId, qtyBase: 10, kind: 'free' }], refundMode: 'credit' }, 'stk01-ret-free-1')
+    expect(r3.status, JSON.stringify(r3.body)).toBe(200)
+    expect(r3.body.return).toMatchObject({ refund_mode: 'credit', refund_total_paise: 0, taxable_reversed_paise: 0, tax_reversed_paise: 0, cogs_reversed_paise: 21 })
+    expect(r3.body.lines[0]).toMatchObject({ return_kind: 'free', qty_base: 10, taxable_reversed_paise: 0, total_reversed_paise: 0, cogs_reversed_paise: 21 })
+    expect(r3.body.lines[0].lots[0]).toMatchObject({ lot_id: lot, qty_base: 10, sale_line_lot_id: sale.lines[0].lots[0].id, disposition: 'quarantined' })
+    expect(countRows(h, 'SELECT COUNT(*) FROM cash_movements')).toBe(cashBeforeFree) // no cash refund for free units
+    expect(countRows(h, "SELECT COUNT(*) FROM ledger_entries WHERE doc_type = 'sale_return'")).toBe(ledgerBeforeFree) // no zero refund ledger entry
+    // Free-unit return cap reached; another free return is refused (no duplicate stock/COGS).
+    const freeOver = await returns({ items: [{ saleLineId: lineId, qtyBase: 1, kind: 'free' }] }, 'stk01-ret-free-over')
+    expect(freeOver.status).toBe(409)
+    expect(freeOver.body.error.code).toBe('RETURN_QTY_EXCEEDED')
+    expect(freeOver.body.error.details).toMatchObject({ kind: 'free', soldPaidQtyBase: 100, soldFreeQtyBase: 10, alreadyReturnedQtyBase: 10, remainingQtyBase: 0 })
+
+    // ── Reconcile all returns: paid value exact, COGS exact, stock quarantined, no double count ──
+    const allReturns = h.db.prepare('SELECT * FROM sale_returns WHERE sale_id = ? ORDER BY rowid').all(sale.sale.id) as Array<Record<string, any>>
+    expect(allReturns).toHaveLength(3)
+    const allLines = h.db.prepare('SELECT * FROM sale_return_lines WHERE sale_id = ? ORDER BY rowid').all(sale.sale.id) as Array<Record<string, any>>
+    expect(allLines.map((l) => [l.return_kind, l.qty_base, l.total_reversed_paise, l.cogs_reversed_paise])).toEqual([
+      ['paid', 20, 6601, 42],
+      ['paid', 80, 26399, 168],
+      ['free', 10, 0, 21],
+    ])
+    const paidTotal = allLines.filter((l) => l.return_kind === 'paid').reduce((s, l) => s + Number(l.total_reversed_paise), 0)
+    const cogsTotal = allLines.reduce((s, l) => s + Number(l.cogs_reversed_paise), 0)
+    expect(paidTotal).toBe(33000) // exactly what was charged for the paid units
+    expect(cogsTotal).toBe(231) // exactly the original line COGS (paid + free)
+    expect(allReturns.reduce((s, r) => s + Number(r.refund_total_paise), 0)).toBe(33000)
+    expect(stateQty(h, lot, 'saleable')).toBe(40) // nothing returned to saleable automatically
+    expect(stateQty(h, lot, 'quarantined')).toBe(110) // paid 100 + free 10 quarantined via original invoice lot
+    expect(countRows(h, 'SELECT COALESCE(SUM(qty_base), 0) AS q FROM sale_return_lots WHERE sale_id = ?', sale.sale.id)).toBe(110)
+    // Returns are listed/detailed with their kind snapshots; free return disclosed as zero refund.
+    const detail = await request(h.app).get(`/api/returns/${r3.body.return.id}`).set(authHeaders(accountant))
+    expect(detail.status).toBe(200)
+    expect(detail.body.return.refund_total_paise).toBe(0)
+    expect(detail.body.lines[0]).toMatchObject({ return_kind: 'free', total_reversed_paise: 0, cogs_reversed_paise: 21 })
+
+    // Retail lines still reject a free-kind return (paid/free kinds apply only to wholesale invoices).
+    const retail = await request(h.app).post('/api/sales').set(authHeaders(cashier)).send({ idempotencyKey: 'stk01-retail-sale', customerId: party.id, items: [{ productId: vitc, unitCode: 'pack', qtyUnits: 1 }], tenders: [{ mode: 'cash', amountPaise: 4200 }] })
+    expect(retail.status, JSON.stringify(retail.body)).toBe(200)
+    expect(retail.body.sale.sale_mode).toBe('retail')
+    const retailFree = await request(h.app).post(`/api/sales/${retail.body.sale.id}/returns`).set(authHeaders(cashier)).send({ idempotencyKey: 'stk01-retail-free', reason: 'invalid free kind', refundMode: 'cash', items: [{ saleLineId: retail.body.lines[0].id, qtyBase: 1, kind: 'free' }] })
+    expect(retailFree.status).toBe(400)
+    expect(retailFree.body.error.code).toBe('RETURN_KIND_NOT_APPLICABLE')
+  })
+})
