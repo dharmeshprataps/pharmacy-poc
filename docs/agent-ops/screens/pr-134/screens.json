@@ -1,0 +1,114 @@
+{
+  "screens": [
+    {
+      "id": "catalogue-provenance-owner-1366",
+      "title": "Catalogue sources & versions (owner) — last verified date, pending reviews, batch count and unverified classifications after a versioned feed import",
+      "route": "/catalogue-provenance",
+      "viewport": "1366x768",
+      "image": "catalogue-provenance-owner-1366.png",
+      "capturedAt": "2026-12-23T02:17:10.195Z",
+      "evidence": "node scripts/capture-ui-catalogue-provenance.mjs --base-url http://127.0.0.1:4562 --out docs/agent-ops/screens/pr-134 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server at the capture head; synthetic fixtures)",
+      "notes": "Owner view after importing a synthetic versioned source feed (v2026.12.1): one verified new variant was applied, two rows are held for review (unverified new variant + unverified DEMO-PARA-500 OTC→H restriction change) and one malformed row was rejected. The stats show the newest verified date, 2 pending reviews, 1 batch and the unverified-classification count. The reviewer queue lists the held rows with current-vs-proposed conflicts and their source/version; nothing on hold has changed the live catalogue (an unverified OTC classification is never applied). The import forms are owner-only; the page is synthetic/offline data only."
+    },
+    {
+      "id": "catalogue-provenance-import-forms-1366",
+      "title": "Catalogue sources & versions (owner) — versioned JSON source feed form and signed offline .phup package import (owner-only)",
+      "route": "/catalogue-provenance",
+      "viewport": "1366x768",
+      "image": "catalogue-provenance-import-forms-1366.png",
+      "capturedAt": "2026-12-23T02:17:11.161Z",
+      "evidence": "node scripts/capture-ui-catalogue-provenance.mjs --base-url http://127.0.0.1:4562 --out docs/agent-ops/screens/pr-134 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server at the capture head; synthetic fixtures)",
+      "notes": "Owner-only import panel: a versioned JSON source feed (label/ref/MAJOR.MINOR.PATCH version, verified flag, per-field source hints, JSON rows; populated with a not-yet-submitted next-version example) and a signed offline .phup catalogue package path (Ed25519 trust anchor, catalogue-only, duplicate/stale version refused). The version was already imported as 2026.12.1 (batch CB-0001); this next sample is not submitted in the capture."
+    },
+    {
+      "id": "catalogue-provenance-batch-rejected-1366",
+      "title": "Catalogue sources & versions (owner) — source batch CB-0001 partially applied with the malformed row retained and explained",
+      "route": "/catalogue-provenance",
+      "viewport": "1366x768",
+      "image": "catalogue-provenance-batch-rejected-1366.png",
+      "capturedAt": "2026-12-23T02:17:12.112Z",
+      "evidence": "node scripts/capture-ui-catalogue-provenance.mjs --base-url http://127.0.0.1:4562 --out docs/agent-ops/screens/pr-134 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server at the capture head; synthetic fixtures)",
+      "notes": "Batch CB-0001 (manual_feed · Synthetic catalogue feed · v2026.12.1) is Partially applied: 1 applied, 2 held for review, 1 rejected. The expanded batch keeps the rejected row #4 (SCREEN-PROV-BAD) with code MALFORMED_SOURCE_RECORD and its field errors (invalid HSN, GST rate, missing name/pack fields); malformed rows never apply. It also shows who received the batch, the verified date and the review counts; no provider/network was involved."
+    },
+    {
+      "id": "catalogue-provenance-field-provenance-1366",
+      "title": "Catalogue sources & versions (owner) — per-critical-attribute provenance, version history and snapshot diff for the verified imported variant",
+      "route": "/catalogue-provenance",
+      "viewport": "1366x768",
+      "image": "catalogue-provenance-field-provenance-1366.png",
+      "capturedAt": "2026-12-23T02:17:13.029Z",
+      "evidence": "node scripts/capture-ui-catalogue-provenance.mjs --base-url http://127.0.0.1:4562 --out docs/agent-ops/screens/pr-134 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server at the capture head; synthetic fixtures)",
+      "notes": "Medicine SCREEN-PROV-1 (created by the verified feed row): every critical attribute has a source (Synthetic catalogue feed / Synthetic regulator list 2026.12), source version 2026.12.1, verification state, verified date and batch. The version table lists v1 Created (source: versioned source feed, batch CB-0001) and the snapshot diff shows the product fields added at creation; the baseline/created provenance is backed by the immutable catalogue_product_versions row."
+    },
+    {
+      "id": "catalogue-provenance-review-conflict-1366",
+      "title": "Catalogue sources & versions (pharmacist reviewer) — held OTC→H change: current-vs-proposed conflicts, source/version and the approval form opened",
+      "route": "/catalogue-provenance",
+      "viewport": "1366x768",
+      "image": "catalogue-provenance-review-conflict-1366.png",
+      "capturedAt": "2026-12-23T02:17:14.582Z",
+      "evidence": "node scripts/capture-ui-catalogue-provenance.mjs --base-url http://127.0.0.1:4562 --out docs/agent-ops/screens/pr-134 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server at the capture head; synthetic fixtures)",
+      "notes": "Pharmacist (catalog.classification.manage) reviewer queue: the held DEMO-PARA-500 row is a Changed restriction (GST 12%→18%, OTC→schedule H, prescription required, classification currently verified→proposed unverified/no clinical source), with current-vs-proposed values and source/version. The Approve form is open with the verified-source fields below; import and rollback controls are absent for the pharmacist. Only one of the two held rows (the unverified new variant) stays pending separately; nothing on hold has changed the live catalogue yet."
+    },
+    {
+      "id": "catalogue-provenance-review-1366",
+      "title": "Catalogue sources & versions (pharmacist reviewer) — held restriction change with current-vs-proposed conflicts and the verified-source approval form",
+      "route": "/catalogue-provenance",
+      "viewport": "1366x768",
+      "image": "catalogue-provenance-review-1366.png",
+      "capturedAt": "2026-12-23T02:17:15.481Z",
+      "evidence": "node scripts/capture-ui-catalogue-provenance.mjs --base-url http://127.0.0.1:4562 --out docs/agent-ops/screens/pr-134 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server at the capture head; synthetic fixtures)",
+      "notes": "Pharmacist (catalog.classification.manage) reviewer queue: the held DEMO-PARA-500 row is a Changed restriction (OTC→schedule H, GST 12%→18%, Rx required), with current-vs-proposed values and no verified clinical source. The approve form requires an explicit verification source to apply a classification change; the filled note/source/verified-at are shown but not yet submitted in this capture. The unverified new variant remains separately on hold; approving it without a source would create an unverified Rx-only record, never OTC. Import and rollback controls are absent for the pharmacist."
+    },
+    {
+      "id": "catalogue-provenance-versions-1366",
+      "title": "Catalogue sources & versions (owner) — approved classification correction: v2 Classification corrected with prior OTC rule closed, reviewer source verified, and old sale snapshot untouched",
+      "route": "/catalogue-provenance",
+      "viewport": "1366x768",
+      "image": "catalogue-provenance-versions-1366.png",
+      "capturedAt": "2026-12-23T02:17:17.082Z",
+      "evidence": "node scripts/capture-ui-catalogue-provenance.mjs --base-url http://127.0.0.1:4562 --out docs/agent-ops/screens/pr-134 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server at the capture head; synthetic fixtures)",
+      "notes": "DEMO-PARA-500 after the pharmacist approval: version v2 Classification corrected (source: Reviewer correction via the synthetic Gazette source, batch CB-0001) sits above v1 Baseline. The diff shows the prior OTC rule closed on 2026-12-21 and the new H rule effective 2026-12-22 (HSN/GST/schedule/prescription/verified/source changes). The classification fields now show Verified with the reviewer source and verifiedAt 2026-12-22T10:00Z; a prior sale earlier in the same flow kept its OTC sale-line snapshot (Rx gate for new sales is covered by the integration/E2E tests)."
+    },
+    {
+      "id": "catalogue-provenance-rollback-form-1366",
+      "title": "Catalogue sources & versions (owner) — versioned rollback form: restore v1 as a new version with a required reason",
+      "route": "/catalogue-provenance",
+      "viewport": "1366x768",
+      "image": "catalogue-provenance-rollback-form-1366.png",
+      "capturedAt": "2026-12-23T02:17:18.031Z",
+      "evidence": "node scripts/capture-ui-catalogue-provenance.mjs --base-url http://127.0.0.1:4562 --out docs/agent-ops/screens/pr-134 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server at the capture head; synthetic fixtures)",
+      "notes": "Owner opened Rollback… on version v1 (baseline). The form explains that rollback restores product fields, pack/units, aliases, rules and provenance as a NEW version, keeps prior versions/sale snapshots, and refuses pack/SKU changes on referenced products. A rollback reason is required for audit; it is filled but not yet submitted in this capture."
+    },
+    {
+      "id": "catalogue-provenance-rollback-1366",
+      "title": "Catalogue sources & versions (owner) — rollback restored v1 as a new v3 (rollback); v2 correction and v1 baseline are kept, OTC rule restored",
+      "route": "/catalogue-provenance",
+      "viewport": "1366x768",
+      "image": "catalogue-provenance-rollback-1366.png",
+      "capturedAt": "2026-12-23T02:17:18.992Z",
+      "evidence": "node scripts/capture-ui-catalogue-provenance.mjs --base-url http://127.0.0.1:4562 --out docs/agent-ops/screens/pr-134 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server at the capture head; synthetic fixtures)",
+      "notes": "After the owner rollback with a reason: new version v3 Rollback (restored from v1, source: version rollback, actor owner, reason recorded) appears above the retained v2 Classification corrected and v1 Baseline. The schedule field is OTC again with provenance Rollback to version 1; the diff removes the H rule and reopens the baseline OTC rule. No prior version, sale snapshot or audit row was edited or deleted; version rows are append-only at the DB level."
+    },
+    {
+      "id": "catalogue-provenance-1024",
+      "title": "Catalogue sources & versions at 1024×768 — stats, product picker, provenance and version history usable without page-level horizontal overflow",
+      "route": "/catalogue-provenance",
+      "viewport": "1024x768",
+      "image": "catalogue-provenance-1024.png",
+      "capturedAt": "2026-12-23T02:17:20.332Z",
+      "evidence": "node scripts/capture-ui-catalogue-provenance.mjs --base-url http://127.0.0.1:4562 --out docs/agent-ops/screens/pr-134 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server at the capture head; synthetic fixtures)",
+      "notes": "Same owner state at the supported 1024×768 minimum: the stat cards wrap to two columns, product picker/provenance tables and version history/actions stay usable, field provenance and the rollback v3 row are visible, and no page-level horizontal scroll is introduced."
+    },
+    {
+      "id": "catalogue-provenance-cashier-readonly-1366",
+      "title": "Catalogue sources & versions (cashier) — read-only provenance/version history with no import, review or rollback controls",
+      "route": "/catalogue-provenance",
+      "viewport": "1366x768",
+      "image": "catalogue-provenance-cashier-readonly-1366.png",
+      "capturedAt": "2026-12-23T02:17:21.856Z",
+      "evidence": "node scripts/capture-ui-catalogue-provenance.mjs --base-url http://127.0.0.1:4562 --out docs/agent-ops/screens/pr-134 (fresh PHARMACY_SEED_DEMO=1 / PHARMACY_RESET_DATA=1 server at the capture head; synthetic fixtures)",
+      "notes": "Cashier (catalog.read only for catalogue provenance): the page, stats, batch history, per-field provenance and version history are readable, with the Read-only catalogue provenance notice. No import forms, no reviewer queue and no Rollback buttons are rendered; the authoritative API returns 403 for import/review/rollback (covered by the Playwright test). Stock clerk has the same read-only view via the Catalogue sources nav entry."
+    }
+  ]
+}
