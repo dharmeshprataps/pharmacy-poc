@@ -187,7 +187,10 @@ test.describe('STK-01 wholesale pricing, paid/free schemes and keyboard wholesal
     expect(detail.wholesale).toEqual({ saleMode: 'wholesale', policy: 'zero_value_free_supply', policyReference: 'SYNTH-E2E-2026-12-23' })
     expect(detail.offers).toEqual([])
     expect(detail.lines[0]).toMatchObject({ unit_code: 'pack', qty_units: 10, qty_base: 110, paid_qty_units: 10, free_qty_units: 1, paid_qty_base: 100, free_qty_base: 10, unit_price_paise: 3300, price_basis: 'ptr', price_rule_code: 'E2E-WS-VITC', price_rule_name: 'E2E VITC PTR', price_rule_rate_paise: 3300, price_rule_rate_unit: 'pack', trade_scheme_code: 'E2E-PACK10+1', scheme_gst_policy: 'zero_value_free_supply' })
-    expect(detail.lines[0].lots.map((l) => [l.batch_snapshot, l.qty_base])).toEqual([['VC-A', 110]])
+    // Shared e2e store may hold more than one VC-A lot by this point (earlier specs receive stock), so
+    // assert the FEFO allocation total = full physical base 110 across only the seed batch VC-A.
+    expect(detail.lines[0].lots.every((l) => l.batch_snapshot === 'VC-A')).toBe(true)
+    expect(detail.lines[0].lots.reduce((sum, l) => sum + l.qty_base, 0)).toBe(110)
 
     // Retail billing is the unchanged default mode at /billing (no wholesale fields, retail cart + offers still there).
     await page.goto('/billing')
