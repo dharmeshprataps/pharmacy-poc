@@ -130,13 +130,13 @@ test.describe('STK-02 B2B sale orders, delivery challans and partial invoicing',
     await page.keyboard.press('Enter')
     const detail = page.getByTestId('sale-order-detail')
     await detail.waitFor({ timeout: 15000 })
-    await expect(detail.getByText('SO-0001').first()).toBeVisible()
+    await expect(detail.getByText('B2B-0001').first()).toBeVisible()
     await expect(detail.getByText('Confirmed', { exact: true }).first()).toBeVisible()
     // Confirm: two lines 11+1 / 1+1, free units 2, zero reserved so far.
     const created = await apiCall(page, '/sale-orders?limit=1')
     const orderId = created.items[0].id as string
     const before = await apiCall(page, `/sale-orders/${orderId}`)
-    expect(before.order).toMatchObject({ orderNo: 'SO-0001', status: 'confirmed', source: 'phone', sourceReference: 'WA-E2E-STK02-01', reference: 'PO-E2E-STK02', deliveryType: 'delivery' })
+    expect(before.order).toMatchObject({ orderNo: 'B2B-0001', status: 'confirmed', source: 'phone', sourceReference: 'WA-E2E-STK02-01', reference: 'PO-E2E-STK02', deliveryType: 'delivery' })
     expect(before.lines).toHaveLength(2)
     const bl = before.lines.find((l: any) => l.productId === para.id)
     const al = before.lines.find((l: any) => l.productId === expiring.id)
@@ -147,30 +147,33 @@ test.describe('STK-02 B2B sale orders, delivery challans and partial invoicing',
     await focusAndEnter(page, page.getByTestId('reserve-available'))
     await expect(page.getByText(/Reserved what was eligible/)).toBeVisible({ timeout: 15000 })
     await expect(detail.getByText('120 base').first()).toBeVisible()
-    // Create delivery challan: defaults to all remaining undelivered (144 base), issue.
+    // Partial delivery challan DC-0001: PARA 10 paid + 1 free pack and EXPIRING 1+1 = 130 of 140 base;
+    // 1 paid PARA pack (10 base) is left undelivered for a second challan/invoice.
     await focusAndEnter(page, page.getByTestId('toggle-challan'))
     await page.getByTestId('challan-form').waitFor()
+    await setInput(page, page.getByLabel(`Challan paid qty for ${para.name}`), '10')
+    await page.waitForTimeout(300)
     await focusAndEnter(page, page.getByTestId('issue-challan'))
     await expect(page.getByText(/Delivery challan DC-0001 issued/)).toBeVisible({ timeout: 15000 })
     // Immutable challan is delivery-only: no stock/ledger/tax movement; API view says NOT A TAX INVOICE.
     const challans = await apiCall(page, `/delivery-challans?orderId=${orderId}`)
     expect(challans.items).toHaveLength(1)
-    expect(challans.items[0]).toMatchObject({ challanNo: 'DC-0001', status: 'issued', totalQtyBase: 140, paidQtyBase: 120, freeQtyBase: 20, invoicedQtyBase: 0, documentLabel: 'DELIVERY CHALLAN — NOT A TAX INVOICE', isTaxInvoice: false })
+    expect(challans.items[0]).toMatchObject({ challanNo: 'DC-0001', status: 'issued', totalQtyBase: 130, paidQtyBase: 110, freeQtyBase: 20, invoicedQtyBase: 0, documentLabel: 'DELIVERY CHALLAN — NOT A TAX INVOICE', isTaxInvoice: false })
     const challanId = challans.items[0].id as string
     const challanView = await apiCall(page, `/delivery-challans/${challanId}`)
-    expect(challanView.challan.lines.find((l: any) => l.productId === para.id).lots.reduce((s: number, l: any) => s + l.qtyBase, 0)).toBe(120)
+    expect(challanView.challan.lines.find((l: any) => l.productId === para.id).lots.reduce((s: number, l: any) => s + l.qtyBase, 0)).toBe(110)
     expect(challanView.challan.lines.find((l: any) => l.productId === expiring.id).lots.reduce((s: number, l: any) => s + l.qtyBase, 0)).toBe(20)
     const stockAfterDc = await apiCall(page, `/products/${para.id}`)
     const afterDcOrder = await apiCall(page, `/sale-orders/${orderId}`)
     expect(afterDcOrder.order.status).toBe('confirmed') // challan alone does not fulfil/invoice
     expect(afterDcOrder.invoices).toHaveLength(0)
+    expect(afterDcOrder.outstanding).toMatchObject({ deliveredNotInvoicedBase: 130, undeliveredBase: 10 })
     expect(stockAfterDc.stockSummary.totalSaleableBase + afterDcOrder.outstanding.reservedBase).toBeGreaterThan(0)
 
-    // Partial invoice from the challan: edit quantities with keyboard to 10 paid + 1 free (PARA) and 1+1 (AZITH); post credit.
+    // Invoice from DC-0001: the server defaults to the challan's delivered-not-invoiced qty (10+1 PARA,
+    // 1+1 EXPIRING) and validates exact protected lot pins; post credit.
     await focusAndEnter(page, detail.getByRole('button', { name: /^Invoice from challan$/ }))
     await page.getByTestId('invoice-form').waitFor()
-    await setInput(page, page.getByLabel(`Invoice paid qty for ${para.name}`), '10')
-    await setInput(page, page.getByLabel(`Invoice free qty for ${para.name}`), '1')
     await page.getByTestId('invoice-preview-total').waitFor({ timeout: 15000 })
     await expect(page.getByTestId('invoice-preview-total')).toContainText('₹')
     await focusAndEnter(page, page.getByTestId('post-invoice'))
@@ -181,16 +184,17 @@ test.describe('STK-02 B2B sale orders, delivery challans and partial invoicing',
     expect(afterInv1.invoices).toHaveLength(1)
     expect(afterInv1.invoices[0]).toMatchObject({ status: 'posted', challanId, challanNo: 'DC-0001' })
     expect(afterInv1.invoices[0].links).toHaveLength(2)
-    expect(afterInv1.outstanding).toMatchObject({ paidBase: 10, freeBase: 0, totalBase: 10 })
+    expect(afterInv1.outstanding).toMatchObject({ paidBase: 10, freeBase: 0, totalBase: 10, deliveredNotInvoicedBase: 0, undeliveredBase: 10 })
     expect(afterInv1.lines.find((l: any) => l.productId === para.id)).toMatchObject({ invoicedPaidBase: 100, invoicedFreeBase: 10, remainingPaidBase: 10, remainingFreeBase: 0 })
 
-    // Balance invoice directly from the order: 1 paid PARA pack, cash; completes the order.
-    await focusAndEnter(page, page.getByTestId('toggle-invoice'))
+    // Second partial delivery: DC-0002 for the remaining 1 paid PARA pack (10 base); invoice from it → completed.
+    await focusAndEnter(page, page.getByTestId('toggle-challan'))
+    await page.getByTestId('challan-form').waitFor()
+    await page.waitForTimeout(300)
+    await focusAndEnter(page, page.getByTestId('issue-challan'))
+    await expect(page.getByText(/Delivery challan DC-0002 issued/)).toBeVisible({ timeout: 15000 })
+    await focusAndEnter(page, detail.getByRole('button', { name: /^Invoice from challan$/ }).last())
     await page.getByTestId('invoice-form').waitFor()
-    await setInput(page, page.getByLabel(`Invoice paid qty for ${para.name}`), '1')
-    await setInput(page, page.getByLabel(`Invoice free qty for ${para.name}`), '0')
-    await page.locator('#so-invoice-mode').focus()
-    await page.keyboard.type('Cash')
     await page.getByTestId('invoice-preview-total').waitFor({ timeout: 15000 })
     await page.waitForTimeout(300)
     await focusAndEnter(page, page.getByTestId('post-invoice'))
@@ -199,15 +203,30 @@ test.describe('STK-02 B2B sale orders, delivery challans and partial invoicing',
     const done = await apiCall(page, `/sale-orders/${orderId}`)
     expect(done.order.status).toBe('completed')
     expect(done.invoices).toHaveLength(2)
-    expect(done.outstanding).toMatchObject({ paidBase: 0, freeBase: 0, totalBase: 0 })
+    expect(done.challans).toHaveLength(2)
+    expect(done.challans.map((c: any) => c.challanNo)).toEqual(['DC-0001', 'DC-0002'])
+    expect(done.outstanding).toMatchObject({ paidBase: 0, freeBase: 0, totalBase: 0, deliveredNotInvoicedBase: 0 })
     expect(done.lines.every((l: any) => l.remainingTotalBase === 0)).toBe(true)
     expect(done.reservations).toHaveLength(0)
+    expect(done.invoices[0].challanNo).toBe('DC-0001')
+    expect(done.invoices[1].challanNo).toBe('DC-0002')
     expect(done.invoices[1].links).toHaveLength(1)
     expect(done.auditEvents.map((e: any) => e.action)).toEqual(expect.arrayContaining(['sale_order.created', 'sale_order.confirmed', 'sale_order.reserved', 'sale_order.challan_issued', 'sale_order.invoiced', 'sale_order.completed']))
-    // Credit ledger reflects only invoice 1 (credit); invoice 2 was cash; stock moved once through the sale path.
+    // Stock moved once through the sale path; exactly the challan lots were invoiced (no substitution).
     const after = await apiCall(page, `/sale-orders/${orderId}`)
     expect(after.lines.find((l: any) => l.productId === para.id).invoicedTotalBase).toBe(120)
     expect(after.lines.find((l: any) => l.productId === expiring.id).invoicedTotalBase).toBe(20)
+    const inv1Sale = await apiCall(page, `/sales/${done.invoices[0].saleId}`)
+    const dc1View = await apiCall(page, `/delivery-challans/${challanId}`)
+    for (const line of inv1Sale.lines) {
+      const dcLine = dc1View.challan.lines.find((x: any) => x.productId === line.product_id)
+      const lots = (line.lots ?? []).map((l: any) => ({ lotId: l.lot_id, qtyBase: l.qty_base })).sort((x: any, y: any) => x.lotId.localeCompare(y.lotId))
+      const dcLots = (dcLine.lots ?? []).map((l: any) => ({ lotId: l.lotId, qtyBase: l.qtyBase })).sort((x: any, y: any) => x.lotId.localeCompare(y.lotId))
+      const actualTotals = lots.reduce((s: number, l: any) => s + l.qtyBase, 0)
+      const dcTotals = dcLots.reduce((s: number, l: any) => s + l.qtyBase, 0)
+      expect(actualTotals).toBe(dcTotals)
+      for (const l of lots) expect(dcLots.some((d: any) => d.lotId === l.lotId && d.qtyBase >= l.qtyBase)).toBe(true)
+    }
 
     // SYS-12 print previews from the UI (keyboard): order + challan, clearly NOT A TAX INVOICE; original refs.
     await focusAndEnter(page, detail.getByRole('button', { name: 'Print order' }))
@@ -215,7 +234,7 @@ test.describe('STK-02 B2B sale orders, delivery challans and partial invoicing',
     await modal.waitFor()
     const orderFrame = page.frameLocator('iframe[title="Print preview"]')
     await expect(orderFrame.getByText(/NOT A TAX INVOICE/).first()).toBeVisible()
-    await expect(orderFrame.getByText('SO-0001').first()).toBeVisible()
+    await expect(orderFrame.getByText('B2B-0001').first()).toBeVisible()
     await modal.getByRole('button', { name: 'Close' }).focus()
     await page.keyboard.press('Enter')
     await modal.waitFor({ state: 'detached' })
@@ -224,7 +243,7 @@ test.describe('STK-02 B2B sale orders, delivery challans and partial invoicing',
     const challanFrame = page.frameLocator('iframe[title="Print preview"]')
     await expect(challanFrame.getByText(/NOT A TAX INVOICE/).first()).toBeVisible()
     await expect(challanFrame.getByText('DC-0001').first()).toBeVisible()
-    await expect(challanFrame.getByText('SO-0001').first()).toBeVisible()
+    await expect(challanFrame.getByText('B2B-0001').first()).toBeVisible()
     await modal.getByRole('button', { name: 'Close' }).focus()
     await page.keyboard.press('Enter')
     await modal.waitFor({ state: 'detached' })

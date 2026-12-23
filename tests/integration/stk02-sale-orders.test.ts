@@ -45,6 +45,18 @@ function as(session: Session) {
   }
 }
 
+
+/** Count active/consumed reservations for an order: its order-level holds + its challans' delivery pins. */
+function orderHoldCount(orderId: string, status: string): number {
+  return countRows(
+    h,
+    "SELECT COUNT(*) FROM reservations r WHERE r.status = ? AND (r.source_id = ? OR r.source_id IN (SELECT id FROM delivery_challans WHERE order_id = ?))",
+    status,
+    orderId,
+    orderId,
+  )
+}
+
 async function setupWholesale(opts: { vitcRate?: number; syrupRate?: number } = {}) {
   const policy = await as(owner).put('/api/wholesale/settings', { schemeGstPolicy: 'zero_value_free_supply', policyReference: 'SYNTH-ACCT-2026-12-23', attestation: true })
   expect(policy.status).toBe(200)
@@ -103,7 +115,7 @@ describe('STK-02 B2B sale orders — 2-product paid/free order, partial challans
     const created = await as(cashier).post('/api/sale-orders', body)
     expect(created.status, JSON.stringify(created.body)).toBe(200)
     const orderId = created.body.order.id as string
-    expect(created.body.order).toMatchObject({ orderNo: 'SO-0001', status: 'draft', source: 'phone', sourceReference: 'WA-2026-1201-01', reference: 'PO-STK02-001', requestedDate: '2026-12-22', expiresOn: '2026-12-31', deliveryType: 'delivery', saleMode: 'wholesale', wholesalePolicy: 'zero_value_free_supply', wholesalePolicyReference: 'SYNTH-ACCT-2026-12-23' })
+    expect(created.body.order).toMatchObject({ orderNo: 'B2B-0001', status: 'draft', source: 'phone', sourceReference: 'WA-2026-1201-01', reference: 'PO-STK02-001', requestedDate: '2026-12-22', expiresOn: '2026-12-31', deliveryType: 'delivery', saleMode: 'wholesale', wholesalePolicy: 'zero_value_free_supply', wholesalePolicyReference: 'SYNTH-ACCT-2026-12-23' })
     expect(created.body.lines).toHaveLength(2)
     const vLine = created.body.lines.find((l: any) => l.productId === VITC())
     const sLine = created.body.lines.find((l: any) => l.productId === SYRUP())
@@ -180,7 +192,7 @@ describe('STK-02 B2B sale orders — 2-product paid/free order, partial challans
     expect(afterReserve.body.outstanding).toMatchObject({ paidBase: 162, freeBase: 22, totalBase: 184, reservedBase: 134, shortageBase: 50 })
     expect(afterReserve.body.lines.find((l: any) => l.productId === VITC())).toMatchObject({ reservedBase: 110, shortageBase: 50, remainingPaidBase: 150, remainingFreeBase: 10 })
     expect(afterReserve.body.reservations).toHaveLength(3) // VITC 110 across VC-A 100 + VC-B 10, SYRUP 24 on SY-A
-    expect(countRows(h, "SELECT COUNT(*) FROM reservations WHERE source_type = 'sale_order' AND source_id = ? AND status = 'active'", orderId)).toBe(3)
+    expect(orderHoldCount(orderId, 'active')).toBe(3)
 
     // Full reservation request without allowPartial fails atomically and keeps the prior holds.
     const reserveTooMuch = await as(cashier).post(`/api/sale-orders/${orderId}/reserve`, {})
@@ -200,7 +212,7 @@ describe('STK-02 B2B sale orders — 2-product paid/free order, partial challans
     const dc1 = await as(cashier).post(`/api/sale-orders/${orderId}/challans`, { idempotencyKey: 'stk02-dc-1', items: [{ orderLineId: activeV.id, qtyUnits: 10, freeQtyUnits: 1 }, { orderLineId: activeS.id, qtyUnits: 1, freeQtyUnits: 1 }], receivedBy: 'Synthetic Receiver', vehicleRef: 'MH-12-AB-0000' })
     expect(dc1.status, JSON.stringify(dc1.body)).toBe(200)
     const dc1Id = dc1.body.challan.challan.id as string
-    expect(dc1.body.challan.challan).toMatchObject({ challanNo: 'DC-0001', status: 'issued', orderNo: 'SO-0001', isTaxInvoice: false, documentLabel: 'DELIVERY CHALLAN — NOT A TAX INVOICE', stockEffect: expect.stringContaining('none') })
+    expect(dc1.body.challan.challan).toMatchObject({ challanNo: 'DC-0001', status: 'issued', orderNo: 'B2B-0001', isTaxInvoice: false, documentLabel: 'DELIVERY CHALLAN — NOT A TAX INVOICE', stockEffect: expect.stringContaining('none') })
     expect(dc1.body.challan.challan.summary).toMatchObject({ totalQtyBase: 134, paidQtyBase: 112, freeQtyBase: 22, invoicedQtyBase: 0 })
     expect(dc1.body.challan.challan.lines).toHaveLength(2)
     expect(dc1.body.challan.challan.lines.find((l: any) => l.productId === VITC()).lots).toEqual(expect.arrayContaining([expect.objectContaining({ batchNo: 'VC-A', qtyBase: 100 }), expect.objectContaining({ batchNo: 'VC-B', qtyBase: 10 })]))
@@ -226,20 +238,20 @@ describe('STK-02 B2B sale orders — 2-product paid/free order, partial challans
     const orderPreview = await as(cashier).post('/api/print/preview', { documentType: 'order', documentId: orderId })
     expect(orderPreview.status, JSON.stringify(orderPreview.body)).toBe(200)
     expect(orderPreview.body.html).toContain('NOT A TAX INVOICE')
-    expect(orderPreview.body.html).toContain('SO-0001')
+    expect(orderPreview.body.html).toContain('B2B-0001')
     expect(orderPreview.body.html).toContain('STK02-VITC')
     expect(orderPreview.body.html).toContain('STK02-PACK10+1')
-    expect(orderPreview.body.document.documentNo).toBe('SO-0001')
+    expect(orderPreview.body.document.documentNo).toBe('B2B-0001')
     const challanPreview = await as(cashier).post('/api/print/preview', { documentType: 'challan', documentId: dc1Id })
     expect(challanPreview.status, JSON.stringify(challanPreview.body)).toBe(200)
     expect(challanPreview.body.html).toContain('NOT A TAX INVOICE')
     expect(challanPreview.body.html).toContain('DC-0001')
-    expect(challanPreview.body.html).toContain('SO-0001')
+    expect(challanPreview.body.html).toContain('B2B-0001')
     expect(challanPreview.body.html).toContain('VC-A')
     expect(challanPreview.body.html).toContain('VC-B')
-    const docsOrder = await as(cashier).get('/api/print/documents?documentType=order&q=SO-0001')
+    const docsOrder = await as(cashier).get('/api/print/documents?documentType=order&q=B2B-0001')
     expect(docsOrder.status).toBe(200)
-    expect(docsOrder.body.items.some((i: any) => i.id === orderId && i.no === 'SO-0001')).toBe(true)
+    expect(docsOrder.body.items.some((i: any) => i.id === orderId && i.no === 'B2B-0001')).toBe(true)
     const docsChallan = await as(cashier).get('/api/print/documents?documentType=challan&q=DC-0001')
     expect(docsChallan.status).toBe(200)
     expect(docsChallan.body.items.some((i: any) => i.id === dc1Id && i.no === 'DC-0001' && String(i.detail).includes('NOT A TAX INVOICE'))).toBe(true)
@@ -298,8 +310,8 @@ describe('STK-02 B2B sale orders — 2-product paid/free order, partial challans
     expect(inv1.body.order.invoices[0]).toMatchObject({ invoiceNo: expect.stringMatching(/^DEMO/), status: 'posted', totalPaise: total1, challanId: dc1Id, challanNo: 'DC-0001' })
     expect(inv1.body.order.invoices[0].links).toHaveLength(2)
     // Reservation consumption: both holds fully consumed; VITC remaining 50 base = 5 paid packs, SYRUP fully invoiced.
-    expect(countRows(h, "SELECT COUNT(*) FROM reservations WHERE source_type = 'sale_order' AND source_id = ? AND status = 'active'", orderId)).toBe(0)
-    expect(countRows(h, "SELECT COUNT(*) FROM reservations WHERE source_type = 'sale_order' AND source_id = ? AND status = 'consumed'", orderId)).toBe(3)
+    expect(orderHoldCount(orderId, 'active')).toBe(0)
+    expect(orderHoldCount(orderId, 'consumed')).toBe(3)
     expect(stateQty(h, VC_A(), 'saleable')).toBe(0)
     expect(stateQty(h, VC_A(), 'reserved')).toBe(0)
     expect(stateQty(h, VC_B(), 'saleable')).toBe(40)
@@ -373,7 +385,7 @@ describe('STK-02 B2B sale orders — 2-product paid/free order, partial challans
     expect(stateQty(h, VC_B(), 'saleable')).toBe(0)
     expect(stateQty(h, VC_B(), 'reserved')).toBe(0)
     expect(stateQty(h, VC_C(), 'saleable')).toBe(40)
-    expect(countRows(h, "SELECT COUNT(*) FROM reservations WHERE source_type = 'sale_order' AND source_id = ? AND status = 'active'", orderId)).toBe(0)
+    expect(orderHoldCount(orderId, 'active')).toBe(0)
     const done = await as(cashier).get(`/api/sale-orders/${orderId}`)
     expect(done.body.order.status).toBe('completed')
     expect(done.body.outstanding).toMatchObject({ paidBase: 0, freeBase: 0, totalBase: 0, reservedBase: 0, shortageBase: 0 })
@@ -385,26 +397,39 @@ describe('STK-02 B2B sale orders — 2-product paid/free order, partial challans
     expect((await as(cashier).post(`/api/sale-orders/${orderId}/challans`, { idempotencyKey: 'stk02-dc-3' })).body.error.code).toBe('ORDER_NOT_CONFIRMED')
     expect((await as(cashier).post(`/api/sale-orders/${orderId}/cancel`, { reason: 'no' })).body.error.code).toBe('ORDER_COMPLETED')
 
-    // ── Linked reversal: owner voids invoice 2 (cash) → order reopens remaining 50 base; then cancel remaining ──
+    // ── Linked reversal: owner voids invoice 2 (cash) → order reopens remaining 50 base, but the
+    //    delivered-not-invoiced qty stays protected on DC-0002: cancel is blocked; voiding makes the
+    //    challan's net invoiced 0 so the owner can cancel the uninvoiced-balance challan, after which
+    //    the reopened remaining can be cancelled. ──
     const voidRes = await as(owner).post(`/api/sales/${sale2Id}/void`, { idempotencyKey: 'stk02-void-inv2', reason: 'Synthetic linked reversal demonstration' })
     expect(voidRes.status, JSON.stringify(voidRes.body)).toBe(200)
     const reopened = await as(cashier).get(`/api/sale-orders/${orderId}`)
     expect(reopened.body.order.status).toBe('partially_fulfilled')
-    expect(reopened.body.outstanding).toMatchObject({ totalBase: 50, paidBase: 50, freeBase: 0 })
+    expect(reopened.body.outstanding).toMatchObject({ totalBase: 50, paidBase: 50, freeBase: 0, deliveredNotInvoicedBase: 50 })
     expect(reopened.body.invoices.find((i: any) => i.id === sale2Id).status).toBe('voided')
-    // Cancel remaining unfulfilled quantity: releases reservations (none active) and closes as cancelled.
-    const cancelled = await as(cashier).post(`/api/sale-orders/${orderId}/cancel`, { reason: 'Balance cancelled after synthetic reversal' })
-    expect(cancelled.status).toBe(200)
-    expect(cancelled.body.order.status).toBe('cancelled')
-    expect(cancelled.body.order.cancelReason).toContain('Balance cancelled')
-    // Issued documents remain linked as history; invoice 1 remains posted; no further invoice allowed.
-    expect(cancelled.body.invoices).toHaveLength(2)
-    expect(cancelled.body.challans).toHaveLength(2)
-    expect((await as(cashier).post(`/api/sale-orders/${orderId}/invoice`, { idempotencyKey: 'stk02-inv-4', tenders: [{ mode: 'cash', amountPaise: 1 }] })).body.error.code).toBe('ORDER_CANCELLED')
-    // Owner cancelling an invoiced challan is refused (linked invoice exists).
+    // Delivered-open qty is protected: cancelling the remaining order is blocked, not silently releasing it.
+    const cancelBlocked = await as(cashier).post(`/api/sale-orders/${orderId}/cancel`, { reason: 'must not release delivered goods' })
+    expect(cancelBlocked.status).toBe(409)
+    expect(cancelBlocked.body.error.code).toBe('ORDER_HAS_OPEN_CHALLANS')
+    expect(cancelBlocked.body.error.details).toMatchObject({ deliveredOpenBase: 50 })
+    expect(reopened.body.order.status).toBe('partially_fulfilled')
+    // Net basis: the voided invoice no longer counts against DC-0002, so the owner may cancel the
+    // challan (releasing any remaining pins); DC-0001 still has a posted invoice and stays locked.
+    const cancelDc2 = await as(owner).post(`/api/delivery-challans/${dc2Id}/cancel`, { reason: 'Voided invoice balance — cancel challan so the order can close' })
+    expect(cancelDc2.status, JSON.stringify(cancelDc2.body)).toBe(200)
+    expect(cancelDc2.body.challan.status).toBe('cancelled')
+    expect(cancelDc2.body.challan.summary.invoicedQtyBase).toBe(0)
     const cancelDc1 = await as(owner).post(`/api/delivery-challans/${dc1Id}/cancel`, { reason: 'attempt after invoice' })
     expect(cancelDc1.status).toBe(409)
     expect(cancelDc1.body.error.code).toBe('CHALLAN_INVOICED')
+    // With delivery-open now 0, cancelling the reopened remaining 50 base succeeds; documents stay linked.
+    const cancelled = await as(cashier).post(`/api/sale-orders/${orderId}/cancel`, { reason: 'Balance cancelled after synthetic reversal' })
+    expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200)
+    expect(cancelled.body.order.status).toBe('cancelled')
+    expect(cancelled.body.order.cancelReason).toContain('Balance cancelled')
+    expect(cancelled.body.invoices).toHaveLength(2)
+    expect(cancelled.body.challans).toHaveLength(2)
+    expect((await as(cashier).post(`/api/sale-orders/${orderId}/invoice`, { idempotencyKey: 'stk02-inv-4', tenders: [{ mode: 'cash', amountPaise: 1 }] })).body.error.code).toBe('ORDER_CANCELLED')
   })
 })
 
@@ -440,7 +465,7 @@ describe('STK-02 sale orders — guards, RBAC, cancel/expiry reservation release
     const smallBody = { idempotencyKey: 'stk02-small-1', customerId: setup.customerId, source: 'counter', requestedDate: '2026-12-22', items: [{ productId: VITC(), unitCode: 'pack', qtyUnits: 10, tradeSchemeId: setup.vitcSchemeId, freeQtyUnits: 1 }] }
     const small = await as(cashier).post('/api/sale-orders', smallBody)
     expect(small.status, JSON.stringify(small.body)).toBe(200)
-    expect(small.body.order.orderNo).toBe('SO-0001') // independent per-store numbering starts at SO-0001
+    expect(small.body.order.orderNo).toBe('B2B-0001') // independent per-store numbering starts at B2B-0001
     const smallId = small.body.order.id as string
     const smallLine = small.body.lines[0]
     expect((await as(pharmacist).post(`/api/sale-orders/${smallId}/confirm`)).body.order.status).toBe('confirmed')
@@ -514,3 +539,233 @@ describe('STK-02 sale orders — guards, RBAC, cancel/expiry reservation release
     expect((await as(accountant).get(`/api/sale-orders/${o2Id}`)).status).toBe(200)
   })
 })
+
+describe('STK-02 delivery conservation — pinned delivered holds, exact challan lot invoice, void/return net caps, DB guards, print_events', () => {
+  it('protects delivered-not-invoiced qty on its challan: blocks release/re-pick/cancel, walk-in cannot take held lots, direct invoice cannot cover it, and the challan invoice consumes exactly the challan lots', async () => {
+    const setup = await setupWholesale()
+    const body = orderBody({ ...setup, vitcQty: 10, vitcFree: 1, syrupQty: 1, syrupFree: 1 })
+    delete (body as any).idempotencyKey
+    const created = await as(cashier).post('/api/sale-orders', { ...body, idempotencyKey: 'stk02-cons-1' })
+    expect(created.status, JSON.stringify(created.body)).toBe(200)
+    const orderId = created.body.order.id as string
+    const v = created.body.lines.find((l: any) => l.productId === VITC())
+    const sLine = created.body.lines.find((l: any) => l.productId === SYRUP())
+    expect((await as(cashier).post(`/api/sale-orders/${orderId}/confirm`)).status).toBe(200)
+    // Reserve everything (110 + 24 = 134 base) then deliver only the VITC 10+1 packs (110 base).
+    expect((await as(cashier).post(`/api/sale-orders/${orderId}/reserve`, {})).status).toBe(200)
+    const dc1 = await as(cashier).post(`/api/sale-orders/${orderId}/challans`, { idempotencyKey: 'stk02-cons-dc1', items: [{ orderLineId: v.id, qtyUnits: 10, freeQtyUnits: 1 }] })
+    expect(dc1.status, JSON.stringify(dc1.body)).toBe(200)
+    const dc1Id = dc1.body.challan.challan.id as string
+    expect(dc1.body.challan.challan.summary).toMatchObject({ totalQtyBase: 110, paidQtyBase: 100, freeQtyBase: 10, invoicedQtyBase: 0 })
+    expect(dc1.body.challan.challan.lines[0].lots).toEqual([expect.objectContaining({ batchNo: 'VC-A', qtyBase: 110 })])
+    // Pins: VITC 110 belongs to the challan (source_type=delivery_challan), SYRUP 24 stays an order-level hold; reserved total still 134.
+    expect(countRows(h, "SELECT COUNT(*) FROM reservations WHERE source_type = 'delivery_challan' AND source_id = ? AND status = 'active'", dc1Id)).toBe(1)
+    expect(countRows(h, "SELECT COALESCE(SUM(qty_base),0) AS q FROM reservations WHERE source_type = 'delivery_challan' AND source_id = ? AND status = 'active'", dc1Id)).toBe(110)
+    expect(countRows(h, "SELECT COUNT(*) FROM reservations WHERE source_type = 'sale_order' AND source_id = ? AND status = 'active'", orderId)).toBe(1)
+    expect(stateQty(h, VC_A(), 'reserved')).toBe(110)
+    expect(stateQty(h, VC_A(), 'saleable')).toBe(40)
+    expect(stateQty(h, SY_A(), 'reserved')).toBe(24)
+    const mid = await as(cashier).get(`/api/sale-orders/${orderId}`)
+    expect(mid.body.order.status).toBe('confirmed')
+    expect(mid.body.outstanding).toMatchObject({ reservedBase: 134, deliveredNotInvoicedBase: 110, undeliveredBase: 24 })
+    expect(mid.body.lines.find((l: any) => l.productId === VITC())).toMatchObject({ deliveredPaidBase: 100, deliveredFreeBase: 10, deliveredOpenPaidBase: 100, deliveredOpenFreeBase: 10, undeliveredPaidBase: 0, undeliveredFreeBase: 0 })
+    expect(mid.body.lines.find((l: any) => l.productId === SYRUP())).toMatchObject({ deliveredOpenTotalBase: 0, undeliveredPaidBase: 12, undeliveredFreeBase: 12 })
+    expect(mid.body.reservations.map((r: any) => r.source)).toEqual(expect.arrayContaining(['sale_order', 'delivery_challan']))
+
+    // Delivered holds cannot be released, re-picked or cancelled.
+    for (const [path, payload] of [['release', {}], ['reserve', {}], ['cancel', { reason: 'nope' }]] as Array<[string, Record<string, unknown>]>) {
+      const res = await as(cashier).post(`/api/sale-orders/${orderId}/${path}`, payload)
+      expect(res.status, path).toBe(409)
+      expect(res.body.error.code, path).toBe('ORDER_HAS_OPEN_CHALLANS')
+    }
+    expect(stateQty(h, VC_A(), 'reserved')).toBe(110)
+    expect(stateQty(h, VC_A(), 'saleable')).toBe(40)
+    // A walk-in sale can only take saleable stock: 5 packs (50 base) fails, 1 pack (10 base) succeeds without touching the 110 pinned.
+    const walkBig = await as(cashier).post('/api/sales', { idempotencyKey: 'stk02-cons-walk-big', saleMode: 'wholesale', items: [{ productId: VITC(), unitCode: 'pack', qtyUnits: 5 }], tenders: [{ mode: 'cash', amountPaise: 16500 }] })
+    expect(walkBig.status).toBe(409)
+    expect(walkBig.body.error.code).toBe('INSUFFICIENT_STOCK')
+    const walk1 = await as(cashier).post('/api/sales', { idempotencyKey: 'stk02-cons-walk-1', saleMode: 'wholesale', items: [{ productId: VITC(), unitCode: 'pack', qtyUnits: 1 }], tenders: [{ mode: 'cash', amountPaise: 3300 }] })
+    expect(walk1.status, JSON.stringify(walk1.body)).toBe(200)
+    expect(stateQty(h, VC_A(), 'saleable')).toBe(30)
+    expect(stateQty(h, VC_A(), 'reserved')).toBe(110)
+    expect(countRows(h, "SELECT COUNT(*) FROM reservations WHERE source_type = 'delivery_challan' AND source_id = ? AND status = 'active'", dc1Id)).toBe(1)
+
+    // A direct invoice can cover only the undelivered SYRUP 24 base; it can never cover the delivered VITC 110 base.
+    const directV = await as(cashier).post(`/api/sale-orders/${orderId}/invoice-preview`, { items: [{ orderLineId: v.id, qtyUnits: 1 }] })
+    expect(directV.status).toBe(409)
+    expect(directV.body.error.code).toBe('CHALLAN_HOLD_PROTECTED')
+    const directPreview = await as(cashier).post(`/api/sale-orders/${orderId}/invoice-preview`, {})
+    expect(directPreview.status, JSON.stringify(directPreview.body)).toBe(200)
+    expect(directPreview.body.lines).toHaveLength(1)
+    expect(directPreview.body.lines[0]).toMatchObject({ productId: SYRUP(), qtyUnits: 1, freeQtyUnits: 1 })
+    const directInv = await as(cashier).post(`/api/sale-orders/${orderId}/invoice`, { idempotencyKey: 'stk02-cons-direct', tenders: [{ mode: 'credit', amountPaise: directPreview.body.totals.totalPaise }] })
+    expect(directInv.status, JSON.stringify(directInv.body)).toBe(200)
+    expect(directInv.body.sale.lines[0]).toMatchObject({ product_id: SYRUP(), qty_base: 24 })
+    expect(directInv.body.order.order.status).toBe('partially_fulfilled')
+    expect(directInv.body.order.outstanding).toMatchObject({ totalBase: 110, paidBase: 100, freeBase: 10, deliveredNotInvoicedBase: 110, undeliveredBase: 0 })
+    const directAgain = await as(cashier).post(`/api/sale-orders/${orderId}/invoice-preview`, {})
+    expect(directAgain.status).toBe(409)
+    expect(directAgain.body.error.code).toBe('CHALLAN_HOLD_PROTECTED')
+
+    // Invoice from DC-0001: exactly the 10 paid + 1 free VITC packs on the challan's pinned lot(s).
+    const chPreview = await as(cashier).post(`/api/sale-orders/${orderId}/invoice-preview`, { challanId: dc1Id })
+    expect(chPreview.status, JSON.stringify(chPreview.body)).toBe(200)
+    expect(chPreview.body.lines).toHaveLength(1)
+    expect(chPreview.body.lines[0]).toMatchObject({ productId: VITC(), qtyUnits: 10, freeQtyUnits: 1 })
+    const chInv = await as(cashier).post(`/api/sale-orders/${orderId}/invoice`, { idempotencyKey: 'stk02-cons-dc-inv', challanId: dc1Id, tenders: [{ mode: 'credit', amountPaise: chPreview.body.totals.totalPaise }] })
+    expect(chInv.status, JSON.stringify(chInv.body)).toBe(200)
+    const invId = chInv.body.sale.sale.id as string
+    expect(chInv.body.order.order.status).toBe('completed')
+    // sale_line_lots for the VITC line == delivery_challan_line_lots (VC-A 110) — exact lot pinning, no substitution.
+    const saleV = chInv.body.sale.lines.find((l: any) => l.product_id === VITC())
+    const actualLots = h.db.prepare('SELECT lot_id, qty_base FROM sale_line_lots WHERE sale_line_id = ? ORDER BY lot_id').all(saleV.id) as Array<{ lot_id: string; qty_base: number }>
+    const dcLots = h.db.prepare('SELECT lot_id, qty_base FROM delivery_challan_line_lots WHERE challan_id = ? ORDER BY lot_id').all(dc1Id) as Array<{ lot_id: string; qty_base: number }>
+    expect(actualLots).toEqual(dcLots)
+    const link = h.db.prepare('SELECT challan_id, paid_qty_base, free_qty_base, qty_base FROM sale_order_sale_lines WHERE sale_line_id = ?').get(saleV.id) as any
+    expect(link).toMatchObject({ challan_id: dc1Id, paid_qty_base: 100, free_qty_base: 10, qty_base: 110 })
+
+    // DB guards: no lines/lots can be added to an issued/sealed or cancelled challan; identity/terms/policy of
+    // a confirmed order and its product snapshot are immutable.
+    const insertedChLine = () => h.db.prepare("INSERT INTO delivery_challan_lines(id, challan_id, store_id, line_no, order_line_id, product_id, product_snapshot_json, unit_code, unit_factor, qty_base, created_at) VALUES ('x', ?, ?, 9, ?, ?, '{}', 'pack', 10, 10, 'x')").run(dc1Id, storeIdOf(h), v.id, VITC())
+    expect(insertedChLine).toThrow(/can only be added while issuing|issued/i)
+    expect(() => h.db.prepare("INSERT INTO delivery_challan_line_lots(id, challan_id, challan_line_id, store_id, lot_id, product_id, batch_no, expiry_date, qty_base, created_at) VALUES ('x', ?, 'x', ?, ?, ?, 'B', '2027-01-01', 1, 'x')").run(dc1Id, storeIdOf(h), VC_A(), VITC())).toThrow(/can only be added while issuing/i)
+    expect(() => h.db.prepare("UPDATE delivery_challans SET lines_locked = 0 WHERE id = ?").run(dc1Id)).toThrow(/lock cannot be cleared/)
+    expect(() => h.db.prepare("UPDATE sale_orders SET customer_snapshot_json = '{}' WHERE id = ?").run(orderId)).toThrow(/immutable after confirmation/)
+    expect(() => h.db.prepare("UPDATE sale_orders SET expires_on = '2027-01-01' WHERE id = ?").run(orderId)).toThrow(/immutable after confirmation/)
+    expect(() => h.db.prepare("UPDATE sale_orders SET reference = 'HACK' WHERE id = ?").run(orderId)).toThrow(/immutable after confirmation/)
+    expect(() => h.db.prepare("UPDATE sale_orders SET wholesale_policy_reference = 'HACK' WHERE id = ?").run(orderId)).toThrow(/immutable after confirmation/)
+    expect(() => h.db.prepare("UPDATE sale_order_lines SET product_snapshot_json = '{}' WHERE id = ?").run(v.id)).toThrow(/immutable after confirmation/)
+    expect(stateQty(h, VC_A(), 'reserved')).toBe(0)
+
+    // Print: DC preview/job is NOT A TAX INVOICE; its attempts stay in SYS-12 print_attempts and never mirror into
+    // print_events.sale_id (which joins sales) when the browser print dialog opens.
+    const dcPreview = await as(cashier).post('/api/print/preview', { documentType: 'challan', documentId: dc1Id })
+    expect(dcPreview.status, JSON.stringify(dcPreview.body)).toBe(200)
+    expect(dcPreview.body.html).toContain('NOT A TAX INVOICE')
+    expect(dcPreview.body.html).toContain('DC-0001')
+    const job = await as(cashier).post('/api/print/jobs', { documentType: 'challan', documentId: dc1Id, idempotencyKey: 'stk02-cons-print' })
+    expect(job.status, JSON.stringify(job.body)).toBe(200)
+    const attemptId = job.body.attempt.id as string
+    expect((await as(cashier).post(`/api/print/attempts/${attemptId}/status`, { status: 'attempted' })).status).toBe(200)
+    expect(countRows(h, 'SELECT COUNT(*) FROM print_events WHERE sale_id = ?', dc1Id)).toBe(0)
+    expect(countRows(h, 'SELECT COUNT(*) FROM print_attempts WHERE id = ?', attemptId)).toBe(1)
+    // A real sale invoice print still mirrors into print_events (sale-linked legacy log intact).
+    const invJob = await as(cashier).post('/api/print/jobs', { documentType: 'invoice', documentId: invId, idempotencyKey: 'stk02-cons-print-inv' })
+    expect(invJob.status, JSON.stringify(invJob.body)).toBe(200)
+    expect((await as(cashier).post(`/api/print/attempts/${invJob.body.attempt.id}/status`, { status: 'attempted' })).status).toBe(200)
+    expect(countRows(h, 'SELECT COUNT(*) FROM print_events WHERE sale_id = ?', invId)).toBe(1)
+  })
+})
+
+describe('STK-02 — partial-invoice price drift / reprice path and void/return net challan caps', () => {
+  it('blocks a price change after a partial invoice (reprice after invoice is refused), allows reprice after the invoice is voided, and nets returns so challan caps reopen consistently (HOLD_UNAVAILABLE, no silent re-allocation)', async () => {
+    const setup = await setupWholesale()
+    const body = orderBody({ ...setup, vitcQty: 15, vitcFree: 1, syrupQty: 1, syrupFree: 1 })
+    delete (body as any).idempotencyKey
+    const created = await as(cashier).post('/api/sale-orders', { ...body, idempotencyKey: 'stk02-reprice-1' })
+    expect(created.status, JSON.stringify(created.body)).toBe(200)
+    const orderId = created.body.order.id as string
+    const v = created.body.lines.find((l: any) => l.productId === VITC())
+    const sLine = created.body.lines.find((l: any) => l.productId === SYRUP())
+    expect((await as(cashier).post(`/api/sale-orders/${orderId}/confirm`)).status).toBe(200)
+    const reserve = await as(cashier).post(`/api/sale-orders/${orderId}/reserve`, { items: [{ orderLineId: v.id, qtyUnits: 10, freeQtyUnits: 1 }, { orderLineId: sLine.id, qtyUnits: 1, freeQtyUnits: 1 }] })
+    expect(reserve.status, JSON.stringify(reserve.body)).toBe(200)
+    const dc1 = await as(cashier).post(`/api/sale-orders/${orderId}/challans`, { idempotencyKey: 'stk02-reprice-dc1', items: [{ orderLineId: v.id, qtyUnits: 10, freeQtyUnits: 1 }, { orderLineId: sLine.id, qtyUnits: 1, freeQtyUnits: 1 }] })
+    expect(dc1.status, JSON.stringify(dc1.body)).toBe(200)
+    const dc1Id = dc1.body.challan.challan.id as string
+    const inv1Preview = await as(cashier).post(`/api/sale-orders/${orderId}/invoice-preview`, { challanId: dc1Id })
+    expect(inv1Preview.status, JSON.stringify(inv1Preview.body)).toBe(200)
+    const inv1 = await as(cashier).post(`/api/sale-orders/${orderId}/invoice`, { idempotencyKey: 'stk02-reprice-inv1', challanId: dc1Id, tenders: [{ mode: 'credit', amountPaise: inv1Preview.body.totals.totalPaise }] })
+    expect(inv1.status, JSON.stringify(inv1.body)).toBe(200)
+    const sale1Id = inv1.body.sale.sale.id as string
+    const sale1V = inv1.body.sale.lines.find((l: any) => l.product_id === VITC())
+    const sale1S = inv1.body.sale.lines.find((l: any) => l.product_id === SYRUP())
+    expect(inv1.body.order.order.status).toBe('partially_fulfilled')
+    expect(inv1.body.order.outstanding).toMatchObject({ totalBase: 50, deliveredNotInvoicedBase: 0 })
+
+    // Price drift after a partial invoice: remaining preview blocks; invoice blocks; reprice is refused while any invoice is posted.
+    const rule = await as(owner).patch(`/api/wholesale/price-rules/${setup.vitcRuleId}`, { ratePaise: 3500 })
+    expect(rule.status, JSON.stringify(rule.body)).toBe(200)
+    const driftPreview = await as(cashier).post(`/api/sale-orders/${orderId}/invoice-preview`, {})
+    expect(driftPreview.status, JSON.stringify(driftPreview.body)).toBe(200)
+    expect(driftPreview.body.changed).toBe(true)
+    expect(driftPreview.body.changes[0].fields).toEqual(expect.arrayContaining(['unitPricePaise', 'ruleRatePaise']))
+    const driftInv = await as(cashier).post(`/api/sale-orders/${orderId}/invoice`, { idempotencyKey: 'stk02-reprice-drift', tenders: [{ mode: 'cash', amountPaise: driftPreview.body.totals.totalPaise }] })
+    expect(driftInv.status).toBe(409)
+    expect(driftInv.body.error.code).toBe('ORDER_PRICE_CHANGED')
+    const repriceBlocked = await as(cashier).post(`/api/sale-orders/${orderId}/reprice`)
+    expect(repriceBlocked.status).toBe(409)
+    expect(repriceBlocked.body.error.code).toBe('ORDER_REPRICE_AFTER_INVOICE')
+    // Documented exact recovery: void the invoice(s) (owner sale.void) → nothing invoiced → reprice is allowed → re-invoice.
+    const voided = await as(owner).post(`/api/sales/${sale1Id}/void`, { idempotencyKey: 'stk02-reprice-void', reason: 'Synthetic reprice path: void before reprice' })
+    expect(voided.status, JSON.stringify(voided.body)).toBe(200)
+    const afterVoid = await as(cashier).get(`/api/sale-orders/${orderId}`)
+    expect(afterVoid.body.order.status).toBe('confirmed')
+    expect(afterVoid.body.outstanding).toMatchObject({ totalBase: 184, deliveredNotInvoicedBase: 134, undeliveredBase: 50 })
+    const repriced = await as(cashier).post(`/api/sale-orders/${orderId}/reprice`)
+    expect(repriced.status, JSON.stringify(repriced.body)).toBe(200)
+    expect(repriced.body.lines.find((l: any) => l.productId === VITC()).unitPricePaise).toBe(3500)
+    // Re-invoice from the same challan: voided invoice is excluded from net/lot consumption, so the 134-base
+    // delivered qty is re-pinned from the same lots and invoiced at the new price.
+    const inv2Preview = await as(cashier).post(`/api/sale-orders/${orderId}/invoice-preview`, { challanId: dc1Id })
+    expect(inv2Preview.status, JSON.stringify(inv2Preview.body)).toBe(200)
+    expect(inv2Preview.body.changed).toBe(false)
+    expect(inv2Preview.body.lines.find((l: any) => l.productId === VITC())).toMatchObject({ qtyUnits: 10, freeQtyUnits: 1, unitPricePaise: 3500 })
+    const inv2 = await as(cashier).post(`/api/sale-orders/${orderId}/invoice`, { idempotencyKey: 'stk02-reprice-inv2', challanId: dc1Id, tenders: [{ mode: 'credit', amountPaise: inv2Preview.body.totals.totalPaise }] })
+    expect(inv2.status, JSON.stringify(inv2.body)).toBe(200)
+    const sale2Id = inv2.body.sale.sale.id as string
+    const sale2V = inv2.body.sale.lines.find((l: any) => l.product_id === VITC())
+    const sale2S = inv2.body.sale.lines.find((l: any) => l.product_id === SYRUP())
+    expect(inv2.body.order.order.status).toBe('partially_fulfilled')
+    expect(inv2.body.order.invoices.find((i: any) => i.id === sale1Id).status).toBe('voided')
+    // Exact lot match still holds after the void/re-pin cycle.
+    const actualLots2 = h.db.prepare('SELECT lot_id, qty_base FROM sale_line_lots WHERE sale_line_id = ? ORDER BY lot_id').all(sale2V.id) as Array<{ lot_id: string; qty_base: number }>
+    const dcLots = h.db.prepare('SELECT lot_id, qty_base FROM delivery_challan_line_lots WHERE challan_id = ? AND product_id = ? ORDER BY lot_id').all(dc1Id, VITC()) as Array<{ lot_id: string; qty_base: number }>
+    expect(actualLots2).toEqual(dcLots)
+
+    // ── Returns net basis: return the whole VITC line (paid 100 + free 10 base) on invoice 2 ──
+    const retV = await as(cashier).post(`/api/sales/${sale2Id}/returns`, { idempotencyKey: 'stk02-reprice-ret-v', reason: 'Synthetic return of VITC packed line — paid', refundMode: 'credit', items: [{ saleLineId: sale2V.id, qtyBase: 100, kind: 'paid' }] })
+    expect(retV.status, JSON.stringify(retV.body)).toBe(200)
+    const retVf = await as(cashier).post(`/api/sales/${sale2Id}/returns`, { idempotencyKey: 'stk02-reprice-ret-v-free', reason: 'Synthetic return of VITC packed line — free units', refundMode: 'credit', items: [{ saleLineId: sale2V.id, qtyBase: 10, kind: 'free' }] })
+    expect(retVf.status, JSON.stringify(retVf.body)).toBe(200)
+    const afterRetV = await as(cashier).get(`/api/sale-orders/${orderId}`)
+    expect(afterRetV.body.order.status).toBe('partially_fulfilled')
+    expect(afterRetV.body.outstanding).toMatchObject({ totalBase: 160, paidBase: 150, freeBase: 10, deliveredNotInvoicedBase: 110, undeliveredBase: 50 })
+    // Net invoiced on the challan drops by the returned VITC base (SYRUP 24 still net invoiced).
+    const dcAfterRet = await as(cashier).get(`/api/delivery-challans/${dc1Id}`)
+    expect(dcAfterRet.body.challan.summary.invoicedQtyBase).toBe(24)
+    expect(dcAfterRet.body.challan.invoices.find((i: any) => i.saleId === sale2Id)).toMatchObject({ netQtyBase: 24 })
+    // Re-invoice from the challan: net cap reopens VITC 10+1, but the lots are consumed-or-returned and cannot be
+    // silently substituted → HOLD_UNAVAILABLE (returned stock is quarantined, not saleable).
+    const retPreview = await as(cashier).post(`/api/sale-orders/${orderId}/invoice-preview`, { challanId: dc1Id })
+    expect(retPreview.status, JSON.stringify(retPreview.body)).toBe(200)
+    expect(retPreview.body.lines.find((l: any) => l.productId === VITC())).toMatchObject({ qtyUnits: 10, freeQtyUnits: 1 })
+    const retInv = await as(cashier).post(`/api/sale-orders/${orderId}/invoice`, { idempotencyKey: 'stk02-reprice-ret-inv', challanId: dc1Id, tenders: [{ mode: 'credit', amountPaise: retPreview.body.totals.totalPaise }] })
+    expect(retInv.status, JSON.stringify(retInv.body)).toBe(409)
+    expect(retInv.body.error.code).toBe('HOLD_UNAVAILABLE')
+    expect(retInv.body.error.details).toMatchObject({ challanId: dc1Id, orderLineId: v.id, neededBase: 110, availableChallanLotBase: 0 })
+    // Cancel is guarded while delivered-open > 0; challan still has net invoiced SYRUP so it cannot be cancelled yet.
+    expect((await as(cashier).post(`/api/sale-orders/${orderId}/cancel`, { reason: 'nope' })).body.error.code).toBe('ORDER_HAS_OPEN_CHALLANS')
+    expect((await as(owner).post(`/api/delivery-challans/${dc1Id}/cancel`, { reason: 'nope' })).body.error.code).toBe('CHALLAN_INVOICED')
+
+    // Return the SYRUP line too (paid 12 + free 12 base) → net invoiced on the challan becomes 0.
+    const retS = await as(cashier).post(`/api/sales/${sale2Id}/returns`, { idempotencyKey: 'stk02-reprice-ret-s', reason: 'Synthetic return of SYRUP line — paid', refundMode: 'credit', items: [{ saleLineId: sale2S.id, qtyBase: 12, kind: 'paid' }] })
+    expect(retS.status, JSON.stringify(retS.body)).toBe(200)
+    const retSf = await as(cashier).post(`/api/sales/${sale2Id}/returns`, { idempotencyKey: 'stk02-reprice-ret-s-free', reason: 'Synthetic return of SYRUP line — free units', refundMode: 'credit', items: [{ saleLineId: sale2S.id, qtyBase: 12, kind: 'free' }] })
+    expect(retSf.status, JSON.stringify(retSf.body)).toBe(200)
+    const afterRetAll = await as(cashier).get(`/api/sale-orders/${orderId}`)
+    expect(afterRetAll.body.order.status).toBe('confirmed') // all posted invoices fully returned → net invoiced 0
+    expect(afterRetAll.body.outstanding).toMatchObject({ totalBase: 184, paidBase: 162, freeBase: 22, deliveredNotInvoicedBase: 134, undeliveredBase: 50 })
+    expect(afterRetAll.body.challans[0].invoicedQtyBase).toBe(0)
+    // Net zero → owner may now cancel the challan (released 0 pins, delivered falls to 0), then cancel remaining.
+    const cancelDc = await as(owner).post(`/api/delivery-challans/${dc1Id}/cancel`, { reason: 'All invoiced qty returned — cancel challan' })
+    expect(cancelDc.status, JSON.stringify(cancelDc.body)).toBe(200)
+    const afterCancelDc = await as(cashier).get(`/api/sale-orders/${orderId}`)
+    expect(afterCancelDc.body.outstanding).toMatchObject({ deliveredNotInvoicedBase: 0, totalBase: 184, undeliveredBase: 184 })
+    const cancelOrder = await as(cashier).post(`/api/sale-orders/${orderId}/cancel`, { reason: 'Remaining returned/cancelled' })
+    expect(cancelOrder.status, JSON.stringify(cancelOrder.body)).toBe(200)
+    expect(cancelOrder.body.order.status).toBe('cancelled')
+    expect(cancelOrder.body.invoices).toHaveLength(2)
+  })
+})
+

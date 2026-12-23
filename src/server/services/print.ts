@@ -1428,6 +1428,12 @@ function latestPriorAttempt(db: Db, storeId: string, documentType: PrintDocument
 
 function mirrorPrintEvent(ctx: ServiceContext, attemptId: string, documentType: PrintDocumentType, documentId: string, paper: string, action: PrintAttemptAction, note: string | null): void {
   if (documentType !== 'receipt' && documentType !== 'invoice' && documentType !== 'challan') return
+  // `print_events.sale_id` joins to sales. STK-02 delivery challans have their own DC-#### ids
+  // (not sale rows): they stay in SYS-12 print_attempts only and must never pollute sale report joins.
+  if (documentType === 'challan') {
+    const sale = ctx.db.prepare('SELECT 1 FROM sales WHERE id = ? AND store_id = ?').get(documentId, ctx.actor.storeId)
+    if (!sale) return
+  }
   ctx.db
     .prepare("INSERT INTO print_events(id, store_id, sale_id, kind, format, action, actor_user_id, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
     .run(attemptId, ctx.actor.storeId, documentId, documentType, paper, action, ctx.actor.userId, note, ctx.now().toISOString())

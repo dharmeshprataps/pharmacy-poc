@@ -303,7 +303,7 @@ function loadChallanRow(db: Db, storeId: string, challanId: string): ChallanRow 
   return row
 }
 
-/** Next numbered document per store (`SO-0001`, `DC-0001`) — caller is inside a write transaction. */
+/** Next numbered document per store (`B2B-0001`, `DC-0001`) — caller is inside a write transaction. */
 function nextDocNo(db: Db, storeId: string, table: 'sale_orders' | 'delivery_challans', column: 'order_no' | 'challan_no', prefix: string): string {
   const rows = db.prepare(`SELECT ${column} AS no FROM ${table} WHERE store_id = ?`).all(storeId) as Array<{ no: string }>
   let max = 0
@@ -481,6 +481,14 @@ interface OrderLineProgress {
   invoicedFreeBase: number
   deliveredPaidBase: number
   deliveredFreeBase: number
+  challanInvoicedPaidBase: number
+  challanInvoicedFreeBase: number
+  deliveredOpenPaidBase: number
+  deliveredOpenFreeBase: number
+  deliveredOpenTotalBase: number
+  undeliveredPaidBase: number
+  undeliveredFreeBase: number
+  undeliveredTotalBase: number
   reservedBase: number
   remainingPaidBase: number
   remainingFreeBase: number
@@ -494,30 +502,22 @@ interface OrderProgress {
   lines: OrderLineProgress[]
   anyInvoiced: boolean
   allInvoiced: boolean
+  deliveredOpenPaidBase: number
+  deliveredOpenFreeBase: number
+  deliveredOpenBase: number
 }
 
-function activeOrderReservations(db: Db, storeId: string, orderId: string, productId?: string): Array<{ id: string; lot_id: string; product_id: string; qty_base: number; expires_at: string | null; created_at: string }> {
-  if (productId) {
-    return db
-      .prepare("SELECT id, lot_id, product_id, qty_base, expires_at, created_at FROM reservations WHERE store_id = ? AND source_type = 'sale_order' AND source_id = ? AND product_id = ? AND status = 'active' ORDER BY created_at ASC, rowid ASC")
-      .all(storeId, orderId, productId) as never
-  }
-  return db
-    .prepare("SELECT id, lot_id, product_id, qty_base, expires_at, created_at FROM reservations WHERE store_id = ? AND source_type = 'sale_order' AND source_id = ? AND status = 'active' ORDER BY created_at ASC, rowid ASC")
-    .all(storeId, orderId) as never
-}
-
-/** Net invoiced/delivered/reserved quantities for every order line from authoritative sources. */
-function computeProgress(db: Db, storeId: string, orderId: string): OrderProgress {
-  const lines = loadOrderLines(db, orderId)
-  const links = db
-    .prepare(
-      `SELECT sol.id, sol.order_line_id, sol.sale_id, sol.sale_line_id, sol.challan_id, sol.qty_units, sol.free_qty_units, sol.paid_qty_base, sol.free_qty_base, sol.qty_base,
-              s.status AS sale_status, s.invoice_no, s.business_date, s.total_paise
-       FROM sale_order_sale_lines sol JOIN sales s ON s.id = sol.sale_id AND s.store_id = sol.store_id
-       WHERE sol.order_id = ? AND sol.store_id = ? ORDER BY sol.created_at ASC, sol.rowid ASC`,
-    )
-    .all(orderId, storeId) as Array<Record<string, any>>
+/** Net posted-invoice quantities for order links: voided sales are 0; returns are subtracted by kind. */
+function loadLinkNets(db: Db, storeId: string, orderId?: string): Array<Record<string, any>> {
+  const baseSelect = `SELECT sol.id, sol.order_line_id, sol.sale_id, sol.sale_line_id, sol.challan_id, sol.qty_units, sol.free_qty_units, sol.paid_qty_base, sol.free_qty_base, sol.qty_base,
+       s.status AS sale_status, s.invoice_no, s.business_date, s.total_paise, s.sold_at
+    FROM sale_order_sale_lines sol JOIN sales s ON s.id = sol.sale_id AND s.store_id = sol.store_id
+    WHERE sol.store_id = ?`
+  const rows = (
+    orderId
+      ? db.prepare(`${baseSelect} AND sol.order_id = ? ORDER BY sol.created_at ASC, sol.rowid ASC`).all(storeId, orderId)
+      : db.prepare(`${baseSelect} ORDER BY sol.created_at ASC, sol.rowid ASC`).all(storeId)
+  ) as Array<Record<string, any>>
   const returns = db
     .prepare(
       `SELECT srl.sale_line_id, srl.qty_base, srl.return_kind
@@ -531,18 +531,71 @@ function computeProgress(db: Db, storeId: string, orderId: string): OrderProgres
     const map = r.return_kind === 'free' ? returnedFree : returnedPaid
     map.set(r.sale_line_id, (map.get(r.sale_line_id) ?? 0) + Number(r.qty_base))
   }
-  // Invoiced base per link excludes voided sales and subtracts returns on posted sales.
+  return rows.map((r) => {
+    const posted = r.sale_status === 'posted'
+    const paid = Number(r.paid_qty_base ?? Number(r.qty_base) - Number(r.free_qty_base ?? 0))
+    const free = Number(r.free_qty_base ?? 0)
+    const netPaidBase = posted ? Math.max(0, paid - (returnedPaid.get(r.sale_line_id) ?? 0)) : 0
+    const netFreeBase = posted ? Math.max(0, free - (returnedFree.get(r.sale_line_id) ?? 0)) : 0
+    return { ...r, paid_qty_base: paid, free_qty_base: free, netPaidBase, netFreeBase, netQtyBase: netPaidBase + netFreeBase }
+  })
+}
+
+/** Order-owned shared holds (source_type='sale_order'); excludes delivery-challan pins. */
+function activeOrderReservations(db: Db, storeId: string, orderId: string, productId?: string): Array<{ id: string; lot_id: string; product_id: string; qty_base: number; expires_at: string | null; created_at: string }> {
+  if (productId) {
+    return db
+      .prepare("SELECT id, lot_id, product_id, qty_base, expires_at, created_at FROM reservations WHERE store_id = ? AND source_type = 'sale_order' AND source_id = ? AND product_id = ? AND status = 'active' ORDER BY created_at ASC, rowid ASC")
+      .all(storeId, orderId, productId) as never
+  }
+  return db
+    .prepare("SELECT id, lot_id, product_id, qty_base, expires_at, created_at FROM reservations WHERE store_id = ? AND source_type = 'sale_order' AND source_id = ? AND status = 'active' ORDER BY created_at ASC, rowid ASC")
+    .all(storeId, orderId) as never
+}
+
+/** Delivery pins: reserved rows owned by an issued delivery challan (protected from order release/re-pick). */
+function activeChallanPins(db: Db, storeId: string, challanId: string, productId?: string): Array<{ id: string; lot_id: string; product_id: string; qty_base: number; expires_at: string | null; created_at: string }> {
+  if (productId) {
+    return db
+      .prepare("SELECT id, lot_id, product_id, qty_base, expires_at, created_at FROM reservations WHERE store_id = ? AND source_type = 'delivery_challan' AND source_id = ? AND product_id = ? AND status = 'active' ORDER BY created_at ASC, rowid ASC")
+      .all(storeId, challanId, productId) as never
+  }
+  return db
+    .prepare("SELECT id, lot_id, product_id, qty_base, expires_at, created_at FROM reservations WHERE store_id = ? AND source_type = 'delivery_challan' AND source_id = ? AND status = 'active' ORDER BY created_at ASC, rowid ASC")
+    .all(storeId, challanId) as never
+}
+
+function activeDeliveryPinsForOrder(db: Db, storeId: string, orderId: string): Array<{ id: string; lot_id: string; product_id: string; qty_base: number; expires_at: string | null; created_at: string; challan_id: string }> {
+  return db
+    .prepare(
+      `SELECT r.id, r.lot_id, r.product_id, r.qty_base, r.expires_at, r.created_at, r.source_id AS challan_id
+       FROM reservations r JOIN delivery_challans dc ON dc.id = r.source_id AND dc.store_id = r.store_id
+       WHERE r.store_id = ? AND r.source_type = 'delivery_challan' AND r.status = 'active' AND dc.order_id = ? ORDER BY r.created_at ASC, r.rowid ASC`,
+    )
+    .all(storeId, orderId) as never
+}
+
+/** Net invoiced/delivered/reserved quantities for every order line from authoritative sources. */
+function computeProgress(db: Db, storeId: string, orderId: string): OrderProgress {
+  const lines = loadOrderLines(db, orderId)
+  const links = loadLinkNets(db, storeId, orderId)
+  // Invoiced base per line: posted invoices net of returns by kind. Delivered-via-challan: same net basis.
   const invoicedByLine = new Map<string, { paid: number; free: number }>()
+  const challanInvoicedByLine = new Map<string, { paid: number; free: number }>()
   for (const link of links) {
     if (link.sale_status !== 'posted') continue
-    const paidBase = Math.max(0, Number(link.paid_qty_base ?? Number(link.qty_base) - Number(link.free_qty_base ?? 0)) - (returnedPaid.get(link.sale_line_id) ?? 0))
-    const freeBase = Math.max(0, Number(link.free_qty_base ?? 0) - (returnedFree.get(link.sale_line_id) ?? 0))
     const agg = invoicedByLine.get(link.order_line_id) ?? { paid: 0, free: 0 }
-    agg.paid += paidBase
-    agg.free += freeBase
+    agg.paid += link.netPaidBase
+    agg.free += link.netFreeBase
     invoicedByLine.set(link.order_line_id, agg)
+    if (link.challan_id) {
+      const ca = challanInvoicedByLine.get(link.order_line_id) ?? { paid: 0, free: 0 }
+      ca.paid += link.netPaidBase
+      ca.free += link.netFreeBase
+      challanInvoicedByLine.set(link.order_line_id, ca)
+    }
   }
-  // Delivered: issued challans only.
+  // Delivered: issued challans only (cancelled challans do not deliver).
   const challanLines = db
     .prepare(
       `SELECT dcl.order_line_id, SUM(dcl.paid_qty_base) AS paid, SUM(dcl.free_qty_base) AS free
@@ -551,28 +604,44 @@ function computeProgress(db: Db, storeId: string, orderId: string): OrderProgres
     )
     .all(orderId, storeId) as Array<{ order_line_id: string; paid: number; free: number }>
   const deliveredByLine = new Map(challanLines.map((r) => [r.order_line_id, { paid: Number(r.paid ?? 0), free: Number(r.free ?? 0) }]))
+  // Reserved = order-level holds + active delivery pins (both keep stock out of saleable).
   const reservedRows = activeOrderReservations(db, storeId, orderId)
+  const pins = activeDeliveryPinsForOrder(db, storeId, orderId)
   const reservedByProduct = new Map<string, number>()
-  for (const r of reservedRows) reservedByProduct.set(r.product_id, (reservedByProduct.get(r.product_id) ?? 0) + Number(r.qty_base))
+  for (const r of [...reservedRows, ...pins]) reservedByProduct.set(r.product_id, (reservedByProduct.get(r.product_id) ?? 0) + Number(r.qty_base))
 
   const progressLines: OrderLineProgress[] = lines.map((line) => {
     const orderedPaidBase = Number(line.paid_qty_base)
     const orderedFreeBase = Number(line.free_qty_base)
     const invoiced = invoicedByLine.get(line.id) ?? { paid: 0, free: 0 }
+    const challanInv = challanInvoicedByLine.get(line.id) ?? { paid: 0, free: 0 }
     const delivered = deliveredByLine.get(line.id) ?? { paid: 0, free: 0 }
     const reservedBase = reservedByProduct.get(line.product_id) ?? 0
     const remainingPaidBase = Math.max(0, orderedPaidBase - invoiced.paid)
     const remainingFreeBase = Math.max(0, orderedFreeBase - invoiced.free)
     const remainingTotalBase = remainingPaidBase + remainingFreeBase
     const deliveredTotalBase = delivered.paid + delivered.free
+    const deliveredOpenPaidBase = Math.max(0, delivered.paid - challanInv.paid)
+    const deliveredOpenFreeBase = Math.max(0, delivered.free - challanInv.free)
+    const deliveredOpenTotalBase = deliveredOpenPaidBase + deliveredOpenFreeBase
+    const undeliveredPaidBase = Math.max(0, remainingPaidBase - deliveredOpenPaidBase)
+    const undeliveredFreeBase = Math.max(0, remainingFreeBase - deliveredOpenFreeBase)
     return {
       line,
       orderedPaidBase,
       orderedFreeBase,
       invoicedPaidBase: invoiced.paid,
       invoicedFreeBase: invoiced.free,
+      challanInvoicedPaidBase: challanInv.paid,
+      challanInvoicedFreeBase: challanInv.free,
       deliveredPaidBase: delivered.paid,
       deliveredFreeBase: delivered.free,
+      deliveredOpenPaidBase,
+      deliveredOpenFreeBase,
+      deliveredOpenTotalBase,
+      undeliveredPaidBase,
+      undeliveredFreeBase,
+      undeliveredTotalBase: undeliveredPaidBase + undeliveredFreeBase,
       reservedBase,
       remainingPaidBase,
       remainingFreeBase,
@@ -584,7 +653,9 @@ function computeProgress(db: Db, storeId: string, orderId: string): OrderProgres
   })
   const anyInvoiced = progressLines.some((p) => p.invoicedPaidBase > 0 || p.invoicedFreeBase > 0)
   const allInvoiced = progressLines.length > 0 && progressLines.every((p) => p.remainingTotalBase === 0)
-  return { lines: progressLines, anyInvoiced, allInvoiced }
+  const deliveredOpenPaidBase = progressLines.reduce((s, p) => s + p.deliveredOpenPaidBase, 0)
+  const deliveredOpenFreeBase = progressLines.reduce((s, p) => s + p.deliveredOpenFreeBase, 0)
+  return { lines: progressLines, anyInvoiced, allInvoiced, deliveredOpenPaidBase, deliveredOpenFreeBase, deliveredOpenBase: deliveredOpenPaidBase + deliveredOpenFreeBase }
 }
 
 /** Reconcile a confirmed/partial/completed order's status from posted invoices + returns. */
@@ -644,6 +715,10 @@ function expireDueOrders(ctx: ServiceContext, now: Date): void {
     .prepare("SELECT * FROM sale_orders WHERE store_id = ? AND status IN ('confirmed','partially_fulfilled') AND expires_on IS NOT NULL AND expires_on < ?")
     .all(storeId, today) as unknown as OrderRow[]
   for (const order of due) {
+    // Delivered-not-invoiced goods are protected: never auto-expire/release an order while an
+    // issued challan still has delivered quantity to invoice. It stays confirmed/partial and the
+    // order view exposes expiryDeferred; invoice from the challan or cancel the uninvoiced challan.
+    if (computeProgress(db, storeId, order.id).deliveredOpenBase > 0) continue
     const released = releaseOrderReservationsInternal(ctx, order, now, `Sale order ${order.order_no} expired`)
     db.prepare("UPDATE sale_orders SET status = 'expired', cancelled_at = ?, cancelled_by = ?, cancel_reason = ?, updated_at = ?, updated_by = ? WHERE id = ?").run(
       now.toISOString(),
@@ -690,6 +765,7 @@ function mapOrderSummary(db: Db, order: OrderRow): Record<string, unknown> {
     outstandingBase: remainingBase,
     reservedBase,
     shortageBase: Math.max(0, remainingBase - reservedBase),
+    deliveredOpenBase: progress.deliveredOpenBase,
     anyInvoiced: progress.anyInvoiced,
     createdAt: order.created_at,
     updatedAt: order.updated_at,
@@ -767,12 +843,18 @@ function buildOrderView(ctx: ServiceContext, order: OrderRow): Record<string, un
     }
   })
   const activeRes = activeOrderReservations(db, storeId, order.id)
-  const reservations = activeRes.map((r) => {
+  const pinRes = activeDeliveryPinsForOrder(db, storeId, order.id)
+  const reservations = [
+    ...activeRes.map((r) => ({ ...r, source: 'sale_order' as const, challanId: null as string | null })),
+    ...pinRes.map((r) => ({ ...r, source: 'delivery_challan' as const, challanId: r.challan_id })),
+  ].map((r) => {
     const lot = db.prepare('SELECT batch_no, expiry_date FROM lots WHERE id = ?').get(r.lot_id) as { batch_no: string; expiry_date: string } | undefined
     return {
       id: r.id,
       lotId: r.lot_id,
       productId: r.product_id,
+      source: r.source,
+      challanId: r.challanId,
       batchNo: lot?.batch_no ?? null,
       expiryDate: lot?.expiry_date ?? null,
       qtyBase: Number(r.qty_base),
@@ -801,6 +883,16 @@ function buildOrderView(ctx: ServiceContext, order: OrderRow): Record<string, un
       deliveredPaidBase: p.deliveredPaidBase,
       deliveredFreeBase: p.deliveredFreeBase,
       deliveredTotalBase: p.deliveredTotalBase,
+      challanInvoicedPaidBase: p.challanInvoicedPaidBase,
+      challanInvoicedFreeBase: p.challanInvoicedFreeBase,
+      deliveredOpenPaidBase: p.deliveredOpenPaidBase,
+      deliveredOpenFreeBase: p.deliveredOpenFreeBase,
+      deliveredOpenTotalBase: p.deliveredOpenTotalBase,
+      undeliveredPaidBase: p.undeliveredPaidBase,
+      undeliveredFreeBase: p.undeliveredFreeBase,
+      undeliveredTotalBase: p.undeliveredTotalBase,
+      undeliveredPaidUnits: p.undeliveredPaidBase / p.paidFactor,
+      undeliveredFreeUnits: p.undeliveredFreeBase / p.paidFactor,
       reservedBase: p.reservedBase,
       remainingPaidBase: p.remainingPaidBase,
       remainingFreeBase: p.remainingFreeBase,
@@ -843,7 +935,10 @@ function buildOrderView(ctx: ServiceContext, order: OrderRow): Record<string, un
     freeBase: progress.lines.reduce((s, p) => s + p.remainingFreeBase, 0),
     totalBase: progress.lines.reduce((s, p) => s + p.remainingTotalBase, 0),
     reservedBase: progress.lines.reduce((s, p) => s + Math.min(p.reservedBase, p.remainingTotalBase), 0),
-    deliveredNotInvoicedBase: progress.lines.reduce((s, p) => s + Math.max(0, p.deliveredTotalBase - (p.invoicedPaidBase + p.invoicedFreeBase)), 0),
+    deliveredNotInvoicedBase: progress.deliveredOpenBase,
+    deliveredOpenPaidBase: progress.deliveredOpenPaidBase,
+    deliveredOpenFreeBase: progress.deliveredOpenFreeBase,
+    undeliveredBase: progress.lines.reduce((s, p) => s + p.undeliveredTotalBase, 0),
     shortageBase: progress.lines.reduce((s, p) => s + p.shortageBase, 0),
   }
   return {
@@ -882,6 +977,7 @@ function buildOrderView(ctx: ServiceContext, order: OrderRow): Record<string, un
       createdAt: order.created_at,
       updatedAt: order.updated_at,
     },
+    expiryDeferred: Boolean(order.expires_on && order.expires_on < businessDate(ctx) && progress.deliveredOpenBase > 0),
     lines,
     invoices,
     challans,
@@ -941,7 +1037,7 @@ export function createSaleOrder(ctx: ServiceContext, input: SaleOrderCreateInput
       const quote = quoteOrder(ctx, payload.customerId, payload.items)
       const totals = totalsFromQuote(quote)
       const orderId = newId()
-      const orderNo = nextDocNo(db, storeId, 'sale_orders', 'order_no', 'SO')
+      const orderNo = nextDocNo(db, storeId, 'sale_orders', 'order_no', 'B2B')
       const snapshot = {
         quotedAt: nowIso,
         businessDate: today,
@@ -1060,6 +1156,15 @@ function applyQuoteToOrder(ctx: ServiceContext, order: OrderRow, now: Date, mode
   const items = itemsFromLines(lines)
   const quote = quoteOrder(ctx, order.customer_id, items)
   const totals = totalsFromQuote(quote)
+  const confirmedState = !['draft', 'on_hold'].includes(order.status)
+  if (confirmedState) {
+    const qPolicy = quote.wholesale!.policy
+    if ((order.wholesale_policy ?? null) !== (qPolicy.schemeGstPolicy ?? null) || (order.wholesale_policy_reference ?? null) !== (qPolicy.policyReference ?? null)) {
+      throw conflict('ORDER_POLICY_CHANGED_REQUIRES_NEW_ORDER', 'The scheme GST policy or its reference changed after confirmation. A confirmed order’s policy identity is immutable (including for reprice): cancel the remaining unfulfilled quantity and create a new order (or invoice the remaining quantity at the current policy is not allowed).', {
+        orderId: order.id, snapshotPolicy: order.wholesale_policy ?? null, snapshotReference: order.wholesale_policy_reference ?? null, currentPolicy: qPolicy.schemeGstPolicy ?? null, currentReference: qPolicy.policyReference ?? null,
+      })
+    }
+  }
   // Confirm/reprice updates the existing line rows in place (stable ids; links/actions that refer to
   // order line ids remain valid). Draft edits go through updateSaleOrder, which may replace lines.
   // For confirmed/partial orders the DB trigger allows only pricing snapshot columns to change.
@@ -1083,18 +1188,27 @@ function applyQuoteToOrder(ctx: ServiceContext, order: OrderRow, now: Date, mode
     for (const key of ['product_snapshot_json', 'unit_price_paise', 'unit_mrp_paise', 'price_basis', 'price_rule_id', 'price_rule_code', 'price_rule_name', 'price_rule_rate_paise', 'price_rule_rate_unit', 'price_rule_discount_bp', 'trade_scheme_id', 'trade_scheme_code', 'trade_scheme_name', 'scheme_gst_policy', 'override_reason', 'gross_paise', 'discount_paise', 'taxable_paise', 'tax_rate_bp', 'tax_inclusive', 'cgst_paise', 'sgst_paise', 'igst_paise', 'line_total_paise', 'notes', 'updated_at']) {
       updateParams[key] = row[key] ?? null
     }
+    if (confirmedState) updateParams.product_snapshot_json = existing.product_snapshot_json
     upd.run(updateParams as never)
     mapped.push({ ...row, id: existing.id, created_at: existing.created_at })
   }
   if (mapped.length !== lines.length) throw conflict('ORDER_REPRICE_LINE_MISMATCH', 'Reprice must keep the same order lines and quantities', { orderId: order.id })
   const snapshot = { quotedAt: nowIso, businessDate: businessDate(ctx), customerId: order.customer_id, source: order.source, items, policy: quote.wholesale!.policy, totals: quote.totals, lines: quote.wholesale!.lines, pricingLines: quote.lines }
   const before = { status: order.status, totalPaise: Number(order.total_paise), quote: { lines: lines.map((l) => ({ lineId: l.id, unitPricePaise: Number(l.unit_price_paise), priceBasis: l.price_basis, rule: l.price_rule_code, scheme: l.trade_scheme_code, discountBp: l.price_rule_discount_bp })), totals: { totalPaise: Number(order.total_paise) } } }
-  db.prepare(
-    `UPDATE sale_orders SET pricing_snapshot_json = ?, wholesale_policy = ?, wholesale_policy_reference = ?, gross_paise = ?, discount_paise = ?, taxable_paise = ?, cgst_paise = ?, sgst_paise = ?, igst_paise = ?, roundoff_paise = ?, total_paise = ?, quoted_at = ?, updated_by = ?, updated_at = ? WHERE id = ? AND store_id = ?`,
-  ).run(
-    toJson(snapshot), quote.wholesale!.policy.schemeGstPolicy, quote.wholesale!.policy.policyReference,
-    totals.gross, totals.discount, totals.taxable, totals.cgst, totals.sgst, totals.igst, totals.roundoff, totals.total, nowIso, ctx.actor.userId, nowIso, order.id, storeId,
-  )
+  if (confirmedState) {
+    // Policy identity is immutable after confirmation (guard + ORDER_POLICY_CHANGED_REQUIRES_NEW_ORDER);
+    // a recorded reprice updates only pricing/totals/timestamps.
+    db.prepare(
+      `UPDATE sale_orders SET pricing_snapshot_json = ?, gross_paise = ?, discount_paise = ?, taxable_paise = ?, cgst_paise = ?, sgst_paise = ?, igst_paise = ?, roundoff_paise = ?, total_paise = ?, quoted_at = ?, updated_by = ?, updated_at = ? WHERE id = ? AND store_id = ?`,
+    ).run(toJson(snapshot), totals.gross, totals.discount, totals.taxable, totals.cgst, totals.sgst, totals.igst, totals.roundoff, totals.total, nowIso, ctx.actor.userId, nowIso, order.id, storeId)
+  } else {
+    db.prepare(
+      `UPDATE sale_orders SET pricing_snapshot_json = ?, wholesale_policy = ?, wholesale_policy_reference = ?, gross_paise = ?, discount_paise = ?, taxable_paise = ?, cgst_paise = ?, sgst_paise = ?, igst_paise = ?, roundoff_paise = ?, total_paise = ?, quoted_at = ?, updated_by = ?, updated_at = ? WHERE id = ? AND store_id = ?`,
+    ).run(
+      toJson(snapshot), quote.wholesale!.policy.schemeGstPolicy, quote.wholesale!.policy.policyReference,
+      totals.gross, totals.discount, totals.taxable, totals.cgst, totals.sgst, totals.igst, totals.roundoff, totals.total, nowIso, ctx.actor.userId, nowIso, order.id, storeId,
+    )
+  }
   const after = { status: mode === 'confirm' ? 'confirmed' : order.status, totalPaise: totals.total, quote: { lines: rows.map((l) => ({ lineId: l.id, unitPricePaise: l.unit_price_paise, priceBasis: l.price_basis, rule: l.price_rule_code, scheme: l.trade_scheme_code, discountBp: l.price_rule_discount_bp })), totals: { totalPaise: totals.total } } }
   return { order: loadOrder(db, storeId, order.id), before, after }
 }
@@ -1143,6 +1257,11 @@ export function cancelSaleOrder(ctx: ServiceContext, orderId: string, input: { r
     if (order.status === 'expired') throw conflict('ORDER_EXPIRED', 'This order has already expired', { orderId })
     if (order.status === 'completed') throw conflict('ORDER_COMPLETED', 'A completed order cannot be cancelled; reverse the invoice through the existing void/return path', { orderId })
     const progress = computeProgress(db, ctx.actor.storeId, orderId)
+    if (progress.deliveredOpenBase > 0) {
+      throw conflict('ORDER_HAS_OPEN_CHALLANS', 'This order has delivered quantity on an issued delivery challan that is not yet invoiced; invoice from the challan or cancel the uninvoiced challan before cancelling the order', {
+        orderId, deliveredOpenBase: progress.deliveredOpenBase, deliveredOpenPaidBase: progress.deliveredOpenPaidBase, deliveredOpenFreeBase: progress.deliveredOpenFreeBase,
+      })
+    }
     const released = releaseOrderReservationsInternal(ctx, order, now, `Sale order ${order.order_no} cancelled`)
     db.prepare("UPDATE sale_orders SET status = 'cancelled', cancelled_at = ?, cancelled_by = ?, cancel_reason = ?, updated_by = ?, updated_at = ? WHERE id = ? AND store_id = ?").run(
       now.toISOString(), ctx.actor.userId, cleanText(input.reason, 400) ?? 'Cancelled', ctx.actor.userId, now.toISOString(), orderId, ctx.actor.storeId,
@@ -1200,6 +1319,11 @@ export function reserveSaleOrder(ctx: ServiceContext, orderId: string, input: Sa
     if (order.status === 'expired') throw conflict('ORDER_EXPIRED', 'An expired order cannot be reserved', { orderId })
     if (!['confirmed', 'partially_fulfilled'].includes(order.status)) throw conflict('ORDER_NOT_CONFIRMED', 'Confirm the order before reserving stock', { orderId, status: order.status })
     const progress = computeProgress(db, storeId, orderId)
+    if (progress.deliveredOpenBase > 0) {
+      throw conflict('ORDER_HAS_OPEN_CHALLANS', 'Delivered goods on an issued delivery challan are protected; invoice from the challan (or cancel the uninvoiced challan) before releasing or re-picking holds', {
+        orderId, deliveredOpenBase: progress.deliveredOpenBase, deliveredOpenPaidBase: progress.deliveredOpenPaidBase, deliveredOpenFreeBase: progress.deliveredOpenFreeBase,
+      })
+    }
     const byLine = new Map(progress.lines.map((p) => [p.line.id, p]))
     const targetLines: Array<{ p: OrderLineProgress; paidBase: number; freeBase: number }> = []
     if (input.items && input.items.length > 0) {
@@ -1261,6 +1385,12 @@ export function releaseSaleOrderReservations(ctx: ServiceContext, orderId: strin
     const now = ctx.now()
     const order = loadOrder(db, ctx.actor.storeId, orderId)
     if (['cancelled', 'expired', 'completed'].includes(order.status)) throw conflict('ORDER_LOCKED', 'Reservations cannot be released in this order state', { orderId, status: order.status })
+    const progress = computeProgress(db, ctx.actor.storeId, orderId)
+    if (progress.deliveredOpenBase > 0) {
+      throw conflict('ORDER_HAS_OPEN_CHALLANS', 'Delivered goods on an issued delivery challan are protected and cannot be released; invoice from the challan or cancel the uninvoiced challan first', {
+        orderId, deliveredOpenBase: progress.deliveredOpenBase, deliveredOpenPaidBase: progress.deliveredOpenPaidBase, deliveredOpenFreeBase: progress.deliveredOpenFreeBase,
+      })
+    }
     const released = releaseOrderReservationsInternal(ctx, order, now, `Sale order ${order.order_no} reservations released`)
     writeAudit(db, { storeId: ctx.actor.storeId, actorUserId: ctx.actor.userId, action: 'sale_order.reservations_released', entityType: 'sale_order', entityId: orderId, after: { releasedReservations: released.releasedIds.length, releasedBase: released.releasedBase }, now })
     return { ...buildOrderView(ctx, loadOrder(db, ctx.actor.storeId, orderId)), releasedBase: released.releasedBase }
@@ -1275,22 +1405,30 @@ function loadChallanLines(db: Db, challanId: string): Array<Record<string, any>>
   return lines.map((l) => ({ ...l, product: fromJson<Record<string, unknown>>(l.product_snapshot_json, {}), lots: lots.filter((lot) => lot.challan_line_id === l.id) }))
 }
 
-function challanInvoicedBase(db: Db, challanId: string, orderLineId?: string): { paid: number; free: number } {
-  const rows = (
-    orderLineId
-      ? db.prepare('SELECT paid_qty_base, free_qty_base FROM sale_order_sale_lines WHERE challan_id = ? AND order_line_id = ?').all(challanId, orderLineId)
-      : db.prepare('SELECT paid_qty_base, free_qty_base FROM sale_order_sale_lines WHERE challan_id = ?').all(challanId)
-  ) as Array<{ paid_qty_base: number; free_qty_base: number }>
-  return rows.reduce((s, r) => ({ paid: s.paid + Number(r.paid_qty_base), free: s.free + Number(r.free_qty_base) }), { paid: 0, free: 0 })
+/**
+ * Invoiced against a challan on the SAME net basis as computeProgress: posted invoices only,
+ * voided sales contribute 0 and returns are subtracted by kind. Void/return therefore reopens
+ * the delivered-not-invoiced quantity for that challan instead of leaving it "fully invoiced".
+ */
+function challanInvoicedBase(ctx: ServiceContext, challanId: string, orderLineId?: string): { paid: number; free: number } {
+  let paid = 0
+  let free = 0
+  for (const link of loadLinkNets(ctx.db, ctx.actor.storeId)) {
+    if (link.challan_id !== challanId) continue
+    if (orderLineId && link.order_line_id !== orderLineId) continue
+    paid += link.netPaidBase
+    free += link.netFreeBase
+  }
+  return { paid, free }
 }
 
-function summaryForChallan(ctx: ServiceContext, c: ChallanRow): { totalQtyBase: number; paidQtyBase: number; freeQtyBase: number; invoicedQtyBase: number } {
+function summaryForChallan(ctx: ServiceContext, c: ChallanRow): { totalQtyBase: number; paidQtyBase: number; freeQtyBase: number; invoicedQtyBase: number; invoicedPaidBase: number; invoicedFreeBase: number } {
   const db = ctx.db
   const agg = db
     .prepare('SELECT COALESCE(SUM(qty_base), 0) AS q, COALESCE(SUM(paid_qty_base), 0) AS p, COALESCE(SUM(free_qty_base), 0) AS f FROM delivery_challan_lines WHERE challan_id = ?')
     .get(c.id) as { q: number; p: number; f: number }
-  const inv = db.prepare('SELECT COALESCE(SUM(qty_base), 0) AS q FROM sale_order_sale_lines WHERE challan_id = ?').get(c.id) as { q: number }
-  return { totalQtyBase: Number(agg.q), paidQtyBase: Number(agg.p), freeQtyBase: Number(agg.f), invoicedQtyBase: Number(inv.q) }
+  const inv = challanInvoicedBase(ctx, c.id)
+  return { totalQtyBase: Number(agg.q), paidQtyBase: Number(agg.p), freeQtyBase: Number(agg.f), invoicedQtyBase: inv.paid + inv.free, invoicedPaidBase: inv.paid, invoicedFreeBase: inv.free }
 }
 
 export function buildChallanView(ctx: ServiceContext, challan: ChallanRow): Record<string, unknown> {
@@ -1311,15 +1449,14 @@ export function buildChallanView(ctx: ServiceContext, challan: ChallanRow): Reco
     qtyBase: Number(l.qty_base),
     lots: l.lots.map((lot: Record<string, any>) => ({ id: lot.id, lotId: lot.lot_id, batchNo: lot.batch_no, expiryDate: lot.expiry_date, qtyBase: Number(lot.qty_base), reservationId: lot.reservation_id })),
   }))
-  const links = db
-    .prepare(
-      `SELECT sol.sale_id, sol.order_line_id, sol.qty_base, sol.paid_qty_base, sol.free_qty_base, s.invoice_no, s.status AS sale_status, s.business_date, s.total_paise
-       FROM sale_order_sale_lines sol JOIN sales s ON s.id = sol.sale_id AND s.store_id = sol.store_id WHERE sol.challan_id = ? ORDER BY sol.created_at ASC`,
-    )
-    .all(challan.id) as Array<Record<string, any>>
+  // Net link basis (posted minus returns; voided = 0) — same source as computeProgress/summary.
+  const links = loadLinkNets(db, ctx.actor.storeId).filter((l) => l.challan_id === challan.id)
   const invoiceMap = new Map<string, Record<string, any>>()
   for (const link of links) {
-    const inv = invoiceMap.get(link.sale_id) ?? { saleId: link.sale_id, invoiceNo: link.invoice_no, status: link.sale_status, businessDate: link.business_date, totalPaise: Number(link.total_paise) }
+    const inv = invoiceMap.get(link.sale_id) ?? { saleId: link.sale_id, invoiceNo: link.invoice_no, status: link.sale_status, businessDate: link.business_date, totalPaise: Number(link.total_paise), netQtyBase: 0, netPaidBase: 0, netFreeBase: 0 }
+    inv.netQtyBase += link.netQtyBase
+    inv.netPaidBase += link.netPaidBase
+    inv.netFreeBase += link.netFreeBase
     invoiceMap.set(link.sale_id, inv)
   }
   const summary = summaryForChallan(ctx, challan)
@@ -1364,28 +1501,8 @@ export function getDeliveryChallan(ctx: ServiceContext, challanId: string): Reco
  * snapshots the picked lots from the order's shared reservations (topping them up FEFO if the
  * requested delivery exceeds current holds). It never writes stock/ledger/tax movements.
  */
-/** Qty of an order line already invoiced through a delivery challan (posted invoices only). */
-function invoicedViaChallanBase(db: Db, storeId: string, orderId: string, orderLineId: string): { paid: number; free: number } {
-  const row = db
-    .prepare(
-      `SELECT COALESCE(SUM(sol.paid_qty_base), 0) AS paid, COALESCE(SUM(sol.free_qty_base), 0) AS free
-       FROM sale_order_sale_lines sol JOIN sales s ON s.id = sol.sale_id AND s.store_id = sol.store_id
-       WHERE sol.store_id = ? AND sol.order_id = ? AND sol.order_line_id = ? AND sol.challan_id IS NOT NULL AND s.status = 'posted'`,
-    )
-    .get(storeId, orderId, orderLineId) as { paid: number; free: number }
-  return { paid: Number(row.paid), free: Number(row.free) }
-}
-
-/** Undelivered & uninvoiced quantity: ordered − invoiced − (delivered − delivered-and-invoiced). */
-function deliverableBase(db: Db, storeId: string, orderId: string, p: OrderLineProgress): { paid: number; free: number } {
-  const viaChallan = invoicedViaChallanBase(db, storeId, orderId, p.line.id)
-  const openDeliveredPaid = Math.max(0, p.deliveredPaidBase - viaChallan.paid)
-  const openDeliveredFree = Math.max(0, p.deliveredFreeBase - viaChallan.free)
-  return {
-    paid: Math.max(0, p.remainingPaidBase - openDeliveredPaid),
-    free: Math.max(0, p.remainingFreeBase - openDeliveredFree),
-  }
-}
+// Deliverable per line = progress.undeliveredPaidBase / undeliveredFreeBase (remaining net of
+// returns minus delivered-not-invoiced on issued challans) — same net basis everywhere.
 
 export function issueDeliveryChallan(ctx: ServiceContext, orderId: string, input: DeliveryChallanCreateInput): Record<string, unknown> {
   assertManage(ctx)
@@ -1419,9 +1536,8 @@ export function issueDeliveryChallan(ctx: ServiceContext, orderId: string, input
           const factor = p.paidFactor
           const paidBase = item.qtyUnits * factor
           const freeBase = (item.freeQtyUnits ?? 0) * factor
-          const deliverable = deliverableBase(db, storeId, orderId, p)
-          const deliverablePaid = deliverable.paid
-          const deliverableFree = deliverable.free
+          const deliverablePaid = p.undeliveredPaidBase
+          const deliverableFree = p.undeliveredFreeBase
           if (paidBase > deliverablePaid || freeBase > deliverableFree) {
             throw conflict('CHALLAN_QTY_EXCEEDED', 'Challan quantity exceeds the remaining undelivered order quantity', {
               orderLineId: item.orderLineId, deliverablePaidBase: deliverablePaid, deliverableFreeBase: deliverableFree, requestedPaidBase: paidBase, requestedFreeBase: freeBase,
@@ -1431,9 +1547,8 @@ export function issueDeliveryChallan(ctx: ServiceContext, orderId: string, input
         }
       } else {
         for (const p of progress.lines) {
-          const deliverable = deliverableBase(db, storeId, orderId, p)
-          const paidBase = deliverable.paid
-          const freeBase = deliverable.free
+          const paidBase = p.undeliveredPaidBase
+          const freeBase = p.undeliveredFreeBase
           if (paidBase + freeBase > 0) targets.push({ p, paidBase, freeBase })
         }
       }
@@ -1465,7 +1580,11 @@ export function issueDeliveryChallan(ctx: ServiceContext, orderId: string, input
           deficit -= take
         }
       }
-      // Snapshot lots from active holds (FEFO order) for each delivered line.
+      // Snapshot lots + convert the covering order holds into PROTECTED delivery pins owned by
+      // this challan (source_type='delivery_challan', source_id=challanId, no expiry). This is a
+      // ownership split of already-reserved stock (no stock movement): order release/re-pick only
+      // touches source_type='sale_order' rows and is blocked while delivered-open qty exists, so
+      // delivered goods can never be released to walk-in saleable or re-picked on other lots.
       const challanId = newId()
       const challanNo = nextDocNo(db, storeId, 'delivery_challans', 'challan_no', 'DC')
       const nowIso = now.toISOString()
@@ -1490,26 +1609,36 @@ export function issueDeliveryChallan(ctx: ServiceContext, orderId: string, input
       for (const target of targets) {
         const line = target.p.line
         const need = target.paidBase + target.freeBase
+        // FEFO order over the order's active holds (lot expiry, then lot id).
         const holds = activeOrderReservations(db, storeId, orderId, line.product_id)
-        const lotQty = new Map<string, { lotId: string; batchNo: string; expiryDate: string; reservationId: string; qtyBase: number }>()
-        for (const r of holds) {
-          const lot = db.prepare('SELECT batch_no, expiry_date FROM lots WHERE id = ?').get(r.lot_id) as { batch_no: string; expiry_date: string } | undefined
-          if (!lot) continue
-          const prev = lotQty.get(r.lot_id)
-          if (prev) prev.qtyBase += Number(r.qty_base)
-          else lotQty.set(r.lot_id, { lotId: r.lot_id, batchNo: lot.batch_no, expiryDate: lot.expiry_date, reservationId: r.id, qtyBase: Number(r.qty_base) })
-        }
-        const sortedLots = [...lotQty.values()].sort((a, b) => a.expiryDate.localeCompare(b.expiryDate) || a.lotId.localeCompare(b.lotId))
+          .map((r) => {
+            const lot = db.prepare('SELECT batch_no, expiry_date FROM lots WHERE id = ?').get(r.lot_id) as { batch_no: string; expiry_date: string } | undefined
+            return lot ? { ...r, batchNo: lot.batch_no, expiryDate: lot.expiry_date } : null
+          })
+          .filter((r): r is NonNullable<typeof r> => r !== null)
+          .sort((a, b) => a.expiryDate.localeCompare(b.expiryDate) || a.lot_id.localeCompare(b.lot_id) || a.created_at.localeCompare(b.created_at))
         let remaining = need
-        const use: typeof sortedLots = []
-        for (const lot of sortedLots) {
+        const use: Array<{ lotId: string; batchNo: string; expiryDate: string; qtyBase: number; reservationId: string }> = []
+        for (const hold of holds) {
           if (remaining <= 0) break
-          const take = Math.min(remaining, lot.qtyBase)
+          const heldQty = Number(hold.qty_base)
+          const take = Math.min(remaining, heldQty)
           if (take <= 0) continue
-          use.push({ ...lot, qtyBase: take })
+          const pinId = newId()
+          db.prepare(
+            `INSERT INTO reservations(id, store_id, lot_id, product_id, qty_base, status, source_type, source_id, expires_at, created_by, created_at)
+             VALUES (?, ?, ?, ?, ?, 'active', 'delivery_challan', ?, NULL, ?, ?)`,
+          ).run(pinId, storeId, hold.lot_id, line.product_id, take, challanId, ctx.actor.userId, nowIso)
+          if (take === heldQty) {
+            // Ownership moved to the challan pin; stock stays reserved (no state movement).
+            db.prepare("UPDATE reservations SET status = 'released', released_at = ? WHERE id = ? AND status = 'active'").run(nowIso, hold.id)
+          } else {
+            db.prepare('UPDATE reservations SET qty_base = qty_base - ? WHERE id = ? AND status = ?').run(take, hold.id, 'active')
+          }
+          use.push({ lotId: hold.lot_id, batchNo: hold.batchNo, expiryDate: hold.expiryDate, qtyBase: take, reservationId: pinId })
           remaining -= take
         }
-        if (remaining > 0) throw conflict('INSUFFICIENT_STOCK', 'Reserved stock could not cover the challan quantity; retry after re-reserving', { orderId, productId: line.product_id, missingBase: remaining })
+        if (remaining > 0) throw conflict('HOLD_UNAVAILABLE', 'Reserved stock could not cover the challan quantity; retry after re-reserving', { orderId, productId: line.product_id, missingBase: remaining })
         lineNo += 1
         const chLineId = newId()
         const factor = target.p.paidFactor
@@ -1519,6 +1648,8 @@ export function issueDeliveryChallan(ctx: ServiceContext, orderId: string, input
         for (const lot of use) insertLot.run(newId(), challanId, chLineId, storeId, lot.lotId, line.product_id, lot.batchNo, lot.expiryDate, lot.qtyBase, lot.reservationId, nowIso)
         issuedLines.push({ orderLineId: line.id, productId: line.product_id, qtyUnits: paidUnits, freeQtyUnits: freeUnits, qtyBase: need, lots: use.map((u) => ({ lotId: u.lotId, batchNo: u.batchNo, expiryDate: u.expiryDate, qtyBase: u.qtyBase })) })
       }
+      // Seal the challan: no further lines/lots can be inserted (DB insert guards enforce this).
+      db.prepare('UPDATE delivery_challans SET lines_locked = 1 WHERE id = ? AND store_id = ?').run(challanId, storeId)
       writeAudit(db, {
         storeId, actorUserId: ctx.actor.userId, action: 'delivery_challan.issued', entityType: 'delivery_challan', entityId: challanId,
         after: { challanNo, orderId, orderNo: order.order_no, businessDate: challanDate, lines: issuedLines, stockEffect: 'none', isTaxInvoice: false }, now,
@@ -1536,12 +1667,26 @@ export function cancelDeliveryChallan(ctx: ServiceContext, challanId: string, in
     const db = ctx.db
     const storeId = ctx.actor.storeId
     const now = ctx.now()
+    const bd = businessDate(ctx)
     const challan = loadChallanRow(db, storeId, challanId)
     if (challan.status === 'cancelled') return buildChallanView(ctx, challan)
-    const linked = db.prepare('SELECT COUNT(*) AS c FROM sale_order_sale_lines WHERE challan_id = ?').get(challanId) as { c: number }
-    if (Number(linked.c) > 0) throw conflict('CHALLAN_INVOICED', 'This challan is already invoiced and cannot be cancelled; use the invoice void/return path instead', { challanId, invoicedLines: Number(linked.c) })
+    // Net basis: a fully voided or fully returned invoice no longer blocks cancellation;
+    // any remaining posted (net) invoiced quantity keeps the challan locked.
+    const invoiced = challanInvoicedBase(ctx, challanId)
+    if (invoiced.paid + invoiced.free > 0) {
+      throw conflict('CHALLAN_INVOICED', 'This challan still has invoiced quantity (posted net of returns) and cannot be cancelled; use the invoice void/return path or cancel only after it is fully reversed', {
+        challanId, netInvoicedPaidBase: invoiced.paid, netInvoicedFreeBase: invoiced.free, netInvoicedQtyBase: invoiced.paid + invoiced.free,
+      })
+    }
+    // Release this challan's protected delivery pins back to saleable; delivered qty drops off,
+    // so the quantity becomes undelivered/remaining again (order-level holds are untouched).
+    const pins = activeChallanPins(db, storeId, challanId)
+    for (const pin of pins) {
+      moveStockState(db, { storeId, lotId: pin.lot_id, productId: pin.product_id, type: 'reservation_release', from: 'reserved', to: 'saleable', qtyBase: Number(pin.qty_base), sourceType: 'delivery_challan', sourceId: challanId, reason: `Delivery challan ${challan.challan_no} cancelled`, actorUserId: ctx.actor.userId, businessDate: bd, now })
+      db.prepare("UPDATE reservations SET status = 'released', released_at = ? WHERE id = ? AND status = 'active'").run(now.toISOString(), pin.id)
+    }
     db.prepare("UPDATE delivery_challans SET status = 'cancelled', cancelled_by = ?, cancelled_at = ?, cancel_reason = ?, updated_at = ? WHERE id = ? AND store_id = ?").run(ctx.actor.userId, now.toISOString(), cleanText(input.reason, 400) ?? 'Cancelled', now.toISOString(), challanId, storeId)
-    writeAudit(db, { storeId, actorUserId: ctx.actor.userId, action: 'delivery_challan.cancelled', entityType: 'delivery_challan', entityId: challanId, reason: input.reason, before: { status: 'issued', challanNo: challan.challan_no }, after: { status: 'cancelled' }, now })
+    writeAudit(db, { storeId, actorUserId: ctx.actor.userId, action: 'delivery_challan.cancelled', entityType: 'delivery_challan', entityId: challanId, reason: input.reason, before: { status: 'issued', challanNo: challan.challan_no }, after: { status: 'cancelled', releasedPins: pins.length, releasedBase: pins.reduce((s, p) => s + Number(p.qty_base), 0), netInvoicedBase: 0 }, now })
     return buildChallanView(ctx, loadChallanRow(db, storeId, challanId))
   })
 }
@@ -1581,7 +1726,7 @@ function buildInvoicePlan(
             const rows = db.prepare('SELECT order_line_id, qty_units, free_qty_units, paid_qty_base, free_qty_base FROM delivery_challan_lines WHERE challan_id = ? ORDER BY line_no').all(challan.id) as Array<{ order_line_id: string; qty_units: number; free_qty_units: number; paid_qty_base: number; free_qty_base: number }>
             return rows
               .map((r) => {
-                const already = challanInvoicedBase(db, challan!.id, r.order_line_id)
+                const already = challanInvoicedBase(ctx, challan!.id, r.order_line_id)
                 const remainingPaid = Math.max(0, Number(r.paid_qty_base) - already.paid)
                 const remainingFree = Math.max(0, Number(r.free_qty_base) - already.free)
                 const line = byLine.get(r.order_line_id)?.line
@@ -1590,9 +1735,11 @@ function buildInvoicePlan(
               })
               .filter((v): v is { orderLineId: string; qtyUnits: number; freeQtyUnits: number } => Boolean(v && (v.qtyUnits > 0 || v.freeQtyUnits > 0)))
           }
+          // Direct-from-order invoices cover only the undelivered remaining quantity; delivered
+          // qty is protected on its challan and can only be invoiced from that challan.
           return progress.lines
-            .filter((p) => p.remainingTotalBase > 0)
-            .map((p) => ({ orderLineId: p.line.id, qtyUnits: p.remainingPaidBase / p.paidFactor, freeQtyUnits: p.remainingFreeBase / p.paidFactor }))
+            .filter((p) => p.undeliveredTotalBase > 0)
+            .map((p) => ({ orderLineId: p.line.id, qtyUnits: p.undeliveredPaidBase / p.paidFactor, freeQtyUnits: p.undeliveredFreeBase / p.paidFactor }))
         })()
   const seen = new Set<string>()
   const lines: InvoicePlanLine[] = []
@@ -1607,7 +1754,7 @@ function buildInvoicePlan(
     if (challan) {
       const cl = db.prepare('SELECT paid_qty_base, free_qty_base FROM delivery_challan_lines WHERE challan_id = ? AND order_line_id = ?').get(challan.id, p.line.id) as { paid_qty_base: number; free_qty_base: number } | undefined
       if (!cl) throw conflict('CHALLAN_LINE_MISMATCH', 'The invoice line is not on the delivery challan', { orderLineId: p.line.id, challanId: challan.id })
-      const already = challanInvoicedBase(db, challan.id, p.line.id)
+      const already = challanInvoicedBase(ctx, challan.id, p.line.id)
       const challanRemainingPaid = Math.max(0, Number(cl.paid_qty_base) - already.paid)
       const challanRemainingFree = Math.max(0, Number(cl.free_qty_base) - already.free)
       const paidBase = req.qtyUnits * p.paidFactor
@@ -1622,6 +1769,16 @@ function buildInvoicePlan(
       throw conflict('ORDER_QTY_EXCEEDED', 'Invoice quantity exceeds the remaining ordered quantity', {
         orderLineId: p.line.id, remainingPaidBase: p.remainingPaidBase, remainingFreeBase: p.remainingFreeBase, remainingPaidUnits: p.remainingPaidBase / p.paidFactor, remainingFreeUnits: p.remainingFreeBase / p.paidFactor, requestedPaidBase: paidBase, requestedFreeBase: freeBase,
       })
+    }
+    if (!challan) {
+      // Never let a direct invoice cover delivered-not-invoiced qty (those goods are protected
+      // on their delivery challan and must be invoiced from that challan with pinned lots).
+      if (paidBase > p.undeliveredPaidBase || freeBase > p.undeliveredFreeBase) {
+        throw conflict('CHALLAN_HOLD_PROTECTED', 'Delivered quantity is protected on an issued delivery challan and must be invoiced from that challan; a direct invoice can cover only the remaining undelivered quantity', {
+          orderLineId: p.line.id, deliveredOpenPaidBase: p.deliveredOpenPaidBase, deliveredOpenFreeBase: p.deliveredOpenFreeBase,
+          undeliveredPaidBase: p.undeliveredPaidBase, undeliveredFreeBase: p.undeliveredFreeBase, requestedPaidBase: paidBase, requestedFreeBase: freeBase,
+        })
+      }
     }
     const l = p.line
     // Pass the scheme only when free units are actually claimed on this invoice; paid-only partials
@@ -1642,7 +1799,14 @@ function buildInvoicePlan(
     }
     lines.push({ orderLine: l, qtyUnits: req.qtyUnits, freeQtyUnits: freeUnits, paidBase, freeBase, totalBase: paidBase + freeBase, item })
   }
-  if (lines.length === 0) throw conflict('ORDER_NOTHING_TO_INVOICE', 'There is no remaining quantity to invoice on this order', { orderId: order.id })
+  if (lines.length === 0) {
+    if (progress.deliveredOpenBase > 0) {
+      throw conflict('CHALLAN_HOLD_PROTECTED', 'The remaining ordered quantity is on issued delivery challan(s); invoice it from the challan (or cancel the uninvoiced challan first)', {
+        orderId: order.id, deliveredOpenBase: progress.deliveredOpenBase, deliveredOpenPaidBase: progress.deliveredOpenPaidBase, deliveredOpenFreeBase: progress.deliveredOpenFreeBase,
+      })
+    }
+    throw conflict('ORDER_NOTHING_TO_INVOICE', 'There is no remaining quantity to invoice on this order', { orderId: order.id })
+  }
   return { lines, challan, progress }
 }
 
@@ -1780,6 +1944,96 @@ export function previewSaleOrderInvoice(ctx: ServiceContext, orderId: string, in
   })
 }
 
+/**
+ * Prepare protected delivery pins for a challan invoice and compute the exact FEFO lot slice
+ * (over the challan's delivered-not-yet-invoiced lots, net of voided invoices) that the sale must
+ * consume. Initial invoices already have pins from challan issue; voided invoices consume them, so
+ * the reopened committed quantity is re-pinned from the same lots (saleable) when available — a
+ * returned/quarantined or otherwise unavailable lot fails HOLD_UNAVAILABLE instead of silently
+ * choosing different stock. `verify` after createSale compares sale_line_lots to this expectation.
+ */
+function prepareChallanDeliveryPins(
+  ctx: ServiceContext,
+  challan: ChallanRow,
+  lines: InvoicePlanLine[],
+  now: Date,
+  bd: string,
+): { expectedByLine: Map<string, Array<{ lotId: string; qtyBase: number }>>; reservationIds: string[] } {
+  const db = ctx.db
+  const storeId = ctx.actor.storeId
+  const expectedByLine = new Map<string, Array<{ lotId: string; qtyBase: number }>>()
+  for (const line of lines) {
+    const orderLineId = line.orderLine.id
+    const need = line.paidBase + line.freeBase
+    const cl = db.prepare('SELECT id FROM delivery_challan_lines WHERE challan_id = ? AND order_line_id = ?').get(challan.id, orderLineId) as { id: string } | undefined
+    if (!cl) throw conflict('CHALLAN_LINE_MISMATCH', 'The invoice line is not on the delivery challan', { orderLineId, challanId: challan.id })
+    const challanLots = db
+      .prepare('SELECT lot_id, batch_no, expiry_date, qty_base FROM delivery_challan_line_lots WHERE challan_line_id = ? ORDER BY rowid ASC')
+      .all(cl.id) as Array<{ lot_id: string; batch_no: string; expiry_date: string; qty_base: number }>
+    // Lot-level quantity already consumed by posted (non-voided) invoices for this challan line.
+    // Returns deliberately do not credit lots here: returned stock is quarantined, so re-invoicing
+    // a returned quantity cannot silently take a different lot; it must fail HOLD_UNAVAILABLE until
+    // stock is released back or the challan is re-issued. Voided invoices are excluded → re-pin path.
+    const consumed = db
+      .prepare(
+        `SELECT sll.lot_id AS lot_id, SUM(sll.qty_base) AS q
+         FROM sale_order_sale_lines sol JOIN sales s ON s.id = sol.sale_id AND s.store_id = sol.store_id
+         JOIN sale_line_lots sll ON sll.sale_line_id = sol.sale_line_id
+         WHERE sol.store_id = ? AND sol.challan_id = ? AND sol.order_line_id = ? AND s.status = 'posted'
+         GROUP BY sll.lot_id`,
+      )
+      .all(storeId, challan.id, orderLineId) as Array<{ lot_id: string; q: number }>
+    const consumedByLot = new Map(consumed.map((r) => [r.lot_id, Number(r.q)]))
+    const remainingLots = challanLots
+      .map((l) => ({ ...l, remaining: Math.max(0, Number(l.qty_base) - (consumedByLot.get(l.lot_id) ?? 0)) }))
+      .filter((l) => l.remaining > 0)
+    // expected FEFO slice over the remaining challan lots (expiry, then challan snapshot order)
+    let needLeft = need
+    const expected: Array<{ lotId: string; qtyBase: number }> = []
+    for (const lot of remainingLots) {
+      if (needLeft <= 0) break
+      const take = Math.min(needLeft, lot.remaining)
+      if (take <= 0) continue
+      expected.push({ lotId: lot.lot_id, qtyBase: take })
+      needLeft -= take
+    }
+    if (needLeft > 0) {
+      throw conflict('HOLD_UNAVAILABLE', 'The delivered lots on this challan are no longer available to invoice for this quantity (for example a returned/quarantined balance); restore/re-challan the goods or cancel the remaining challan', {
+        challanId: challan.id, orderLineId, neededBase: need, availableChallanLotBase: need - needLeft, shortfallBase: needLeft,
+      })
+    }
+    // Active protected pins for this challan/product; top up from the SAME lot's saleable stock if
+    // a voided invoice consumed its pin. Never substitute a different lot.
+    const pins = activeChallanPins(db, storeId, challan.id, line.orderLine.product_id)
+    const pinByLot = new Map<string, number>()
+    for (const pin of pins) pinByLot.set(pin.lot_id, (pinByLot.get(pin.lot_id) ?? 0) + Number(pin.qty_base))
+    for (const exp of expected) {
+      const held = pinByLot.get(exp.lotId) ?? 0
+      let deficit = exp.qtyBase - held
+      if (deficit <= 0) continue
+      const saleableRow = db
+        .prepare("SELECT COALESCE(SUM(CASE WHEN state = 'saleable' THEN qty_delta ELSE 0 END), 0) AS q FROM stock_movements WHERE store_id = ? AND lot_id = ?")
+        .get(storeId, exp.lotId) as { q: number }
+      const saleable = Number(saleableRow.q ?? 0)
+      if (saleable < deficit) {
+        throw conflict('HOLD_UNAVAILABLE', 'The protected delivery hold for this lot is missing and cannot be restored from saleable stock (returned/quarantined?); restore the lot or re-challan', {
+          challanId: challan.id, orderLineId, lotId: exp.lotId, pinQtyBase: held, expectedQtyBase: exp.qtyBase, saleableQtyBase: saleable, deficitBase: deficit,
+        })
+      }
+      const pinId = newId()
+      moveStockState(db, { storeId, lotId: exp.lotId, productId: line.orderLine.product_id, type: 'reservation', from: 'saleable', to: 'reserved', qtyBase: deficit, sourceType: 'delivery_challan', sourceId: challan.id, reason: `Re-pin reopened delivered quantity for challan ${challan.challan_no}`, actorUserId: ctx.actor.userId, businessDate: bd, now })
+      db.prepare(
+        `INSERT INTO reservations(id, store_id, lot_id, product_id, qty_base, status, source_type, source_id, expires_at, created_by, created_at) VALUES (?, ?, ?, ?, ?, 'active', 'delivery_challan', ?, NULL, ?, ?)`,
+      ).run(pinId, storeId, exp.lotId, line.orderLine.product_id, deficit, challan.id, ctx.actor.userId, now.toISOString())
+      pinByLot.set(exp.lotId, held + deficit)
+    }
+    expectedByLine.set(orderLineId, expected)
+  }
+  const products = new Set(lines.map((l) => l.orderLine.product_id))
+  const reservationIds = activeChallanPins(db, storeId, challan.id).filter((p) => products.has(p.product_id)).map((p) => p.id)
+  return { expectedByLine, reservationIds }
+}
+
 export function invoiceSaleOrder(ctx: ServiceContext, orderId: string, input: SaleOrderInvoiceInput): { sale: SaleView; order: Record<string, unknown> } {
   assertPermission(ctx, 'sale.create')
   assertManage(ctx)
@@ -1808,9 +2062,18 @@ export function invoiceSaleOrder(ctx: ServiceContext, orderId: string, input: Sa
         throw badRequest('TENDER_MISMATCH', 'Tender amounts must add up to the invoice total', { totalPaise, tendersTotalPaise: tenderTotal, shortfallPaise: Math.max(0, totalPaise - tenderTotal), excessPaise: Math.max(0, tenderTotal - totalPaise) })
       }
       const invoiceProducts = new Set(computed.lines.map((l) => l.orderLine.product_id))
-      // Consume this order's active shared reservations for the products being invoiced; any excess
-      // hold stays active for the next partial invoice (the sale consumes only what it needs).
-      const reservationIds = activeOrderReservations(db, storeId, orderId).filter((r) => invoiceProducts.has(r.product_id)).map((r) => r.id)
+      // Challan invoices consume ONLY that challan's protected delivery pins and must match its
+      // exact FEFO lot slice. Direct invoices consume only order-level holds for undelivered qty
+      // (buildInvoicePlan already caps them at undeliveredPaid/FreeBase).
+      let reservationIds: string[]
+      let expectedByLine: Map<string, Array<{ lotId: string; qtyBase: number }>> | null = null
+      if (computed.challan) {
+        const prep = prepareChallanDeliveryPins(ctx, computed.challan, computed.lines, now, businessDate(ctx))
+        reservationIds = prep.reservationIds
+        expectedByLine = prep.expectedByLine
+      } else {
+        reservationIds = activeOrderReservations(db, storeId, orderId).filter((r) => invoiceProducts.has(r.product_id)).map((r) => r.id)
+      }
       const saleItems = computed.lines.map((l) => ({ ...l.item }))
       const saleKey = `so-sale:${orderId}:${idempotencyKey}`.slice(0, 200)
       const noteParts = [`Sale order ${order.order_no}`]
@@ -1841,6 +2104,30 @@ export function invoiceSaleOrder(ctx: ServiceContext, orderId: string, input: Sa
       const saleId = String(posted.sale.id)
       const saleLineRows = db.prepare('SELECT id, product_id, qty_units, qty_base, line_no FROM sale_lines WHERE sale_id = ? ORDER BY line_no ASC').all(saleId) as Array<{ id: string; product_id: string; qty_units: number; qty_base: number; line_no: number }>
       const saleByProduct = new Map(saleLineRows.map((r) => [r.product_id, r]))
+      // Verify the posted sale consumed exactly the challan's expected lot slice (multi-lot, paid+free).
+      // A mismatch rolls the whole transaction back (sale, stock, pins, links) with CHALLAN_LOT_MISMATCH.
+      if (expectedByLine) {
+        for (const line of computed.lines) {
+          const sl = saleByProduct.get(line.orderLine.product_id)
+          if (!sl) throw conflict('CHALLAN_LOT_MISMATCH', 'Posted invoice line could not be matched to the challan line product', { orderLineId: line.orderLine.id, productId: line.orderLine.product_id })
+          const expected = expectedByLine.get(line.orderLine.id) ?? []
+          const actualRows = db.prepare('SELECT lot_id, SUM(qty_base) AS q FROM sale_line_lots WHERE sale_line_id = ? GROUP BY lot_id').all(sl.id) as Array<{ lot_id: string; q: number }>
+          const actualByLot = new Map(actualRows.map((r) => [r.lot_id, Number(r.q)]))
+          const expectedByLot = new Map(expected.map((e) => [e.lotId, e.qtyBase]))
+          const lotIds = new Set([...actualByLot.keys(), ...expectedByLot.keys()])
+          const mismatch: Array<Record<string, unknown>> = []
+          for (const lotId of lotIds) {
+            const expQty = expectedByLot.get(lotId) ?? 0
+            const actQty = actualByLot.get(lotId) ?? 0
+            if (expQty !== actQty) mismatch.push({ lotId, expectedQtyBase: expQty, actualQtyBase: actQty })
+          }
+          if (mismatch.length > 0) {
+            throw conflict('CHALLAN_LOT_MISMATCH', 'The invoice lot allocation does not match the delivery challan’s protected lots; nothing was posted', {
+              challanId: computed.challan!.id, orderLineId: line.orderLine.id, productId: line.orderLine.product_id, expected: [...expectedByLot.entries()].map(([lotId, qtyBase]) => ({ lotId, qtyBase })), actual: [...actualByLot.entries()].map(([lotId, qtyBase]) => ({ lotId, qtyBase })), mismatch,
+            })
+          }
+        }
+      }
       db.prepare('INSERT INTO sale_order_sales(id, store_id, order_id, sale_id, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(newId(), storeId, orderId, saleId, ctx.actor.userId, now.toISOString())
       const insertLink = db.prepare(
         `INSERT INTO sale_order_sale_lines(id, store_id, order_id, order_line_id, sale_id, sale_line_id, challan_id, qty_units, free_qty_units, paid_qty_base, free_qty_base, qty_base, created_at)

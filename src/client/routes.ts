@@ -284,7 +284,7 @@ export const MODULES: ModuleDefinition[] = [
     summary: 'B2B customer sale orders, FEFO picking/reservations, optional delivery challans (NOT A TAX INVOICE) and partial or full invoicing from the order/challan, linked to the normal STK-01 sale, credit and returns path.',
     requirements: ['STK-02'],
     capabilities: [
-      'Persistent per-store SO-#### orders with party, paid+free quantities, approved PTR/party basis & scheme snapshot, requested date/expiry, reference and delivery/pickup note',
+      'Persistent per-store B2B-#### orders with party, paid+free quantities, approved PTR/party basis & scheme snapshot, requested date/expiry, reference and delivery/pickup note',
       'Hold/resume/edit draft → confirm → partially fulfilled → completed / cancelled / expired; shared FEFO reservations released on cancel/expiry/release',
       'Immutable DC-#### delivery challans with picked lot snapshots, clearly labelled NOT A TAX INVOICE; delivery document only — stock, tax and ledger move once at the invoice',
       'Partial or full invoices from the order/challan with price/authorisation/credit/stock revalidation, over-fulfilment + double-invoice guards, linked void/returns and SYS-12 print preview/reprint',

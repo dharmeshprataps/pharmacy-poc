@@ -128,6 +128,16 @@ interface OrderLineView {
   deliveredPaidBase: number
   deliveredFreeBase: number
   deliveredTotalBase: number
+  challanInvoicedPaidBase: number
+  challanInvoicedFreeBase: number
+  deliveredOpenPaidBase: number
+  deliveredOpenFreeBase: number
+  deliveredOpenTotalBase: number
+  undeliveredPaidBase: number
+  undeliveredFreeBase: number
+  undeliveredTotalBase: number
+  undeliveredPaidUnits: number
+  undeliveredFreeUnits: number
   reservedBase: number
   remainingPaidBase: number
   remainingFreeBase: number
@@ -159,7 +169,7 @@ interface OrderView {
   invoices: Array<Record<string, any>>
   challans: Array<Record<string, any>>
   reservations: Array<Record<string, any>>
-  outstanding: { paidBase: number; freeBase: number; totalBase: number; reservedBase: number; deliveredNotInvoicedBase: number; shortageBase: number }
+  outstanding: { paidBase: number; freeBase: number; totalBase: number; reservedBase: number; deliveredNotInvoicedBase: number; undeliveredBase?: number; shortageBase: number }
   auditEvents?: Array<Record<string, any>>
 }
 interface ChallanSummary {
@@ -583,21 +593,12 @@ export default function SaleOrdersPage({ user, navigate }: Props) {
 
   function openChallanForm() {
     if (!detail) return
-    const items: Record<string, { paid: string; free: string }> = {}
-    for (const l of detail.lines) {
-      const viaChallanPaid = 0 // default: all remaining undelivered & uninvoiced (UI mirrors server default)
-      void viaChallanPaid
-      const paid = Math.max(0, l.remainingPaidBase - Math.max(0, l.deliveredPaidBase - 0)) / l.unitFactor
-      const free = Math.max(0, l.remainingFreeBase - Math.max(0, l.deliveredFreeBase - 0)) / l.unitFactor
-      items[l.id] = { paid: String(Math.round(paid * 100) / 100), free: String(Math.round(free * 100) / 100) }
-    }
-    // The default above is superseded by server default when no items are sent; prefill with the
-    // detail's remaining quantity minus still-open delivered quantity where visible.
+    // Deliverable = undelivered remaining (remaining net of returns minus delivered-not-invoiced on
+    // issued challans). The server recomputes and validates the same caps; prefilled 0 means nothing
+    // can be delivered for that line until the open challan is invoiced/cancelled.
     const prefill: Record<string, { paid: string; free: string }> = {}
     for (const l of detail.lines) {
-      const paidBase = Math.max(0, l.remainingPaidBase - Math.max(0, l.deliveredPaidBase - (l.invoicedPaidBase > 0 ? Math.min(l.deliveredPaidBase, l.invoicedPaidBase) : 0)))
-      const freeBase = Math.max(0, l.remainingFreeBase - Math.max(0, l.deliveredFreeBase - (l.invoicedFreeBase > 0 ? Math.min(l.deliveredFreeBase, l.invoicedFreeBase) : 0)))
-      prefill[l.id] = { paid: String(Math.round((paidBase / l.unitFactor) * 100) / 100), free: String(Math.round((freeBase / l.unitFactor) * 100) / 100) }
+      prefill[l.id] = { paid: String(Math.round((l.undeliveredPaidUnits ?? 0) * 100) / 100), free: String(Math.round((l.undeliveredFreeUnits ?? 0) * 100) / 100) }
     }
     setChallanItems(prefill)
     setChallanReceivedBy('')
@@ -632,24 +633,15 @@ export default function SaleOrdersPage({ user, navigate }: Props) {
     }
   }
 
-  function openInvoiceForm(challanId?: string, prefillFromChallan?: Record<string, any>) {
+  function openInvoiceForm() {
     if (!detail) return
-    let items: Record<string, { paid: string; free: string }> = {}
-    if (prefillFromChallan) {
-      items = {}
-      for (const l of detail.lines) {
-        const cl = prefillFromChallan.lines?.find((x: any) => x.orderLineId === l.id)
-        const already = prefillFromChallan.invoices?.reduce((s: number, inv: any) => s + 0, 0) ?? 0
-        void already
-        if (cl) items[l.id] = { paid: String(cl.qtyUnits), free: String(cl.freeQtyUnits) }
-      }
-    } else {
-      for (const l of detail.lines) {
-        items[l.id] = { paid: String(l.remainingPaidUnits), free: String(l.remainingFreeUnits) }
-      }
+    // Direct-from-order invoice: only undelivered remaining qty can be invoiced without a challan.
+    const items: Record<string, { paid: string; free: string }> = {}
+    for (const l of detail.lines) {
+      items[l.id] = { paid: String(l.undeliveredPaidUnits ?? 0), free: String(l.undeliveredFreeUnits ?? 0) }
     }
     setInvoiceItems(items)
-    setInvoiceChallanId(challanId ?? null)
+    setInvoiceChallanId(null)
     setInvoiceMode('credit')
     setInvoiceRef('')
     setInvoicePreview(null)
@@ -657,6 +649,29 @@ export default function SaleOrdersPage({ user, navigate }: Props) {
     setInvoiceFormOpen(true)
     setChallanFormOpen(false)
     setCancelOpen(false)
+  }
+
+  async function openInvoiceFromChallan(challanId: string) {
+    if (!detail || !selectedOrderId) return
+    setActionError('')
+    try {
+      // The server defaults to the challan’s delivered-not-invoiced quantity on the net basis and
+      // validates the exact protected lots; use its preview `items` to seed the form.
+      const prev = await api<Record<string, any>>(`/sale-orders/${selectedOrderId}/invoice-preview`, { method: 'POST', body: { challanId } })
+      const items: Record<string, { paid: string; free: string }> = {}
+      for (const it of prev.items ?? []) items[it.orderLineId] = { paid: String(it.qtyUnits), free: String(it.freeQtyUnits ?? 0) }
+      setInvoiceItems(items)
+      setInvoiceChallanId(challanId)
+      setInvoiceMode('credit')
+      setInvoiceRef('')
+      setInvoicePreview(prev)
+      setInvoicePreviewError('')
+      setInvoiceFormOpen(true)
+      setChallanFormOpen(false)
+      setCancelOpen(false)
+    } catch (e) {
+      setActionError(`${errorMessage(e)}${errorCode(e) ? ` [${errorCode(e)}]` : ''}`)
+    }
   }
 
   async function postInvoice() {
@@ -1053,7 +1068,7 @@ export default function SaleOrdersPage({ user, navigate }: Props) {
               invoiceRef={invoiceRef}
               setInvoiceRef={setInvoiceRef}
               onToggleInvoice={() => (invoiceFormOpen ? setInvoiceFormOpen(false) : openInvoiceForm())}
-              onInvoiceFromChallan={(ch) => { void api<ChallanView>(`/delivery-challans/${String(ch.id)}`).then((v) => openInvoiceForm(String(ch.id), v.challan)).catch((e) => setActionError(errorMessage(e))) }}
+              onInvoiceFromChallan={(ch) => { void openInvoiceFromChallan(String(ch.id)) }}
               onPostInvoice={() => void postInvoice()}
               onRepriceFromInvoice={() => void repriceOrder()}
               // cancel
@@ -1127,7 +1142,7 @@ export default function SaleOrdersPage({ user, navigate }: Props) {
               )}
               <div className="so-summary-cards">
                 <div><span className="eyebrow">Delivered qty</span><strong>{challanDetail.challan.summary.totalQtyBase} base</strong><span className="cell-sub">{challanDetail.challan.summary.paidQtyBase} paid + {challanDetail.challan.summary.freeQtyBase} free</span></div>
-                <div><span className="eyebrow">Invoiced against challan</span><strong>{challanDetail.challan.summary.invoicedQtyBase} base</strong></div>
+                <div><span className="eyebrow">Invoiced against challan</span><strong>{challanDetail.challan.summary.invoicedQtyBase} base</strong><span className="cell-sub">net of void / returns · {challanDetail.challan.summary.invoicedPaidBase ?? 0} paid + {challanDetail.challan.summary.invoicedFreeBase ?? 0} free</span></div>
                 <div><span className="eyebrow">Received by</span><strong>{challanDetail.challan.receivedBy ?? '—'}</strong><span className="cell-sub">{challanDetail.challan.vehicleRef ?? 'no vehicle ref'}</span></div>
                 <div><span className="eyebrow">Linked invoices</span><strong>{challanDetail.challan.invoices?.length ?? 0}</strong></div>
               </div>
@@ -1164,7 +1179,7 @@ export default function SaleOrdersPage({ user, navigate }: Props) {
                 <div className="so-linked">
                   <span className="eyebrow">Linked invoices</span>
                   {challanDetail.challan.invoices.map((inv: any) => (
-                    <button key={inv.saleId} type="button" className="link-btn" onClick={() => navigate?.(`/invoices?invoice=${encodeURIComponent(inv.invoiceNo)}`)}>{inv.invoiceNo} · {statusLabel(inv.status)} · {formatMoney(inv.totalPaise)}</button>
+                    <button key={inv.saleId} type="button" className="link-btn" onClick={() => navigate?.(`/invoices?invoice=${encodeURIComponent(inv.invoiceNo)}`)}>{inv.invoiceNo} · {statusLabel(inv.status)} · {formatMoney(inv.totalPaise)} · net {inv.netQtyBase ?? 0} base</button>
                   ))}
                 </div>
               )}
@@ -1275,13 +1290,18 @@ function OrderDetailPanel(p: DetailProps) {
       {status === 'cancelled' && <Alert tone="warning" title="Order cancelled">{o.cancelReason ?? 'Cancelled'} — remaining quantity closed; active reservations were released. Issued challans/invoices remain as history.</Alert>}
       {status === 'expired' && <Alert tone="warning" title="Order expired">{o.cancelReason ?? 'Expired'} — the remaining quantity closed and its reservations were released automatically.</Alert>}
       {status === 'completed' && <Alert tone="info" title="Completed">Every ordered paid + free unit is invoiced. Documents stay linked; corrections go through the existing invoice void/return path.</Alert>}
+      {(detail.outstanding.deliveredNotInvoicedBase ?? 0) > 0 && canOperate && (
+        <Alert tone="warning" title="Delivered quantity is protected on its delivery challan">
+          {(detail.outstanding.deliveredNotInvoicedBase ?? 0)} base was delivered on an issued delivery challan and is not yet invoiced (net of void/returns). Those holds cannot be released, re-picked or cancelled, and a direct invoice can only cover the undelivered balance. Invoice the delivered quantity from its challan; to close the order without invoicing it, the owner must first cancel the uninvoiced challan (if it has no net invoiced qty).
+        </Alert>
+      )}
 
       <div className="so-summary-cards">
         <div><span className="eyebrow">Ordered</span><strong>{detail.lines.reduce((s, l) => s + l.orderedTotalBase, 0)} base</strong><span className="cell-sub">{detail.lines.reduce((s, l) => s + l.orderedPaidUnits, 0)} paid + {detail.lines.reduce((s, l) => s + l.orderedFreeUnits, 0)} free units</span></div>
         <div><span className="eyebrow">Reserved (shared holds)</span><strong>{detail.outstanding.reservedBase} base</strong><span className="cell-sub">FEFO picked lots · release on cancel/expiry</span></div>
-        <div><span className="eyebrow">Delivered (challans)</span><strong>{detail.lines.reduce((s, l) => s + l.deliveredTotalBase, 0)} base</strong><span className="cell-sub">{detail.challans.filter((c) => c.status === 'issued').length} issued · {detail.challans.filter((c) => c.status === 'cancelled').length} cancelled</span></div>
+        <div><span className="eyebrow">Delivered (challans)</span><strong>{detail.lines.reduce((s, l) => s + l.deliveredTotalBase, 0)} base</strong><span className="cell-sub">{detail.challans.filter((c) => c.status === 'issued').length} issued · {detail.challans.filter((c) => c.status === 'cancelled').length} cancelled · {detail.outstanding.deliveredNotInvoicedBase ?? 0} delivered-open</span></div>
         <div><span className="eyebrow">Invoiced</span><strong>{detail.lines.reduce((s, l) => s + l.invoicedTotalBase, 0)} base</strong><span className="cell-sub">{detail.invoices.filter((i) => i.status === 'posted').length} posted · {detail.invoices.filter((i) => i.status === 'voided').length} voided</span></div>
-        <div className={totalRemaining > 0 ? 'is-outstanding' : ''}><span className="eyebrow">Remaining to fulfil</span><strong>{totalRemaining} base</strong><span className="cell-sub">{detail.outstanding.shortageBase > 0 ? `${detail.outstanding.shortageBase} base short (backorder)` : 'no shortage'}</span></div>
+        <div className={totalRemaining > 0 ? 'is-outstanding' : ''}><span className="eyebrow">Remaining to fulfil</span><strong>{totalRemaining} base</strong><span className="cell-sub">{detail.outstanding.shortageBase > 0 ? `${detail.outstanding.shortageBase} base short (backorder)` : 'no shortage'} · {detail.outstanding.undeliveredBase ?? totalRemaining} undelivered</span></div>
         <div><span className="eyebrow">Quoted value</span><strong>{formatMoney(Number(o.totalPaise))}</strong><span className="cell-sub">invoice revalidates price, stock &amp; credit</span></div>
       </div>
 
@@ -1296,17 +1316,17 @@ function OrderDetailPanel(p: DetailProps) {
         )}
         {canOperate && p.canManage && (
           <>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => p.onReserve(true)} disabled={p.busy === 'reserve'} data-testid="reserve-available"><Icon name="inventory" size={15} /> Reserve available (FEFO)</button>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => p.onReserve(false)} disabled={p.busy === 'reserve'}>Reserve full quantity</button>
-            {detail.outstanding.reservedBase > 0 && <button type="button" className="btn btn-ghost btn-sm" onClick={p.onRelease} disabled={p.busy === 'release'}>Release reservations</button>}
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => p.onReserve(true)} disabled={p.busy === 'reserve' || (detail.outstanding.deliveredNotInvoicedBase ?? 0) > 0} title={(detail.outstanding.deliveredNotInvoicedBase ?? 0) > 0 ? 'Delivered goods are protected on their challan — invoice from the challan first' : undefined} data-testid="reserve-available"><Icon name="inventory" size={15} /> Reserve available (FEFO)</button>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => p.onReserve(false)} disabled={p.busy === 'reserve' || (detail.outstanding.deliveredNotInvoicedBase ?? 0) > 0}>Reserve full quantity</button>
+            {detail.outstanding.reservedBase > 0 && <button type="button" className="btn btn-ghost btn-sm" onClick={p.onRelease} disabled={p.busy === 'release' || (detail.outstanding.deliveredNotInvoicedBase ?? 0) > 0} title={(detail.outstanding.deliveredNotInvoicedBase ?? 0) > 0 ? 'Delivered goods are protected on their challan' : undefined}>Release reservations</button>}
             <button type="button" className="btn btn-secondary btn-sm" onClick={p.onToggleChallan} data-testid="toggle-challan"><Icon name="invoices" size={15} /> {p.challanFormOpen ? 'Close challan form' : 'Create delivery challan'}</button>
-            <button type="button" className="btn btn-primary btn-sm" onClick={p.onToggleInvoice} data-testid="toggle-invoice"><Icon name="billing" size={15} /> {p.invoiceFormOpen ? 'Close invoice form' : (detail.outstanding.totalBase > 0 ? 'Create invoice' : 'Invoice')}</button>
+            {(detail.outstanding.undeliveredBase ?? detail.outstanding.totalBase) > 0 && <button type="button" className="btn btn-primary btn-sm" onClick={p.onToggleInvoice} data-testid="toggle-invoice"><Icon name="billing" size={15} /> {p.invoiceFormOpen ? 'Close invoice form' : 'Create invoice (undelivered)'}</button>}
             {detail.invoices.length === 0 && <button type="button" className="btn btn-ghost btn-sm" onClick={p.onReprice} disabled={p.busy === 'reprice'} title="Re-quote remaining order from current rules/schemes">Reprice</button>}
           </>
         )}
         <button type="button" className="btn btn-secondary btn-sm" onClick={p.onPrintOrder}><Icon name="download" size={15} /> Print order</button>
         {canCancel && p.canManage && (
-          <button type="button" className="btn btn-danger btn-sm" onClick={p.onToggleCancel} data-testid="toggle-cancel">{p.cancelOpen ? 'Keep order' : (detail.invoices.length > 0 ? 'Cancel remaining' : 'Cancel order')}</button>
+          <button type="button" className="btn btn-danger btn-sm" onClick={p.onToggleCancel} disabled={(detail.outstanding.deliveredNotInvoicedBase ?? 0) > 0} title={(detail.outstanding.deliveredNotInvoicedBase ?? 0) > 0 ? 'Invoice from the challan or cancel the uninvoiced challan before cancelling the order' : undefined} data-testid="toggle-cancel">{p.cancelOpen ? 'Keep order' : (detail.invoices.length > 0 ? 'Cancel remaining' : 'Cancel order')}</button>
         )}
       </div>
 
@@ -1315,7 +1335,7 @@ function OrderDetailPanel(p: DetailProps) {
           <div className="field">
             <label htmlFor="so-cancel-reason">Cancellation reason *</label>
             <input id="so-cancel-reason" value={p.cancelReason} onChange={(e) => p.setCancelReason(e.target.value)} placeholder="e.g. Customer cancelled the balance before dispatch" />
-            <span className="field-hint">Cancelling releases any active reservations and closes the remaining unfulfilled quantity. Issued challans/invoices stay linked as history; posted invoices are reversed only through the existing void/return path.</span>
+            <span className="field-hint">Cancelling releases any active order-level reservations and closes the remaining unfulfilled quantity. Delivered-not-invoiced quantity on an issued challan is protected: invoice it from the challan, or the owner cancels the uninvoiced challan first. Issued challans/invoices stay linked as history; posted invoices are reversed only through the existing void/return path.</span>
           </div>
           <button type="button" className="btn btn-danger" onClick={p.onSubmitCancel} disabled={p.busy === 'cancel' || !p.cancelReason.trim()}>{p.busy === 'cancel' ? <Spinner size={14} /> : <Icon name="alert" size={15} />} Confirm cancellation</button>
         </div>
@@ -1429,7 +1449,7 @@ function OrderDetailPanel(p: DetailProps) {
                 <td>{l.reservedBase} base</td>
                 <td>{l.deliveredTotalBase} base<div className="cell-sub">{l.deliveredPaidBase} paid + {l.deliveredFreeBase} free</div></td>
                 <td>{l.invoicedTotalBase} base<div className="cell-sub">{l.invoicedPaidBase} paid + {l.invoicedFreeBase} free</div></td>
-                <td><strong>{unitQty(l.remainingPaidUnits)}{l.remainingFreeUnits > 0 ? ` + ${unitQty(l.remainingFreeUnits)} free` : ''}</strong><div className="cell-sub">{l.remainingTotalBase} base{l.shortageBase > 0 ? ` · short ${l.shortageBase} base` : ''}</div></td>
+                <td><strong>{unitQty(l.remainingPaidUnits)}{l.remainingFreeUnits > 0 ? ` + ${unitQty(l.remainingFreeUnits)} free` : ''}</strong><div className="cell-sub">{l.remainingTotalBase} base{l.shortageBase > 0 ? ` · short ${l.shortageBase} base` : ''}{(l.deliveredOpenTotalBase ?? 0) > 0 ? ` · ${l.deliveredOpenTotalBase} delivered-open (challan)` : ''}{(l.undeliveredTotalBase ?? 0) > 0 ? ` · ${l.undeliveredTotalBase} undelivered` : ''}</div></td>
                 <td><StatusPill tone="info">{basisLabel(l.priceBasis)}</StatusPill><div className="cell-sub">{l.priceRuleCode ?? '—'}{l.tradeSchemeCode ? ` · ${l.tradeSchemeCode}` : ''}</div>{l.overrideReason ? <div className="cell-sub">override: {l.overrideReason}</div> : null}</td>
                 <td className="pos-num">{formatMoney(l.unitPricePaise)}</td>
                 <td className="pos-num">{formatMoney(l.lineTotalPaise)}</td>

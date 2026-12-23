@@ -2749,6 +2749,7 @@ CREATE TABLE delivery_challans (
   vehicle_ref TEXT,
   notes TEXT,
   status TEXT NOT NULL DEFAULT 'issued' CHECK (status IN ('issued','cancelled')),
+  lines_locked INTEGER NOT NULL DEFAULT 0 CHECK (lines_locked IN (0,1)),
   issued_by TEXT NOT NULL,
   issued_at TEXT NOT NULL,
   cancelled_by TEXT,
@@ -2809,6 +2810,7 @@ BEGIN SELECT RAISE(ABORT, 'sale order lines can only be added while draft/on hol
 CREATE TRIGGER sale_order_lines_update_guard BEFORE UPDATE ON sale_order_lines
 WHEN (SELECT status FROM sale_orders WHERE id = OLD.order_id) NOT IN ('draft','on_hold') AND (
   OLD.order_id IS NOT NEW.order_id OR OLD.line_no IS NOT NEW.line_no OR OLD.product_id IS NOT NEW.product_id OR
+  OLD.product_snapshot_json IS NOT NEW.product_snapshot_json OR
   OLD.unit_code IS NOT NEW.unit_code OR OLD.unit_factor IS NOT NEW.unit_factor OR
   OLD.qty_units IS NOT NEW.qty_units OR OLD.free_qty_units IS NOT NEW.free_qty_units OR
   OLD.paid_qty_base IS NOT NEW.paid_qty_base OR OLD.free_qty_base IS NOT NEW.free_qty_base OR OLD.qty_base IS NOT NEW.qty_base OR
@@ -2818,10 +2820,15 @@ BEGIN SELECT RAISE(ABORT, 'sale order line quantities/identity are immutable aft
 CREATE TRIGGER sale_orders_identity_guard BEFORE UPDATE ON sale_orders
 WHEN OLD.status NOT IN ('draft','on_hold') AND (
   OLD.order_no IS NOT NEW.order_no OR OLD.store_id IS NOT NEW.store_id OR
-  OLD.customer_id IS NOT NEW.customer_id OR OLD.sale_mode IS NOT NEW.sale_mode OR
+  OLD.customer_id IS NOT NEW.customer_id OR OLD.customer_snapshot_json IS NOT NEW.customer_snapshot_json OR
+  OLD.sale_mode IS NOT NEW.sale_mode OR OLD.requested_date IS NOT NEW.requested_date OR
+  OLD.expires_on IS NOT NEW.expires_on OR OLD.source IS NOT NEW.source OR OLD.source_reference IS NOT NEW.source_reference OR
+  OLD.reference IS NOT NEW.reference OR OLD.delivery_type IS NOT NEW.delivery_type OR OLD.delivery_note IS NOT NEW.delivery_note OR
+  OLD.notes IS NOT NEW.notes OR OLD.wholesale_policy IS NOT NEW.wholesale_policy OR
+  OLD.wholesale_policy_reference IS NOT NEW.wholesale_policy_reference OR
   OLD.created_by IS NOT NEW.created_by OR OLD.created_at IS NOT NEW.created_at
 )
-BEGIN SELECT RAISE(ABORT, 'sale order identity is immutable after confirmation'); END;
+BEGIN SELECT RAISE(ABORT, 'sale order identity/customer/terms/policy are immutable after confirmation'); END;
 CREATE TRIGGER sale_order_sales_no_update BEFORE UPDATE ON sale_order_sales
 BEGIN SELECT RAISE(ABORT, 'sale order invoice links are append-only'); END;
 CREATE TRIGGER sale_order_sales_no_delete BEFORE DELETE ON sale_order_sales
@@ -2851,6 +2858,17 @@ BEGIN SELECT RAISE(ABORT, 'delivery challan identity and issued snapshot are imm
 CREATE TRIGGER delivery_challans_status_guard BEFORE UPDATE ON delivery_challans
 WHEN OLD.status = 'cancelled' OR (NEW.status <> 'cancelled' AND NEW.status <> OLD.status)
 BEGIN SELECT RAISE(ABORT, 'delivery challan status can only move issued -> cancelled once'); END;
+-- Only an issued, still-unsealed challan may receive lines/lots; once the lines have been written
+-- (lines_locked=1 at the end of the issue transaction) or the challan is cancelled, additions abort.
+CREATE TRIGGER delivery_challan_lines_insert_guard BEFORE INSERT ON delivery_challan_lines
+WHEN (SELECT status FROM delivery_challans WHERE id = NEW.challan_id) <> 'issued' OR (SELECT lines_locked FROM delivery_challans WHERE id = NEW.challan_id) <> 0
+BEGIN SELECT RAISE(ABORT, 'delivery challan lines can only be added while issuing an issued challan (never after issue or after cancel)'); END;
+CREATE TRIGGER delivery_challan_line_lots_insert_guard BEFORE INSERT ON delivery_challan_line_lots
+WHEN (SELECT status FROM delivery_challans WHERE id = NEW.challan_id) <> 'issued' OR (SELECT lines_locked FROM delivery_challans WHERE id = NEW.challan_id) <> 0
+BEGIN SELECT RAISE(ABORT, 'delivery challan lot snapshots can only be added while issuing an issued challan'); END;
+CREATE TRIGGER delivery_challans_lines_lock_guard BEFORE UPDATE ON delivery_challans
+WHEN OLD.lines_locked = 1 AND NEW.lines_locked <> 1
+BEGIN SELECT RAISE(ABORT, 'delivery challan line lock cannot be cleared'); END;
 `
 
 export const MIGRATIONS: Migration[] = [
