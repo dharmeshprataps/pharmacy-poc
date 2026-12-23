@@ -13,6 +13,13 @@
  *   POST  /api/migrations/:id/cancel                 purchase.import  (cancel staged migration; approved cutover immutable)
  *   GET   /api/migrations/:id/report?format=json|csv purchase.import  (draft or approved cutover report download)
  *
+ * ON-04 (#145) PKS backup read-only preflight + reconciled dry run (owner/accountant; no posting):
+ *   POST  /api/migrations/pks/preflight                 owner/accountant (store.manage|report.audit)  read-only preflight; no persistence
+ *   POST  /api/migrations/pks/dry-run                   store.manage       stage ON-03 migration via normal createMigration; never posts
+ *   GET   /api/migrations/:id/pks-preflight             owner/accountant   local summary + local-only exception drilldown + review
+ *   POST  /api/migrations/:id/pks-preflight/review      owner/accountant   record owner/accountant review acknowledgement (no posting)
+ *   GET   /api/migrations/:id/pks-preflight/report      owner/accountant   sanitized aggregate reconciliation report (json|md)
+ *
  * Preview/reconciliation is a dry run: nothing posts until owner approval.
  */
 import { Router, type Request } from 'express'
@@ -35,6 +42,14 @@ import {
   updateMigrationMapping,
   updateMigrationReconciliation,
 } from '../services/erp-migration'
+import {
+  dryRunPksBackup,
+  getPksPreflight,
+  getPksReportSummary,
+  preflightPksBackup,
+  renderPksReportMarkdown,
+  reviewPksPreflight,
+} from '../services/pks-migration'
 
 const DatasetEnum = z.enum(IMPORT_DATASETS)
 
@@ -88,6 +103,19 @@ const CancelSchema = z.object({
   reason: z.string().max(500).nullable().optional(),
 })
 
+const PksSourceSchema = z.object({
+  sourcePath: z.string().min(1).max(4096),
+})
+
+const PksDryRunSchema = z.object({
+  sourcePath: z.string().min(1).max(4096),
+  asOfDate: z.string().max(10).nullable().optional(),
+})
+
+const PksReviewSchema = z.object({
+  note: z.string().max(1000).nullable().optional(),
+})
+
 function limitOffset(req: Request): { limit?: number; offset?: number } {
   const q = req.query as Record<string, unknown>
   const limit = queryString(q.limit)
@@ -108,6 +136,17 @@ export function migrationsRouter(): Router {
       assertPermission(ctxOf(req), 'purchase.import')
       return listMigrationPresets()
     }),
+  )
+
+  // ---- ON-04 (#145) PKS backup read-only preflight / reconciled dry run ----
+  router.post(
+    '/migrations/pks/preflight',
+    writeRoute((req) => preflightPksBackup(ctxOf(req), parse(PksSourceSchema, req.body ?? {}))),
+  )
+
+  router.post(
+    '/migrations/pks/dry-run',
+    writeRoute((req) => dryRunPksBackup(ctxOf(req), parse(PksDryRunSchema, req.body ?? {}))),
   )
 
   router.post(
@@ -180,6 +219,36 @@ export function migrationsRouter(): Router {
     writeRoute((req) => {
       const body = parse(CancelSchema, req.body ?? {})
       return cancelMigration(ctxOf(req), param(req, 'id'), { reason: body.reason ?? null })
+    }),
+  )
+
+  router.get(
+    '/migrations/:id/pks-preflight',
+    route((req) => getPksPreflight(ctxOf(req), param(req, 'id'))),
+  )
+
+  router.post(
+    '/migrations/:id/pks-preflight/review',
+    writeRoute((req) => reviewPksPreflight(ctxOf(req), param(req, 'id'), parse(PksReviewSchema, req.body ?? {}))),
+  )
+
+  router.get(
+    '/migrations/:id/pks-preflight/report',
+    route((req, res) => {
+      const ctx = ctxOf(req)
+      const format = (queryString(req.query.format) ?? 'md').toLowerCase()
+      if (format !== 'json' && format !== 'md') throw badRequest('INVALID_REPORT_FORMAT', 'format must be json or md', { format })
+      const { summary } = getPksReportSummary(ctx, param(req, 'id'))
+      res.setHeader('Cache-Control', 'no-store')
+      if (format === 'json') {
+        res.setHeader('Content-Type', 'application/json; charset=utf-8')
+        res.setHeader('Content-Disposition', `attachment; filename="pks-reconciliation-${param(req, 'id').slice(0, 8)}.json"`)
+        res.send(JSON.stringify({ report: summary }, null, 2) + '\n')
+        return
+      }
+      res.setHeader('Content-Type', 'text/markdown; charset=utf-8')
+      res.setHeader('Content-Disposition', `attachment; filename="pks-reconciliation-${param(req, 'id').slice(0, 8)}.md"`)
+      res.send(renderPksReportMarkdown(summary) + '\n')
     }),
   )
 

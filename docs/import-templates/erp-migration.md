@@ -442,3 +442,7 @@ captures + `screens.json`; the conductor-approved manifest lives at
   unchanged (e.g. changing a customer's phone number or a shelf label after the
   backup). If any in-place master/settings edit is made after the backup, take a
   fresh pre-migration backup immediately before approval.
+
+## ON-04 (#145) — PKS Stockist backup preflight (no schema migration)
+
+A PKS Stockist v26.03 backup (`.zip` or extracted DBF folder) can be read **read-only** on `/migrations` through the **PKS Stockist backup — read-only preflight & reconciled dry run** panel (`services/pks-migration.ts`). It validates structure/CRC against an allowlist, maps a versioned canonical opening dataset (`pks-stockist-v26.03-v1`), and stages the result through the normal ON-03 `createMigration` → ON-02 preview path; nothing posts and the source is never modified/uploaded. Accepted rows use these same canonical columns/templates (products, suppliers, customers, opening_lots, and opening_balances only when `BL_AMT ≠ 0`); exceptions and excluded rows stay in the local preflight and are never silently imported. Both owner and accountant review acknowledgements are required before ON-03 approval of a PKS-staged run (`PKS_REVIEW_ACK_REQUIRED`), in addition to the normal backup/expected-control checks. Actual-run sanitized evidence: `docs/validation/pks-on04/actual-backup-2026-12-21/`; operator steps and 4 GB Windows pending checklist: `docs/operations/PKS-ON04-PREFLIGHT.md`.

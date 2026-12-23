@@ -1,0 +1,217 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-23T11:51:25.408Z",
+  "purpose": "ON-04 (#145) — local read-only preflight + reconciled dry run of the owner-authorised actual PKS backup (test snapshot dated 21 Dec 2026) in an isolated trial store.",
+  "environment": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "node": "v26.8.1",
+    "note": "Local authorised Mac run through the normal /api/migrations HTTP entry point; this is NOT the 4 GB Windows target-PC acceptance run and NOT a production cutover."
+  },
+  "source": {
+    "label": "PK_DATA.ZIP",
+    "kind": "zip+folder",
+    "mappingVersion": "pks-stockist-v26.03-v1",
+    "backupDate": "2026-12-21",
+    "latestBusinessDate": "2026-12-20",
+    "sourceFingerprint": "cf96fbdc4c35e9d961bd120ab346ceffb044e5322b820925a102ebac5773a85c",
+    "archiveSha256": "0cfa50fc1cd517fa1b65379c6a5c164fabb208cf1d22aea98644c0fc254afe24",
+    "folderSha256": null,
+    "sourceBytes": 760606,
+    "entriesSeen": 117,
+    "crcVerifiedEntries": 11,
+    "ignoredFileCount": 106,
+    "ignoredDbfTableCount": 100,
+    "zipFolderFingerprintMatch": true
+  },
+  "trialStore": {
+    "separateFromLive": true,
+    "kind": "fresh isolated seeded trial data directory (deleted after run unless --keep-trial)",
+    "stagedAt": "local trial data dir only; never committed",
+    "sidecarLocalOnly": 1626
+  },
+  "timingsMs": {
+    "serverStartupMs": 429,
+    "preflightZipMs": 157,
+    "preflightFolderMs": 119,
+    "dryRunMs": 8797,
+    "dryRunFolderMs": 1366,
+    "dryRunRepeatMs": 1345
+  },
+  "resources": {
+    "serverPeakRssMb": 599.5,
+    "note": "Node server process RSS sampled every ~120 ms; browser/UI not part of this API dry-run evidence."
+  },
+  "noPostingEvidence": {
+    "dryRunVerification": {
+      "checked": [
+        "products",
+        "lots",
+        "stock_movements",
+        "sales",
+        "sale_lines",
+        "sale_line_lots",
+        "ledger_entries",
+        "suppliers",
+        "customers"
+      ],
+      "before": {
+        "products": 10,
+        "lots": 11,
+        "stock_movements": 11,
+        "sales": 0,
+        "sale_lines": 0,
+        "sale_line_lots": 0,
+        "ledger_entries": 0,
+        "suppliers": 3,
+        "customers": 2
+      },
+      "after": {
+        "products": 10,
+        "lots": 11,
+        "stock_movements": 11,
+        "sales": 0,
+        "sale_lines": 0,
+        "sale_line_lots": 0,
+        "ledger_entries": 0,
+        "suppliers": 3,
+        "customers": 2
+      },
+      "unchanged": true
+    },
+    "on03Status": "staged",
+    "on03BlockingIssueCount": 3,
+    "on03CanApprove": false,
+    "previewCounts": {
+      "total": 2024,
+      "valid": 2024,
+      "mapped": 0,
+      "error": 0,
+      "duplicate": 0,
+      "unmatched": 0
+    },
+    "previewDatasets": {
+      "products": {
+        "total": 811,
+        "valid": 811,
+        "mapped": 0,
+        "error": 0,
+        "duplicate": 0,
+        "unmatched": 0
+      },
+      "suppliers": {
+        "total": 139,
+        "valid": 139,
+        "mapped": 0,
+        "error": 0,
+        "duplicate": 0,
+        "unmatched": 0
+      },
+      "customers": {
+        "total": 498,
+        "valid": 498,
+        "mapped": 0,
+        "error": 0,
+        "duplicate": 0,
+        "unmatched": 0
+      },
+      "opening_lots": {
+        "total": 576,
+        "valid": 576,
+        "mapped": 0,
+        "error": 0,
+        "duplicate": 0,
+        "unmatched": 0
+      }
+    },
+    "blockingIssueCodes": [
+      "RECONCILIATION_INCOMPLETE",
+      "PKS_REVIEW_ACK_REQUIRED",
+      "PRE_MIGRATION_BACKUP_REQUIRED"
+    ],
+    "reviewStatus": "pending",
+    "approved": false,
+    "note": "Dry run only: no approval/posting was invoked. Business table counts verified unchanged by the service; approval remains the ON-03 owner gate (#3) after backup + expected controls + source-report reconciliation."
+  },
+  "idempotency": {
+    "repeatZipSameMigration": true,
+    "folderSameMigration": true,
+    "stagedMigrationIdPrefix": "c82a4897",
+    "importBatchesForMigration": 1,
+    "note": "Repeated ZIP/folder dry runs reuse the same staged migration; an interrupted sidecar is recovered by retry."
+  },
+  "sourceUnchanged": {
+    "zip": {
+      "sha256Before": "0cfa50fc1cd517fa1b65379c6a5c164fabb208cf1d22aea98644c0fc254afe24",
+      "sha256After": "0cfa50fc1cd517fa1b65379c6a5c164fabb208cf1d22aea98644c0fc254afe24",
+      "bytesBefore": 760606,
+      "bytesAfter": 760606,
+      "mtimeBefore": 1798004312491.6167,
+      "mtimeAfter": 1798004312491.6167,
+      "unchanged": true
+    },
+    "folder": {
+      "hashBefore": "6c6174822252b756094a36ec4ef27d27f02944f2c456791805c064676cb843b9",
+      "hashAfter": "6c6174822252b756094a36ec4ef27d27f02944f2c456791805c064676cb843b9",
+      "files": 117,
+      "unchanged": true
+    },
+    "networkUsed": false,
+    "readOnly": true,
+    "sourceUnchanged": true
+  },
+  "knownControls": {
+    "expected": {
+      "files": 117,
+      "dbfFiles": 111,
+      "items": 1127,
+      "itemPositive": 311,
+      "itemZero": 804,
+      "itemNegative": 12,
+      "lots": 2832,
+      "lotPositive": 1448,
+      "lotZero": 972,
+      "lotNegative": 412,
+      "backupDate": "2026-12-21",
+      "itemBalanceEquationMismatches": 0,
+      "lotBalanceMismatches": 0,
+      "itemVsLotMismatch": 0
+    },
+    "observed": {
+      "entriesSeen": 117,
+      "crcVerifiedTables": 11,
+      "allowlistedTables": 11,
+      "ignoredDbfTables": 100,
+      "allowedPlusIgnoredDbf": 111,
+      "items": 1127,
+      "itemPositive": 311,
+      "itemZero": 804,
+      "itemNegative": 12,
+      "lots": 2832,
+      "lotPositive": 1448,
+      "lotZero": 972,
+      "lotNegative": 412,
+      "backupDate": "2026-12-21",
+      "itemBalanceEquationMismatches": 0,
+      "itemVsLotMismatch": "0"
+    },
+    "note": "Owner-verified source controls from issue #145; observed from the sanitized preflight summary (stock-sign counts are source aggregate counts)."
+  },
+  "knownControlMatches": {
+    "entries117": true,
+    "dbf111": true,
+    "items1127": true,
+    "lots2832": true,
+    "itemSigns311_804_12": true,
+    "lotSigns1448_972_412": true,
+    "backupDate2026_12_21": true,
+    "itemLotBalanceEquation0Mismatch": true,
+    "itemLotSumsReconcile": true,
+    "noSilentLoss": true
+  },
+  "sanitization": [
+    "This manifest and the report MD/JSON contain aggregate counts, fingerprints, mapping version, dates, exception codes and timings only.",
+    "No source row values, party/product names, phone numbers, GSTINs, batch names or local absolute paths are written to committed evidence.",
+    "The actual backup and the local-only exception drilldown (trial data dir sidecar) are not committed, not uploaded and were deleted with the trial data dir."
+  ]
+}

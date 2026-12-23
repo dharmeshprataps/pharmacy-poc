@@ -33,4 +33,6 @@ android/local.properties
 *.apk
 *.aab
 *.zip
+# ON-04 (#145): committed synthetic-only PKS DBF fixture (all fictional rows) required by tests/capture; never put actual backups here.
+!tests/fixtures/pks-dbf/synthetic-backup.zip
 *.exe
