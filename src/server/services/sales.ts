@@ -125,6 +125,15 @@ import {
 } from './receipts'
 import { rxLineRemainingQty, rxLineTotalAuthorized } from './prescriptions'
 import type { Permission } from '../../shared/permissions'
+import {
+  hasVerifiedSubstitutionForReplacement,
+  latestSubstitutionForSale,
+  listVerifiedSubstitutionsForSale,
+  productsCompositionEquivalent,
+  saleSubstitutionEvidence,
+  validateSubstitutionForSale,
+  type RxSubstitutionRow,
+} from './composition-reference'
 
 // ───────────────────────────── Zod request schemas ─────────────────────────
 
@@ -331,6 +340,8 @@ interface SaleLineRow {
   hsn: string | null
   schedule: string | null
   prescription_line_id: string | null
+  substitution_id: string | null
+  substituted_for_product_id: string | null
   created_at: string
 }
 
@@ -809,6 +820,9 @@ interface RxConsumption {
   lineIndex: number
   prescriptionLineId: string
   qtyBase: number
+  /** MD-06: set only when this sale line dispenses a verified replacement instead of the prescribed product. */
+  substitutionId: string | null
+  substitutedForProductId: string | null
 }
 
 interface RxPlan {
@@ -817,13 +831,23 @@ interface RxPlan {
 }
 
 /**
- * Resolve and validate the prescription gate for a sale (RX-02/RX-04). Only
- * prescription-required lines consume prescription lines; OTC lines on a sale
- * that links a prescription are left alone. A line can be dispensed up to
+ * Resolve and validate the prescription gate for a sale (RX-02/RX-04 + MD-06).
+ * Only prescription-required lines consume prescription lines; OTC lines on a
+ * sale that links a prescription are left alone. A line can be dispensed up to
  * `authorized_qty_base * (1 + refills_allowed)` base units in total across
- * visits (`fulfilled_qty_base` is cumulative). Quantities are checked against
- * the in-memory pending consumption so two lines in one sale cannot exceed the
- * same authorization.
+ * visits. Quantities are checked against the in-memory pending consumption so
+ * two lines in one sale cannot exceed the same authorization.
+ *
+ * MD-06 substitution: a sale line whose product differs from the prescribed
+ * product requires a verified `rx_substitutions` record for this prescription
+ * and replacement product — documented prescriber approval + separate
+ * pharmacist verification. Without it the dispense is blocked with
+ * RX_SUBSTITUTION_NOT_APPROVED and the original prescription line is not
+ * consumed. A verified substitution is re-validated at sale time (still exact
+ * composition match, verified/permitted replacement, evidence present); the
+ * original prescribed line is consumed and the sale line carries
+ * substitution_id + substituted_for_product_id. Exact-product dispensing is
+ * unchanged. Schedule X/NDPS and unverified classification remain blocked.
  */
 function planPrescriptionConsumption(
   db: Db,
@@ -831,7 +855,12 @@ function planPrescriptionConsumption(
   prescriptionId: string | undefined,
   lines: PreparedLine[],
 ): RxPlan {
-  const consuming = lines.filter((l) => l.requiresPrescription)
+  // A line matching a verified substitution must consume the Rx even if the
+  // replacement's effective rule changed after verification (defence in depth;
+  // validation below re-checks schedule/prescription-required equivalence).
+  const consuming = lines.filter(
+    (l) => l.requiresPrescription || (Boolean(prescriptionId) && hasVerifiedSubstitutionForReplacement(db, storeId, prescriptionId as string, l.product.id)),
+  )
   let rx: PrescriptionRow | null = null
   if (prescriptionId) {
     rx = (db.prepare('SELECT * FROM prescriptions WHERE id = ? AND store_id = ?').get(prescriptionId, storeId) as PrescriptionRow | undefined) ?? null
@@ -850,11 +879,13 @@ function planPrescriptionConsumption(
       status: rx.status,
     })
   }
+  const bd = (db.prepare('SELECT business_date FROM stores WHERE id = ?').get(storeId) as { business_date: string } | undefined)?.business_date ?? new Date().toISOString().slice(0, 10)
   const rxLines = db.prepare('SELECT * FROM prescription_lines WHERE prescription_id = ? ORDER BY rowid').all(rx.id) as unknown as PrescriptionLineRow[]
   const verifiedMatched = rxLines.filter((l) => l.match_status === 'matched' && l.verified_at)
   const pending = new Map<string, number>()
   const consumptions: RxConsumption[] = []
   for (const line of consuming) {
+    // 1) Exact prescribed product (existing behaviour, no substitution reference).
     let chosen: PrescriptionLineRow | null = null
     for (const rl of verifiedMatched) {
       if (rl.product_id !== line.product.id) continue
@@ -865,14 +896,22 @@ function planPrescriptionConsumption(
       }
     }
     const productLines = rxLines.filter((l) => l.product_id === line.product.id)
-    if (!chosen) {
-      if (productLines.length === 0) {
-        throw conflict('RX_LINE_MISMATCH', `The prescription does not authorize "${line.product.name}"`, {
+    if (chosen) {
+      const remaining = rxLineRemainingQty(chosen) - (pending.get(chosen.id) ?? 0)
+      if (remaining < line.qtyBase) {
+        throw conflict('RX_QUANTITY_EXCEEDED', `Only ${Math.max(0, remaining)} base units remain authorized for "${line.product.name}"`, {
           prescriptionId: rx.id,
           productId: line.product.id,
+          prescriptionLineId: chosen.id,
+          remainingQtyBase: Math.max(0, remaining),
           requestedQtyBase: line.qtyBase,
         })
       }
+      pending.set(chosen.id, (pending.get(chosen.id) ?? 0) + line.qtyBase)
+      consumptions.push({ lineIndex: line.index, prescriptionLineId: chosen.id, qtyBase: line.qtyBase, substitutionId: null, substitutedForProductId: null })
+      continue
+    }
+    if (productLines.length > 0) {
       if (productLines.every((l) => !l.verified_at || l.match_status !== 'matched')) {
         throw conflict('RX_VERIFICATION_REQUIRED', `The prescription line for "${line.product.name}" has not been verified by a pharmacist`, {
           prescriptionId: rx.id,
@@ -899,18 +938,138 @@ function planPrescriptionConsumption(
         requestedQtyBase: line.qtyBase,
       })
     }
-    const remaining = rxLineRemainingQty(chosen) - (pending.get(chosen.id) ?? 0)
-    if (remaining < line.qtyBase) {
-      throw conflict('RX_QUANTITY_EXCEEDED', `Only ${Math.max(0, remaining)} base units remain authorized for "${line.product.name}"`, {
+
+    // 2) Verified replacement: prescriber-approved + pharmacist-verified substitution.
+    const verifiedSubs = listVerifiedSubstitutionsForSale(db, storeId, rx.id, line.product.id)
+    if (verifiedSubs.length > 0) {
+      let best: { sub: RxSubstitutionRow; line: PrescriptionLineRow; remaining: number } | null = null
+      let invalid: { sub: RxSubstitutionRow; blockers: Array<{ code: string; message: string }> } | null = null
+      for (const sub of verifiedSubs) {
+        const validity = validateSubstitutionForSale(db, storeId, sub, bd)
+        if (!validity.ok) {
+          invalid = { sub, blockers: validity.blockers }
+          continue
+        }
+        const originalLine = verifiedMatched.find((rl) => rl.id === sub.prescription_line_id && rl.product_id === sub.original_product_id && rxLineRemainingQty(rl) - (pending.get(rl.id) ?? 0) > 0)
+        if (!originalLine) continue
+        const remaining = rxLineRemainingQty(originalLine) - (pending.get(originalLine.id) ?? 0)
+        if (remaining >= line.qtyBase) {
+          best = { sub, line: originalLine, remaining }
+          break
+        }
+        if (!best || remaining > best.remaining) best = { sub, line: originalLine, remaining }
+      }
+      if (best) {
+        if (best.remaining < line.qtyBase) {
+          throw conflict('RX_QUANTITY_EXCEEDED', `Only ${Math.max(0, best.remaining)} base units remain authorized for the prescribed product ("${best.sub.original_product_id === line.product.id ? line.product.name : 'original Rx product'}")`, {
+            prescriptionId: rx.id,
+            productId: line.product.id,
+            originalProductId: best.sub.original_product_id,
+            prescriptionLineId: best.line.id,
+            substitutionId: best.sub.id,
+            remainingQtyBase: Math.max(0, best.remaining),
+            requestedQtyBase: line.qtyBase,
+          })
+        }
+        pending.set(best.line.id, (pending.get(best.line.id) ?? 0) + line.qtyBase)
+        consumptions.push({
+          lineIndex: line.index,
+          prescriptionLineId: best.line.id,
+          qtyBase: line.qtyBase,
+          substitutionId: best.sub.id,
+          substitutedForProductId: best.sub.original_product_id,
+        })
+        continue
+      }
+      if (invalid) {
+        throw conflict('RX_SUBSTITUTION_NOT_APPROVED', `The recorded Rx substitution is no longer valid: ${invalid.blockers.map((b) => b.message).join(' ')}`, {
+          prescriptionId: rx.id,
+          originalProductId: invalid.sub.original_product_id,
+          replacementProductId: line.product.id,
+          prescriptionLineId: invalid.sub.prescription_line_id,
+          substitutionId: invalid.sub.id,
+          substitutionStatus: invalid.sub.status,
+          reason: 'SUBSTITUTION_NO_LONGER_VALID',
+          blockers: invalid.blockers,
+        })
+      }
+      const subLines = verifiedSubs.map((sub) => rxLines.find((l) => l.id === sub.prescription_line_id)).filter((l): l is PrescriptionLineRow => Boolean(l))
+      if (subLines.length > 0 && subLines.every((l) => !l.verified_at || l.match_status !== 'matched')) {
+        throw conflict('RX_VERIFICATION_REQUIRED', `The original prescription line for the substitute "${line.product.name}" has not been verified by a pharmacist`, {
+          prescriptionId: rx.id,
+          productId: line.product.id,
+          lineIds: subLines.map((l) => l.id),
+          matchStatuses: subLines.map((l) => l.match_status),
+        })
+      }
+      let remaining = 0
+      let bestLineId: string | null = null
+      for (const sub of verifiedSubs) {
+        const rl = verifiedMatched.find((l) => l.id === sub.prescription_line_id)
+        if (!rl) continue
+        const rem = rxLineRemainingQty(rl) - (pending.get(rl.id) ?? 0)
+        if (bestLineId === null || rem > remaining) {
+          remaining = rem
+          bestLineId = rl.id
+        }
+      }
+      throw conflict('RX_QUANTITY_EXCEEDED', `Only ${Math.max(0, remaining)} base units remain authorized for "${line.product.name}" via the verified substitution`, {
         prescriptionId: rx.id,
         productId: line.product.id,
-        prescriptionLineId: chosen.id,
+        prescriptionLineId: bestLineId,
+        substitutionId: verifiedSubs[0]?.id ?? null,
         remainingQtyBase: Math.max(0, remaining),
         requestedQtyBase: line.qtyBase,
       })
     }
-    pending.set(chosen.id, (pending.get(chosen.id) ?? 0) + line.qtyBase)
-    consumptions.push({ lineIndex: line.index, prescriptionLineId: chosen.id, qtyBase: line.qtyBase })
+
+    // 3) No exact product authorization and no verified substitution. If this
+    // product is an exact composition alternative to a prescribed line, give the
+    // specific substitution-approval block (and preserve unverified-line gates);
+    // otherwise keep the original RX_LINE_MISMATCH.
+    const original = rxLines.find((l) => productsCompositionEquivalent(db, storeId, l.product_id, line.product.id))
+    if (original) {
+      if (!original.verified_at || original.match_status !== 'matched') {
+        throw conflict('RX_VERIFICATION_REQUIRED', `The prescription line for the original product has not been verified by a pharmacist`, {
+          prescriptionId: rx.id,
+          productId: line.product.id,
+          originalProductId: original.product_id,
+          lineIds: [original.id],
+          matchStatuses: [original.match_status],
+        })
+      }
+      const latest = latestSubstitutionForSale(db, storeId, rx.id, line.product.id)
+      const reason = !latest
+        ? 'NO_SUBSTITUTION_REQUEST'
+        : latest.status === 'requested'
+          ? 'PRESCRIBER_APPROVAL_MISSING'
+          : latest.status === 'prescriber_approved'
+            ? 'PHARMACIST_VERIFICATION_MISSING'
+            : latest.status === 'rejected'
+              ? 'SUBSTITUTION_REJECTED'
+              : 'NO_APPROVED_SUBSTITUTION'
+      const requiredSteps =
+        latest?.status === 'prescriber_approved'
+          ? ['pharmacist_verification']
+          : latest?.status === 'requested'
+            ? ['prescriber_approval', 'pharmacist_verification']
+            : ['request_substitution', 'prescriber_approval', 'pharmacist_verification']
+      throw conflict('RX_SUBSTITUTION_NOT_APPROVED', `"${line.product.name}" is a same-composition alternative to the prescribed product, but this prescription does not authorize dispensing it. Document prescriber approval and complete pharmacist verification for the chosen product before dispensing.`, {
+        prescriptionId: rx.id,
+        originalProductId: original.product_id,
+        replacementProductId: line.product.id,
+        prescriptionLineId: original.id,
+        substitutionId: latest?.id ?? null,
+        substitutionStatus: latest?.status ?? null,
+        reason,
+        requiredSteps,
+      })
+    }
+    throw conflict('RX_LINE_MISMATCH', `The prescription does not authorize "${line.product.name}"`, {
+      prescriptionId: rx.id,
+      productId: line.product.id,
+      requestedQtyBase: line.qtyBase,
+    })
   }
   return { prescription: rx, consumptions }
 }
@@ -1170,8 +1329,8 @@ function postSale(ctx: ServiceContext, input: SaleRequest, options: PostSaleOpti
     db.prepare(
       `INSERT INTO sale_lines(id, sale_id, line_no, product_id, product_snapshot_json, unit_code, qty_units, qty_base, unit_mrp_paise, unit_price_paise,
          gross_paise, discount_paise, taxable_paise, tax_rate_bp, tax_inclusive, cgst_paise, sgst_paise, igst_paise, line_total_paise, cogs_paise,
-         hsn, schedule, prescription_line_id, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         hsn, schedule, prescription_line_id, substitution_id, substituted_for_product_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       saleLineId,
       saleId,
@@ -1196,6 +1355,8 @@ function postSale(ctx: ServiceContext, input: SaleRequest, options: PostSaleOpti
       pricedLine.hsn,
       line.schedule,
       consumption?.prescriptionLineId ?? null,
+      consumption?.substitutionId ?? null,
+      consumption?.substitutedForProductId ?? null,
       nowStr,
     )
     const lineGroupId = newId()
@@ -1342,6 +1503,27 @@ function postSale(ctx: ServiceContext, input: SaleRequest, options: PostSaleOpti
         prescriptionLineId: current.id,
         authorizedQtyBase: totalAuthorized,
         requestedQtyBase: newFulfilled,
+      })
+    }
+    if (c.substitutionId) {
+      const dispensedLine = prep.lines[c.lineIndex]
+      writeAudit(db, {
+        storeId,
+        actorUserId: actor.userId,
+        action: 'rx_substitution.dispensed',
+        entityType: 'rx_substitution',
+        entityId: c.substitutionId,
+        after: {
+          saleId,
+          invoiceNo: invoice.invoiceNo,
+          saleLineId: saleLineIds[c.lineIndex] ?? null,
+          prescriptionId: rxPlan.prescription?.id ?? null,
+          prescriptionLineId: c.prescriptionLineId,
+          originalProductId: c.substitutedForProductId,
+          replacementProductId: dispensedLine?.product.id ?? null,
+          qtyBase: c.qtyBase,
+        },
+        now,
       })
     }
   }
@@ -1600,10 +1782,13 @@ function buildSaleView(db: Db, storeId: string, saleId: string): SaleView {
   if (!sale) throw notFound('Sale')
   const saleLines = db.prepare('SELECT * FROM sale_lines WHERE sale_id = ? ORDER BY line_no, id').all(saleId) as unknown as SaleLineRow[]
   const saleLots = db.prepare('SELECT * FROM sale_line_lots WHERE sale_id = ? ORDER BY rowid').all(saleId) as unknown as SaleLineLotRow[]
+  // MD-06: retain invoice-safe substitution references (original request product + chosen product + approval document + verification).
+  const substitutionEvidence = saleSubstitutionEvidence(db, storeId, saleLines.map((line) => line.substitution_id ?? '').filter((id) => id !== ''))
   const lines = saleLines.map((line) => ({
     ...line,
     product: fromJson<Record<string, unknown>>(line.product_snapshot_json, {}),
     lots: saleLots.filter((l) => l.sale_line_id === line.id),
+    substitution: line.substitution_id ? substitutionEvidence.get(line.substitution_id) ?? null : null,
   }))
   const tenderRows = db.prepare('SELECT * FROM tenders WHERE sale_id = ? ORDER BY rowid').all(saleId) as unknown as TenderRow[]
   const tenders = tenderRows.map((t) => ({
