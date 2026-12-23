@@ -851,7 +851,7 @@ function recordedBackupSnapshot(run: MigrationRunRow): PreMigrationBackupSnapsho
 }
 
 const NO_UNDO_POLICY =
-  'An approved migration cutover is immutable and cannot be undone or deleted from the migration screen. Corrections use the existing audited stock/ledger workflows (cycle counts and approved adjustments, quarantine/recall, supplier credits/claims, ledger corrections). To retry a failed cutover after an operator-level inconsistency, restore the pre-migration encrypted backup through Settings → Backup & restore first, then stage a new migration. Approval is atomic: an interrupted approval rolls back in place and can be retried with the same idempotency key.'
+  'An approved migration cutover is immutable and cannot be undone or deleted from the migration screen. Corrections use the existing audited stock/ledger workflows (cycle counts and approved adjustments, quarantine/recall, supplier credits/claims, ledger corrections). To retry a failed cutover after an operator-level inconsistency, restore the pre-migration encrypted backup through Settings → Backup & restore first, take a fresh pre-migration backup of the restored state, then retry the staged cutover (or cancel it and stage a corrected new migration). Approval is atomic: an interrupted approval rolls back in place and can be retried with the same idempotency key.'
 
 function assessMigration(ctx: ServiceContext, run: MigrationRunRow, preview: ImportPreview | null): { reconciliation: MigrationReconciliationAssessment | null; blockingIssues: RowIssue[]; canApprove: boolean } {
   const blockingIssues: RowIssue[] = []

@@ -235,6 +235,9 @@ an approved cutover is rejected (`MIGRATION_NOT_EDITABLE`).
 
 **No-undo policy:** an approved cutover is immutable and cannot be cancelled,
 re-mapped, re-reconciled, re-backed-up or deleted from the migration screen.
+The report/UI copy states that after restoring a pre-migration backup the
+restored staged migration can be retried once a fresh pre-migration backup is
+taken (or cancelled and restaged with a corrected export).
 DB triggers `migration_runs_approved_no_update` and
 `migration_runs_approved_no_delete` abort any direct SQL UPDATE/DELETE of an
 approved `migration_runs` row (the final report is written in the single

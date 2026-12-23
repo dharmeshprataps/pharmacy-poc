@@ -18,7 +18,7 @@ const STEPS: Array<{ n: Step; label: string }> = [
   { n: 3, label: 'Backup & cutover' },
   { n: 4, label: 'Cutover report' },
 ]
-const NO_UNDO_NOTE = 'An approved cutover is immutable and cannot be undone or deleted here. Corrections use audited stock/ledger workflows (cycle counts and approved adjustments, quarantine/recall, supplier credits/claims, ledger corrections). To retry after an operator-level inconsistency, restore the pre-migration backup from Settings → Backup & restore first, then stage a new migration. Approval is atomic: an interrupted cutover rolls back in place and can be retried with the same key.'
+const NO_UNDO_NOTE = 'An approved cutover is immutable and cannot be undone or deleted here. Corrections use audited stock/ledger workflows (cycle counts and approved adjustments, quarantine/recall, supplier credits/claims, ledger corrections). To retry after an operator-level inconsistency, restore the pre-migration backup from Settings → Backup & restore first, take a fresh pre-migration backup of the restored state, then retry the staged cutover (or cancel it and stage a corrected new migration). Approval is atomic: an interrupted cutover rolls back in place and can be retried with the same key.'
 
 interface Preset {
   id: string
