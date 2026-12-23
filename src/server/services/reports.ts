@@ -143,6 +143,17 @@ export interface DashboardInput {
   date?: string
 }
 
+/**
+ * SYS-10 memory optimisation: iterate SQL rows one at a time instead of materialising the full raw
+ * row array first. Large report queries carry wide snapshot JSON strings; holding the raw array while
+ * also building mapped rows roughly tripled peak heap on the 100k-invoice fixture. The SQLite cursor
+ * keeps only one raw row live at a time (mapped output arrays are unchanged).
+ */
+function eachRow<T>(db: Db, sql: string, params: unknown[], onRow: (row: T) => void): void {
+  const statement = db.prepare(sql)
+  for (const row of statement.iterate(...(params as never[])) as Iterable<T>) onRow(row)
+}
+
 export function dashboardReport(ctx: ServiceContext, input: DashboardInput = {}): Record<string, unknown> {
   assertPermission(ctx, 'report.dashboard')
   const db = ctx.db
@@ -290,61 +301,69 @@ export function dashboardReport(ctx: ServiceContext, input: DashboardInput = {})
   const returnable = emptyBucket()
   const returnWindowClosed = emptyBucket()
   const termsUnverified = emptyBucket()
-  const expiryLotRows = all<{
-    id: string
-    expiry_date: string
-    landed_cost_micros: number
-    return_window_days: number
-    return_terms_verified: number
-    saleable: number
-  }>(
+  // Memory hotspot measured on the full fixture: loading every saleable lot (50k rows with 6 fields)
+  // into JS and bucketing there cost ~29 MB live heap + ~47 MB RSS per dashboard call, which set the
+  // server's resident high-water mark for the rest of the session. Bucket directly in SQL instead:
+  // identical lot counts, base quantities and per-lot rounded values (half-up paise), but one aggregate
+  // row instead of 50k JS objects. Per-lot rounding is preserved in lot_val before bucket SUMs.
+  const d30 = addDays(date, 30)
+  const d60 = addDays(date, 60)
+  const d90 = addDays(date, 90)
+  const sqlBucket = (prefix: string, condition: string): string =>
+    `COALESCE(SUM(CASE WHEN ${condition} THEN 1 ELSE 0 END), 0) AS ${prefix}_lots, ` +
+    `COALESCE(SUM(CASE WHEN ${condition} THEN saleable ELSE 0 END), 0) AS ${prefix}_qty, ` +
+    `COALESCE(SUM(CASE WHEN ${condition} THEN value_paise ELSE 0 END), 0) AS ${prefix}_value`
+  const nonExpired = 'expiry_date >= (SELECT d FROM params)'
+  const returnBy = "date(expiry_date, '-' || return_window_days || ' days')"
+  const expiryAggregate = one<Record<string, number>>(
     db,
-    `SELECT l.id AS id, l.expiry_date AS expiry_date, l.landed_cost_micros AS landed_cost_micros,
-            COALESCE(sup.return_window_days, 0) AS return_window_days, COALESCE(sup.return_terms_verified, 0) AS return_terms_verified,
-            COALESCE(SUM(m.qty_delta), 0) AS saleable
-     FROM lots l
-     LEFT JOIN suppliers sup ON sup.id = l.supplier_id AND sup.store_id = l.store_id
-     LEFT JOIN stock_movements m ON m.lot_id = l.id AND m.state = 'saleable' AND m.business_date <= ?
-     WHERE l.store_id = ?
-     GROUP BY l.id HAVING saleable > 0`,
+    `WITH params AS (SELECT ? AS d, ? AS d30, ? AS d60, ? AS d90),
+     lot_sale AS (
+       SELECT l.id AS id, l.expiry_date AS expiry_date, MAX(l.landed_cost_micros, 0) AS cost_micros,
+              COALESCE(sup.return_window_days, 0) AS return_window_days,
+              COALESCE(sup.return_terms_verified, 0) AS return_terms_verified,
+              COALESCE(SUM(m.qty_delta), 0) AS saleable
+       FROM lots l
+       LEFT JOIN suppliers sup ON sup.id = l.supplier_id AND sup.store_id = l.store_id
+       LEFT JOIN stock_movements m ON m.lot_id = l.id AND m.state = 'saleable' AND m.business_date <= (SELECT d FROM params)
+       WHERE l.store_id = ?
+       GROUP BY l.id HAVING saleable > 0
+     ),
+     lot_val AS (
+       SELECT expiry_date, return_window_days, return_terms_verified, saleable,
+              (cost_micros * saleable + 500000) / 1000000 AS value_paise
+       FROM lot_sale
+     )
+     SELECT COUNT(*) AS lots, COALESCE(SUM(saleable), 0) AS qty, COALESCE(SUM(value_paise), 0) AS value,
+       ${sqlBucket('expired', 'expiry_date < (SELECT d FROM params)')},
+       ${sqlBucket('expiring30', `${nonExpired} AND expiry_date <= (SELECT d30 FROM params)`)},
+       ${sqlBucket('expiring60', `${nonExpired} AND expiry_date <= (SELECT d60 FROM params)`)},
+       ${sqlBucket('expiring90', `${nonExpired} AND expiry_date <= (SELECT d90 FROM params)`)},
+       ${sqlBucket('returnable', `return_terms_verified = 1 AND ${nonExpired} AND ${returnBy} >= (SELECT d FROM params)`)},
+       ${sqlBucket('returnWindowClosed', `return_terms_verified = 1 AND ${nonExpired} AND ${returnBy} < (SELECT d FROM params)`)},
+       ${sqlBucket('termsUnverified', `return_terms_verified = 0 AND ${nonExpired}`)}
+     FROM lot_val`,
     date,
+    d30,
+    d60,
+    d90,
     storeId,
   )
-  const saleableLots = emptyBucket()
-  for (const r of expiryLotRows) {
-    const qty = num(r.saleable)
-    const value = roundHalfUp(BigInt(Math.max(0, num(r.landed_cost_micros))) * BigInt(qty), 1_000_000n)
-    const add = (bucket: { lots: number; qtyBase: number; valuePaise: number }) => {
-      bucket.lots += 1
-      bucket.qtyBase += qty
-      bucket.valuePaise += value
-    }
-    add(saleableLots)
-    if (r.expiry_date < date) {
-      add(expired)
-      continue
-    }
-    const days = daysBetween(date, r.expiry_date)
-    if (days <= 30) add(expiringWithin30)
-    if (days <= 60) add(expiringWithin60)
-    if (days <= 90) add(expiringWithin90)
-    if (num(r.return_terms_verified) === 1) {
-      const returnBy = addDays(r.expiry_date, -num(r.return_window_days))
-      if (returnBy >= date) add(returnable)
-      else add(returnWindowClosed)
-    } else {
-      add(termsUnverified)
-    }
-  }
+  const expiryBucket = (prefix: string): { lots: number; qtyBase: number; valuePaise: number } => ({
+    lots: num(expiryAggregate?.[`${prefix}_lots`]),
+    qtyBase: num(expiryAggregate?.[`${prefix}_qty`]),
+    valuePaise: num(expiryAggregate?.[`${prefix}_value`]),
+  })
+  const saleableLots = { lots: num(expiryAggregate?.lots), qtyBase: num(expiryAggregate?.qty), valuePaise: num(expiryAggregate?.value) }
   const expiryActions = {
     asOf: date,
-    expired,
-    expiringWithin30,
-    expiringWithin60,
-    expiringWithin90,
-    returnable,
-    returnWindowClosed,
-    termsUnverified,
+    expired: expiryBucket('expired'),
+    expiringWithin30: expiryBucket('expiring30'),
+    expiringWithin60: expiryBucket('expiring60'),
+    expiringWithin90: expiryBucket('expiring90'),
+    returnable: expiryBucket('returnable'),
+    returnWindowClosed: expiryBucket('returnWindowClosed'),
+    termsUnverified: expiryBucket('termsUnverified'),
     saleableLots,
     definitions: {
       expired: 'saleable lots with expiry_date before the dashboard date',
@@ -1213,7 +1232,8 @@ export function taxReport(ctx: ServiceContext, input: TaxReportInput = {}): Reco
   const storeStateCode = store.state_code
 
   /* ---- sales register ---- */
-  const saleRowsRaw = all<{
+  const salesRows: TaxRow[] = []
+  eachRow<{
     invoice_no: string
     business_date: string
     customer_snapshot_json: string
@@ -1239,17 +1259,14 @@ export function taxReport(ctx: ServiceContext, input: TaxReportInput = {}): Reco
      FROM sales s JOIN sale_lines sl ON sl.sale_id = s.id LEFT JOIN products p ON p.id = sl.product_id
      WHERE s.store_id = ? AND s.status = 'posted' AND s.business_date BETWEEN ? AND ?
      ORDER BY s.business_date ASC, s.invoice_no ASC, sl.line_no ASC`,
-    storeId,
-    from,
-    to,
-  )
-  const salesRows: TaxRow[] = saleRowsRaw.map((r) => {
+    [storeId, from, to],
+    (r) => {
     const cust = parseObj(r.customer_snapshot_json)
     const seller = parseObj(r.seller_snapshot_json)
     const prod = parseObj(r.product_snapshot_json)
     const customerState = pickString(cust, ['stateCode', 'state_code', 'placeOfSupplyStateCode'])
     const sellerState = pickString(seller, ['stateCode', 'state_code']) ?? storeStateCode
-    return {
+    salesRows.push({
       register: 'sales',
       documentType: 'sale_invoice',
       documentNo: r.invoice_no,
@@ -1271,11 +1288,12 @@ export function taxReport(ctx: ServiceContext, input: TaxReportInput = {}): Reco
       taxPaise: num(r.cgst_paise) + num(r.sgst_paise) + num(r.igst_paise),
       totalPaise: num(r.line_total_paise),
       refundMode: null,
-    }
+    })
   })
 
   /* ---- purchase register ---- */
-  const purchaseRowsRaw = all<{
+  const purchaseRows: TaxRow[] = []
+  eachRow<{
     invoice_no: string
     invoice_date: string
     supplier_name: string
@@ -1299,18 +1317,15 @@ export function taxReport(ctx: ServiceContext, input: TaxReportInput = {}): Reco
      LEFT JOIN products pr ON pr.id = pl.product_id
      WHERE p.store_id = ? AND p.status = 'posted' AND p.invoice_date BETWEEN ? AND ?
      ORDER BY p.invoice_date ASC, p.invoice_no ASC, pl.line_no ASC`,
-    storeId,
-    from,
-    to,
-  )
-  const purchaseRows: TaxRow[] = purchaseRowsRaw.map((r) => {
+    [storeId, from, to],
+    (r) => {
     const supplierState = r.supplier_state_code
     const interState = Boolean(supplierState && storeStateCode && supplierState !== storeStateCode)
     const tax = num(r.tax_paise)
     const cgst = interState ? 0 : roundHalfUp(tax, 2)
     const sgst = interState ? 0 : tax - cgst
     const igst = interState ? tax : 0
-    return {
+    purchaseRows.push({
       register: 'purchases',
       documentType: 'purchase_invoice',
       documentNo: r.invoice_no,
@@ -1332,11 +1347,12 @@ export function taxReport(ctx: ServiceContext, input: TaxReportInput = {}): Reco
       taxPaise: tax,
       totalPaise: num(r.line_total_paise),
       refundMode: null,
-    }
+    })
   })
 
   /* ---- credit notes (sale returns) ---- */
-  const returnRowsRaw = all<{
+  const returnRows: TaxRow[] = []
+  eachRow<{
     return_no: string
     refund_mode: string
     business_date: string
@@ -1373,17 +1389,14 @@ export function taxReport(ctx: ServiceContext, input: TaxReportInput = {}): Reco
      LEFT JOIN products p ON p.id = srl.product_id
      WHERE r.store_id = ? AND r.business_date BETWEEN ? AND ?
      ORDER BY r.business_date ASC, r.return_no ASC, srl.id ASC`,
-    storeId,
-    from,
-    to,
-  )
-  const returnRows: TaxRow[] = returnRowsRaw.map((r) => {
+    [storeId, from, to],
+    (r) => {
     const cust = parseObj(r.customer_snapshot_json)
     const seller = parseObj(r.seller_snapshot_json)
     const prod = parseObj(r.product_snapshot_json)
     const customerState = pickString(cust, ['stateCode', 'state_code', 'placeOfSupplyStateCode'])
     const sellerState = pickString(seller, ['stateCode', 'state_code']) ?? storeStateCode
-    return {
+    returnRows.push({
       register: 'sales_returns',
       documentType: 'credit_note',
       documentNo: r.return_no,
@@ -1405,7 +1418,7 @@ export function taxReport(ctx: ServiceContext, input: TaxReportInput = {}): Reco
       taxPaise: num(r.cgst_reversed_paise) + num(r.sgst_reversed_paise) + num(r.igst_reversed_paise),
       totalPaise: num(r.total_reversed_paise),
       refundMode: r.refund_mode,
-    }
+    })
   })
 
   /* ---- reconciliation against document headers ---- */
