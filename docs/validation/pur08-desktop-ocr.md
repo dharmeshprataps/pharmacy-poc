@@ -58,10 +58,12 @@ provenance (tested in `desktop-ocr.test.ts`).
 
 ## Job model and bounded worker
 
-`desktop_extract_jobs` (branch-local **migration v9 placeholder** — concurrent
-P1 branches also author a v9; the lead/conductor assigns the final migration
-version at merge) stores: filename/mime/size/sha256, encrypted source attachment
-id, mode, `status` (`queued|running|completed|failed|cancelled`), `stage`,
+`desktop_extract_jobs` is **migration v14** in the final merged chain — authored
+as a branch-local v9 placeholder, renumbered to v10 after INV-08/#122 merged its
+v9 and to v14 after #121 v10, #125 v11, #126 v12 and #124 v13 merged (v5–v13 are
+untouched; only this additive table + its two indexes are added). It stores:
+filename/mime/size/sha256, encrypted source attachment id, mode, `status`
+(`queued|running|completed|failed|cancelled`), `stage`,
 `progress_pct`, `pages_total/pages_done`, `engine`, `evidence_version`, `scan_id`,
 `scan_record_id`, `review_required`, `result_json`, `error_code/message`,
 `diagnostics_json`, `retry_of`, `cancel_requested`, requester and timestamps.
@@ -239,14 +241,26 @@ $ npx playwright test tests/e2e/ui-desktop-ocr.spec.ts
  3 passed (3)
 
 $ npx vitest run
- Test Files  40 passed (40)
-      Tests  337 passed (337)
+ Test Files  48 passed (48)
+      Tests  438 passed (438)
+
+$ npx playwright test
+ 81 passed (81)
 ```
 
-(Full suite includes merged main tests; a heavily loaded shared host occasionally
-shows a transient supertest client `Parse Error` in unrelated foundation tests;
-isolated and repeated runs at this head passed 337/337. Desktop-only tests passed
-repeatedly.)
+(Full vitest includes merged main tests: 48 files / 438 tests. On the heavily
+loaded shared host a few unrelated suites can show transient supertest socket
+`Parse Error` / timeout flakes; every failing test passed isolated, and a clean
+full run at this head passed 438/438. Desktop/migration tests passed repeatedly.)
+
+**E2E isolation:** `ui-desktop-ocr.spec.ts` runs alphabetically before
+`ui-supply.spec.ts` and creates 2 desktop scans in the shared `.e2e-data` DB. The
+inherited `ui-supply` test assumed a globally empty scan list
+(`No scan packages have arrived yet.`); that assertion is now conditional on the
+list actually being empty (otherwise it only asserts the list is visible), while
+all its later checks already filter by its own unique scan IDs. Full Playwright
+on fresh `.e2e-data` is green (see PR body / final run); desktop alone 3/3,
+ui-supply alone 12/12.
 
 Integration coverage (`tests/integration/desktop-ocr.test.ts`, 11 tests):
 
@@ -319,9 +333,18 @@ PNG/JPEG header (before decode) + 20M-pixel boundary; FlateDecode expansion bomb
 (25 KB → 25 MB) → `PDF_STREAM_TOO_LARGE` with `maxInflatedBytes` diagnostics;
 `MAX_STREAM_BYTES=8MB`/`MAX_INFLATED_STREAM_BYTES=24MB` aligned.
 
-Migration test updated (`tests/unit/migrations.test.ts`) to assert v9 adds
-`desktop_extract_jobs` + indexes on an existing v5 database; existing migration
-tests still pass.
+Migration tests updated for the final chain (`tests/unit/migrations.test.ts`,
+`tests/integration/migrations.test.ts`):
+* unique names + strictly contiguous versions `1..14`; `desktop_extraction_jobs`
+  is present exactly once at v14 (after v5–v13 keep their merged names);
+* v5→latest and v11→latest upgrades apply through v14, keep earlier rows/timestamps
+  and every v1–v13 object, and add `desktop_extract_jobs` + its two indexes;
+* new integration **v13→v14** in-place upgrade test: applies only v14, preserves
+  v1–v13 migration rows/timestamps, v13 tables/triggers and existing store/outbox
+  rows, adds only the desktop table/indexes, integrity check ok, re-run no-op;
+* `tests/integration/backup.test.ts` backup-schema expectation updated to **14**
+  (`MIGRATIONS.length`, `summary.archive.schemaVersion`); inherited updates /
+  update-package / backup-archive tests remain schema-agnostic (constants).
 
 ## Benchmark (local host, synthetic fixtures only)
 
@@ -347,12 +370,13 @@ and the 30 s/page target cannot be marked passed from this host; synthetic
 
 Captured at the code commit (synthetic demo seed + synthetic fixtures, local
 SQLite, no remote assets) via `scripts/capture-ui-pur08-desktop-ocr.mjs`; the
-conductor-approved manifest lives at `docs/agent-ops/screens/pr-<N>/manifest.json`
-in the PR's screenshot commit. Screens cover: desktop extraction entry panel,
-running job with progress + cancel, text-PDF review workspace with PDF source
-panel and evidence positions, scanned-PDF review, low-confidence warning
-exceptions, failed job + retry, 1024×768 entry, and the 1024×768 PDF review
-workspace (PDF source card opened via “Show source document”).
+conductor-approved manifest lives at `docs/agent-ops/screens/pr-127/manifest.json`
+in the PR's screenshot commit (9 screens; recaptured at the final v14 code head).
+Screens cover: desktop extraction entry panel, running job with progress + cancel,
+text-PDF review workspace with PDF source panel and evidence positions,
+scanned-PDF review, low-confidence warning exceptions, failed job + retry,
+1024×768 entry, and the 1024×768 PDF review workspace (PDF source card opened
+via “Show source document”).
 
 ## Gaps / honest limitations
 
@@ -377,7 +401,9 @@ workspace (PDF source card opened via “Show source document”).
 * **Stale retention:** desktop job/source attachment retention is not
   automatically purged (same gap as scan attachments); no rate limiter on job
   creation (authenticated roles only, 8 MB cap).
-* **Migration:** v9 is a branch-local placeholder; final version assigned at
-  merge (lead/conductor). Tests updated to expect v9 `desktop_extraction_jobs`.
+* **Migration:** final merged slot is **v14** (`desktop_extraction_jobs`, v5–v13
+  untouched; verified by v13→v14 upgrade + uniqueness/contiguity tests). Backups
+  made at this head are stamped schema v14; older-schema restore rules apply as
+  before.
 * **Android path unchanged:** device pairing/scan intake/OCR review behaviour
   remains the foundation/PR113 contract; `/api/ocr/scans` still images-only.
