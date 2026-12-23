@@ -1,13 +1,13 @@
 # MD-06 (#9) composition reference lookup with prescriber authorization — verification evidence
 
-Status: implemented on branch `feat/md06-composition-lookup` (base main `2a75dcc`, ON-03 merged). Migration **v16 `composition_reference_and_rx_substitution`** is kept as the first slot in wave-2 merge order (lead-confirmed; main `3b72fb5` ends at v15); #132 will renumber its migration to v17 after #131 merges. **#9 stays In Progress** until review, conductor screen approval and merge.
+Status: implemented on branch `feat/md06-composition-lookup`; base main `2a75dcc` (ON-03), with main `6bad2ef` merged in (includes #129 audit, #130 labels/INV-07 and owner STOCKIST-pilot docs; 6bad2ef follows 3b72fb5). Migration **v16 `composition_reference_and_rx_substitution`** is after v15 and is kept as the first slot in wave-2 merge order (lead-confirmed; #132 will renumber its migration to v17 after #131 merges). **#9 stays In Progress** until review, conductor screen approval and merge.
 
 Operator guide: [docs/operations/MD-06-COMPOSITION-REFERENCE.md](../operations/MD-06-COMPOSITION-REFERENCE.md).
 
 ## Environment & scope
 
 - macOS (Darwin, arm64), Node v26.x, local SQLite, synthetic demo seed + committed synthetic MD-06 fixtures (`tests/fixtures/md06-composition/products.csv`, `lots.csv`); no real medicine/patient data, no external services.
-- Adds pharmacist-only composition reference lookup and a documented prescriber-approved + pharmacist-verified Rx substitution workflow. Reuses existing product composition/strength/route/form/release fields, product classification rules, prescriptions/prescription lines, sales/H1 gates and RBAC (`rx.verify`).
+- Adds pharmacist-only composition reference lookup and a documented prescriber-approved + pharmacist-verified Rx substitution workflow. Reuses existing product composition/strength/route/form/release **and base-unit** fields, product classification rules, prescriptions/prescription lines, sales/H1 gates and RBAC (`rx.verify`).
 - No changes to seeded demo products; fixtures are imported through the real ON-02 opening-import flow for e2e/capture and created through the catalogue API in integration tests. No new dependency.
 - Migration: v16 `composition_reference_and_rx_substitution` (`rx_substitutions`; `sale_lines.substitution_id` + `substituted_for_product_id`; indexes; immutability/evidence triggers). v1–v15 untouched. Lead confirmed **v16 stays** (first in wave-2 order); #132 will renumber to v17 after this merges.
 
@@ -34,34 +34,34 @@ Operator guide: [docs/operations/MD-06-COMPOSITION-REFERENCE.md](../operations/M
 | --- | --- | --- |
 | Typecheck | `npm run typecheck` | clean |
 | Build | `npm run build` | Vite client + `dist/server.mjs` built |
-| Unit — composition matching / blockers | `npx vitest run tests/unit/composition-reference.test.ts` | **10 passed** |
-| Integration — MD-06 lookup, workflow, gate, H1/X, rejection/retry/immutability | `npx vitest run tests/integration/composition-reference.test.ts` | **4 passed** (large scenario suites: lookup exact/near/RBAC/read-only; full substitution + sale + references; H1/X/NDPS; rejection/retry/triggers) |
+| Unit — composition matching / blockers | `npx vitest run tests/unit/composition-reference.test.ts` | **13 passed** |
+| Integration — MD-06 lookup, workflow, gate, H1/X, rejection/retry/immutability, base unit, chronology | `npx vitest run tests/integration/composition-reference.test.ts` | **5 passed** (large scenario suites: lookup exact/near/RBAC/read-only; full substitution + sale + references; H1/X/NDPS; rejection/retry/triggers; base-unit repro; approval chronology) |
 | Migration/backup | `npx vitest run tests/unit/migrations.test.ts tests/integration/migrations.test.ts tests/integration/backup.test.ts` | **20 passed** (11 unit + 6 integration + 3 backup) |
 | Existing Rx + POS regressions | `npx vitest run tests/integration/prescriptions.test.ts tests/integration/sales.test.ts` | **23 passed** (6 + 17) |
-| Full vitest (`--maxWorkers=4`) | `npx vitest run --maxWorkers=4` | 50/52 files, **474/477 passed**; the only failures were unrelated shared-host transients in `accounting.test.ts` (HTTP parse error) and `backup-scheduler.test.ts` (ETIMEDOUT). Immediate isolated rerun of those two files: **15/15 passed**. No MD-06/migration/Rx/POS assertion failed. |
-| Full vitest serial | `npx vitest run --maxWorkers=1` | see result note below |
+| Full vitest (merged head, `--maxWorkers=4`) | `npx vitest run --maxWorkers=4` | **54/54 files, 492/492 tests passed** (includes #130 labels tests, all migrations/backup, MD-06, Rx/POS and label suites). |
+| Full vitest serial (earlier pre-merge head) | `npx vitest run --maxWorkers=1` | 475/477; the 2 failures were unrelated shared-host flakies (`inventory.test.ts` trace body, `staff-orders.test.ts` deposit); each passed immediately in isolation (8/8, 13/13). Superseded by the clean merged-head run above. |
 | Playwright — MD-06 journey | `npx playwright test tests/e2e/ui-zz-md06-composition.spec.ts --reporter=line` | **1 passed** (browser journey; owner import → Rx → pharmacist verify → cashier blocked → pharmacist lookup/request/approve/verify → cashier sale/invoice → pharmacist prescription evidence → deep link) |
-| Playwright — full | `npx playwright test` | see result note below |
-| Screenshot capture | `node scripts/capture-ui-md06-composition.mjs --base-url http://127.0.0.1:4555 --out docs/agent-ops/screens/pr-<N>` | 14 real captures at the capture head; manifest generated via `node scripts/agent-screens.mjs manifest --pr <N> --dir …`; conductor approval pending |
+| Playwright — full (merged head) | `npx playwright test` | **84/84 passed** (includes #130 labels e2e, MD-06 journey, existing UI/UX/OCR/outbox/ERP journeys). |
+| Screenshot capture | `node scripts/capture-ui-md06-composition.mjs --base-url http://127.0.0.1:4555 --out docs/agent-ops/screens/pr-131` | **14 real captures** recaptured at the final code head (merged #130 labels + MD-06; 1366×768 + 1024×768); manifest generated via `node scripts/agent-screens.mjs manifest --pr 131 --dir docs/agent-ops/screens/pr-131`; conductor approval pending. |
 
-> Full-suite note: the shared host runs other agents' suites concurrently. The `--maxWorkers=4` run showed two unrelated transient files failing by socket/parse/timeout; both passed immediately in isolation and none of the MD-06, migration, prescription, sales, backup or catalog suites failed. A serial full run and the full Playwright run are recorded at the final PR head in the PR comment; CI `verify` is authoritative.
+> Final merged-head evidence: after merging main `6bad2ef` (which brings #130 labels + owner docs) and applying the reviewer-2/architect fixes, `npm run typecheck` and `npm run build` are clean, the full vitest suite passed **54/54 files / 492/492 tests**, and the full Playwright suite passed **84/84** at the final code head. CI `verify` at the PR head remains authoritative.
 
 ## New tests added
 
-- `tests/unit/composition-reference.test.ts` (13): ingredient/composition parsing and normalisation; strength canonicalisation (g/mg/mcg, combinations order-insensitive); exact vs strength/release/form/route mismatches; missing data never exact; different ingredient neither exact nor near; stable signature; substitution blocker matrix (archived, unverified, X/NDPS, schedule/rx mismatch, non-exact, same product).
+- `tests/unit/composition-reference.test.ts` (13): ingredient/composition parsing and normalisation; strength canonicalisation (g/mg/mcg, combinations order-insensitive); exact vs strength/release/form/route mismatches; **per-ingredient strength required on both sides** (reviewer repro); **base unit in signature/match_key with tablet/capsule/strip/missing repro**; missing data never exact; different ingredient neither exact nor near; stable signature; substitution blocker matrix (archived, unverified, X/NDPS, schedule/rx mismatch, **base unit mismatch**, non-exact, same product).
 - `tests/integration/composition-reference.test.ts` (5):
   1. Reference lookup: exact vs near sets, match reasons, mismatch reasons/values, stock/MRP comparison, blockers, counts, `q` search/grouping, includeNear, RBAC (strict pharmacist-only; owner excluded), invalid inputs, read-only/no auto-swap, no cost leakage.
   2. Substitution workflow + sale gate: no-request block, non-equivalent/same-product refusals, request snapshot evidence, duplicate active guard, requested block, verify-too-early, approval validation, approval replay/idempotency and change refusal, separate verification, sale success + refs on sale/invoice/prescription, second invoice ref, fulfilled/remaining quantity, stock movement only on chosen product, audit dispense, verified/rejected immutability.
   3. H1/X/NDPS: H1 exact alt permitted while X/NDPS alt blocked in reference and substitution request, X/NDPS sale still blocked by existing gate, no H1 row before approval, H1 register logs chosen replacement + original Rx ref, H1 register append-only, prescription retains original H1 product + substitution/dispense refs.
   4. Rejection/retry + DB evidence: reject reason validation/RBAC, rejected block at sale, idempotent replay, terminal/identity/delete triggers, fresh request after rejection, retry completion with both rows retained, rejected row has no dispense while verified retry has one.
+  5. Approval chronology: verify refuses future/later-than-now approval with `APPROVAL_AFTER_VERIFICATION` (no audit/verified state); corrected approval verifies; a verified row with `approvedAt > verifiedAt` is blocked at sale with `RX_SUBSTITUTION_NOT_APPROVED` / `SUBSTITUTION_NO_LONGER_VALID` + `APPROVAL_AFTER_VERIFICATION`.
 - Migration tests updated for v16 + dedicated v15→v16 upgrade test; backup schema assertion updated.
-- Approval-chronology test (5th integration it): future approval at verify refused `APPROVAL_AFTER_VERIFICATION` without audit/verified state; corrected approval verifies; a verified row with approval later than verification is blocked at sale (`RX_SUBSTITUTION_NOT_APPROVED` / `SUBSTITUTION_NO_LONGER_VALID`, no sale/fulfilment).
 - `tests/e2e/ui-zz-md06-composition.spec.ts` — full browser journey using committed synthetic fixture CSVs imported via ON-02; covers exact/near acceptance 1, RBAC, blocked sale, request/approval/verify UI, invoice reference, prescription evidence, and navigation back to reference with Rx context.
 - `tests/fixtures/md06-composition/{products,lots}.csv` + README (synthetic, template-compatible).
 
 ## Screens (pending conductor approval)
 
-Directory: `docs/agent-ops/screens/pr-<N>/` (manifest `manifest.json`, 14 PNGs + `screens.json`). Capture command and per-screen notes are in `screens.json`; evidence is synthetic only. Planned coverage:
+Directory: `docs/agent-ops/screens/pr-131/` (manifest `manifest.json`, 14 PNGs + `screens.json`), recaptured at the final code head after merging #130 labels and the reviewer/architect fixes. Capture command and per-screen notes are in `screens.json`; evidence is synthetic only. Conductor task-132 approval pending. Coverage:
 
 - `md06-reference-exact-1366` — source + exact alt with all match reasons, availability/price, permitted.
 - `md06-reference-near-1366` — near misses with mismatch reasons; unverified exact shown reference-only.
@@ -80,8 +80,8 @@ Directory: `docs/agent-ops/screens/pr-<N>/` (manifest `manifest.json`, 14 PNGs +
 
 ## Known gaps / notes for reviewers
 
-- Migration v16 is kept as the first wave-2 slot per lead; #132 will renumber its migration to v17 after #131 merges. Main `3b72fb5` (#130 labels + audit) is merged in; labels nav/routes/styles are preserved alongside MD-06.
-- No auto-contact with prescriber; approval is manual documentation. Same pharmacist can request/approve/verify (no two-pharmacist dual control required by #9).
+- Migration v16 is kept as the first wave-2 slot per lead; #132 will renumber its migration to v17 after #131 merges. Main `6bad2ef` (after #130 labels/INV-07 and owner STOCKIST-pilot docs) is merged in; labels nav/routes/styles (#130) are preserved alongside MD-06. Migration/backup schema remains 16.
+- **Authenticity boundary:** prescriber approval is operator-recorded evidence (method/reference/time/notes); the system cannot authenticate the call/message/signature. **Same-pharmacist gap:** request, approval capture and verification may be performed by the same pharmacist (single-pharmacist store); no independent two-person dual control. **No cancel action:** pending requests are rejected with a reason (`cancelled` is a reserved status only). **H1 original-drug column absent:** H1 register logs the dispensed replacement + original `prescription_ref`; the original prescribed product remains on the prescription/invoice reference. **MRP is not a quote:** comparison uses lot MRP; checkout pricing remains authoritative.
 - Invoice detail (API/UI) retains the substitution reference; the thermal/A4 receipt print path was not changed (invoice detail is the retained invoice evidence). H1 register records the dispensed replacement; original prescribed product is retained on prescription/invoice, not duplicated as a new H1 column.
 - Price comparison is lot MRP-based, not a discounted checkout quote.
-- Full vitest shared-host transient failures noted above; isolated reruns and CI are authoritative. Full Playwright and serial vitest results are recorded in the PR.
+- Final merged-head full vitest (54/54 files, 492/492 tests) and full Playwright (84/84) are green; CI `verify` remains authoritative.
