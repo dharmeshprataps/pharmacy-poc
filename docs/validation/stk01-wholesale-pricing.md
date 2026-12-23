@@ -336,7 +336,7 @@ Error codes added: `WHOLESALE_RATE_UNRESOLVED` (409), `WHOLESALE_RATE_INVALID` (
 - No real patient/shop data; all fixtures synthetic (`Demo Labs Pvt Ltd (synthetic)`, `Synthetic
   Stockist Party`, etc.). No fabricated evidence. Coder does not merge/approve screens.
 
-## Verification commands & evidence (code head `1d88ab0`, branch-local v19 placeholder)
+## Verification commands & evidence (code head `16f1801`, branch-local v19 placeholder; final v21 rerun at sync)
 
 ```text
 $ npx tsc --noEmit                                   clean
@@ -346,28 +346,31 @@ $ npx vitest run tests/unit/wholesale-pricing.test.ts
   Test Files  1 passed (1) / Tests  9 passed (9)
 
 $ npx vitest run tests/integration/stk01-wholesale.test.ts
-  Test Files  1 passed (1) / Tests  4 passed (4)
+  Test Files  1 passed (1) / Tests  6 passed (6)
+   (management/RBAC/policy; main B2B acceptance; failures/override/credit-limit/blocked-lot/rollback;
+    paid/free returns; H1/Rx total physical base; free-only no-shift return; receipts paid/free
+    A4+thermal+JSON; return_kind CHECK/trigger + audit kind)
 
 $ npx vitest run --maxWorkers=2 <14 affected suites: wholesale engine/integration, pricing unit, sales,
   returns, offers engine/integration, migrations unit/integration, backup, permissions, staff-orders,
   customers, cross-module>
-  Test Files  14 passed (14) / Tests  137 passed (137)
+  Test Files  14 passed (14) / Tests  139 passed (139)
 
 $ npx vitest run --maxWorkers=2 (full suite)
-  Test Files  1 failed | 58 passed (59)
-       Tests  2 failed | 534 passed (536)
-   failures: tests/integration/erp-migration.test.ts (2 ON-03 tests) under concurrent host load.
-   Immediately rerun isolated:
-$ npx vitest run --maxWorkers=2 tests/integration/erp-migration.test.ts
-  Test Files  1 passed (1) / Tests  14 passed (14)
+  Test Files  3 failed | 56 passed (59)
+       Tests  3 failed | 535 passed (538)
+   failures (unrelated, concurrent host load): backup-reliability (1 SYS-14 crash simulation),
+   external-degradation (1 SYS-16), suppliers (1 PUR-01). Immediately rerun isolated:
+$ npx vitest run --maxWorkers=2 tests/integration/backup-reliability.test.ts tests/integration/external-degradation.test.ts tests/integration/suppliers.test.ts
+  Test Files  3 passed (3) / Tests  33 passed (33)
    (CI verify is the authoritative clean-runner full-suite result; no STK-01/POS-11/wholesale test failed.)
 
 $ PHARMACY_E2E_PORT=4331 npx playwright test --reporter=line
-  (see PR/final note for the final v21-head full-run count; STK-01 spec includes the keyboard
-   wholesale bill — keys=61, ~1.3 s — plus invoice-detail / paid+free returns UI journey)
+  89 passed (2.0m)        — full Playwright incl. 2 STK-01 specs (extended invoice-detail/returns UI)
+  STK01_KEYBOARD_JOURNEY keys=61 elapsedMs=1221   (keyboard-only wholesale bill: Tab/type/Enter only)
 
 $ PHARMACY_E2E_PORT=4331 npx playwright test tests/e2e/ui-zzzz-stk01-wholesale.spec.ts
-  2 passed (4.4s)         (isolated; full suite passes too after tolerating multi-lot VC-A)
+  2 passed (4.7s)         (isolated; full suite passes too after tolerating multi-lot VC-A)
 ```
 
 Notes: the STK-01 e2e spec runs after `ui-zzz-pos11-offers` and consumes 110 VC-A base (10 paid + 1 free
@@ -375,7 +378,8 @@ pack); the shared seeded e2e store resets on each full run and leaves enough VC-
 from more than one same-batch VC-A lot after earlier receipt specs, so the assertion checks the allocation
 total 110 across batch VC-A). The migration unit test count is 14 (includes the new v18→v19 backfill test);
 integration migrations + backup + permissions = 24 tests pass together. Host-load flakes are reported
-honestly and rerun isolated; CI verify is authoritative.
+honestly and rerun isolated; CI verify is authoritative. **At final v21 sync the suite is rerun, the 20
+screens are recaptured at the final code head and the PR/comment records the final-head numbers.**
 
 **Screens:** 20 real captures at 1366×768 and 1024×768 (`scripts/capture-ui-stk01-wholesale.mjs` on a fresh
 seeded server): wholesale-rules-empty-1366; wholesale-rule-form-1366; wholesale-rules-list-1366;
@@ -386,7 +390,7 @@ wholesale-billing-lines-table-1024 (all columns incl. basis/scheme/line totals, 
 wholesale-billing-lines-1024; wholesale-posted-1366; wholesale-invoice-detail-1366;
 wholesale-return-form-1366; wholesale-returns-posted-1366; wholesale-receipt-a4-1366;
 wholesale-billing-override-1366; wholesale-readonly-accountant-1366 (+ screens.json).
-Manifest at the final code head; conductor per-screen approval requested.
+Manifest at the final code head; conductor per-screen approval requested (task-158).
 
 ## Files
 
