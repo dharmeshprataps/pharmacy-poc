@@ -125,6 +125,10 @@ test('MD-06 composition reference lookup, prescriber-approved + pharmacist-verif
 
   // ── Cashier: replacement without prescriber approval is blocked before any sale/stock change ───
   await signIn(page, 'cashier', 'Cashier#2026')
+  // Other e2e journeys may already have posted invoices in this shared seeded store; compare before/after rather than assuming zero.
+  const salesBeforeBlocked = await apiCall<{ total: number }>(page, '/sales?limit=5')
+  expect(salesBeforeBlocked.status).toBe(200)
+  const totalSalesBeforeBlocked = salesBeforeBlocked.body.total
   const blocked = await apiCall(page, '/sales', {
     method: 'POST',
     body: { idempotencyKey: 'e2e-md06-blocked-no-approval', prescriptionId: rxId, items: [{ productId: exact!.id, unitCode: 'tablet', qtyUnits: 1 }], tenders: [{ mode: 'cash', amountPaise: 50000 }] },
@@ -133,7 +137,7 @@ test('MD-06 composition reference lookup, prescriber-approved + pharmacist-verif
   expect(blocked.body.error.code).toBe('RX_SUBSTITUTION_NOT_APPROVED')
   expect(blocked.body.error.details).toMatchObject({ reason: 'NO_SUBSTITUTION_REQUEST', replacementProductId: exact!.id, originalProductId: source!.id })
   const salesAfterBlocked = await apiCall<{ total: number }>(page, '/sales?limit=5')
-  expect(salesAfterBlocked.body.total).toBe(0)
+  expect(salesAfterBlocked.body.total).toBe(totalSalesBeforeBlocked)
   // Cashier has no rx.verify: nav entry hidden and direct URL is refused.
   await expect(page.getByRole('link', { name: 'Composition lookup' })).toHaveCount(0)
   await page.goto('/composition-reference')

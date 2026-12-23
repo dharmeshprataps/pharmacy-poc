@@ -101,7 +101,7 @@ Other protections:
 
 ## Data model & evidence immutability (migration v16)
 
-> **Branch-local placeholder:** this branch adds **v16 `composition_reference_and_rx_substitution`** after v15 (ON-03). The wave merge lead assigns the final migration slot; if another branch merges first, v16 may need renumbering with the migration test lists.
+> **Migration slot:** this branch adds **v16 `composition_reference_and_rx_substitution`** after v15 (ON-03). The lead confirmed v16 is kept as the first wave-2 slot; #132 will renumber its migration to v17 after #131 merges.
 
 - `rx_substitutions` — one row per request: `prescription_id`, `prescription_line_id`, original/replacement product ids, status (`requested`, `prescriber_approved`, `verified`, `rejected`, `cancelled`), reason, `match_key`, `match_basis_json`, immutable original/replacement product snapshot JSON, requester/time, prescriber approval evidence, verifier/time/note, rejection evidence.
 - Partial unique index `uq_rx_substitutions_active` on `(store_id, prescription_line_id, replacement_product_id)` for active statuses.

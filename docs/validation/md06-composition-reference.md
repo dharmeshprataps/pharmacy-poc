@@ -1,6 +1,6 @@
 # MD-06 (#9) composition reference lookup with prescriber authorization — verification evidence
 
-Status: implemented on branch `feat/md06-composition-lookup` (base main `2a75dcc`, ON-03 merged; branch-local migration **v16** placeholder — lead assigns final slot). **#9 stays In Progress** until review, conductor screen approval and merge.
+Status: implemented on branch `feat/md06-composition-lookup` (base main `2a75dcc`, ON-03 merged). Migration **v16 `composition_reference_and_rx_substitution`** is kept as the first slot in wave-2 merge order (lead-confirmed); #132 will renumber its migration to v17 after #131 merges. **#9 stays In Progress** until review, conductor screen approval and merge.
 
 Operator guide: [docs/operations/MD-06-COMPOSITION-REFERENCE.md](../operations/MD-06-COMPOSITION-REFERENCE.md).
 
@@ -9,7 +9,7 @@ Operator guide: [docs/operations/MD-06-COMPOSITION-REFERENCE.md](../operations/M
 - macOS (Darwin, arm64), Node v26.x, local SQLite, synthetic demo seed + committed synthetic MD-06 fixtures (`tests/fixtures/md06-composition/products.csv`, `lots.csv`); no real medicine/patient data, no external services.
 - Adds pharmacist-only composition reference lookup and a documented prescriber-approved + pharmacist-verified Rx substitution workflow. Reuses existing product composition/strength/route/form/release fields, product classification rules, prescriptions/prescription lines, sales/H1 gates and RBAC (`rx.verify`).
 - No changes to seeded demo products; fixtures are imported through the real ON-02 opening-import flow for e2e/capture and created through the catalogue API in integration tests. No new dependency.
-- Migration: v16 `composition_reference_and_rx_substitution` (`rx_substitutions`; `sale_lines.substitution_id` + `substituted_for_product_id`; indexes; immutability/evidence triggers). v1–v15 untouched. **Branch-local placeholder** — wave merge lead assigns final version.
+- Migration: v16 `composition_reference_and_rx_substitution` (`rx_substitutions`; `sale_lines.substitution_id` + `substituted_for_product_id`; indexes; immutability/evidence triggers). v1–v15 untouched. Lead confirmed **v16 stays** (first in wave-2 order); #132 will renumber to v17 after this merges.
 
 ## Acceptance mapping (issue #9 / MD-06)
 
@@ -79,7 +79,7 @@ Directory: `docs/agent-ops/screens/pr-<N>/` (manifest `manifest.json`, 14 PNGs +
 
 ## Known gaps / notes for reviewers
 
-- Migration is a **branch-local v16 placeholder**; final wave slot to be assigned by lead.
+- Migration v16 is kept as the first wave-2 slot per lead; #132 will renumber its migration to v17 after #131 merges.
 - No auto-contact with prescriber; approval is manual documentation. Same pharmacist can request/approve/verify (no two-pharmacist dual control required by #9).
 - Invoice detail (API/UI) retains the substitution reference; the thermal/A4 receipt print path was not changed (invoice detail is the retained invoice evidence). H1 register records the dispensed replacement; original prescribed product is retained on prescription/invoice, not duplicated as a new H1 column.
 - Price comparison is lot MRP-based, not a discounted checkout quote.
