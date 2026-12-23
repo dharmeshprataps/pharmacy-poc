@@ -26,7 +26,8 @@ const evidence = `npm run build && node scripts/capture-ui-pks-on04.mjs --out ${
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 mkdirSync(outDir, { recursive: true })
 // Use the OS temp dir so the documented capture command works from a pristine checkout (no `.tmp/` required).
-const trialDir = mkdtempSync(join(tmpdir(), 'pharmacy-capture-pks-on04-'))
+// Include `.data` in the temp dir name so the server's demo-reset guard accepts it on every OS (macOS tmpdir is /var/folders/…).
+const trialDir = mkdtempSync(join(tmpdir(), 'pharmacy-capture-pks-on04-.data-'))
 const screens = []
 
 async function freePort() {
