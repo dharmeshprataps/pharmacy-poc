@@ -1845,6 +1845,51 @@ CREATE TRIGGER outbox_attempts_no_delete BEFORE DELETE ON outbox_attempts
 BEGIN SELECT RAISE(ABORT, 'outbox_attempts is append-only'); END;
 `
 
+// v14 (PUR-08): authored as v9 on top of main v1..v8, then v10 after #122;
+// renumbered to v14 when #121 v10, #125 v11, #126 v12 and #124 v13 merged.
+// Keep this additive migration at the next contiguous version if another
+// branch merges ahead of this PR.
+const v14 = `
+-- PUR-08 desktop fallback: bounded offline PDF-text / CPU bitmap-OCR extraction
+-- jobs. The original document is stored encrypted in attachments; job rows
+-- carry only metadata, progress, diagnostics and versioned extraction evidence.
+CREATE TABLE desktop_extract_jobs (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  filename TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  source_sha256 TEXT NOT NULL,
+  source_attachment_id TEXT,
+  mode TEXT NOT NULL DEFAULT 'auto' CHECK (mode IN ('auto','text','ocr')),
+  status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','completed','failed','cancelled')),
+  stage TEXT NOT NULL DEFAULT 'queued',
+  progress_pct INTEGER NOT NULL DEFAULT 0 CHECK (progress_pct >= 0 AND progress_pct <= 100),
+  pages_total INTEGER NOT NULL DEFAULT 0,
+  pages_done INTEGER NOT NULL DEFAULT 0,
+  engine TEXT,
+  evidence_version INTEGER NOT NULL DEFAULT 1,
+  scan_id TEXT,
+  scan_record_id TEXT,
+  review_required INTEGER NOT NULL DEFAULT 0,
+  result_json TEXT,
+  error_code TEXT,
+  error_message TEXT,
+  diagnostics_json TEXT NOT NULL DEFAULT '{}',
+  retry_of TEXT,
+  cancel_requested INTEGER NOT NULL DEFAULT 0,
+  requested_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  started_at TEXT,
+  finished_at TEXT,
+  updated_at TEXT NOT NULL,
+  cancelled_by TEXT,
+  cancelled_at TEXT
+);
+CREATE INDEX idx_desktop_extract_jobs_store ON desktop_extract_jobs(store_id, created_at);
+CREATE INDEX idx_desktop_extract_jobs_status ON desktop_extract_jobs(store_id, status);
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'initial_schema', sql: v1 },
   { version: 2, name: 'ledger_non_negative_and_single_open_shift', sql: v2 },
@@ -1859,4 +1904,5 @@ export const MIGRATIONS: Migration[] = [
   { version: 11, name: 'accounting_journals_and_trial_balance', sql: v11 },
   { version: 12, name: 'staff_orders_pickup_delivery', sql: v12 },
   { version: 13, name: 'external_service_outbox_contracts', sql: v13 },
+  { version: 14, name: 'desktop_extraction_jobs', sql: v14 },
 ]

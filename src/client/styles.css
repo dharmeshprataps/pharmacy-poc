@@ -10026,6 +10026,29 @@ kbd {
   color: var(--muted);
 }
 
+.ocrw-source-pdf {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 14px 12px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface-2);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+
+.ocrw-source-pdf > svg {
+  color: var(--brand-mid);
+}
+
+.ocrw-source-pdf strong {
+  color: var(--ink);
+  font-size: 12.5px;
+}
+
 .ocrw-source-meta {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -10502,6 +10525,165 @@ kbd {
   font-family: var(--font-mono);
   font-size: 10.5px;
   color: var(--ink);
+}
+
+/* ---- PUR-08 desktop fallback extraction (PDF / PNG / JPEG) ---- */
+
+.supply-desktop {
+  margin: 0 0 12px;
+  padding: 12px 13px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--surface-2);
+}
+
+.supply-desktop-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.supply-desktop-head h3 {
+  margin: 2px 0 4px;
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 500;
+}
+
+.supply-desktop-head .panel-sub {
+  max-width: 760px;
+  margin: 0;
+}
+
+.supply-desktop-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.supply-desktop-note {
+  margin: 8px 0 8px;
+}
+
+.supply-desktop-jobs {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+}
+
+.supply-desktop-jobs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 5px;
+  font-size: 11.5px;
+}
+
+.supply-desktop-job-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.supply-desktop-job {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 9px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.supply-desktop-job-failed {
+  border-color: var(--danger-line, var(--line-strong));
+}
+
+.supply-desktop-job-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.supply-desktop-job-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.supply-desktop-job-name strong {
+  overflow-wrap: anywhere;
+}
+
+.supply-desktop-job-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.supply-desktop-job-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+}
+
+.supply-desktop-progress {
+  max-width: 440px;
+  height: 7px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-2);
+}
+
+.supply-desktop-progress-bar {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--brand-mid);
+  transition: width 0.3s ease;
+}
+
+.supply-desktop-job-error {
+  margin: 2px 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.supply-desktop-job-issues {
+  font-size: 11px;
+  color: var(--ink-soft);
+}
+
+.supply-desktop-job-issues summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+@media (max-width: 720px) {
+  .supply-desktop-job {
+    flex-direction: column;
+  }
+
+  .supply-desktop-job-actions {
+    justify-content: flex-start;
+  }
 }
 
 .supply-address-panel {

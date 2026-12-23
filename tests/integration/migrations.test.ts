@@ -51,6 +51,11 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
     const fin06 = MIGRATIONS.filter((migration) => migration.name === 'accounting_journals_and_trial_balance')
     expect(fin06).toHaveLength(1)
     expect(MIGRATIONS[fin06[0].version - 1]).toBe(fin06[0])
+    // PUR-08 desktop extraction migration is present exactly once at its final merged slot v14.
+    const pur08 = MIGRATIONS.filter((migration) => migration.name === 'desktop_extraction_jobs')
+    expect(pur08).toHaveLength(1)
+    expect(pur08[0].version).toBe(14)
+    expect(MIGRATIONS[pur08[0].version - 1]).toBe(pur08[0])
   })
 
   it('applies each migration exactly once on a fresh database; reopening does not re-apply anything', () => {
@@ -263,6 +268,64 @@ describe('schema migrations — uniqueness, contiguity and replay-safe applicati
         // Running again is a no-op; the v11 row/timestamp is stable.
         expect(runMigrations(db)).toBe(MIGRATIONS.length)
         expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 11').get()).toMatchObject({ applied_at: afterRows.find((row) => row.version === 11)!.applied_at })
+      } finally {
+        db.close()
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('upgrades a v13 database to v14 in place: adds only PUR-08 desktop_extract_jobs + indexes, keeping v1–v13 rows, timestamps and objects', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pharmacy-v13-to-v14-'))
+    const dbPath = join(dir, 'upgrade-v14.sqlite')
+    try {
+      const db = openDatabase(dbPath)
+      try {
+        applyMigrationsThrough(db, 13)
+        const beforeRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
+        expect(beforeRows.map((row) => row.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13])
+        expect(beforeRows[12]).toMatchObject({ version: 13, name: 'external_service_outbox_contracts' })
+        const tablesBefore = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name)
+        expect(tablesBefore).not.toContain('desktop_extract_jobs')
+        // v9–v13 objects remain in place after the upgrade.
+        expect(tablesBefore).toEqual(expect.arrayContaining(['temperature_logs', 'update_jobs', 'journal_entries', 'staff_orders', 'outbox_attempts', 'supplier_returns']))
+
+        // Existing v13 data (store + queued outbox row) must survive the additive v14 migration untouched.
+        db.prepare(
+          "INSERT INTO stores(id, code, name, fiscal_year_start, fiscal_year_end, business_date, created_at, updated_at) VALUES ('upg-v13-store', 'V13', 'V13 Store', '2026-04-01', '2027-03-31', '2026-12-22', '2026-12-22T00:00:00.000Z', '2026-12-22T00:00:00.000Z')",
+        ).run()
+        db.prepare(
+          "INSERT INTO outbox(id, store_id, kind, idempotency_key, payload_json, status, created_at, updated_at) VALUES ('upg-outbox', 'upg-v13-store', 'outbound_message', 'upg-key', '{}', 'queued', '2026-12-22T00:00:00.000Z', '2026-12-22T00:00:00.000Z')",
+        ).run()
+
+        expect(runMigrations(db)).toBe(MIGRATIONS.length)
+        expect(MIGRATIONS.length).toBe(14)
+        const afterRows = db.prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version').all() as Array<{ version: number; name: string; applied_at: string }>
+        expect(afterRows).toHaveLength(MIGRATIONS.length)
+        // v1–v13 rows/timestamps were not rewritten; only v14 is newly stamped.
+        for (const before of beforeRows) expect(afterRows.find((row) => row.version === before.version)).toMatchObject({ name: before.name, applied_at: before.applied_at })
+        expect(afterRows.find((row) => row.version === 14)).toMatchObject({ name: 'desktop_extraction_jobs' })
+
+        const tablesAfter = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((row) => row.name)
+        for (const table of tablesBefore) expect(tablesAfter).toContain(table)
+        expect(tablesAfter).toContain('desktop_extract_jobs')
+        expect(tablesAfter).toEqual(expect.arrayContaining(['outbox_attempts', 'staff_orders', 'journal_entries', 'update_jobs', 'temperature_logs']))
+        for (const index of ['idx_desktop_extract_jobs_store', 'idx_desktop_extract_jobs_status']) {
+          expect(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?").get(index), index).toBeTruthy()
+        }
+        const desktopColumns = (db.prepare('PRAGMA table_info(desktop_extract_jobs)').all() as Array<{ name: string }>).map((c) => c.name)
+        expect(desktopColumns).toEqual(expect.arrayContaining(['id', 'store_id', 'filename', 'mime', 'size_bytes', 'source_sha256', 'source_attachment_id', 'mode', 'status', 'stage', 'progress_pct', 'pages_total', 'pages_done', 'engine', 'evidence_version', 'scan_id', 'scan_record_id', 'review_required', 'result_json', 'error_code', 'error_message', 'diagnostics_json', 'retry_of', 'cancel_requested', 'requested_by', 'created_at', 'started_at', 'finished_at', 'updated_at', 'cancelled_by', 'cancelled_at']))
+        expect(db.prepare('SELECT COUNT(*) AS c FROM desktop_extract_jobs').get()).toMatchObject({ c: 0 })
+        // Pre-existing v13 data/triggers are untouched by the additive v14 migration.
+        expect(db.prepare("SELECT status, idempotency_key FROM outbox WHERE id = 'upg-outbox'").get()).toMatchObject({ status: 'queued', idempotency_key: 'upg-key' })
+        const triggersAfter = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'").all() as Array<{ name: string }>).map((row) => row.name)
+        expect(triggersAfter).toEqual(expect.arrayContaining(['outbox_attempts_no_delete', 'temperature_logs_no_delete', 'journal_entries_no_update', 'staff_order_events_no_update']))
+        expect((db.prepare('PRAGMA integrity_check').get() as Record<string, unknown>) ?? {}).toMatchObject({ integrity_check: 'ok' })
+        // Running again is a no-op; the v14 row/timestamp is stable.
+        expect(runMigrations(db)).toBe(MIGRATIONS.length)
+        expect(db.prepare('SELECT applied_at FROM schema_migrations WHERE version = 14').get()).toMatchObject({ applied_at: afterRows.find((row) => row.version === 14)!.applied_at })
+        expect((db.prepare('SELECT COUNT(*) AS c FROM schema_migrations').get() as { c: number }).c).toBe(MIGRATIONS.length)
       } finally {
         db.close()
       }
