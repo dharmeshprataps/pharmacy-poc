@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "project": "pharmacy-poc",
   "source": "ISSUE_INDEX.md",
-  "generatedAt": "2026-12-23T12:58:00Z",
+  "generatedAt": "2026-12-23T13:46:00Z",
   "sourceIssueCount": 92,
   "statusModel": {
     "open": "No status label. Not claimed; may or may not have satisfied prerequisites (eligibility is computed in `next`).",
@@ -18,11 +18,11 @@
     "previousBlocker": "BLOCK-001",
     "mode": "github-project+labels+board.json",
     "updated": true,
-    "lastSyncedAt": "2026-12-23T12:58:00Z",
-    "note": "Verified delivery-focus state after #149 merged: 8 Done / 2 In Progress (#138 STK-02 task-166 coder-sales, #145 ON-04 task-161) / 82 Todo (92 items); #80 SYS-10 merged in #149 but stays OPEN -> Todo + pilot:queued-partial (no active claim; 4 GB target/owner timings/memory over-target open); WIP 2 active, one C slot open (#84 drill recommended); board.next [71,79].",
+    "lastSyncedAt": "2026-12-23T13:46:00Z",
+    "note": "Verified final delivery-focus state after all three workflow slices merged: 8 Done / 1 In Progress (#145 ON-04) / 83 Todo (92 items); NO ACTIVE CLAIMS remain (only #145 In Progress, task-170 conductor tracking + task-161); #138/#84/#80/#82/#137/#77 and other merged partials Todo + pilot:queued-partial; board.next [71,79] mechanical; next task = unblock #145 owner/accountant review, same-date reports, classification/cost/GST, 4 GB Windows target before approved ON-03 opening commit.",
     "lastAudit": {
-      "at": "2026-12-23T12:58:00Z",
-      "mainCommit": "60958e7bcf54a51d59f04581ab672e712089a6b8",
+      "at": "2026-12-23T13:46:00Z",
+      "mainCommit": "24a28575eb79da97b11cd162847e278b0de01cbc",
       "previousReport": "docs/agent-ops/audits/2026-12-23-full-wave-audit.md",
       "report": "docs/agent-ops/audits/2026-12-23-full-wave-audit.md",
       "done": [
@@ -36,7 +36,6 @@
         76
       ],
       "inProgress": [
-        138,
         145
       ],
       "todo": [
@@ -121,14 +120,15 @@
         87,
         88,
         137,
+        138,
         139
       ],
       "statusCounts": {
         "done": 8,
-        "in-progress": 2,
-        "todo": 82
+        "in-progress": 1,
+        "todo": 83
       },
-      "note": "Delivery-focus reconciliation at main 60958e7 after #149 SYS-10 merged (and #148 board fold 9f619ba): actual Project re-read of all 92 items = 8 Done / 2 In Progress (#138 STK-02 coder-sales task-166, #145 ON-04 task-161) / 82 Todo. #80 SYS-10 merged but remains OPEN with residuals -> Todo + pilot:queued-partial (no active claim; actual 4 GB/HDD Windows target, owner-witnessed timings, Mac memory over target [steady 627.2 vs 400MB; import/OCR ~665 vs 600MB] stay open; search/bill pass). WIP 2 active slices; one workflow-C slot open. #82/#137/#77/#83/#84/#85 and other merged partials queued. Historical full-wave audit lists remain in fullWaveAudit; lastAudit counts are a snapshot."
+      "note": "Final delivery-focus reconciliation at main 24a2857 after all three workflow slices merged (#149 SYS-10, #150 board fold, #152 SYS-14, #151 STK-02 v23): actual Project re-read of all 92 items = 8 Done / 1 In Progress (#145 ON-04, task-161) / 83 Todo. #138 STK-02 merged in #151 but stays OPEN with residuals -> Todo + pilot:queued-partial (status:in-progress removed; no active claim); #84/#80/#82/#137/#77 and all other merged partials queued with pilot:queued-partial. NO ACTIVE CLAIMS remain after this fold (only #145 In Progress; task-170 conductor + task-161). Workflow A/B/C implementation slices merged; next: unblock #145 (owner+accountant acks, same-date reports BL_AMT zero, classification/cost/GST review, pre-import backup/owner approval, 4 GB Windows target) and choose next eligible work (board.next [71,79] mechanical). Historical full-wave audit lists remain in fullWaveAudit; lastAudit counts are a snapshot."
     }
   },
   "next": [
@@ -2839,17 +2839,17 @@
         "STK-01"
       ],
       "prerequisiteNote": null,
-      "status": "in-progress",
-      "owner": "coder-sales",
-      "taskId": "task-166",
+      "status": "open",
+      "owner": null,
+      "taskId": null,
       "pr": null,
       "blockedBy": [],
       "blockedFrom": null,
       "blockedNote": null,
-      "startedAt": "2026-12-23T12:29:21.435Z",
+      "startedAt": null,
       "inReviewAt": null,
       "completedAt": null,
-      "updatedAt": "2026-12-23T12:29:21.435Z"
+      "updatedAt": null
     },
     {
       "issue": 139,
@@ -2893,15 +2893,15 @@
     }
   ],
   "mergeState": {
-    "recordedAt": "2026-12-23T12:58:00Z",
-    "mainCommit": "60958e7bcf54a51d59f04581ab672e712089a6b8",
+    "recordedAt": "2026-12-23T13:46:00Z",
+    "mainCommit": "24a28575eb79da97b11cd162847e278b0de01cbc",
     "auditSnapshot": {
-      "mainCommit": "60958e7bcf54a51d59f04581ab672e712089a6b8",
-      "recordedAt": "2026-12-23T12:58:00Z"
+      "mainCommit": "24a28575eb79da97b11cd162847e278b0de01cbc",
+      "recordedAt": "2026-12-23T13:46:00Z"
     },
     "previousAudit": {
-      "mainCommit": "69f8c178b7f290945762048cd6205228e7036f4e",
-      "recordedAt": "2026-12-23T12:32:00Z"
+      "mainCommit": "60958e7bcf54a51d59f04581ab672e712089a6b8",
+      "recordedAt": "2026-12-23T12:58:00Z"
     },
     "merged": [
       "#90",
@@ -2958,7 +2958,10 @@
       "#144",
       "#147",
       "#142",
-      "#149"
+      "#149",
+      "#150",
+      "#152",
+      "#151"
     ],
     "inReview": [],
     "notCoveredByAudit": [
@@ -2975,10 +2978,13 @@
       "#144",
       "#145",
       "#147",
-      "#149"
+      "#149",
+      "#150",
+      "#151",
+      "#152"
     ],
-    "note": "Post-#149 delivery-focus board fold at main 60958e7 (after #149 SYS-10 benchmark harness merged 60958e7 and #148 board fold 9f619ba): 92 issues; Project re-read all 92 items = 8 Done / 2 In Progress (#138 STK-02 task-166 coder-sales, #145 ON-04 task-161) / 82 Todo. #80 SYS-10 merged in #149 but stays OPEN with residuals -> Todo + pilot:queued-partial (no active claim; actual 4 GB/HDD Windows target, owner-witnessed timings, memory over-target Mac results 627/400 steady + 665/600 import stay open). #80 status:in-progress removed; WIP now 2 active slices (B #138, A #145); one workflow-C slot open (recommendation pending lead: #84 backup/restore acceptance drill). Kept #145 trial store health-checked HTTP 200 (local-only; stopped clean; no reset); raw/family data stays local only. merged += #149; notCoveredByAudit adds #149. #82/#137/#77/#83/#84/#85 and other merged partials remain Todo + pilot:queued-partial. Full-wave audit lists remain in fullWaveAudit.",
-    "updatedAt": "2026-12-23T12:58:00Z"
+    "note": "Final post-wave delivery-focus board fold at main 24a2857 after all three workflow slices merged: #149 SYS-10 benchmark harness (60958e7), #150 board fold (58fc028), #152 SYS-14 backup/restore acceptance drill (f5c996a), #151 STK-02 sale orders/challans/partial invoicing v23 (24a2857; supersedes #142/#144/#147). 92 issues; Project re-read all 92 items = 8 Done / 1 In Progress (#145 ON-04, task-161) / 83 Todo. #138 STK-02 merged in #151 but stays OPEN with residuals -> Todo + pilot:queued-partial (status:in-progress removed; no active claim); #84 SYS-14, #80 SYS-10, #82 SYS-12, #137 STK-01, #77 and other merged partials Todo + pilot:queued-partial. NO ACTIVE CLAIMS remain after this fold (only #145 In Progress; task-170 conductor tracking + task-161). inReview [] (no open PRs). merged += #150,#152,#151; notCoveredByAudit adds #150,#152,#151. #145 final local trial state: kept trial store (actual family stockist data) staged locally with --keep-trial outside repo (4.6 MB; local README-TRIAL.md; HTTP 200 health-checked, stopped cleanly, no reset; raw/family data never committed/uploaded; dry run 6.6 s, RSS 457 MB; nothing posted; source unchanged; controls matched); blockers to approved ON-03 opening commit: owner+accountant written acknowledgements, same-date PKS outstanding/valuation control reports (BL_AMT all zero), classification/cost-basis/GST review, pre-import backup/owner approval, 4 GB Windows target evidence. Workflow A/B/C implementation slices merged; next step is unblocking #145 owner/accountant/target evidence and selecting the next eligible work (board.next [71,79] mechanical; no new claim made). Full-wave audit lists remain in fullWaveAudit.",
+    "updatedAt": "2026-12-23T13:46:00Z"
   },
   "ownerUxUpdate": {
     "recordedAt": "2026-12-22T19:31:44.722Z",

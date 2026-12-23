@@ -28,49 +28,74 @@ Follow [STOCKIST-PILOT.md](STOCKIST-PILOT.md) for the three end-to-end workflows
 | [labels.json](labels.json) | Machine-readable label taxonomy (`agent-labels.mjs ensure`) |
 | [screens/](screens/README.md) | Manifest/approval/registry schemas, illustrative example (not evidence), durable registry |
 
-## Current state (post-#149 board fold, 23 Dec 2026)
+## Current state (final post-wave fold, 23 Dec 2026)
 
 - **92 issues** from [ISSUE_INDEX.md](../../ISSUE_INDEX.md) with dependency IDs.
-  Board fold at main `60958e7` after **#149 SYS-10 merged** (`60958e7`) and the
-  #148 board fold (`9f619ba`); no open PRs (`inReview []`).
-  `board.next = [71, 79]` (SYS-01, SYS-09). Project re-read all 92 items:
-  **8 Done (ON-02 #2, INV-05 #14, SYS-06 #76, PUR-02 #35, PUR-04 #37,
-  PUR-07 #40, RX-02 #30, RX-04 #32) · 2 In Progress (#138 STK-02, #145 ON-04)
-  · 82 Todo**. Done list unchanged.
-  **WIP (2 active slices, one per workflow):** **A** #145 ON-04 continuation
-  (actual-backup trial staged locally; owner+accountant review, same-date
-  source report, 4 GB Windows target; `task-170`/`task-161`); **B** #138
-  STK-02 orders→challans→partial invoicing (coder-sales `task-166`;
-  lead-approved dependency waiver — board `dependsOn` untouched; migration
-  v23 after v22; conductor screens `task-167`, reviewer-4 `task-168`,
-  architect `task-169`). **Workflow-C slot is open** — recommendation: #84
-  SYS-14 backup/restore acceptance drill (no C claim yet).
-  **#80 SYS-10** merged in #149 but stays **OPEN** with residuals (actual
-  4 GB/HDD Windows target, owner-witnessed timings, Mac memory over target
-  627/400 steady + 665/600 import, search/bill pass) → **Todo +
-  `pilot:queued-partial`** (no active claim; `status:in-progress` removed).
-  #82/#137/#77/#83/#84/#85 and other merged partials remain Todo +
-  `pilot:queued-partial`. `mergeState` main `60958e7`, merged += #149,
-  `inReview []`, `notCoveredByAudit` #130–#136,#141–#145,#147,#149;
-  `projectSync.lastAudit` snapshot **8/2/82**.
-- **#145 actual-backup outcome:** lead ran the merged read-only PKS pipeline
-  with `--keep-trial` into a **LOCAL-ONLY trial store outside the repo**
-  (4.6 MB; staged PKS migration + local exception sidecar; synthetic demo
-  seed; nothing posted; source unchanged; all controls matched; dry run 6.6 s,
-  RSS 457 MB; local handoff note README-TRIAL.md); the kept trial store was
-  health-checked HTTP 200 via a local server, then stopped cleanly (no reset).
-  Raw/family data stays local only. **Actual approved ON-03 opening commit
-  remains blocked** on owner+accountant acknowledgements, same-date
-  outstanding/valuation reports (BL_AMT all zero), classification/cost/GST
-  review and 4 GB Windows target evidence.
+  Final board fold at main `24a2857` after **all three workflow slices merged**:
+  **#149 SYS-10 benchmark harness** (`60958e7`), **#152 SYS-14 backup/restore
+  acceptance drill** (`f5c996a`), **#151 STK-02 sale orders/challans/partial
+  invoicing v23** (`24a2857`); plus #150 board fold (`58fc028`). No open PRs
+  (`inReview []`). `board.next = [71, 79]` (mechanical eligibility: SYS-01,
+  SYS-09).
+  Project re-read all 92 items: **8 Done (ON-02 #2, INV-05 #14, SYS-06 #76,
+  PUR-02 #35, PUR-04 #37, PUR-07 #40, RX-02 #30, RX-04 #32) · 1 In Progress
+  (#145 ON-04) · 83 Todo**. Done list unchanged.
+  **NO ACTIVE CLAIMS remain after this fold** — only **#145 ON-04** is In
+  Progress (task-161 + conductor task-170 tracking the local kept trial).
+  **#138 STK-02** merged in #151 but stays OPEN with residuals → **Todo +
+  `pilot:queued-partial`** (`status:in-progress` removed); **#84 SYS-14**,
+  **#80 SYS-10**, **#82 SYS-12**, **#137 STK-01**, **#77** and all other merged
+  partials are Todo + `pilot:queued-partial`. WIP limit 3 active slices one per
+  workflow; the next slice is not yet chosen (do not claim without lead/plan).
+  `mergeState` main `24a2857`, merged += #150,#152,#151, `inReview []`,
+  `notCoveredByAudit` adds #150,#152,#151; `projectSync.lastAudit` snapshot
+  **8/1/83**.
+- **#145 ON-04 final local trial state:** kept trial store with actual family
+  stockist data staged **locally with `--keep-trial` outside the repo**
+  (4.6 MB; local handoff note README-TRIAL.md; HTTP 200 health-checked, then
+  stopped cleanly, no reset; raw/family data never committed/uploaded; dry run
+  6.6 s, RSS 457 MB; nothing posted; source unchanged; controls matched).
+  **Blockers before an approved ON-03 (#3) opening commit in a separate trial
+  store:** owner+accountant written acknowledgements, same-date PKS
+  outstanding/valuation control reports (BL_AMT all zero), classification/
+  cost-basis/GST review, pre-import backup/owner approval, 4 GB Windows target
+  evidence. #145 stays In Progress until mandatory acceptance passes.
+- **Workflow execution path (owner direction, 23 Dec):**
+  - **A — PKS migration (first priority):** #145 ON-04 preflight/dry-run merged
+    (#147) and actual-backup trial staged locally (above); #2 opening import
+    Done; #3 ON-03 guided migration merged (#128) queued-partial; #84 backup/
+    restore acceptance drill merged (#152, synthetic Mac drill 21/21 checks,
+    7/7 negatives, hash MATCH, pre-restore safety archive + rollback; real
+    Windows/USB/4 GB/power-cut evidence pending); #79 installer merged (#136,
+    draft packaging); #72 UX merged (#143).
+  - **B — Stockist billing & collections:** #28 POS-11 merged (#135), #137
+    STK-01 wholesale PTR/paid-free/returns merged (#144, v21), #138 STK-02
+    orders→challans→partial invoicing merged (#151, v23), #82 SYS-12 print/
+    scanner merged (#142, v22); all queued partial for remaining pilot
+    acceptance. Open: real paper/printer/scanner, owner-witnessed 12-line
+    invoice/collection demo, accountant sign-off on scheme GST/PTR/party rates/
+    invoice profile, actual trial evidence.
+  - **C — Windows reliability & purchase receiving:** #80 SYS-10 benchmark
+    harness merged (#149; Mac steady 627 MB vs 400 target and import/OCR ~665 vs
+    600 are honestly OVER; search/bill pass; actual 4 GB/HDD target + owner
+    timings pending), #84 drill, #82, #72, #79, #73, #83/#85/#86 partials;
+    #43–#45 OCR/receiving need real phone + printed distributor invoice +
+    Windows pairing (hardware/owner blocked); #83 crash/power needs real
+    Windows power-cut/disk-full target. These stay Open in Todo with
+    `pilot:queued-partial`.
+  - **Next:** unblock #145 evidence (owner+accountant review pack, same-date
+    reports, classification/cost/GST decisions, 4 GB Windows target) before
+    approved ON-03 opening commit; then choose the next eligible work
+    (`board.next = [71, 79]` mechanical; lead/plan decision — no new claim
+    yet).
 - **GitHub Project sync active (BLOCK-001 resolved):** the `project` scope is
   granted and the Project is readable/writable. `board.json.projectSync` is
-  `active`/`updated: true`; after the fold all **92** items were re-read and
-  **8 / 2 / 82** verified (writes: #80 → Todo + `pilot:queued-partial` with
-  `status:in-progress` removed; #138/#145 stay In Progress; earlier #82/#137 →
-  Todo + `pilot:queued-partial`). Issue labels + `board.json` remain the
-  durable mirror; **never claim a GitHub Project update without an actual
-  verified write**. See [BLOCKERS.md](BLOCKERS.md).
+  `active`/`updated: true`; after the final fold all **92** items were
+  re-read and **8 / 1 / 83** verified (writes: #138 → Todo +
+  `pilot:queued-partial`; #145 stays In Progress; earlier #84/#80 → Todo +
+  `pilot:queued-partial`). Issue labels + `board.json` remain the durable
+  mirror; **never claim a GitHub Project update without an actual verified
+  write**. See [BLOCKERS.md](BLOCKERS.md).
 - **Owner-directed stockist pilot overlay (23 Dec 2026):** see
   [STOCKIST-PILOT.md](STOCKIST-PILOT.md) — **35 `pilot:stockist-must`** and
   **9 `pilot:stockist-next`** issues in `board.json.pilotStockist`;
@@ -81,13 +106,11 @@ Follow [STOCKIST-PILOT.md](STOCKIST-PILOT.md) for the three end-to-end workflows
 - **Merged history and open PRs:** all earlier slices landed on `2a75dcc`
   (v1–v15); the wave-2 PRs then merged: **#131 MD-06 (v16), #132 EXP-05 (v17),
   #135 POS-11 (v18), #134 MD-05 (v19), #133 SYS-07 (v20), #144 STK-01 (v21),
-  #142 SYS-12 (v22)**; #143 SYS-02 UX, #136 packaging (#79 installer draft),
-  #141/#145/#146/#148 docs/audits, **#149 SYS-10 benchmark harness (no
-  migration)**. Main `60958e7` is green; no open PRs. Migrations v1–v22 are
-  contiguous. WIP round 2 claims recorded in `board.json` (#138
-  coder-sales/task-166 with lead dependency waiver; #80 completed in #149 and
-  queued partial; #145 continuation). See the historical audits below for
-  independent full-suite counts.
+  #142 SYS-12 (v22), #151 STK-02 (v23)**; #143 SYS-02 UX, #136 packaging
+  (#79 installer draft), #141/#145/#146/#148/#150 docs/audits, **#149 SYS-10
+  benchmark harness, #152 SYS-14 backup/restore drill**. Main `24a2857` is
+  green; no open PRs. Migrations v1–v23 are contiguous. See the historical
+  audits below for independent full-suite counts.
 - **Historical — owner-directed chemist UX acceptance update (19:00Z 22 Dec 2026):**
   mandatory criteria were added to **17 requirements** (#7, #13, #18, #19, #23,
   #24, #35, #43, #44, #45, #46, #48, #51, #60, #67, #72, #80; #72 is the
