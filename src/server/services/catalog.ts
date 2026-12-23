@@ -1859,7 +1859,12 @@ function searchRows(ctx: ServiceContext, query: ProductSearchQuery, limit: numbe
     where.push('lower(COALESCE(p.category, \'\')) = lower(?)')
     params.push(query.category.trim())
   }
-  const aliasClause = `EXISTS (SELECT 1 FROM product_aliases a WHERE a.product_id = p.id AND a.store_id = p.store_id AND lower(a.alias) LIKE ? ESCAPE '\\')`
+  // SYS-10 measured bottleneck: a correlated EXISTS over product_aliases was evaluated once per
+  // candidate product and scanned the alias index per product (25k × 6k → ~19 s on the full
+  // fixture). An uncorrelated `p.id IN (subquery)` lets SQLite materialise the matching alias
+  // product ids once (index on product_aliases(store_id, alias)) and probe by product id
+  // (~20 ms, same semantics). No schema change required.
+  const aliasClause = `p.id IN (SELECT a.product_id FROM product_aliases a WHERE a.store_id = ? AND lower(a.alias) LIKE ? ESCAPE '\\')`
   if (tokens.length > 0) {
     for (const token of tokens) {
       const pattern = `%${token.replace(/[\\%_]/g, (m) => `\\${m}`)}%`
@@ -1868,7 +1873,7 @@ function searchRows(ctx: ServiceContext, query: ProductSearchQuery, limit: numbe
           OR lower(COALESCE(p.generic_name, '')) LIKE ? ESCAPE '\\' OR lower(COALESCE(p.barcode, '')) LIKE ? ESCAPE '\\'
           OR lower(p.composition_json) LIKE ? ESCAPE '\\' OR ${aliasClause})`,
       )
-      params.push(pattern, pattern, pattern, pattern, pattern, pattern, pattern)
+      params.push(pattern, pattern, pattern, pattern, pattern, pattern, ctx.actor.storeId, pattern)
     }
   }
   const whereSql = where.join(' AND ')
