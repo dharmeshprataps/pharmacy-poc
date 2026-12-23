@@ -42,6 +42,13 @@ export function installStatementCache(db: Db, limit = STATEMENT_CACHE_LIMIT): vo
     return statement
   }
   ;(db as unknown as { prepare: Db['prepare'] }).prepare = cachedPrepare as Db['prepare']
+  const baseClose = db.close.bind(db)
+  // Drop cached statements before the underlying database finalizes them, so GC never sees a
+  // statement that outlived its connection.
+  ;(db as unknown as { close: Db['close'] }).close = (() => {
+    cache.clear()
+    return baseClose()
+  }) as Db['close']
   statementCaches.set(db, cache)
 }
 

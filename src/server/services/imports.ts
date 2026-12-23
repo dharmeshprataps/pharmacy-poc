@@ -1535,7 +1535,7 @@ function runImportRows(ctx: ServiceContext, batch: ImportBatchRow, rows: ImportR
           continue
         }
         try {
-          const created = runAttempt(() => createProduct(ctx, built.input as ProductInput))
+          const created = runAttempt(() => createProduct(ctx, built.input as ProductInput, undefined, { skipCatalogueHistory: dryRun }))
           p.outcome = 'valid'
           p.action = 'create'
           p.targetId = dryRun ? null : created.product.id

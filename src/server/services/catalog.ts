@@ -1176,7 +1176,7 @@ function productFieldSnapshot(row: ProductRow): Record<string, unknown> {
   return out
 }
 
-export function createProduct(ctx: ServiceContext, input: ProductInput, origin?: CatalogueChangeOrigin): ProductDetail {
+export function createProduct(ctx: ServiceContext, input: ProductInput, origin?: CatalogueChangeOrigin, options: { skipCatalogueHistory?: boolean } = {}): ProductDetail {
   assertPermission(ctx, 'catalog.manage')
   return withImmediate(ctx.db, () => {
     const now = ctx.now()
@@ -1266,34 +1266,41 @@ export function createProduct(ctx: ServiceContext, input: ProductInput, origin?:
         .prepare('INSERT INTO product_aliases(id, store_id, product_id, alias, kind, created_at) VALUES (?, ?, ?, ?, ?, ?)')
         .run(newId(), ctx.actor.storeId, id, alias.alias, alias.kind, iso)
     }
-    writeAudit(ctx.db, {
-      storeId: ctx.actor.storeId,
-      actorUserId: ctx.actor.userId,
-      action: 'catalog.product.created',
-      entityType: 'product',
-      entityId: id,
-      after: { skuCode, name, packSizeBase, units, initialRule: ruleFields },
-      now,
-    })
-    // MD-05: per-critical-field provenance + immutable version 1 snapshot (extras incl. composition/units/aliases).
-    const resolvedOrigin: CatalogueChangeOrigin = {
-      ...manualOriginFor(ctx.actor.userId, provenance, origin),
-      extraValues: { ...(origin?.extraValues ?? {}), ...(input.allowSharedBarcode !== undefined ? { allowSharedBarcode: Boolean(input.allowSharedBarcode) } : {}) },
+    // Import preview performs an exact domain-validation dry run inside a transaction that is rolled
+    // back. Audit, per-field provenance and version-snapshot rows cannot change preview outcomes and are
+    // discarded by the rollback anyway; skipping them avoids ~12k throwaway inserts per 2,000-row file
+    // (measured as the bulk of the preview dry-run's native memory/time). Real approvals (`dryRun=false`)
+    // still write all three exactly as before.
+    if (!options.skipCatalogueHistory) {
+      writeAudit(ctx.db, {
+        storeId: ctx.actor.storeId,
+        actorUserId: ctx.actor.userId,
+        action: 'catalog.product.created',
+        entityType: 'product',
+        entityId: id,
+        after: { skuCode, name, packSizeBase, units, initialRule: ruleFields },
+        now,
+      })
+      // MD-05: per-critical-field provenance + immutable version 1 snapshot (extras incl. composition/units/aliases).
+      const resolvedOrigin: CatalogueChangeOrigin = {
+        ...manualOriginFor(ctx.actor.userId, provenance, origin),
+        extraValues: { ...(origin?.extraValues ?? {}), ...(input.allowSharedBarcode !== undefined ? { allowSharedBarcode: Boolean(input.allowSharedBarcode) } : {}) },
+      }
+      recordProductProvenance(ctx.db, {
+        storeId: ctx.actor.storeId,
+        productId: id,
+        origin: resolvedOrigin,
+        fields: [...CRITICAL_CATALOGUE_FIELDS],
+        now,
+      })
+      recordCatalogueVersion(ctx.db, {
+        storeId: ctx.actor.storeId,
+        productId: id,
+        changeType: resolvedOrigin.changeType ?? 'created',
+        origin: resolvedOrigin,
+        now,
+      })
     }
-    recordProductProvenance(ctx.db, {
-      storeId: ctx.actor.storeId,
-      productId: id,
-      origin: resolvedOrigin,
-      fields: [...CRITICAL_CATALOGUE_FIELDS],
-      now,
-    })
-    recordCatalogueVersion(ctx.db, {
-      storeId: ctx.actor.storeId,
-      productId: id,
-      changeType: resolvedOrigin.changeType ?? 'created',
-      origin: resolvedOrigin,
-      now,
-    })
     return getProductDetail(ctx, id)
   })
 }
