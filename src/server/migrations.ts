@@ -1767,6 +1767,84 @@ CREATE TRIGGER staff_order_deposits_no_delete BEFORE DELETE ON staff_order_depos
 BEGIN SELECT RAISE(ABORT, 'staff_order_deposits is append-only; retain deposit receipt links'); END;
 `
 
+/**
+ * v13 — SYS-16 external-service degradation/retry contracts (renumbered from the
+ * branch-local v9 after #122/#121/#125/#126 took v9..v12 on main).
+ *
+ * `outbox` becomes the durable record of authorized external operations with
+ * explicit states: unavailable (capability down), queued (accepted, waiting),
+ * pending (attempted, outcome not yet confirmed), confirmed, failed, cancelled.
+ * It gains the retry/backoff fields, the provider acknowledgement identity and
+ * the local source identity/timestamp. `outbox_attempts` keeps every provider
+ * attempt (including timeouts and invalid acknowledgements) so a retry never
+ * loses history. The rebuild carries any pre-v13 rows through the new state
+ * names (pending→queued, sent→confirmed, failed/cancelled preserved). The
+ * baseline `outbox.kind` had no CHECK, so unknown legacy kinds are carried over
+ * verbatim instead of failing the upgrade; only the four known kinds are ever
+ * written by the service or dispatched automatically.
+ */
+const v13 = `
+CREATE TABLE outbox_v13 (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  -- Deliberately not CHECK-constrained: pre-v13 outbox.kind had no CHECK, so an unknown legacy
+  -- kind must be carried over verbatim (never auto-dispatched) instead of failing the upgrade.
+  -- New writes are limited to the four known kinds by the service/API validation.
+  kind TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('unavailable','queued','pending','confirmed','failed','cancelled')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  max_attempts INTEGER NOT NULL DEFAULT 3,
+  next_attempt_at TEXT,
+  last_attempt_at TEXT,
+  last_error_code TEXT,
+  last_error TEXT,
+  external_ref TEXT,
+  provider TEXT,
+  provider_status TEXT,
+  provider_acknowledged_at TEXT,
+  source_type TEXT,
+  source_id TEXT,
+  source_created_at TEXT,
+  confirmed_by TEXT,
+  confirmed_at TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (store_id, idempotency_key)
+);
+INSERT INTO outbox_v13 (id, store_id, kind, idempotency_key, payload_json, status, attempts, max_attempts, next_attempt_at,
+  last_error, external_ref, provider, source_created_at, created_at, updated_at)
+  SELECT id, store_id, kind, idempotency_key, payload_json,
+    CASE status WHEN 'sent' THEN 'confirmed' WHEN 'pending' THEN 'queued' ELSE status END,
+    attempts, 3, next_attempt_at, last_error, external_ref, 'legacy', created_at, created_at, updated_at
+  FROM outbox;
+DROP TABLE outbox;
+ALTER TABLE outbox_v13 RENAME TO outbox;
+CREATE INDEX idx_outbox_store_status ON outbox(store_id, status, next_attempt_at);
+CREATE INDEX idx_outbox_source ON outbox(store_id, source_type, source_id);
+CREATE INDEX idx_outbox_kind ON outbox(store_id, kind, status);
+
+CREATE TABLE outbox_attempts (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  outbox_id TEXT NOT NULL REFERENCES outbox(id) ON DELETE RESTRICT,
+  attempt_no INTEGER NOT NULL,
+  outcome TEXT NOT NULL CHECK (outcome IN ('in_flight','acknowledged','rejected','invalid','timeout','unavailable','error')),
+  error_code TEXT,
+  message TEXT,
+  provider_ref TEXT,
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE (outbox_id, attempt_no)
+);
+CREATE INDEX idx_outbox_attempts_outbox ON outbox_attempts(outbox_id, attempt_no);
+CREATE TRIGGER outbox_attempts_no_delete BEFORE DELETE ON outbox_attempts
+BEGIN SELECT RAISE(ABORT, 'outbox_attempts is append-only'); END;
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'initial_schema', sql: v1 },
   { version: 2, name: 'ledger_non_negative_and_single_open_shift', sql: v2 },
@@ -1780,4 +1858,5 @@ export const MIGRATIONS: Migration[] = [
   { version: 10, name: 'offline_update_jobs', sql: v10 },
   { version: 11, name: 'accounting_journals_and_trial_balance', sql: v11 },
   { version: 12, name: 'staff_orders_pickup_delivery', sql: v12 },
+  { version: 13, name: 'external_service_outbox_contracts', sql: v13 },
 ]
