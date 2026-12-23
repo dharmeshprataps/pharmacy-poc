@@ -1890,6 +1890,56 @@ CREATE INDEX idx_desktop_extract_jobs_store ON desktop_extract_jobs(store_id, cr
 CREATE INDEX idx_desktop_extract_jobs_status ON desktop_extract_jobs(store_id, status);
 `
 
+const v15 = `
+-- v15: ON-03 guided legacy ERP migration runs (final merge-order version after
+-- main v9..v14; renumbered from branch-local v9).
+-- A migration run is a guided wrapper around an ON-02 import batch: it records
+-- the source preset/field mappings, original-file fingerprint, cutover as-of
+-- date, expected reconciliation totals + discrepancy resolutions, the required
+-- pre-migration backup and the immutable approved cutover report. Business
+-- rows still post only through the ON-02 approval path (same transaction).
+CREATE TABLE migration_runs (
+  id TEXT PRIMARY KEY,
+  store_id TEXT NOT NULL REFERENCES stores(id) ON DELETE RESTRICT,
+  import_batch_id TEXT NOT NULL REFERENCES import_batches(id) ON DELETE RESTRICT,
+  status TEXT NOT NULL DEFAULT 'staged' CHECK (status IN ('staged','approved','cancelled')),
+  preset_id TEXT,
+  preset_name TEXT,
+  source_label TEXT,
+  as_of_date TEXT NOT NULL,
+  source_fingerprint TEXT NOT NULL,
+  files_json TEXT NOT NULL DEFAULT '[]',
+  expected_json TEXT NOT NULL DEFAULT '{}',
+  pre_backup_json TEXT,
+  report_json TEXT,
+  notes TEXT,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  approved_by TEXT,
+  approved_at TEXT,
+  cancelled_by TEXT,
+  cancelled_at TEXT,
+  UNIQUE (store_id, import_batch_id)
+);
+CREATE INDEX idx_migration_runs_store_created ON migration_runs(store_id, created_at);
+-- A source document fingerprint can be cut over only once per store.
+CREATE UNIQUE INDEX uq_migration_runs_approved_fingerprint ON migration_runs(store_id, source_fingerprint) WHERE status = 'approved';
+-- Approved migration runs are immutable evidence: DB backstop for the service
+-- discipline. Staged rows remain editable/cancellable; approved rows may never
+-- be updated (report/status/audit identity) or deleted.
+CREATE TRIGGER migration_runs_approved_no_update BEFORE UPDATE ON migration_runs
+WHEN OLD.status = 'approved'
+BEGIN
+  SELECT RAISE(ABORT, 'MIGRATION_RUN_IMMUTABLE: an approved migration run cannot be updated');
+END;
+CREATE TRIGGER migration_runs_approved_no_delete BEFORE DELETE ON migration_runs
+WHEN OLD.status = 'approved'
+BEGIN
+  SELECT RAISE(ABORT, 'MIGRATION_RUN_IMMUTABLE: an approved migration run cannot be deleted');
+END;
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, name: 'initial_schema', sql: v1 },
   { version: 2, name: 'ledger_non_negative_and_single_open_shift', sql: v2 },
@@ -1905,4 +1955,5 @@ export const MIGRATIONS: Migration[] = [
   { version: 12, name: 'staff_orders_pickup_delivery', sql: v12 },
   { version: 13, name: 'external_service_outbox_contracts', sql: v13 },
   { version: 14, name: 'desktop_extraction_jobs', sql: v14 },
+  { version: 15, name: 'on03_erp_migration', sql: v15 },
 ]

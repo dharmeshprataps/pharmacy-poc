@@ -42,6 +42,7 @@ const CreateBatchSchema = z.object({
         dataset: DatasetEnum,
         filename: z.string().min(1).max(200),
         contentBase64: z.string().min(1).max(8_000_000),
+        columnMap: z.record(z.string(), z.string().max(120)).optional(),
       }),
     )
     .min(1)

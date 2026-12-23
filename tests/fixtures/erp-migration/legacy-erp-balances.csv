@@ -1,0 +1,6 @@
+Doc Key,Party Kind,Party Ref,Outstanding,As Of,Bill Ref,Remarks
+LEG-BAL-1,supplier,ERP-V-001,12500.00,2026-12-22,LEG-OPEN-SUP-001,Opening payable per legacy ERP cutover
+LEG-BAL-2,customer,ERP-C-001,2400.00,2026-12-22,LEG-OPEN-CUST-001,Opening receivable per legacy ERP cutover
+LEG-BAL-3,supplier,ERP-V-EXIST,800.00,2026-12-22,LEG-OPEN-SUP-002,Legacy vendor alias payable
+LEG-BAL-4,customer,ERP-C-EXIST,300.00,2026-12-21,LEG-OPEN-CUST-002,Legacy customer alias receivable
+LEG-BAL-5,customer,ERP-C-001,-100.00,2026-12-22,LEG-ADV-CUST-001,Customer advance per legacy ERP cutover

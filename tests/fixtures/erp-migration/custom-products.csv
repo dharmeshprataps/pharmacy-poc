@@ -1,0 +1,2 @@
+PROD_KEY,PROD_CODE,PROD_NAME,PACK_N,STRIP_LABEL,BASE_UOM,HSN_CODE,GST_PCT,DRUG_CLASS,CLASS_SOURCE
+CUS-001,CUSTOM-A-10,Custom Header Demo A 10mg,10,Strip of 10 tablets,tablet,30049099,12,otc,synthetic custom mapping fixture

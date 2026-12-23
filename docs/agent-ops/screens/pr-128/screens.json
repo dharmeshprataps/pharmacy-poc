@@ -1,0 +1,134 @@
+{
+  "screens": [
+    {
+      "id": "erp-migration-source-1366",
+      "title": "Legacy ERP migration — guided Step 1: synthetic source preset, cutover as-of date, local CSV/XLSX file inputs and honest empty migration history",
+      "route": "/migrations",
+      "viewport": "1366x768",
+      "image": "erp-migration-source-1366.png",
+      "capturedAt": "2026-12-23T01:32:31.935Z",
+      "evidence": "node scripts/capture-ui-erp-migration.mjs --base-url http://127.0.0.1:4554 --out docs/agent-ops/screens/pr-128",
+      "notes": "Synthetic demo seed data + committed synthetic ERP migration fixtures only; local SQLite; no remote assets; no vendor credentials or internet calls. Fresh seeded demo store, owner session. Step 1 offers two synthetic presets (legacy-erp-export, legacy-chemist-suite) plus custom mapping; no vendor credentials or internet calls. The file inputs cover the five datasets (products, suppliers, customers, opening lots, opening balances); the history panel below shows the empty state. No batch exists until files are inspected and staged."
+    },
+    {
+      "id": "erp-migration-field-mapping-1366",
+      "title": "Legacy ERP migration — per-file canonical field mapping detected from legacy headers (Item ID, Item Code, Lot Key, Doc Key …), editable before staging",
+      "route": "/migrations",
+      "viewport": "1366x768",
+      "image": "erp-migration-field-mapping-1366.png",
+      "capturedAt": "2026-12-23T01:32:33.465Z",
+      "evidence": "node scripts/capture-ui-erp-migration.mjs --base-url http://127.0.0.1:4554 --out docs/agent-ops/screens/pr-128",
+      "notes": "Synthetic demo seed data + committed synthetic ERP migration fixtures only; local SQLite; no remote assets; no vendor credentials or internet calls. After Inspect field mapping on the committed legacy-erp-*.csv fixture files with preset legacy-erp-export. The real POST /api/migrations/inspect returned each file’s raw headers and suggested canonical mapping: products Source ID ← Item ID, SKU ← Item Code, Name ← Item Name, Pack Size ← Pack Size, Pack ← Pack, Unit ← Unit, HSN ← HSN, GST % ← GST %; opening lots Lot Source ID ← Lot Key, Product Source ← Item Ref, Qty ← Qty, MRP ← MRP, Total Cost ← Total Cost. All required fields are mapped for all five files (5 files · 14 data rows); every mapping is an editable select and unmapped extra source columns are shown. Nothing is staged or posted yet."
+    },
+    {
+      "id": "erp-migration-reconciliation-blockers-1366",
+      "title": "Legacy ERP migration — dry run blocked: incomplete→mismatched expected totals, 3 unmatched legacy aliases and no pre-migration backup are explicit blocking issues; nothing posted",
+      "route": "/migrations",
+      "viewport": "1366x768",
+      "image": "erp-migration-reconciliation-blockers-1366.png",
+      "capturedAt": "2026-12-23T01:32:36.033Z",
+      "evidence": "node scripts/capture-ui-erp-migration.mjs --base-url http://127.0.0.1:4554 --out docs/agent-ops/screens/pr-128",
+      "notes": "Synthetic demo seed data + committed synthetic ERP migration fixtures only; local SQLite; no remote assets; no vendor credentials or internet calls. Expected totals were saved from the legacy trial-balance controls (₹2,415.00 stock valuation, ₹2,700.00 customer dues, ₹13,300.00 supplier dues, 410 base units, ₹0 supplier advances, ₹100 customer advances) while the three legacy aliases (ERP-P-EXIST, ERP-V-EXIST, ERP-C-EXIST) were still unmapped. The real PATCH /api/migrations/:id/reconciliation recalculated the rolled-back ON-02 preview: actual totals are lower, so four discrepancies need explicit written resolutions, three preview rows are unmatched, and no pre-migration backup exists yet. The blocker list shows the real blocking codes; save/recalculate never posts stock, ledger or audit rows. The matching stat cards and side-by-side table are shown in the next capture."
+    },
+    {
+      "id": "erp-migration-discrepancies-1366",
+      "title": "Legacy ERP migration — side-by-side opening totals before alias mapping: expected stock ₹2,415.00 vs actual ₹2,295.00, customer ₹2,700.00 vs ₹2,400.00, supplier ₹13,300.00 vs ₹12,500.00; 4 discrepancies, no resolutions yet",
+      "route": "/migrations",
+      "viewport": "1366x768",
+      "image": "erp-migration-discrepancies-1366.png",
+      "capturedAt": "2026-12-23T01:32:36.784Z",
+      "evidence": "node scripts/capture-ui-erp-migration.mjs --base-url http://127.0.0.1:4554 --out docs/agent-ops/screens/pr-128",
+      "notes": "Synthetic demo seed data + committed synthetic ERP migration fixtures only; local SQLite; no remote assets; no vendor credentials or internet calls. Same staged migration after saving expected totals, before mapping legacy aliases. The reconciliation table is the core ON-03 evidence: each control shows Expected (editable ₹/base-unit input from the legacy cutover), Actual (computed by the rolled-back ON-02 preview), Difference (actual − expected), Status (Matched/Discrepancy/Expected missing), and an explicit resolution textarea. Opening stock valuation: expected ₹2,415.00, actual ₹2,295.00 (LEG-LOT-5 is unmatched so not yet valued); customer dues ₹2,700.00 vs ₹2,400.00; supplier dues ₹13,300.00 vs ₹12,500.00; optional opening stock base quantity 410 vs 390; supplier advances and customer advances match (₹0.00 / ₹100.00). Required controls are starred; non-zero differences require a written resolution; the gate is Blocked and nothing has posted."
+    },
+    {
+      "id": "erp-migration-unresolved-mapping-1366",
+      "title": "Legacy ERP migration — unresolved legacy aliases with row-level reasons and real source-ID mapping selects (product ERP-P-EXIST, supplier ERP-V-EXIST, customer ERP-C-EXIST)",
+      "route": "/migrations",
+      "viewport": "1366x768",
+      "image": "erp-migration-unresolved-mapping-1366.png",
+      "capturedAt": "2026-12-23T01:32:37.532Z",
+      "evidence": "node scripts/capture-ui-erp-migration.mjs --base-url http://127.0.0.1:4554 --out docs/agent-ops/screens/pr-128",
+      "notes": "Synthetic demo seed data + committed synthetic ERP migration fixtures only; local SQLite; no remote assets; no vendor credentials or internet calls. Unresolved rows from the real ON-02 preview: LEG-LOT-5 is UNMATCHED_PRODUCT for legacy Item Ref ERP-P-EXIST; LEG-BAL-3 is UNMATCHED_PARTY for supplier ERP-V-EXIST; LEG-BAL-4 is UNMATCHED_PARTY for customer ERP-C-EXIST. Each row has its source file/line and reason; mapping selects list only the current store’s real products/suppliers/customers. Mapping reuses existing masters without overwriting them and recalculates the preview/reconciliation; nothing posts."
+    },
+    {
+      "id": "erp-migration-reconciled-1366",
+      "title": "Legacy ERP migration — reconciled after mapping aliases: all six controls matched (stock ₹2,415.00, customer dues ₹2,700.00, supplier dues ₹13,300.00), 14/14 rows valid, only the required backup remains",
+      "route": "/migrations",
+      "viewport": "1366x768",
+      "image": "erp-migration-reconciled-1366.png",
+      "capturedAt": "2026-12-23T01:32:41.733Z",
+      "evidence": "node scripts/capture-ui-erp-migration.mjs --base-url http://127.0.0.1:4554 --out docs/agent-ops/screens/pr-128",
+      "notes": "Synthetic demo seed data + committed synthetic ERP migration fixtures only; local SQLite; no remote assets; no vendor credentials or internet calls. After mapping the three legacy aliases through the real wizard selects: ERP-P-EXIST → existing Demo Para 500 (SKU), ERP-V-EXIST → existing SUP-01 (also the lot vendor reference), ERP-C-EXIST → existing Demo Customer (phone). Preview is now 14 rows / 14 valid / 0 unmatched / 0 duplicate / 0 error. All six reconciliation controls are Matched: opening stock valuation ₹2,415.00 (5 lots, 410 base units), customer dues ₹2,700.00, supplier dues ₹13,300.00, opening stock base quantity 410, supplier advances ₹0.00, customer advances ₹100.00; differences are ₹0.00. The opening valuation and bill-level liabilities are unchanged and the only remaining blocker is PRE_MIGRATION_BACKUP_REQUIRED. Nothing has posted."
+    },
+    {
+      "id": "erp-migration-reconciled-1024",
+      "title": "Legacy ERP migration — 1024×768: reconciled opening totals, stat cards and expected/actual table reflow without page-level horizontal overflow",
+      "route": "/migrations",
+      "viewport": "1024x768",
+      "image": "erp-migration-reconciled-1024.png",
+      "capturedAt": "2026-12-23T01:32:42.974Z",
+      "evidence": "node scripts/capture-ui-erp-migration.mjs --base-url http://127.0.0.1:4554 --out docs/agent-ops/screens/pr-128",
+      "notes": "Synthetic demo seed data + committed synthetic ERP migration fixtures only; local SQLite; no remote assets; no vendor credentials or internet calls. The same reconciled staged migration at the 1024×768 low-resolution desktop baseline. Stat cards reflow to a 2×2 grid and the reconciliation table condenses its long basis notes so Expected, Actual, Difference, Status and the resolution inputs all remain in view; no page-level horizontal overflow. No content/state changed between the 1366 and 1024 captures."
+    },
+    {
+      "id": "erp-migration-bills-1366",
+      "title": "Legacy ERP migration — opening valuation and bill-level liabilities: five dated opening ledger references with party, document, date, signed amount and direction (incl. mapped existing supplier/customer)",
+      "route": "/migrations",
+      "viewport": "1366x768",
+      "image": "erp-migration-bills-1366.png",
+      "capturedAt": "2026-12-23T01:32:44.233Z",
+      "evidence": "node scripts/capture-ui-erp-migration.mjs --base-url http://127.0.0.1:4554 --out docs/agent-ops/screens/pr-128",
+      "notes": "Synthetic demo seed data + committed synthetic ERP migration fixtures only; local SQLite; no remote assets; no vendor credentials or internet calls. Bill-level liabilities shown in Step 2 after reconciliation: 5 opening ledger references that will post as-is — supplier ERP-V-001 LEG-OPEN-SUP-001 ₹12,500.00, customer ERP-C-001 LEG-OPEN-CUST-001 ₹2,400.00, mapped supplier SUP-01 LEG-OPEN-SUP-002 ₹800.00, mapped customer Demo Customer LEG-OPEN-CUST-002 ₹300.00 (2026-12-21), and customer LEG-ADV-CUST-001 −₹100.00 (customer advance). Supplier payable ₹13,300.00 · customer receivable ₹2,700.00 · opening valuation ₹2,415.00. These are informational report evidence only: no payment, allocation, credit note or cash movement is created. Duplicate bill references and bills dated after the as-of date are blocking checks in the service/tests."
+    },
+    {
+      "id": "erp-migration-backup-required-1366",
+      "title": "Legacy ERP migration — Step 3 cutover gate: explicit no-undo policy, owner-only approval, blocked until a verified pre-migration encrypted backup is recorded",
+      "route": "/migrations",
+      "viewport": "1366x768",
+      "image": "erp-migration-backup-required-1366.png",
+      "capturedAt": "2026-12-23T01:32:45.938Z",
+      "evidence": "node scripts/capture-ui-erp-migration.mjs --base-url http://127.0.0.1:4554 --out docs/agent-ops/screens/pr-128",
+      "notes": "Synthetic demo seed data + committed synthetic ERP migration fixtures only; local SQLite; no remote assets; no vendor credentials or internet calls. Before the backup: the owner sees the explicit no-undo policy, the PRE_MIGRATION_BACKUP_REQUIRED blocker, the \"Pre-migration backup — Required\" card and a disabled Approve button. No backup exists yet, so cutover cannot proceed. The backup uses the existing SYS-14 encrypted local backup (Settings → Backup & restore) and is created before approval; approval is atomic, so an interrupted approval rolls back in place."
+    },
+    {
+      "id": "erp-migration-cutover-ready-1366",
+      "title": "Legacy ERP migration — cutover ready: verified encrypted pre-migration backup recorded (archive + SHA-256), all gates green, explicit no-undo confirmation checked and owner Approve enabled",
+      "route": "/migrations",
+      "viewport": "1366x768",
+      "image": "erp-migration-cutover-ready-1366.png",
+      "capturedAt": "2026-12-23T01:32:47.919Z",
+      "evidence": "node scripts/capture-ui-erp-migration.mjs --base-url http://127.0.0.1:4554 --out docs/agent-ops/screens/pr-128",
+      "notes": "Synthetic demo seed data + committed synthetic ERP migration fixtures only; local SQLite; no remote assets; no vendor credentials or internet calls. After the owner created the required pre-migration backup via POST /api/migrations/:id/backup: the real response recorded a verified backup-pharmacy-manual-*.phb archive (status verified, SHA-256, run id, path) from the configured local backup folder. All blocking issues cleared; the no-undo acknowledgement checkbox is checked and the Approve cutover & post opening records button is enabled. At this point nothing has posted yet — the real approval click is next."
+    },
+    {
+      "id": "erp-migration-report-approved-1366",
+      "title": "Legacy ERP migration — immutable approved cutover report: status APPROVED, owner + timestamps, source fingerprint, backup, migration & ON-02 audit event ids, matched opening totals",
+      "route": "/migrations",
+      "viewport": "1366x768",
+      "image": "erp-migration-report-approved-1366.png",
+      "capturedAt": "2026-12-23T01:32:49.819Z",
+      "evidence": "node scripts/capture-ui-erp-migration.mjs --base-url http://127.0.0.1:4554 --out docs/agent-ops/screens/pr-128",
+      "notes": "Synthetic demo seed data + committed synthetic ERP migration fixtures only; local SQLite; no remote assets; no vendor credentials or internet calls. After owner approval returned 200 once (UI-generated idempotency key): the stored approved cutover report is shown. Metadata includes migration id, as-of 2026-12-22, preset, full 64-hex source fingerprint, approver Demo Owner, approved timestamp, the verified pre-migration backup archive, migration audit event id and ON-02 import approval audit event id. The reconciliation table shows all controls Matched with expected = actual and zero unresolved discrepancies; the statement records 6/6 provided controls resolved. The report/CSV are immutable and re-uploading the same source fingerprint is rejected as a duplicate."
+    },
+    {
+      "id": "erp-migration-report-provenance-1366",
+      "title": "Legacy ERP migration — approved report provenance: source files with SHA-256 + per-file field mapping, imported opening records, and the explicit no-undo policy",
+      "route": "/migrations",
+      "viewport": "1366x768",
+      "image": "erp-migration-report-provenance-1366.png",
+      "capturedAt": "2026-12-23T01:32:50.565Z",
+      "evidence": "node scripts/capture-ui-erp-migration.mjs --base-url http://127.0.0.1:4554 --out docs/agent-ops/screens/pr-128",
+      "notes": "Synthetic demo seed data + committed synthetic ERP migration fixtures only; local SQLite; no remote assets; no vendor credentials or internet calls. Lower sections of the approved report: source files and field mapping with each file’s SHA-256 and canonical←source column mapping; imported opening records (2 new products, 1 new supplier, 1 new customer, 5 opening lots / 410 base units / ₹2,415.00 valuation, 5 opening balance references), all applied exactly once in the ON-02 transaction; and the explicit no-undo policy (approved cutover immutable; corrections via audited stock/ledger workflows; recovery via the pre-migration backup restore). The CSV download carries the same evidence."
+    },
+    {
+      "id": "erp-migration-history-1366",
+      "title": "Legacy ERP migration — history: approved cutover with preserved source fingerprint, as-of date, file/row counts and reconciled opening totals",
+      "route": "/migrations",
+      "viewport": "1366x768",
+      "image": "erp-migration-history-1366.png",
+      "capturedAt": "2026-12-23T01:32:51.315Z",
+      "evidence": "node scripts/capture-ui-erp-migration.mjs --base-url http://127.0.0.1:4554 --out docs/agent-ops/screens/pr-128",
+      "notes": "Synthetic demo seed data + committed synthetic ERP migration fixtures only; local SQLite; no remote assets; no vendor credentials or internet calls. Migration history after the approved cutover: one approved migration (staged dry runs would remain listed separately). The row keeps the preset, as-of date, source label, created/approved timestamps, file/row counts, source fingerprint prefix and reconciled opening totals (₹2,415.00 stock · ₹2,700.00 customer dues · ₹13,300.00 supplier dues), with a View report action. Re-uploading the same files is rejected as DUPLICATE_SOURCE_DOCUMENT; the approved cutover cannot be cancelled or edited."
+    }
+  ]
+}
